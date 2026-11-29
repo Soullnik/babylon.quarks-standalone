@@ -7,6 +7,7 @@ import {
     EmitSubParticleSystem,
     FunctionValueGenerator,
     IntervalValue,
+    IParticleSystem,
     RandomBetweenCurves,
     ValueGenerator,
 } from 'quarks.core';
@@ -15,6 +16,7 @@ import {shareEffectResources} from './effectResources';
 import {MeshSurfaceEmitter} from './MeshSurfaceEmitter';
 import {ParticleEmitter} from './ParticleEmitter';
 import {ParticleSystem} from './ParticleSystem';
+import type {WarmUpOptions, WarmUpReport} from './programCache';
 import type {StopAction} from './system/types';
 
 /**
@@ -36,6 +38,19 @@ export class QuarksUtil {
         QuarksUtil.runOnAllParticleEmitters(root, (emitter) => {
             batchRenderer.addSystem(emitter.system);
         });
+    }
+
+    /**
+     * Compiles the shader programs every system under `root` will draw with in `batchRenderer`,
+     * before they draw; see {@link BatchedRenderer.warmUp}. The effect does not have to be added
+     * or played.
+     */
+    static warmUp(root: Node, batchRenderer: BatchedRenderer, options?: WarmUpOptions): Promise<WarmUpReport> {
+        const systems: IParticleSystem[] = [];
+        QuarksUtil.runOnAllParticleEmitters(root, (emitter) => {
+            systems.push(emitter.system);
+        });
+        return batchRenderer.warmUp(systems, options);
     }
 
     /**

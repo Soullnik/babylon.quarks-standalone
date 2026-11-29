@@ -6,6 +6,48 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`BatchedRenderer.warmUp(systems?, options?)` and `QuarksUtil.warmUp(root, renderer, options?)`**:
+  compile every shader program the systems will draw with before they draw, as Unity's
+  `ShaderVariantCollection.WarmUp` and Unreal's PSO precaching do, so the first frame an effect
+  appears in does not compile it. Each batch is compiled with particles and without, which Babylon
+  compiles apart (`INSTANCES`), under the renderer's depth texture and the scene's image
+  processing. The systems are not added and nothing is drawn. Resolves when the programs have
+  compiled, waiting for the textures they sample and a mesh batch's reflection atlas, but not for
+  a texture that failed to load (Babylon never draws its batch) or a program that failed to
+  compile; `options.signal` stops the wait, and disposing the renderer rejects it. Without systems, it
+  warms up the renderer's batches. Returns `{compiled, cached}`. On WebGPU it compiles the
+  shaders; the render pipeline is still made by the first draw.
+- **`BatchedRenderer.onProgramCompiledObservable`**: raised when one of the renderer's batches
+  compiles a program, for a draw or a warm-up, with the batch's render mode, the systems it was
+  compiled for and its defines; a draw of a batch a warm-up is waiting on counts as the
+  warm-up's. A program taken from the engine's cache is not reported. What an
+  app counts after its loading screen to find the effects it did not warm up. The defines are for
+  diagnostics and not part of the 1.x contract.
+- **`BatchedRenderer.releasePrograms()`**: lets go of the programs the renderer keeps (below);
+  those a batch draws with stay.
+
+### Changed
+
+- **A renderer keeps the shader programs its batches compiled until it is disposed.** Babylon
+  frees a program when nothing holds it any more, and a batch that stays empty for two seconds is
+  disposed with its material, so an effect played again after a pause could compile its program
+  again in the frame it reappeared; a trail, which draws with one program, always did. The
+  programs now stay, as Unity keeps a shader variant with its shader rather than with the
+  material that first used it. This costs a few kilobytes of driver memory per program;
+  `releasePrograms()` gives them back.
+
+### Fixed
+
+- **A batch made before its map loaded draws it in the map's colour space.** A KTX2 in an sRGB
+  format turns its `gammaSpace` false only once loaded, and the program reads the texels by it
+  (`MAP_LINEAR`, and `GRADIENT_MAP_LINEAR` for the gradient ramp). A batch built while its map or
+  ramp was still loading kept the program for a gamma-space texture and drew the effect too light
+  until the batch was made again; a warm-up compiled that program, and the first draw after it
+  compiled the right one. The batch now rebuilds its material when the texture loads, if the
+  program changes, and `warmUp` waits for that.
+
 ## [1.0.0] — 2026-11-10
 
 The stable release. It is 1.0.0-rc.2 with the last corrections 1.x will not be able to make.

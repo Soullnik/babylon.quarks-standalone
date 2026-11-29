@@ -14,6 +14,7 @@ import { Effect } from '@babylonjs/core/Materials/effect.js';
 import { IImageProcessingConfigurationDefines } from '@babylonjs/core/Materials/imageProcessingConfiguration.defines.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { Node as Node_2 } from '@babylonjs/core/node.js';
+import { Observable } from '@babylonjs/core/Misc/observable.js';
 import { Quaternion as Quaternion_2 } from '@babylonjs/core/Maths/math.vector.js';
 import { Scene } from '@babylonjs/core/scene.js';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial.js';
@@ -264,13 +265,16 @@ export class BatchedRenderer extends TransformNode {
     getMeshLighting(): MeshLightingSettings;
     // @internal
     _invalidateUpdateOrder(): void;
+    get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
+    releasePrograms(): void;
     setDepthTexture(depth: BaseTexture | DepthRenderer | null, options?: DepthTextureOptions): void;
     setMeshLighting(lighting: Partial<MeshLightingSettings>): void;
     simulationBudgetMs: number;
     get systemToBatchIndex(): ReadonlyMap<IParticleSystem, number>;
     update(delta: number): void;
     updateSystem(system: IParticleSystem): void;
+    warmUp(systems?: Iterable<IParticleSystem>, options?: WarmUpOptions): Promise<WarmUpReport>;
 }
 
 // @public
@@ -2446,6 +2450,15 @@ export class PointEmitter implements EmitterShape {
 }
 
 // @public
+export interface ProgramCompiledInfo {
+    defines: readonly string[];
+    effect: Effect;
+    renderMode: RenderMode;
+    systems: readonly string[];
+    warmUp: boolean;
+}
+
+// @public
 export const QUARKS_FORMAT_VERSION = 3;
 
 // @public
@@ -2704,6 +2717,7 @@ export class QuarksUtil {
     static setStopAction(root: Node_2, stopAction: StopAction): void;
     static shareResources(source: TransformNode, target: TransformNode): void;
     static stop(root: Node_2): void;
+    static warmUp(root: Node_2, batchRenderer: BatchedRenderer, options?: WarmUpOptions): Promise<WarmUpReport>;
 }
 
 // @public
@@ -3877,10 +3891,18 @@ export abstract class VFXBatch {
     applyLiveSettings(settings: StoredBatchSettings): void;
     // @internal
     applyMeshLighting(_lighting: MeshLightingSettings): void;
+    // Warning: (ae-forgotten-export) The symbol "ProgramCache" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    attachPrograms(programs: ProgramCache): void;
     // @internal
     attachTo(node: Node_2 | null): void;
     // @internal
     beginDrawOrder(): void;
+    // Warning: (ae-forgotten-export) The symbol "ProgramRequest" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    beginWarmUp(report: WarmUpReport, systems: () => readonly string[]): ProgramRequest;
     // @internal
     protected bindFog(material: ShaderMaterial): void;
     // @internal
@@ -3891,6 +3913,8 @@ export abstract class VFXBatch {
     protected readonly boundsMax_: Vector3;
     // @internal
     protected readonly boundsMin_: Vector3;
+    // @internal
+    compilePrograms(request: ProgramRequest): Effect[] | null;
     // @internal
     protected configureDrawMesh(mesh: Mesh): void;
     protected configureMesh(): void;
@@ -3904,7 +3928,11 @@ export abstract class VFXBatch {
     drawKey(system: IParticleSystem, eye: Vector3_2): number;
     // @internal
     drawnInstances(): number;
+    // @internal
+    protected drawsInstanced(): boolean;
     protected drawsSoft(): boolean;
+    // @internal (undocumented)
+    endWarmUp(request: ProgramRequest): void;
     // @internal (undocumented)
     abstract expandBuffers(target: number): void;
     // @internal
@@ -3915,12 +3943,18 @@ export abstract class VFXBatch {
     // @internal
     protected abstract readonly initialCapacity: number;
     // @internal (undocumented)
+    isWarmingUp(): boolean;
+    // @internal (undocumented)
     protected maxParticles: number;
     // @internal
     protected measureSystems(from: number, to: number): 'measured' | 'empty' | 'unmeasured';
     mesh: Mesh;
     // @internal (undocumented)
     abstract rebuildMaterial(): void;
+    // @internal
+    protected rebuildOnColorSpaces(): void;
+    // @internal
+    protected rebuildOnLoad(texture: BaseTexture | null | undefined, rebuilds: () => boolean): void;
     protected refreshBoundingInfo(mesh?: AbstractMesh, from?: number, to?: number): void;
     // @internal
     protected releaseImageProcessing(): void;
@@ -3953,10 +3987,16 @@ export abstract class VFXBatch {
     protected systemsToFill(): IParticleSystem[];
     time: number;
     // @internal (undocumented)
+    protected unwatchLoads(): void;
+    // @internal (undocumented)
     abstract update(): void;
     protected usesUV1(): boolean;
     // @internal (undocumented)
     protected readonly visibleSystems: IParticleSystem[];
+    // @internal
+    protected waitsForLoads(): boolean;
+    // @internal
+    protected watchPrograms(material: ShaderMaterial): void;
     protected static writeBound(material: ShaderMaterial, write: (target: ShaderMaterial | Effect) => void): void;
     // @internal
     protected writeBounds(info: BoundingInfo): void;
@@ -4013,6 +4053,17 @@ export interface VFXBatchSettings {
 }
 
 // @public
+export interface WarmUpOptions {
+    signal?: AbortSignal;
+}
+
+// @public
+export interface WarmUpReport {
+    cached: number;
+    compiled: number;
+}
+
+// @public
 export const warnFormat: (message: string) => void;
 
 // @public
@@ -4050,7 +4101,7 @@ export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
 
 // Warnings were encountered during analysis:
 //
-// dist/types/index.d.ts:1202:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
+// dist/types/index.d.ts:1203:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
 
 // (No @packageDocumentation comment for this package)
 

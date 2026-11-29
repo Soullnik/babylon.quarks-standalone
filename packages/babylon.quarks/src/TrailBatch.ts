@@ -260,6 +260,8 @@ export class TrailBatch extends VFXBatch {
 
     /** @internal */
     rebuildMaterial(): void {
+        this.unwatchLoads();
+        this.rebuildOnColorSpaces();
         const imageProcessing = this.imageProcessing();
         const program = shaderProgram(this.settings, {
             depth: this.depth,
@@ -287,6 +289,7 @@ export class TrailBatch extends VFXBatch {
                 shaderLanguage,
             }
         );
+        this.watchPrograms(mat);
 
         if (this.settings.texture) {
             mat.setTexture('map', this.settings.texture);

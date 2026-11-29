@@ -1,9 +1,11 @@
 import {Camera} from '@babylonjs/core/Cameras/camera';
+import type {Effect} from '@babylonjs/core/Materials/effect';
 import {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Frustum} from '@babylonjs/core/Maths/math.frustum';
 import {Plane} from '@babylonjs/core/Maths/math.plane';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import type {Observable} from '@babylonjs/core/Misc/observable';
 import type {DepthRenderer} from '@babylonjs/core/Rendering/depthRenderer';
 import {Scene} from '@babylonjs/core/scene';
 import type {Vector3Like} from 'quarks.core';
@@ -11,6 +13,7 @@ import {EmitSubParticleSystem, IParticleSystem, Vector3} from 'quarks.core';
 import {batchSettingsEqual, shaderKeyEqual, storedBatchSettings} from './batchKey';
 import {DrawOrder} from './drawOrder';
 import {ParticleSystem} from './ParticleSystem';
+import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 import {SpriteBatch} from './SpriteBatch';
 import {TrailBatch} from './TrailBatch';
@@ -294,6 +297,7 @@ export class BatchedRenderer extends TransformNode {
     };
     private lastAppliedQuality = Number.NaN;
     private meshLighting: MeshLightingSettings = defaultMeshLighting();
+    private readonly programs = new ProgramCache();
 
     /**
      * Whether systems whose {@link ParticleSystem.cullingMode} is not
@@ -436,13 +440,17 @@ export class BatchedRenderer extends TransformNode {
     /** Places a system into a compatible batch, creating one when none matches. */
     private assignToBatch(particleSystem: ParticleSystem) {
         const system = particleSystem as IParticleSystem;
-        const settings = particleSystem.getRendererSettings();
+        const index = this.batchIndexFor(particleSystem.getRendererSettings());
+        this.batchList[index].addSystem(system);
+        this.batchIndexOf.set(system, index);
+    }
+
+    /** The index of the batch that draws `settings`, created when none does. */
+    private batchIndexFor(settings: VFXBatchSettings): number {
         const stored = storedBatchSettings(settings);
         for (let i = 0; i < this.batchList.length; i++) {
             if (batchSettingsEqual(this.batchList[i].settings, stored)) {
-                this.batchList[i].addSystem(system);
-                this.batchIndexOf.set(system, i);
-                return;
+                return i;
             }
         }
         let batch: VFXBatch;
@@ -463,11 +471,128 @@ export class BatchedRenderer extends TransformNode {
                 throw new Error(`Unsupported render mode: ${settings.renderMode}`);
         }
         batch.attachTo(this);
+        batch.attachPrograms(this.programs);
         batch.applyMeshLighting(this.meshLighting);
-        batch.addSystem(system);
         this.batchList.push(batch);
         this.batchEmptyFrames.push(0);
-        this.batchIndexOf.set(system, this.batchList.length - 1);
+        return this.batchList.length - 1;
+    }
+
+    /**
+     * Compiles every shader program the given systems will draw with in this renderer, before
+     * they draw: each one's batch with particles and without (Babylon compiles a batch's material
+     * once for each), under the depth texture and the scene's image processing set now, so call
+     * it once the scene is set up. The systems are not added and nothing is drawn; an effect can
+     * be loaded, warmed up and disposed, and played later. Without systems, it warms up the
+     * batches the renderer has now. Unity's `ShaderVariantCollection.WarmUp` and Unreal's PSO
+     * precaching do the same for their materials.
+     *
+     * Resolves once the programs have compiled. A program waits for the textures its material
+     * samples, and a mesh batch for its reflection atlas, so the promise waits for them too, and
+     * keeps their batches while it does: a texture still loading keeps it waiting until
+     * `options.signal` aborts. A batch whose texture failed to load is skipped, as Babylon never
+     * draws it. A program that fails to compile is not waited for. Rejects when the renderer is
+     * disposed first. The programs are kept
+     * compiled until the renderer is disposed or {@link releasePrograms} is called, as every
+     * program its batches compile is.
+     *
+     * On WebGPU this compiles the shaders; the render pipeline is still made by the first draw.
+     *
+     * @example
+     * ```ts
+     * const fire = await new QuarksLoader(scene).load('fire.json');
+     * await QuarksUtil.warmUp(fire, renderer); // on the loading screen
+     * ```
+     */
+    async warmUp(systems?: Iterable<IParticleSystem>, options: WarmUpOptions = {}): Promise<WarmUpReport> {
+        if (this.isDisposed()) {
+            throw new Error('BatchedRenderer.warmUp: the renderer has been disposed');
+        }
+        const {signal} = options;
+        checkWarmUp(signal);
+        const asked = new Map<VFXBatch, string[]>();
+        if (systems === undefined) {
+            for (const batch of this.batchList) {
+                const names: string[] = [];
+                for (const system of batch.systems) {
+                    names.push((system as ParticleSystem).emitter.name);
+                }
+                asked.set(batch, names);
+            }
+        } else {
+            for (const system of systems) {
+                const particleSystem = system as ParticleSystem;
+                if (particleSystem.emitter.getScene() !== this.getScene()) {
+                    throw new Error('BatchedRenderer.warmUp: the system belongs to another scene');
+                }
+                const batch = this.batchList[this.batchIndexFor(particleSystem.getRendererSettings())];
+                const names = asked.get(batch) ?? [];
+                names.push(particleSystem.emitter.name);
+                asked.set(batch, names);
+            }
+        }
+
+        const report: WarmUpReport = {compiled: 0, cached: 0};
+        const effects = new Set<Effect>();
+        const requests = new Map<VFXBatch, ProgramRequest>();
+        for (const [batch, names] of asked) {
+            requests.set(
+                batch,
+                batch.beginWarmUp(report, () => names)
+            );
+        }
+        let waiting = [...requests.keys()];
+        try {
+            for (;;) {
+                const stillWaiting: VFXBatch[] = [];
+                for (const batch of waiting) {
+                    const compiled = batch.compilePrograms(requests.get(batch)!);
+                    if (compiled === null) {
+                        stillWaiting.push(batch);
+                        continue;
+                    }
+                    for (const effect of compiled) {
+                        effects.add(effect);
+                    }
+                }
+                waiting = stillWaiting;
+                if (waiting.length === 0 && allCompiled(effects)) {
+                    break;
+                }
+                // A timer rather than frames: a hidden page draws none and would never finish.
+                await pause(WARM_UP_POLL_MS, signal);
+                checkWarmUp(signal);
+                if (this.isDisposed()) {
+                    throw new Error('BatchedRenderer.warmUp: the renderer was disposed during the warm-up');
+                }
+            }
+        } finally {
+            for (const [batch, request] of requests) {
+                batch.endWarmUp(request);
+            }
+        }
+        report.cached = Math.max(0, effects.size - report.compiled);
+        return report;
+    }
+
+    /**
+     * Raised when one of the renderer's batches compiles a shader program, for a draw or for
+     * {@link warmUp}: what an application counts after its loading screen to find the effects it
+     * did not warm up. A program taken from the engine's cache is not reported.
+     */
+    get onProgramCompiledObservable(): Observable<ProgramCompiledInfo> {
+        return this.programs.onProgramCompiled;
+    }
+
+    /**
+     * Lets go of the shader programs the renderer keeps compiled (see {@link warmUp}). The ones a
+     * batch draws with stay, and so may those a batch switched between: Babylon keeps a reference
+     * of its own each time a material changes program. The others are freed, and compile again
+     * when an effect needs them. For an editor or a gallery that goes through many effects; a
+     * game keeps them.
+     */
+    releasePrograms(): void {
+        this.programs.release();
     }
 
     /**
@@ -788,7 +913,7 @@ export class BatchedRenderer extends TransformNode {
             if (framesEmpty === 1) {
                 // One last update clears the instance data left on screen.
                 batch.update();
-            } else if (framesEmpty > BatchedRenderer.EMPTY_BATCH_GRACE_FRAMES) {
+            } else if (framesEmpty > BatchedRenderer.EMPTY_BATCH_GRACE_FRAMES && !batch.isWarmingUp()) {
                 // Nothing has used these settings for a while: give the mesh,
                 // material and GPU buffers back instead of re-uploading empty
                 // instance data forever.
@@ -860,6 +985,38 @@ export class BatchedRenderer extends TransformNode {
         this.orderedSystems = [];
         this.orderedSystemsStale = true;
         this.batchIndexOf.clear();
+        this.programs.dispose();
         super.dispose();
     }
+}
+
+const WARM_UP_POLL_MS = 16;
+
+function checkWarmUp(signal: AbortSignal | undefined): void {
+    if (signal?.aborted) {
+        throw signal.reason ?? new Error('BatchedRenderer.warmUp: the warm-up was aborted');
+    }
+}
+
+/** Ends early when `signal` aborts. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+    return new Promise((resolve) => {
+        const done = (): void => {
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        signal?.addEventListener('abort', done, {once: true});
+    });
+}
+
+/** True when every program has compiled or failed to: a failed one never becomes ready. */
+function allCompiled(effects: Set<Effect>): boolean {
+    for (const effect of effects) {
+        if (!effect.isReady() && effect.getCompilationError() === '' && !effect.isDisposed) {
+            return false;
+        }
+    }
+    return true;
 }
