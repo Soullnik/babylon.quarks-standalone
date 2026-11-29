@@ -37,6 +37,13 @@ and the package's version moves in lockstep with `quarks.core`.
   programs now stay, as Unity keeps a shader variant with its shader rather than with the
   material that first used it. This costs a few kilobytes of driver memory per program;
   `releasePrograms()` gives them back.
+- **A batch with nothing to draw for half a second (`VFXBatch.IDLE_FRAMES_BEFORE_HIDING`, 30
+  frames) stops costing a draw call.** An empty batch kept its mesh in the frame and drew a
+  cleared instance every frame, so an app that keeps pooled effects for their next play paid a
+  draw call a frame for each of their batches (dozens in a game's battle). The mesh is now hidden
+  (`isVisible`) once the batch has been empty that long, and shown the frame it has something to
+  draw again. A gap between the particles of a playing effect is shorter and still never toggles
+  the mesh, which is what flickered when empty batches were disabled.
 
 ### Fixed
 

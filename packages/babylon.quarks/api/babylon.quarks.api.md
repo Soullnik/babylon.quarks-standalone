@@ -3931,6 +3931,8 @@ export abstract class VFXBatch {
     // @internal
     protected drawsInstanced(): boolean;
     protected drawsSoft(): boolean;
+    // @internal
+    protected drawsWhile(filled: boolean): void;
     // @internal (undocumented)
     endWarmUp(request: ProgramRequest): void;
     // @internal (undocumented)
@@ -3938,6 +3940,7 @@ export abstract class VFXBatch {
     // @internal
     protected fitBuffers(count: number): void;
     getVisibleSystems(): IParticleSystem[];
+    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
     // @internal
     protected imageProcessing(): ShaderImageProcessing | null;
     // @internal

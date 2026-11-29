@@ -47,10 +47,31 @@ export abstract class VFXBatch {
     /** @internal */
     protected readonly visibleSystems: IParticleSystem[] = [];
     /**
+     * Frames in a row with nothing to draw past which the mesh is taken out of the frame. A gap
+     * between the particles of a playing effect is shorter, so it never toggles; a pooled
+     * effect's batch, kept for its next play, stops costing a draw call a frame.
+     */
+    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
+    private idleFrames = 0;
+    /**
      * The depth texture soft particles read, from {@link BatchedRenderer.setDepthTexture}.
      * @internal
      */
     protected depth: DepthBinding | null;
+
+    /**
+     * Each frame, whether the batch has anything to draw. `isVisible`, not `setEnabled`: a mesh
+     * enabled again is drawn a frame late, while a visible one is drawn the frame it is set.
+     * @internal
+     */
+    protected drawsWhile(filled: boolean): void {
+        if (filled) {
+            this.idleFrames = 0;
+            this.mesh.isVisible = true;
+        } else if (++this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING) {
+            this.mesh.isVisible = false;
+        }
+    }
 
     /** @internal */
     protected constructor(settings: VFXBatchSettings, scene: Scene, depth: DepthBinding | null = null) {

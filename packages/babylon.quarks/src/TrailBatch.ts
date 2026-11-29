@@ -994,6 +994,7 @@ export class TrailBatch extends VFXBatch {
 
             this.drawRuns();
             this.drawsNothing = false;
+            this.drawsWhile(true);
         } else if (this.mesh.subMeshes && this.mesh.subMeshes.length > 0) {
             // Nothing to draw. Leaving the count at zero still submits the draw,
             // and WebGPU complains about it once per frame for as long as the
@@ -1023,6 +1024,7 @@ export class TrailBatch extends VFXBatch {
             const subMeshes = this.mesh.subMeshes;
             subMeshes.length = 0;
             subMeshes.push(subMesh);
+            this.drawsWhile(false);
         }
     }
 

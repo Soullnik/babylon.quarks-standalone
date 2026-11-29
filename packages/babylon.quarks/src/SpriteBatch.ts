@@ -1342,9 +1342,8 @@ export class SpriteBatch extends VFXBatch {
             this.measureGeometryCentres(visibleSystems);
         }
 
+        this.drawsWhile(index > 0);
         if (index === 0) {
-            // Keep the mesh enabled even when count is 0 — toggling visibility off for a
-            // single frame (common with short lifetimes + low emission overlap) causes flicker.
             this.mesh.forcedInstanceCount = 0;
             this.hideRunsFrom(0);
             // Slot 0 only needs clearing once per stretch of empty frames; re-uploading it every
