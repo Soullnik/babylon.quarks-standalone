@@ -1,17 +1,22 @@
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import type {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
+import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
+import {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {RawTexture} from '@babylonjs/core/Materials/Textures/rawTexture';
+import type {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, PointEmitter, Vector4} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
+import {envAtlasBuilder} from '../src/envAtlas';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import type {ProgramCompiledInfo} from '../src/programCache';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {forceSet} from './internals';
 
 /**
  * Shader warm-up: every program a system draws with compiled before it draws, kept compiled
@@ -72,7 +77,7 @@ function batchDefines(renderer: BatchedRenderer): string[] {
 
 /** The keys of the programs the engine has compiled and not freed. */
 function programs(): Set<string> {
-    return new Set(Object.keys((engine as unknown as {_compiledEffects: Record<string, unknown>})._compiledEffects));
+    return new Set(Object.keys(engine['_compiledEffects']));
 }
 
 function added(before: Set<string>): string[] {
@@ -167,7 +172,7 @@ describe('BatchedRenderer.warmUp', () => {
         const renderer = new BatchedRenderer('broken', scene);
         const warming = renderer.warmUp([system({texture: map})], {signal: AbortSignal.timeout(2000)});
         await new Promise((resolve) => setTimeout(resolve, 40));
-        (map as unknown as {_loadingError: boolean})._loadingError = true;
+        map['_loadingError'] = true;
         await expect(warming).resolves.toEqual({compiled: 0, cached: 0});
         expect(map.onLoadObservable.hasObservers()).toBe(false);
     });
@@ -175,7 +180,7 @@ describe('BatchedRenderer.warmUp', () => {
     it('stops waiting when its signal is aborted', async () => {
         const renderer = new BatchedRenderer('abort', scene);
         const controller = new AbortController();
-        const reason = new Error('loading screen closed');
+        const reason = new Error('cancelled');
         const warming = renderer.warmUp([system({texture: loaded(texture(), false)})], {signal: controller.signal});
         controller.abort(reason);
         await expect(warming).rejects.toBe(reason);
@@ -218,6 +223,39 @@ describe('BatchedRenderer.warmUp', () => {
         expect(added(before)).toEqual([]);
     });
 
+    it('waits for the atlas of a cube map still being built, and warms up the batch it moves to', async () => {
+        const cube = new BaseTexture(scene);
+        cube['isCube'] = true;
+        forceSet(cube, '_files', ['px', 'py', 'pz', 'nx', 'ny', 'nz']);
+        jest.spyOn(cube, 'isReady').mockReturnValue(true);
+        let finish!: (atlas: Texture) => void;
+        const build = jest
+            .spyOn(envAtlasBuilder, 'createFromFaceUrls')
+            .mockImplementation(() => new Promise<Texture>((resolve) => (finish = resolve)));
+        try {
+            const material = new StandardMaterial('env', scene);
+            material.reflectionTexture = cube;
+            const renderer = new BatchedRenderer('atlas-built', scene);
+            const ps = system({renderMode: RenderMode.Mesh, material});
+            expect(ps.getRendererSettings().reflectionAtlas).toBeNull();
+            let settled = false;
+            const warming = renderer.warmUp([ps]).then((report) => {
+                settled = true;
+                return report;
+            });
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            expect(settled).toBe(false);
+            finish(loaded(texture(), true));
+            expect(await warming).toEqual({compiled: 4, cached: 0});
+
+            const before = programs();
+            drawFullThenEmpty(renderer, ps);
+            expect(added(before)).toEqual([]);
+        } finally {
+            build.mockRestore();
+        }
+    });
+
     it('stops waiting for an atlas disposed before it loaded', async () => {
         const atlas = loaded(texture(), false);
         const renderer = new BatchedRenderer('atlas-gone', scene);
@@ -227,6 +265,23 @@ describe('BatchedRenderer.warmUp', () => {
         await new Promise((resolve) => setTimeout(resolve, 40));
         atlas.dispose();
         await expect(warming).resolves.toEqual({compiled: 2, cached: 0});
+    });
+
+    it.each([
+        ['billboard map', RenderMode.BillBoard, 'map'],
+        ['trail map', RenderMode.Trail, 'map'],
+        ['gradient ramp', RenderMode.BillBoard, 'ramp'],
+    ])('stops waiting for a %s disposed before it loaded', async (_, renderMode, slot) => {
+        const pending = loaded(texture(), false);
+        const renderer = new BatchedRenderer('texture-gone', scene);
+        const ps = system({
+            renderMode,
+            ...(slot === 'map' ? {texture: pending} : {gradientMap: {ramp: pending, channel: 'r' as const}}),
+        });
+        const warming = renderer.warmUp([ps], {signal: AbortSignal.timeout(2000)});
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        pending.dispose();
+        await expect(warming).resolves.toEqual({compiled: 0, cached: 0});
     });
 
     it('does not wait for an atlas disposed before the batch was rebuilt', async () => {
@@ -280,6 +335,19 @@ describe('BatchedRenderer.warmUp', () => {
         expect(added(before)).toEqual([]);
     });
 
+    it('rebuilds a drawn batch for a map that turned sRGB without telling', () => {
+        const map = loaded(texture(), false);
+        const renderer = new BatchedRenderer('srgb-drawn', scene);
+        renderer.addSystem(system({texture: map}));
+        expect(batchDefines(renderer)).not.toContain('MAP_LINEAR');
+        const internal = map.getInternalTexture()!;
+        internal._useSRGBBuffer = true;
+        internal.isReady = true;
+        renderer.update(STEP);
+        expect(batchDefines(renderer)).toContain('MAP_LINEAR');
+        expect(map.onLoadObservable.hasObservers()).toBe(false);
+    });
+
     it('lets go of a load it waits for when the batch is disposed', async () => {
         const map = loaded(texture(), false);
         const renderer = new BatchedRenderer('srgb-gone', scene);
@@ -313,8 +381,8 @@ describe('BatchedRenderer.warmUp', () => {
         const controller = new AbortController();
         const first = renderer.warmUp([ps], {signal: controller.signal});
         const second = renderer.warmUp([ps]);
-        controller.abort(new Error('loading screen closed'));
-        await expect(first).rejects.toThrow('loading screen closed');
+        controller.abort(new Error('cancelled'));
+        await expect(first).rejects.toThrow('cancelled');
         for (let i = 0; i < 200; i++) {
             renderer.update(STEP);
         }
@@ -330,6 +398,7 @@ describe('BatchedRenderer.warmUp', () => {
         renderer.onProgramCompiledObservable.add((info) => seen.push(info));
         const ps = system({texture: map});
         ps.emitter.name = 'flash';
+        renderer.addSystem(ps);
         const warming = renderer.warmUp([ps]);
         loaded(map, true);
         // Drawn before the warm-up looks again: the empty batch asks for its program first.
@@ -340,6 +409,28 @@ describe('BatchedRenderer.warmUp', () => {
             [true, ['flash']],
             [true, ['flash']],
         ]);
+    });
+
+    it('warms up the new programs after the image processing changes', async () => {
+        const renderer = new BatchedRenderer('processing', scene);
+        const ps = system();
+        await renderer.warmUp([ps]);
+        scene.imageProcessingConfiguration.toneMappingEnabled = true;
+        expect(await renderer.warmUp([ps])).toEqual({compiled: 2, cached: 0});
+        const before = programs();
+        drawFullThenEmpty(renderer, ps);
+        expect(added(before)).toEqual([]);
+    });
+
+    it('warms up the new programs after a depth texture is attached', async () => {
+        const renderer = new BatchedRenderer('depth', scene);
+        const ps = system({softParticles: true});
+        await renderer.warmUp([ps]);
+        renderer.setDepthTexture(loaded(texture(), true));
+        expect(await renderer.warmUp([ps])).toEqual({compiled: 2, cached: 0});
+        const before = programs();
+        drawFullThenEmpty(renderer, ps);
+        expect(added(before)).toEqual([]);
     });
 
     it('rejects when the renderer is disposed while it waits', async () => {
@@ -427,6 +518,19 @@ describe('BatchedRenderer program keeping', () => {
         for (const key of drawing) {
             expect(left.has(key)).toBe(true);
         }
+    });
+
+    it('keeps through releasePrograms what a running warm-up compiled', async () => {
+        const renderer = new BatchedRenderer('release-warming', scene);
+        const map = loaded(texture(), false);
+        const ready = system();
+        const warming = renderer.warmUp([ready, system({texture: map})]);
+        renderer.releasePrograms();
+        loaded(map, true);
+        expect(await warming).toEqual({compiled: 4, cached: 0});
+        const before = programs();
+        drawFullThenEmpty(renderer, ready);
+        expect(added(before)).toEqual([]);
     });
 
     it('frees the programs with the renderer', async () => {

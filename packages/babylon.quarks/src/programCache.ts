@@ -8,8 +8,8 @@ import type {RenderMode} from './batchSettings';
  * program's name are not part of the library's contract and change between releases.
  */
 export interface ProgramCompiledInfo {
-    /** The Babylon effect being compiled. */
-    effect: Effect;
+    /** The name its sources are registered under in Babylon's shader store. */
+    name: string;
     /** The render mode of the batch that asked for it. */
     renderMode: RenderMode;
     /** The emitter names of the systems it was compiled for. */
@@ -59,6 +59,8 @@ export interface ProgramRequest {
  */
 export class ProgramCache {
     private readonly held = new Set<Effect>();
+    /** The programs of the warm-ups running now, which `release` keeps. */
+    private readonly warming = new Set<ReadonlySet<Effect>>();
     private observable: Observable<ProgramCompiledInfo> | null = null;
 
     get onProgramCompiled(): Observable<ProgramCompiledInfo> {
@@ -77,9 +79,9 @@ export class ProgramCache {
     /**
      * Holds `effect`, which a batch's material has just created or taken from the engine's cache.
      * Must be called synchronously after the material asked for it, while the reference the
-     * material took is the only one a new program has.
+     * material took is the only one a new program has. `name` is the material's shader name.
      */
-    hold(effect: Effect, request: ProgramRequest): void {
+    hold(effect: Effect, request: ProgramRequest, name: string): void {
         if (this.held.has(effect)) {
             return;
         }
@@ -99,7 +101,7 @@ export class ProgramCache {
         const observable = this.observable;
         if (observable?.hasObservers()) {
             observable.notifyObservers({
-                effect,
+                name,
                 renderMode: request.renderMode,
                 systems: request.systems(),
                 warmUp: request.warmUp !== null,
@@ -111,15 +113,29 @@ export class ProgramCache {
         }
     }
 
-    /** Gives back every reference held; a program no material uses any more is freed. */
+    /** Keeps `effects`, as they fill, through {@link release} until the returned call. */
+    keepWhileWarming(effects: ReadonlySet<Effect>): () => void {
+        this.warming.add(effects);
+        return () => {
+            this.warming.delete(effects);
+        };
+    }
+
+    /**
+     * Gives back every reference held, but those a running warm-up has compiled or is compiling:
+     * it resolves once they are, and they stay. A program no material uses any more is freed.
+     */
     release(): void {
         for (const effect of this.held) {
-            effect.dispose();
+            if (![...this.warming].some((effects) => effects.has(effect))) {
+                effect.dispose();
+                this.held.delete(effect);
+            }
         }
-        this.held.clear();
     }
 
     dispose(): void {
+        this.warming.clear();
         this.release();
         this.observable?.clear();
         this.observable = null;

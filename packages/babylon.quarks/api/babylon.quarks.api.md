@@ -2452,7 +2452,7 @@ export class PointEmitter implements EmitterShape {
 // @public
 export interface ProgramCompiledInfo {
     defines: readonly string[];
-    effect: Effect;
+    name: string;
     renderMode: RenderMode;
     systems: readonly string[];
     warmUp: boolean;
@@ -3940,6 +3940,9 @@ export abstract class VFXBatch {
     // @internal
     protected fitBuffers(count: number): void;
     getVisibleSystems(): IParticleSystem[];
+    // @internal
+    hide(): void;
+    // @internal
     static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
     // @internal
     protected imageProcessing(): ShaderImageProcessing | null;
@@ -3976,6 +3979,8 @@ export abstract class VFXBatch {
     // @internal (undocumented)
     protected scene: Scene;
     settings: StoredBatchSettings;
+    // @internal
+    settleLoads(): void;
     // @internal (undocumented)
     abstract setupBuffers(): void;
     static readonly SHRINK_AFTER_FILLS = 300;

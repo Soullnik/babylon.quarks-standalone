@@ -12,6 +12,7 @@ import type {Vector3Like} from 'quarks.core';
 import {EmitSubParticleSystem, IParticleSystem, Vector3} from 'quarks.core';
 import {batchSettingsEqual, shaderKeyEqual, storedBatchSettings} from './batchKey';
 import {DrawOrder} from './drawOrder';
+import {envAtlasPending} from './envAtlas';
 import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
@@ -482,26 +483,35 @@ export class BatchedRenderer extends TransformNode {
      * Compiles every shader program the given systems will draw with in this renderer, before
      * they draw: each one's batch with particles and without (Babylon compiles a batch's material
      * once for each), under the depth texture and the scene's image processing set now, so call
-     * it once the scene is set up. The systems are not added and nothing is drawn; an effect can
-     * be loaded, warmed up and disposed, and played later. Without systems, it warms up the
-     * batches the renderer has now. Unity's `ShaderVariantCollection.WarmUp` and Unreal's PSO
-     * precaching do the same for their materials.
+     * it once the scene is set up. The systems are not added, and a batch made for them is not
+     * drawn until a system is; an effect can be loaded, warmed up and disposed, and played later.
+     * Without systems, it warms up the batches the renderer has now. Unity's
+     * `ShaderVariantCollection.WarmUp` does the same for its shaders.
+     *
+     * What is compiled is the batch's own material for the settings the systems have now. A system
+     * whose render settings change later (texture, blending, render mode, soft particles) lands in
+     * another batch and needs warming up again, as does every batch after the depth texture or the
+     * image processing changes. Passes that draw a batch's mesh with programs of their own (a glow
+     * layer, a depth renderer, a shadow map, clip planes) compile them at their first draw. The
+     * targets of a sub-emitter are warmed up when passed; `QuarksUtil.warmUp` finds those
+     * under the root it is given.
      *
      * Resolves once the programs have compiled. A program waits for the textures its material
      * samples, and a mesh batch for its reflection atlas, so the promise waits for them too, and
      * keeps their batches while it does: a texture still loading keeps it waiting until
-     * `options.signal` aborts. A batch whose texture failed to load is skipped, as Babylon never
-     * draws it. A program that fails to compile is not waited for. Rejects when the renderer is
-     * disposed first. The programs are kept
-     * compiled until the renderer is disposed or {@link releasePrograms} is called, as every
-     * program its batches compile is.
+     * `options.signal` aborts. A mesh system whose atlas is still being built from its cube map
+     * draws from another batch once it is, so that batch is warmed up too. A batch whose texture
+     * failed to load is skipped, as Babylon never draws it. A program that fails to compile is not
+     * waited for. Rejects when the renderer is disposed first. The programs are kept compiled until
+     * the renderer is disposed or {@link releasePrograms} is called, as every program its batches
+     * compile is.
      *
      * On WebGPU this compiles the shaders; the render pipeline is still made by the first draw.
      *
      * @example
      * ```ts
      * const fire = await new QuarksLoader(scene).load('fire.json');
-     * await QuarksUtil.warmUp(fire, renderer); // on the loading screen
+     * await QuarksUtil.warmUp(fire, renderer);
      * ```
      */
     async warmUp(systems?: Iterable<IParticleSystem>, options: WarmUpOptions = {}): Promise<WarmUpReport> {
@@ -510,43 +520,68 @@ export class BatchedRenderer extends TransformNode {
         }
         const {signal} = options;
         checkWarmUp(signal);
-        const asked = new Map<VFXBatch, string[]>();
-        if (systems === undefined) {
-            for (const batch of this.batchList) {
-                const names: string[] = [];
-                for (const system of batch.systems) {
-                    names.push((system as ParticleSystem).emitter.name);
-                }
-                asked.set(batch, names);
-            }
-        } else {
+        const given: ParticleSystem[] = [];
+        if (systems !== undefined) {
             for (const system of systems) {
                 const particleSystem = system as ParticleSystem;
                 if (particleSystem.emitter.getScene() !== this.getScene()) {
                     throw new Error('BatchedRenderer.warmUp: the system belongs to another scene');
                 }
-                const batch = this.batchList[this.batchIndexFor(particleSystem.getRendererSettings())];
-                const names = asked.get(batch) ?? [];
-                names.push(particleSystem.emitter.name);
-                asked.set(batch, names);
+                given.push(particleSystem);
             }
         }
 
         const report: WarmUpReport = {compiled: 0, cached: 0};
         const effects = new Set<Effect>();
-        const requests = new Map<VFXBatch, ProgramRequest>();
-        for (const [batch, names] of asked) {
-            requests.set(
-                batch,
-                batch.beginWarmUp(report, () => names)
-            );
-        }
-        let waiting = [...requests.keys()];
+        const keptWhileWarming = this.programs.keepWhileWarming(effects);
+        const requests = new Map<VFXBatch, {request: ProgramRequest; names: string[]}>();
+        let waiting: VFXBatch[] = [];
+        const ask = (batch: VFXBatch): string[] => {
+            let asked = requests.get(batch);
+            if (!asked) {
+                const names: string[] = [];
+                asked = {request: batch.beginWarmUp(report, () => names), names};
+                requests.set(batch, asked);
+                waiting.push(batch);
+            }
+            return asked.names;
+        };
+        const askFor = (system: ParticleSystem): void => {
+            const batch = this.batchList[this.batchIndexFor(system.getRendererSettings())];
+            if (batch.systems.size === 0) {
+                batch.hide();
+            }
+            ask(batch).push(system.emitter.name);
+        };
         try {
+            if (systems === undefined) {
+                for (const batch of [...this.batchList]) {
+                    const names = ask(batch);
+                    for (const system of batch.systems) {
+                        names.push((system as ParticleSystem).emitter.name);
+                        given.push(system as ParticleSystem);
+                    }
+                }
+            } else {
+                for (const system of given) {
+                    askFor(system);
+                }
+            }
+            // A system whose atlas is still being built moves to another batch once it is.
+            let awaitingAtlas = given.filter((system) => this.awaitsEnvAtlas(system));
             for (;;) {
+                const stillAwaiting: ParticleSystem[] = [];
+                for (const system of awaitingAtlas) {
+                    if (this.awaitsEnvAtlas(system)) {
+                        stillAwaiting.push(system);
+                    } else if (!system.isDisposed) {
+                        askFor(system);
+                    }
+                }
+                awaitingAtlas = stillAwaiting;
                 const stillWaiting: VFXBatch[] = [];
                 for (const batch of waiting) {
-                    const compiled = batch.compilePrograms(requests.get(batch)!);
+                    const compiled = batch.compilePrograms(requests.get(batch)!.request);
                     if (compiled === null) {
                         stillWaiting.push(batch);
                         continue;
@@ -556,7 +591,7 @@ export class BatchedRenderer extends TransformNode {
                     }
                 }
                 waiting = stillWaiting;
-                if (waiting.length === 0 && allCompiled(effects)) {
+                if (waiting.length === 0 && awaitingAtlas.length === 0 && allCompiled(effects)) {
                     break;
                 }
                 // A timer rather than frames: a hidden page draws none and would never finish.
@@ -567,7 +602,8 @@ export class BatchedRenderer extends TransformNode {
                 }
             }
         } finally {
-            for (const [batch, request] of requests) {
+            keptWhileWarming();
+            for (const [batch, {request}] of requests) {
                 batch.endWarmUp(request);
             }
         }
@@ -575,10 +611,22 @@ export class BatchedRenderer extends TransformNode {
         return report;
     }
 
+    private awaitsEnvAtlas(system: ParticleSystem): boolean {
+        const settings = system.getRendererSettings();
+        const cube = settings.reflectionTexture;
+        return (
+            settings.renderMode === RenderMode.Mesh &&
+            !settings.reflectionAtlas &&
+            !!cube?.isCube &&
+            envAtlasPending(cube, this.getScene())
+        );
+    }
+
     /**
      * Raised when one of the renderer's batches compiles a shader program, for a draw or for
-     * {@link warmUp}: what an application counts after its loading screen to find the effects it
-     * did not warm up. A program taken from the engine's cache is not reported.
+     * {@link warmUp}: counted from the point an application expects every effect to be compiled
+     * (a loading screen closed, a pool filled, a scene switched), it names the effects it did not
+     * warm up. A program taken from the engine's cache is not reported.
      */
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo> {
         return this.programs.onProgramCompiled;
@@ -588,8 +636,9 @@ export class BatchedRenderer extends TransformNode {
      * Lets go of the shader programs the renderer keeps compiled (see {@link warmUp}). The ones a
      * batch draws with stay, and so may those a batch switched between: Babylon keeps a reference
      * of its own each time a material changes program. The others are freed, and compile again
-     * when an effect needs them. For an editor or a gallery that goes through many effects; a
-     * game keeps them.
+     * when an effect needs them. Those a running {@link warmUp} has compiled or is compiling stay
+     * kept. For an editor or a gallery that goes through many effects; an application that plays
+     * its effects again keeps them. Under Babylon's `Effect.PersistentMode` nothing is freed.
      */
     releasePrograms(): void {
         this.programs.release();
@@ -905,6 +954,7 @@ export class BatchedRenderer extends TransformNode {
             batch.time = this.elapsed;
             if (batch.systems.size > 0) {
                 emptyFrames[i] = 0;
+                batch.settleLoads();
                 batch.update();
                 continue;
             }
@@ -913,6 +963,7 @@ export class BatchedRenderer extends TransformNode {
             if (framesEmpty === 1) {
                 // One last update clears the instance data left on screen.
                 batch.update();
+                batch.hide();
             } else if (framesEmpty > BatchedRenderer.EMPTY_BATCH_GRACE_FRAMES && !batch.isWarmingUp()) {
                 // Nothing has used these settings for a while: give the mesh,
                 // material and GPU buffers back instead of re-uploading empty

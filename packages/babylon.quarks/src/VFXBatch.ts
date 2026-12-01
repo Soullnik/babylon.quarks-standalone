@@ -50,6 +50,7 @@ export abstract class VFXBatch {
      * Frames in a row with nothing to draw past which the mesh is taken out of the frame. A gap
      * between the particles of a playing effect is shorter, so it never toggles; a pooled
      * effect's batch, kept for its next play, stops costing a draw call a frame.
+     * @internal
      */
     static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
     private idleFrames = 0;
@@ -71,6 +72,11 @@ export abstract class VFXBatch {
         } else if (++this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING) {
             this.mesh.isVisible = false;
         }
+    }
+
+    /** Takes the mesh out of the frame now: the batch has no system left to fill it. @internal */
+    hide(): void {
+        this.mesh.isVisible = false;
     }
 
     /** @internal */
@@ -807,7 +813,7 @@ export abstract class VFXBatch {
             // A draw while a warm-up waits on this batch compiles what the warm-up asked for.
             const request = this.warmUps[this.warmUps.length - 1] ?? this.drawRequest;
             if (request) {
-                this.programs?.hold(effect, request);
+                this.programs?.hold(effect, request, material.name);
             }
         });
     }
@@ -860,11 +866,18 @@ export abstract class VFXBatch {
             }
             if (texture.isReady()) {
                 watch.loaded();
-            } else if (texture.loadingError) {
+            } else if (neverReady(texture)) {
                 this.unwatchLoad(texture);
             }
         }
         return this.loadWatches.size > 0;
+    }
+
+    /** Settles the loads {@link waitsForLoads} would, for a batch drawn without a warm-up. @internal */
+    settleLoads(): void {
+        if (this.loadWatches.size > 0) {
+            this.waitsForLoads();
+        }
     }
 
     /**
@@ -872,9 +885,7 @@ export abstract class VFXBatch {
      * program has changed. Called while building it; {@link unwatchLoads} first. @internal
      */
     protected rebuildOnLoad(texture: BaseTexture | null | undefined, rebuilds: () => boolean): void {
-        // A disposed texture never loads; it has lost its scene and its internal texture (one made
-        // with an engine has no scene from the start).
-        if (!texture || texture.isReady() || (texture.getScene() === null && texture.getInternalTexture() === null)) {
+        if (!texture || texture.isReady() || neverReady(texture)) {
             return;
         }
         const watch = this.loadWatches.get(texture);
@@ -977,10 +988,10 @@ export abstract class VFXBatch {
                 material.isReadyForSubMesh(mesh, probe, withInstances);
                 const effect = probe.effect;
                 if (effect) {
-                    this.programs?.hold(effect, request);
+                    this.programs?.hold(effect, request, material.name);
                     effects.push(effect);
-                } else if (!material.getActiveTextures().some((texture) => texture.loadingError)) {
-                    // A material whose texture failed to load is never ready, nor ever drawn.
+                } else if (!material.getActiveTextures().some(neverReady)) {
+                    // Nor is such a material ever drawn.
                     waiting = true;
                 }
                 // Not probe.dispose(): it was never added to the mesh's list, and dispose removes
@@ -1007,6 +1018,14 @@ export abstract class VFXBatch {
         this.releaseImageProcessing();
         this.mesh.dispose();
     }
+}
+
+/**
+ * A texture that failed to load, or was disposed: it has lost its scene and its internal texture
+ * (one made with an engine has no scene from the start). It never becomes ready.
+ */
+function neverReady(texture: BaseTexture): boolean {
+    return texture.loadingError || (texture.getScene() === null && texture.getInternalTexture() === null);
 }
 
 const WITHOUT_INSTANCES: readonly boolean[] = [false];

@@ -232,6 +232,29 @@ export function ensureEnvAtlasFromCube(
     return getCachedEnvAtlas(cube, scene);
 }
 
+/**
+ * Whether an atlas asked for `cube` in `scene` is still to come: its build is running, or waits
+ * for the cube to load. False once it is built, or when it never will be (the build failed, the
+ * cube has no face URLs, failed to load or was disposed).
+ * @internal
+ */
+export function envAtlasPending(cube: BaseTexture, scene: Scene): boolean {
+    if (getCachedEnvAtlas(cube, scene)) {
+        return false;
+    }
+    if (pendingByCube.get(cube)?.has(scene)) {
+        return true;
+    }
+    const urls = cubeFaceUrls(cube);
+    return (
+        !!urls &&
+        failedFaces.get(cube) !== urls.join('\n') &&
+        !cube.isReady() &&
+        !cube.loadingError &&
+        sceneOf(cube) !== null
+    );
+}
+
 /** Loads one image URL as an HTMLImageElement. */
 function loadImage(url: string): Promise<HTMLImageElement> {
     return new Promise((resolve, reject) => {

@@ -13,7 +13,6 @@ the issue) before it was written down; the output quoted is that test's.
 | 005 | DX      | [`RotationOverLife` is silently ignored on mesh particles](005-rotation-over-life-on-mesh.md) | quarks.core + loader | fixed `dd7badb` |
 | 006 | feature | [Mesh particles: a rim (Fresnel) term for outlines and glowing edges](006-mesh-particle-rim.md) | babylon.quarks | done `fe0a523` |
 | 007 | bug     | [`WidthOverLength` writes the curve as the trail's width, ignoring the particle's size](007-width-over-length-absolute.md) | quarks.core | fixed `6c0d094` (behaviour change) |
-| 008 | feature | [Shader warm-up: compile what an effect will draw before it draws, and keep it compiled](008-shader-warm-up.md) | babylon.quarks | done in 1.1.0 (reported against 1.0.0) |
 
 Things checked and **not** reported, because the library already covers them:
 

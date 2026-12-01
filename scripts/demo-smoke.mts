@@ -1,8 +1,10 @@
 /**
  * Opens every demo of the examples app in headless Chromium and fails when one does not work:
  * a page error, a console error or warning, a demo whose `init` never finishes, one that never
- * has a particle alive, one that leaves the canvas empty, or one without its gallery preview.
- * This is the guard for "a demo stopped rendering" that unit tests on a NullEngine cannot see.
+ * has a particle alive, one that leaves the canvas empty, one without its gallery preview, or
+ * one that compiles a shader program after the viewer warmed it up (`BatchedRenderer.warmUp`).
+ * This is the guard for "a demo stopped rendering" that unit tests on a NullEngine cannot see,
+ * and, with `--webgpu`, the one check of the warm-up on WGSL.
  * The first shard also opens the landing page and waits for its live stage to start.
  *
  * Serve the examples first (`npm run dev -w examples`, or `npm run preview -w examples` after
@@ -31,6 +33,7 @@ interface ViewerHook {
     ready: string | null;
     time: number;
     peakParticles: number;
+    compiledInPlay: string[];
     coverage(): Promise<number>;
 }
 declare global {
@@ -132,6 +135,10 @@ for (const engine of engines) {
             const peak = await page.evaluate(() => window.__quarksViewer!.peakParticles);
             if (peak === 0) {
                 problems.push(`no particle was alive in ${until} s`);
+            }
+            const late = await page.evaluate(() => window.__quarksViewer!.compiledInPlay);
+            if (late.length > 0) {
+                problems.push(`compiled after the warm-up: ${late.slice(0, 3).join('; ')}`);
             }
         } catch (e) {
             problems.push('navigation: ' + String(e).slice(0, 300));
