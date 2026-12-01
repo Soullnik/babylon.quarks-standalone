@@ -57,6 +57,8 @@ let speed = 1;
 /** Simulated seconds since the shown demo started, what previews and the smoke test wait on. */
 let demoTime = 0;
 let peakParticles = 0;
+/** Programs the shown demo compiled while playing, after its systems were warmed up. */
+let compiledInPlay: string[] = [];
 let frameCount = 0;
 let lastFpsTime = performance.now();
 let dragDepth = 0;
@@ -235,6 +237,9 @@ async function show(build: (ctx: DemoContext) => Promise<Omit<Shown, 'ctx' | 'ru
     const ctx = createScene(controls, topics);
     try {
         const built = await build(ctx);
+        if (token === loadToken) {
+            await ctx.batchRenderer.warmUp();
+        }
         if (token !== loadToken) {
             built.run.dispose?.();
             ctx.scene.dispose();
@@ -248,6 +253,10 @@ async function show(build: (ctx: DemoContext) => Promise<Omit<Shown, 'ctx' | 'ru
         shown = {...built, ctx};
         demoTime = 0;
         peakParticles = 0;
+        compiledInPlay = [];
+        ctx.batchRenderer.onProgramCompiledObservable.add((info) => {
+            if (!info.warmUp) compiledInPlay.push(`${info.systems.join(', ')} (${info.name})`);
+        });
         setPaused(false);
         describe();
         topicBar = topics.bar;
@@ -449,6 +458,9 @@ function coverage(): Promise<number> {
     /** The most particles alive at once since the demo started. */
     get peakParticles() {
         return peakParticles;
+    },
+    get compiledInPlay() {
+        return compiledInPlay;
     },
     coverage,
 };

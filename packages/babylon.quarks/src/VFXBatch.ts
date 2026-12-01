@@ -6,7 +6,8 @@ import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector2 as BVector2, Vector3 as BVector3, Vector4 as BVector4, Matrix} from '@babylonjs/core/Maths/math.vector';
 import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
-import type {Observer} from '@babylonjs/core/Misc/observable';
+import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
+import type {Observable, Observer} from '@babylonjs/core/Misc/observable';
 import type {Node} from '@babylonjs/core/node';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Vector3} from 'quarks.core';
@@ -14,7 +15,8 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {GRADIENT_MAP_WEIGHTS, MeshLightingSettings, readsUV1, StoredBatchSettings, TextureUV} from './batchSettings';
-import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
+import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
+import {imageProcessingParts, linearTexture, ShaderImageProcessing} from './shaderProgram';
 import {DepthBinding, softDepthParams} from './softDepth';
 import {installTransparentSort, setSortingFudge} from './transparentSort';
 
@@ -45,10 +47,37 @@ export abstract class VFXBatch {
     /** @internal */
     protected readonly visibleSystems: IParticleSystem[] = [];
     /**
+     * Frames in a row with nothing to draw past which the mesh is taken out of the frame. A gap
+     * between the particles of a playing effect is shorter, so it never toggles; a pooled
+     * effect's batch, kept for its next play, stops costing a draw call a frame.
+     * @internal
+     */
+    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
+    private idleFrames = 0;
+    /**
      * The depth texture soft particles read, from {@link BatchedRenderer.setDepthTexture}.
      * @internal
      */
     protected depth: DepthBinding | null;
+
+    /**
+     * Each frame, whether the batch has anything to draw. `isVisible`, not `setEnabled`: a mesh
+     * enabled again is drawn a frame late, while a visible one is drawn the frame it is set.
+     * @internal
+     */
+    protected drawsWhile(filled: boolean): void {
+        if (filled) {
+            this.idleFrames = 0;
+            this.mesh.isVisible = true;
+        } else if (++this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING) {
+            this.mesh.isVisible = false;
+        }
+    }
+
+    /** Takes the mesh out of the frame now: the batch has no system left to fill it. @internal */
+    hide(): void {
+        this.mesh.isVisible = false;
+    }
 
     /** @internal */
     protected constructor(settings: VFXBatchSettings, scene: Scene, depth: DepthBinding | null = null) {
@@ -755,6 +784,229 @@ export abstract class VFXBatch {
         return this.mesh.forcedInstanceCount ?? 0;
     }
 
+    /** The renderer's programs, which this batch's materials add theirs to. */
+    private programs: ProgramCache | null = null;
+    private drawRequest: ProgramRequest | null = null;
+
+    /** Adds every program this batch's materials compile to `programs`. @internal */
+    attachPrograms(programs: ProgramCache): void {
+        this.programs = programs;
+        this.drawRequest = {renderMode: this.settings.renderMode, systems: () => this.systemNames(), warmUp: null};
+    }
+
+    private systemNames(): string[] {
+        const names: string[] = [];
+        for (const system of this.systems) {
+            names.push((system as ParticleSystem).emitter.name);
+        }
+        return names;
+    }
+
+    /**
+     * Hands each program `material` creates or takes from the engine's cache, for a draw or a
+     * warm-up, to the renderer's programs, in the same call: a new program's only reference is
+     * then still the material's.
+     * @internal
+     */
+    protected watchPrograms(material: ShaderMaterial): void {
+        material.onEffectCreatedObservable.add(({effect}) => {
+            // A draw while a warm-up waits on this batch compiles what the warm-up asked for.
+            const request = this.warmUps[this.warmUps.length - 1] ?? this.drawRequest;
+            if (request) {
+                this.programs?.hold(effect, request, material.name);
+            }
+        });
+    }
+
+    /** The warm-ups waiting on this batch, latest last. */
+    private readonly warmUps: ProgramRequest[] = [];
+    private readonly loadWatches = new Map<
+        BaseTexture,
+        {rebuilds: (() => boolean)[]; loaded: () => void; cancel: () => void}
+    >();
+
+    /** From now until {@link endWarmUp}, the batch is kept however long it stays empty. @internal */
+    beginWarmUp(report: WarmUpReport, systems: () => readonly string[]): ProgramRequest {
+        const request: ProgramRequest = {renderMode: this.settings.renderMode, systems, warmUp: report};
+        this.warmUps.push(request);
+        return request;
+    }
+
+    /** @internal */
+    endWarmUp(request: ProgramRequest): void {
+        const index = this.warmUps.indexOf(request);
+        if (index >= 0) {
+            this.warmUps.splice(index, 1);
+        }
+    }
+
+    /** @internal */
+    isWarmingUp(): boolean {
+        return this.warmUps.length > 0;
+    }
+
+    /**
+     * Whether the mesh is drawn instanced while it holds particles and plainly while it holds none.
+     * Babylon compiles a material once for each, so both are warmed up. @internal
+     */
+    protected drawsInstanced(): boolean {
+        return false;
+    }
+
+    /**
+     * Whether the material waits for a texture to load and may be rebuilt then. A texture can be
+     * ready without having told its load observers (one shared from the cache), so those settle
+     * here, as do those that failed to load.
+     * @internal
+     */
+    protected waitsForLoads(): boolean {
+        for (const [texture, watch] of [...this.loadWatches]) {
+            if (this.loadWatches.get(texture) !== watch) {
+                continue;
+            }
+            if (texture.isReady()) {
+                watch.loaded();
+            } else if (neverReady(texture)) {
+                this.unwatchLoad(texture);
+            }
+        }
+        return this.loadWatches.size > 0;
+    }
+
+    /** Settles the loads {@link waitsForLoads} would, for a batch drawn without a warm-up. @internal */
+    settleLoads(): void {
+        if (this.loadWatches.size > 0) {
+            this.waitsForLoads();
+        }
+    }
+
+    /**
+     * Rebuilds the material when `texture`, not loaded yet, loads and `rebuilds` then says the
+     * program has changed. Called while building it; {@link unwatchLoads} first. @internal
+     */
+    protected rebuildOnLoad(texture: BaseTexture | null | undefined, rebuilds: () => boolean): void {
+        if (!texture || texture.isReady() || neverReady(texture)) {
+            return;
+        }
+        const watch = this.loadWatches.get(texture);
+        if (watch) {
+            watch.rebuilds.push(rebuilds);
+            return;
+        }
+        const onLoad = (texture as {onLoadObservable?: Observable<unknown>}).onLoadObservable;
+        if (!onLoad) {
+            return;
+        }
+        const checks = [rebuilds];
+        const settle = (): void => {
+            this.unwatchLoad(texture);
+            if (!this.mesh.isDisposed() && checks.some((check) => check())) {
+                this.rebuildMaterial();
+            }
+        };
+        const loaded = onLoad.addOnce(settle);
+        // Disposing a texture clears its load observers: nothing would rebuild, and a warm-up
+        // waiting for the rebuild (`waitsForLoads`) would wait for ever.
+        const disposed = texture.onDisposeObservable.addOnce(() => this.unwatchLoad(texture));
+        this.loadWatches.set(texture, {
+            rebuilds: checks,
+            loaded: settle,
+            cancel: () => {
+                onLoad.remove(loaded);
+                texture.onDisposeObservable.remove(disposed);
+            },
+        });
+    }
+
+    /**
+     * Waits for the map and the gradient ramp: a KTX2 in an sRGB format turns its `gammaSpace`
+     * false only once loaded, and the program reads its texels by it (`MAP_LINEAR`). @internal
+     */
+    protected rebuildOnColorSpaces(): void {
+        for (const texture of [this.settings.texture, this.settings.gradientMap?.ramp]) {
+            const linear = linearTexture(texture);
+            this.rebuildOnLoad(texture, () => linearTexture(texture) !== linear);
+        }
+    }
+
+    /** @internal */
+    protected unwatchLoads(): void {
+        for (const watch of this.loadWatches.values()) {
+            watch.cancel();
+        }
+        this.loadWatches.clear();
+    }
+
+    private unwatchLoad(texture: BaseTexture): void {
+        this.loadWatches.get(texture)?.cancel();
+        this.loadWatches.delete(texture);
+    }
+
+    /**
+     * Compiles every program a draw of this batch can ask for (with particles and without, see
+     * {@link drawsInstanced}) and returns them, or null while the material cannot compile yet
+     * because a texture it samples has not loaded or it is still to be rebuilt. Draws nothing.
+     * @internal
+     */
+    compilePrograms(request: ProgramRequest): Effect[] | null {
+        if (this.mesh.isDisposed()) {
+            return [];
+        }
+        // First: settling a load may rebuild the material.
+        if (this.waitsForLoads()) {
+            return null;
+        }
+        const material = this.mesh.material;
+        if (!(material instanceof ShaderMaterial)) {
+            return [];
+        }
+        const mesh = this.mesh;
+        const instanced = this.drawsInstanced();
+        const count = mesh.forcedInstanceCount;
+        const effects: Effect[] = [];
+        let waiting = false;
+        this.warmUps.push(request);
+        try {
+            for (const withInstances of instanced ? WITH_AND_WITHOUT_INSTANCES : WITHOUT_INSTANCES) {
+                if (instanced) {
+                    // Babylon reads "has instances" off the count, as a draw does.
+                    mesh.forcedInstanceCount = withInstances ? Math.max(1, count) : 0;
+                }
+                // A sub mesh of its own: the draw's sub mesh remembers the defines it was last
+                // drawn with and would skip asking for a program it already has.
+                const probe = new SubMesh(
+                    0,
+                    0,
+                    mesh.getTotalVertices(),
+                    0,
+                    mesh.getTotalIndices(),
+                    mesh,
+                    undefined,
+                    false,
+                    false
+                );
+                material.isReadyForSubMesh(mesh, probe, withInstances);
+                const effect = probe.effect;
+                if (effect) {
+                    this.programs?.hold(effect, request, material.name);
+                    effects.push(effect);
+                } else if (!material.getActiveTextures().some(neverReady)) {
+                    // Nor is such a material ever drawn.
+                    waiting = true;
+                }
+                // Not probe.dispose(): it was never added to the mesh's list, and dispose removes
+                // whatever sits at the index it does not find.
+                probe.resetDrawCache(undefined, true);
+            }
+        } finally {
+            this.warmUps.splice(this.warmUps.lastIndexOf(request), 1);
+            if (instanced) {
+                mesh.forcedInstanceCount = count;
+            }
+        }
+        return waiting ? null : effects;
+    }
+
     /** @internal */
     abstract rebuildMaterial(): void;
     /** @internal */
@@ -762,10 +1014,22 @@ export abstract class VFXBatch {
 
     /** @internal */
     dispose(): void {
+        this.unwatchLoads();
         this.releaseImageProcessing();
         this.mesh.dispose();
     }
 }
+
+/**
+ * A texture that failed to load, or was disposed: it has lost its scene and its internal texture
+ * (one made with an engine has no scene from the start). It never becomes ready.
+ */
+function neverReady(texture: BaseTexture): boolean {
+    return texture.loadingError || (texture.getScene() === null && texture.getInternalTexture() === null);
+}
+
+const WITHOUT_INSTANCES: readonly boolean[] = [false];
+const WITH_AND_WITHOUT_INSTANCES: readonly boolean[] = [false, true];
 
 /**
  * Replaces, in a material option list, the entries `previous` added with those of `next`: one

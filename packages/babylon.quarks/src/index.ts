@@ -284,6 +284,7 @@ export type {
     ScalingMode,
     StopAction,
 } from './ParticleSystem';
+export type {ProgramCompiledInfo, WarmUpOptions, WarmUpReport} from './programCache';
 export {QuarksFormatError, QuarksLoader} from './QuarksLoader';
 export type {
     QuarksBatchLoadOptions,

@@ -6,6 +6,68 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-11-30
+
+### Added
+
+- **`BatchedRenderer.warmUp(systems?, options?)` and `QuarksUtil.warmUp(root, renderer, options?)`**:
+  compile every shader program the systems will draw with before they draw, as Unity's
+  `ShaderVariantCollection.WarmUp` does, so the first frame an effect appears in does not compile
+  it. Each batch is compiled with particles and without, which Babylon compiles apart
+  (`INSTANCES`), under the renderer's depth texture and the scene's image processing. The systems
+  are not added, and a batch made for them is not drawn until a system is. A mesh system whose
+  reflection atlas is still being built from its cube map is warmed up with the atlas once it is
+  built. Resolves when the programs have
+  compiled, waiting for the textures they sample and a mesh batch's reflection atlas, but not for
+  a texture that failed to load or was disposed (Babylon never draws its batch) or a program that
+  failed to compile; `options.signal` stops the wait, and disposing the renderer rejects it. Without systems, it
+  warms up the renderer's batches. Returns `{compiled, cached}`. On WebGPU it compiles the
+  shaders; the render pipeline is still made by the first draw. A system whose render settings
+  change afterwards, or any after the depth texture or the image processing changes, needs warming
+  up again; passes that draw a batch with programs of their own (glow, depth, shadows) compile
+  them at their first draw.
+- **`BatchedRenderer.onProgramCompiledObservable`**: raised when one of the renderer's batches
+  compiles a program, for a draw or a warm-up, with its name in Babylon's shader store, the
+  batch's render mode, the systems it was compiled for and its defines; a draw of a batch a warm-up is waiting on counts as the
+  warm-up's. A program taken from the engine's cache is not reported. Counted from the point an
+  app expects every effect to be compiled (a loading screen closed, a pool filled, a scene
+  switched), it names the effects it did not warm up. The defines are for diagnostics and not part
+  of the 1.x contract.
+- **`BatchedRenderer.releasePrograms()`**: lets go of the programs the renderer keeps (below);
+  those a batch draws with stay, and so do those a running `warmUp` has compiled. Under Babylon's
+  `Effect.PersistentMode` nothing is freed.
+
+### Changed
+
+- **A renderer keeps the shader programs its batches compiled until it is disposed.** Babylon
+  frees a program when nothing holds it any more, and a batch that stays empty for two seconds is
+  disposed with its material, so an effect played again after a pause could compile its program
+  again in the frame it reappeared; a trail, which draws with one program, always did. The
+  programs now stay, as Unity keeps a shader variant with its shader rather than with the
+  material that first used it. This costs a few kilobytes of driver memory per program;
+  `releasePrograms()` gives them back.
+- **A batch with nothing to draw for 30 updates stops costing a draw call, and one no system is
+  left in stops at once.** An empty batch kept its mesh in the frame and drew a cleared instance
+  every frame, so an app that keeps pooled effects for their next play paid a draw call a frame
+  for each of their batches. The mesh is now hidden (`isVisible`) once the batch has been empty
+  that long, and shown the frame it has something to draw again. A gap between the particles of a
+  playing effect is shorter and still never toggles the mesh, which is what flickered when empty
+  batches were disabled. A batch whose systems were all removed is hidden on the next update. A
+  batch hidden when the scene's active meshes are frozen (`scene.freezeActiveMeshes()`) is not
+  drawn until they are unfrozen.
+- **The renderer owns `isVisible` of a batch's mesh.** It sets it each update, so a mesh an app
+  hid by hand (`renderer.batches[i].mesh.isVisible = false`) is shown again the next frame it has
+  particles. To hide an effect, disable its emitter or the renderer's node, or use a `layerMask`.
+
+### Fixed
+
+- **A batch made before its map loaded draws it in the map's colour space.** A KTX2 in an sRGB
+  format turns its `gammaSpace` false only once loaded, and the program reads the texels by it
+  (`MAP_LINEAR`, and `GRADIENT_MAP_LINEAR` for the gradient ramp). A batch built while its map or
+  ramp was still loading kept the program for a gamma-space texture and drew the effect too light
+  until the batch was made again. The batch now rebuilds its material when the texture loads, or
+  is found loaded at the next update, if the program changes, and `warmUp` waits for that.
+
 ## [1.0.0] — 2026-11-10
 
 The stable release. It is 1.0.0-rc.2 with the last corrections 1.x will not be able to make.

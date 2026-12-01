@@ -74,9 +74,6 @@ export class SpriteBatch extends VFXBatch {
 
     /** Concretely typed handle on the batch material, for the lighting and live-parameter writes. */
     private shaderMaterial: ShaderMaterial | null = null;
-    /** Cancels the pending rebuild for an env atlas that has not loaded yet. */
-    private cancelAtlasRebuild: (() => void) | null = null;
-    private disposed = false;
     /** The `'fixed'` mesh light, as shader uniforms; see applyMeshLighting. */
     private readonly fixedLightDirection = new BVector3();
     private readonly fixedLightColor = new BVector3();
@@ -341,6 +338,11 @@ export class SpriteBatch extends VFXBatch {
             run.dispose();
         }
         this.runs.length = 0;
+    }
+
+    /** @internal */
+    protected override drawsInstanced(): boolean {
+        return true;
     }
 
     /**
@@ -671,24 +673,10 @@ export class SpriteBatch extends VFXBatch {
         // a zero-sampler particle mesh effect often never becomes drawable there.
         const mapTexture = this.settings.texture ?? (isMesh ? SpriteBatch.whiteTexture(this.scene) : null);
         const atlas = this.settings.reflectionAtlas;
-        const atlasPending = isMesh && !!atlas && !atlas.isReady();
-        this.cancelAtlasRebuild?.();
-        this.cancelAtlasRebuild = null;
-        if (atlasPending && atlas) {
-            const onLoad = (
-                atlas as {
-                    onLoadObservable?: {addOnce: (cb: () => void) => unknown; remove: (observer: unknown) => boolean};
-                }
-            ).onLoadObservable;
-            if (onLoad) {
-                const observer = onLoad.addOnce(() => {
-                    this.cancelAtlasRebuild = null;
-                    if (!this.disposed) {
-                        this.rebuildMaterial();
-                    }
-                });
-                this.cancelAtlasRebuild = () => onLoad.remove(observer);
-            }
+        this.unwatchLoads();
+        this.rebuildOnColorSpaces();
+        if (isMesh) {
+            this.rebuildOnLoad(atlas, () => true);
         }
         const useEnvAtlas = this.usesEnvAtlas();
         const imageProcessing = this.imageProcessing();
@@ -722,6 +710,7 @@ export class SpriteBatch extends VFXBatch {
                 shaderLanguage,
             }
         );
+        this.watchPrograms(mat);
 
         if (mapTexture) {
             mat.setTexture('map', mapTexture);
@@ -1353,9 +1342,8 @@ export class SpriteBatch extends VFXBatch {
             this.measureGeometryCentres(visibleSystems);
         }
 
+        this.drawsWhile(index > 0);
         if (index === 0) {
-            // Keep the mesh enabled even when count is 0 — toggling visibility off for a
-            // single frame (common with short lifetimes + low emission overlap) causes flicker.
             this.mesh.forcedInstanceCount = 0;
             this.hideRunsFrom(0);
             // Slot 0 only needs clearing once per stretch of empty frames; re-uploading it every
@@ -1922,9 +1910,6 @@ export class SpriteBatch extends VFXBatch {
 
     /** @internal */
     dispose(): void {
-        this.disposed = true;
-        this.cancelAtlasRebuild?.();
-        this.cancelAtlasRebuild = null;
         if (this.mesh.material) {
             this.mesh.material.dispose();
         }

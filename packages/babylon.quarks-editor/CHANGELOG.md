@@ -7,6 +7,15 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.34.0] — 2026-11-30
+
+Released with babylon.quarks 1.1.0. No editor behaviour changes.
+
+### Changed
+
+- The peer dependency on babylon.quarks is `~1.1.0`. A narrower peer is a minor, so a project
+  that depends on the editor with `^0.33.0` stays on 0.33 with babylon.quarks 1.0.
+
 ## [0.33.0] — 2026-11-10
 
 Released with babylon.quarks 1.0.0. No editor behaviour changes.

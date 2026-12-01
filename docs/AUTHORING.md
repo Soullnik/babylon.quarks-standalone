@@ -204,6 +204,37 @@ in Unity with a camera that has no depth texture.
 One `BatchedRenderer` per scene draws every effect you add to it, batching systems that share a
 material into one draw call.
 
+### Warming up shaders
+
+An effect's shaders compile the first time it draws, and compiling one takes from a few to a few
+tens of milliseconds: a hitch in the frame the effect first appears. Compile them before they can
+play instead (behind a loading screen, while filling an effect pool, before switching to a scene),
+once the scene is set up (its camera, depth texture and image processing), with `warmUp`:
+
+```ts
+const impact = await loader.load('effects/impact.json');
+await QuarksUtil.warmUp(impact, batchRenderer);
+```
+
+The effect does not have to be added or played: load every effect a level can show, warm it up,
+and dispose or pool it until it plays. The renderer keeps every program it compiled until it is
+disposed, so an effect played again later compiles nothing either; an editor that goes through
+many effects calls `batchRenderer.releasePrograms()` to let them go. To find the effects you
+missed, count what compiles once every effect should be compiled:
+
+```ts
+batchRenderer.onProgramCompiledObservable.add((info) => {
+    if (!info.warmUp) console.warn('compiled in play for', info.systems.join(', '));
+});
+```
+
+On WebGPU `warmUp` compiles the shaders; the render pipeline is still made by the first draw.
+
+A warm-up covers the settings the effects and the scene have when it runs. Change a system's
+texture, blending, render mode or soft particles, or the scene's depth texture or image
+processing, and warm up again. Passes that draw particles with programs of their own (a glow
+layer, a depth renderer, a shadow map, clip planes) compile them at their first draw.
+
 To try this without setting up a project, open the [Vite starter](../starters/vite) (its README has
 the StackBlitz link), put your file and its textures in a `public/` folder next to its
 `index.html`, and replace `src/main.ts` with the code above.
