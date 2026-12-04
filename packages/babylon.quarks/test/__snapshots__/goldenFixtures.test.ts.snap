@@ -102,7 +102,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -648,7 +648,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -3309,7 +3309,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -5232,7 +5232,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -5778,7 +5778,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -8439,7 +8439,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -10362,7 +10362,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -10908,7 +10908,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -13569,7 +13569,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -15492,7 +15492,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -16038,7 +16038,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -18699,7 +18699,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -20789,7 +20789,7 @@ exports[`golden fixtures babylon.quarks-1.1.0.TextureEffects.json loads, with th
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -21017,7 +21017,7 @@ exports[`golden fixtures three.quarks.AcidBoiling.json loads, with the warnings 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -23501,7 +23501,7 @@ exports[`golden fixtures three.quarks.subEmitter2.json loads, with the warnings 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -25467,7 +25467,7 @@ exports[`golden fixtures unity-exporter.SimplePortalRed.json loads, with the war
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -26122,7 +26122,7 @@ exports[`golden fixtures unity-exporter.SparkleSoloBlue.json loads, with the war
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },

@@ -211,7 +211,7 @@ export type BeamEnd =
 /**
  * Settings for a new {@link ParticleSystem}. Every one is optional: a setting left out takes the
  * default named on it, the same default `fromJSON` gives a file that leaves it out. The surface
- * layers (`mapUV`, `uvDistortion`, `gradientMap`, `erosion`, see {@link SURFACE_LAYERS}) are given
+ * layers (`mapUV`, `uvDistortion`, `mask`, `gradientMap`, `erosion`, see {@link SURFACE_LAYERS}) are given
  * each partial, or left out for none.
  */
 export interface ParticleSystemParameters extends SurfaceLayerParameters {

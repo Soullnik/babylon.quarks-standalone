@@ -107,11 +107,14 @@ import {
     normalizeGradientMap,
     normalizeMapUV,
     normalizeMeshRim,
+    normalizeSurfaceLayer,
     normalizeSurfaceLayers,
     normalizeUVDistortion,
     ParticleErosion,
     ParticleErosionOptions,
     ParticleGradientMap,
+    ParticleMask,
+    ParticleMaskOptions,
     ParticleUVDistortion,
     ParticleUVDistortionOptions,
     RenderAlignment,
@@ -828,6 +831,23 @@ export class ParticleSystem implements IParticleSystem {
 
     set uvDistortion(distortion: ParticleUVDistortionOptions | undefined) {
         this.rendererSettings.uvDistortion = normalizeUVDistortion(distortion);
+        this.neededToUpdateRender = true;
+    }
+
+    /**
+     * Texture mask, see {@link ParticleMask}: one channel of a second texture, laid by its own
+     * {@link TextureUV}, scales the map's alpha before the gradient map and erosion read it, so a
+     * scrolling, distorted map runs through a still shape (Shader Graph's mask, Unreal's masked
+     * panner). Undefined (the default), or without a map: none. Every render mode. Fields left
+     * out take their defaults; assign a new object to change it. Saved with the material in the
+     * effect JSON (format 4).
+     */
+    get mask(): ParticleMask | undefined {
+        return this.rendererSettings.mask;
+    }
+
+    set mask(mask: ParticleMaskOptions | undefined) {
+        this.rendererSettings.mask = normalizeSurfaceLayer('mask', mask);
         this.neededToUpdateRender = true;
     }
 

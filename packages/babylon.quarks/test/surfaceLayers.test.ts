@@ -70,8 +70,20 @@ const PROBE: SurfaceLayerDefinition = {
 describe('surface layers', () => {
     it('are the public table, in the order files write them, run by stage', () => {
         expect(PUBLIC_LAYERS).toBe(SURFACE_LAYERS);
-        expect(SURFACE_LAYERS.map((def) => def.name)).toEqual(['mapUV', 'gradientMap', 'erosion', 'uvDistortion']);
-        expect(SURFACE_PIPELINE.map((def) => def.name)).toEqual(['mapUV', 'uvDistortion', 'gradientMap', 'erosion']);
+        expect(SURFACE_LAYERS.map((def) => def.name)).toEqual([
+            'mapUV',
+            'gradientMap',
+            'erosion',
+            'uvDistortion',
+            'mask',
+        ]);
+        expect(SURFACE_PIPELINE.map((def) => def.name)).toEqual([
+            'mapUV',
+            'uvDistortion',
+            'mask',
+            'gradientMap',
+            'erosion',
+        ]);
         const stages = SURFACE_PIPELINE.map((def) => SURFACE_STAGES.indexOf(def.stage));
         expect(stages).toEqual([...stages].sort((a, b) => a - b));
         expect(stages.every((s) => s >= 0)).toBe(true);

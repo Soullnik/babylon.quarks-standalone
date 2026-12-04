@@ -5,11 +5,13 @@ import type {TextureUV} from './textureUV';
 // given for it. The table in `layers.ts` declares how each one is read, compared, drawn and saved.
 
 /**
- * Which value of the map's texel picks the colour along a gradient map's
- * ramp: one channel, so a texture can pack several masks (Unreal's and
- * Unity's channel-packed textures), or the Rec. 709 luminance of its colour.
+ * Which value of a texel a layer reads: one channel, so a texture can pack several masks (Unreal's
+ * and Unity's channel-packed textures), or the Rec. 709 luminance of its colour.
  */
-export type GradientMapChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
+export type TextureChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
+
+/** Which value of the map's texel picks the colour along a gradient map's ramp, see {@link TextureChannel}. */
+export type GradientMapChannel = TextureChannel;
 
 /**
  * A gradient map (colour ramp): the map is recoloured by looking its
@@ -94,6 +96,40 @@ export type ParticleUVDistortionOptions = Partial<Omit<ParticleUVDistortion, 'ma
 };
 
 /**
+ * A texture mask: one channel of a second texture, laid by its own {@link TextureUV}, scales the
+ * map's alpha (1 without a map) before the gradient map and erosion read it, so a scrolling,
+ * distorted noise map runs through a still shape: the mask slot of Unity's Shader Graph VFX, the
+ * masked panner of Unreal's particle materials. Under a premultiplied map it scales the whole
+ * texel. See {@link VFXBatchSettings.mask}.
+ *
+ * The gradient map reads the masked texel. Its ramp then decides what a masked-out texel looks
+ * like when the ramp is looked up by the alpha (`gradientMap.channel` `'a'`), where the ramp's
+ * alpha replaces the texel's: the mask moves the lookup towards the ramp's left end, which cuts
+ * only when that end is transparent. The same holds for a premultiplied map under a gradient
+ * map, whose colour is the ramp's. A ramp that fades out at its left end, as a fire ramp does,
+ * keeps the shape.
+ */
+export interface ParticleMask {
+    /** The mask texture, read as data. Required: without one there is no mask. */
+    map: BaseTexture | null;
+    /** The texel value that scales the alpha, clamped to 0..1. Default `'r'`. */
+    channel: TextureChannel;
+    /** How the mask is laid over the particle, see {@link TextureUV}. Default channel 0, untiled, still. */
+    mapUV: TextureUV;
+    /**
+     * Whether the UV distortion pushes the mask as it does the map. Default false: the shape
+     * stays still while the map moves through it.
+     */
+    distorted: boolean;
+}
+
+/** {@link ParticleMask} as given: any field may be left out, the mask's layout too. */
+export type ParticleMaskOptions = Partial<Omit<ParticleMask, 'mapUV'>> & {
+    /** See {@link ParticleMask.mapUV}; fields left out take their defaults. */
+    mapUV?: Partial<TextureUV>;
+};
+
+/**
  * Each surface layer as a batch holds it: complete, every field defaulted. See
  * {@link SURFACE_LAYERS} for the order they are drawn in and what each field means.
  */
@@ -106,6 +142,8 @@ export interface SurfaceLayerValues {
     gradientMap: ParticleGradientMap;
     /** Alpha erosion, see {@link ParticleSystem.erosion}. */
     erosion: ParticleErosion;
+    /** Texture mask on the map's alpha, see {@link ParticleSystem.mask}. */
+    mask: ParticleMask;
 }
 
 /** Each surface layer as it may be given: any field left out takes its default. */
@@ -118,6 +156,8 @@ export interface SurfaceLayerOptions {
     gradientMap: Partial<ParticleGradientMap>;
     /** See {@link SurfaceLayerValues.erosion}. */
     erosion: ParticleErosionOptions;
+    /** See {@link SurfaceLayerValues.mask}. */
+    mask: ParticleMaskOptions;
 }
 
 /** The name of a surface layer: its setting on a system and its field in a material entry. */

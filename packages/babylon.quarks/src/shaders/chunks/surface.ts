@@ -13,13 +13,15 @@ import {surfaceColor, surfaceFragmentDeclaration} from '../../surface/shader';
  *    neighbouring cell, as a scroll of a map laid on the sheet's UV can.
  * 3. The map is sampled, its second cell blended in under `TILE_BLEND` (not on a map laid on UV
  *    channel 1, which the sheet does not apply to); white without a map when a layer reads a texel.
- * 4. `texel` hooks, in layer order: the gradient map recolours the texel; erosion takes its
- *    alpha as its mask when it has no mask of its own.
+ * 4. `texel` hooks, in pipeline order: the mask scales the texel's alpha (the whole texel of a
+ *    premultiplied map); the gradient map recolours the texel; erosion takes its alpha as its
+ *    mask when it has no mask of its own.
  * 5. The particle colour multiplies the texel (a premultiplied map keeps its alpha aside).
  * 6. `final` hooks: erosion cuts by its level and adds its edge band.
  *
  * Every other texture of a layer is read at its own UV (`<prefix>_<texture>UV`, laid by its own
- * transform, on `vUV1` under `<…>_UV1`), undistorted.
+ * transform, on `vUV1` under `<…>_UV1`), undistorted unless the layer asks for the push (the
+ * mask's `MASK_DISTORTED`, which reads `quarksUVOffset`, zero without a UV distortion).
  *
  * Every colour comes into the working space (`colorSpace.ts`) on its own: each texel of the map as
  * it is sampled (`MAP_LINEAR` when the map's `gammaSpace` is false, an sRGB buffer's texels already

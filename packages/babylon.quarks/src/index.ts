@@ -376,6 +376,8 @@ export type {
     ParticleErosion,
     ParticleErosionOptions,
     ParticleGradientMap,
+    ParticleMask,
+    ParticleMaskOptions,
     ParticleUVDistortion,
     ParticleUVDistortionOptions,
     RenderAlignment,
@@ -400,6 +402,7 @@ export type {
     SurfaceStage,
     SurfaceTextureField,
     SurfaceTextureUVField,
+    TextureChannel,
     TextureUV,
     UVChannel,
 } from './VFXBatch';

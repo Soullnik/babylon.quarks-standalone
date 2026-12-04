@@ -8,6 +8,20 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Added
 
+- **`ParticleSystem.mask`: a texture mask**, the mask slot of Unity's Shader Graph VFX and the
+  masked panner of Unreal's particle materials. One channel (`'r'`, `'g'`, `'b'`, `'a'` or
+  `'luminance'`) of a second texture, laid by its own `TextureUV`, scales the map's alpha before
+  the gradient map and erosion read it, so a scrolling, distorted map runs through a still shape;
+  without a map it shapes the particle colour. Under a premultiplied map it scales the whole
+  texel. A gradient map reads the masked texel, so where it looks its ramp up by the alpha the
+  ramp's left end decides what is cut. `distorted: true` lets the UV distortion push the mask as
+  it pushes the map. Every render
+  mode (billboard, stretched, mesh, trail, beam), GLSL and WGSL; the channel and layout are live
+  uniforms, the texture and `distorted` part of the shader key. Saved with the material
+  (`mask: {map, channel, mapUV, distorted}`, non-defaults only), in the schema, cloned and loaded.
+  The Texture Effects demo shows it. New types `ParticleMask`, `ParticleMaskOptions` and
+  `TextureChannel` (which `GradientMapChannel` now names).
+
 - **`SURFACE_LAYERS`: the texture effects of a particle's surface as one table.** `mapUV`,
   `uvDistortion`, `gradientMap` and `erosion` are each declared once: their fields (kind, default,
   range, label and description), their textures and the `TextureUV` each is laid by, their stage in
@@ -26,6 +40,12 @@ and the package's version moves in lockstep with `quarks.core`.
   and `QuarksMaterialJSON` take their layer fields from them; the fields are the same as before.
 
 ### Changed
+
+- **Effect files are format 4** (`metadata.quarksFormat`), for the `mask` field of a material
+  entry; the schema moves to `effect-4.schema.json`, and `effect-3.schema.json` stays published
+  for files that name it. Format 4 only adds fields: a format-3 file means the same and loads
+  without an upgrade step, and babylon.quarks 1.1 and 1.0 load a format-4 file after a
+  newer-format warning, without the fields they do not know. The Unity exporter writes format 4.
 
 - **The shader inputs of the texture effects are named after their layer.** Each texture is
   `<prefix><Texture>` with `<…>Transform` and `<DEFINE>_<TEXTURE>_UV1`, each number, name or colour

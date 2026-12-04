@@ -46,6 +46,8 @@ export type {
     ParticleErosion,
     ParticleErosionOptions,
     ParticleGradientMap,
+    ParticleMask,
+    ParticleMaskOptions,
     ParticleUVDistortion,
     ParticleUVDistortionOptions,
     SurfaceLayerName,
@@ -53,6 +55,7 @@ export type {
     SurfaceLayerParameters,
     SurfaceLayerSettings,
     SurfaceLayerValues,
+    TextureChannel,
 } from './surface/layerTypes';
 export {normalizeTextureUV, textureUVEqual, textureUVToJSON} from './surface/textureUV';
 export type {TextureUV, UVChannel} from './surface/textureUV';

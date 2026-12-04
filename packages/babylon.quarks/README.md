@@ -21,7 +21,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Batched rendering** — heterogeneous particle systems share draw calls via `BatchedRenderer`.
 - **Render modes** — billboard, vertical/horizontal billboard, stretched billboard, mesh particles, **trails** and **beams** (not available in Babylon's built-in particle systems).
 - **Sub-emitters** and a rich set of composable behaviors (color/size/speed over life, noise turbulence, forces, attractors, collision, and more from `quarks.core`).
-- **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), gradient maps, alpha erosion, UV distortion, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
+- **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
 - **Trails** — texture modes (stretch, tile, per segment) with a texture scale, a minimum vertex distance and a lifetime (Unity's TrailRenderer settings), swept weapon trails along an emitter axis, world-space recording behind a moving emitter, and `clearTrails()` for teleports.
 - **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, and an `EffectPool` that plays one-shot effects without allocating.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
@@ -193,6 +193,7 @@ Tiling / Offset, and a scroll like Unreal's Panner).
 | UV         | `mapUV`         | lays the main map                                   | —                             |
 | Distortion | `uvDistortion`  | a noise texture pushes the main map's UV            | no (its noise is undistorted) |
 | —          | the map         | sampled, sprite sheet cell and tile blend applied   | yes                           |
+| Mask       | `mask`          | one channel of a second texture scales the alpha    | when `distorted` is set       |
 | Gradient   | `gradientMap`   | a channel of the map picks a colour along a ramp    | the map's texel               |
 | —          | particle colour | multiplies the texel                                | —                             |
 | Erosion    | `erosion`       | the particle's alpha cuts a mask, with an edge band | no (its mask is undistorted)  |
@@ -201,6 +202,7 @@ Tiling / Offset, and a scroll like Unreal's Panner).
 const system = new ParticleSystem({
     texture,
     uvDistortion: {map: noise, strength: 0.05, mapUV: {scroll: [0, 0.5]}},
+    mask: {map: shape, channel: 'a'},
     gradientMap: {ramp, channel: 'r'},
     erosion: {mask: dissolve, maskUV: {channel: 1}, edgeWidth: 0.05, edgeColor: [3, 1.5, 0.5]},
 });
@@ -228,7 +230,7 @@ QuarksUtil.addToBatchRenderer(effect, batchRenderer);
 QuarksUtil.play(effect);
 ```
 
-Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-3.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
+Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-4.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
 
 See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->31<!-- /demos:count --> interactive demos and usage patterns.
 

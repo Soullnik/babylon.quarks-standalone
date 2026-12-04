@@ -17,7 +17,7 @@ interface FormatMigration {
     node(node: QuarksNodeJSON): void;
 }
 
-/** The steps, in version order. A version that only added fields, as 1 did, has none. */
+/** The steps, in version order. A version that only added fields, as 1 and 4 did, has none. */
 export const FORMAT_MIGRATIONS: ReadonlyArray<FormatMigration> = [
     {
         // 0.29: Scaling Mode took Unity's meaning, with 'local' as the default. Before it, the

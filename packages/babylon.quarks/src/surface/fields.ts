@@ -74,6 +74,11 @@ export interface SurfaceColorField extends SurfaceFieldInfo {
 export interface SurfaceBooleanField extends SurfaceFieldInfo {
     /** See {@link SurfaceField}. */
     readonly kind: 'boolean';
+    /**
+     * True when the layer's code reads `quarksUVOffset`, the UV distortion's push, while the
+     * switch is on; it reads zero when no layer distorts.
+     */
+    readonly readsUVOffset?: boolean;
 }
 
 /**

@@ -67,6 +67,7 @@ function full(renderMode: RenderMode = RenderMode.Mesh): VFXBatchSettings {
         uvDistortion: {map: texture('noise'), mapUV: uv(), strength: 0.1},
         gradientMap: {ramp: texture('ramp'), channel: 'r'},
         erosion: {mask: texture('mask'), maskUV: uv(), softness: 0.1, edgeWidth: 0.1, edgeColor: [1, 0.5, 0]},
+        mask: {map: texture('shape'), channel: 'r', mapUV: uv(), distorted: false},
     };
 }
 
@@ -119,6 +120,9 @@ const changes: Record<keyof StoredBatchSettings, {mode?: RenderMode; change: (s:
         change: (s) =>
             (s.erosion = {mask: texture('mask'), maskUV: uv(), softness: 0.3, edgeWidth: 0.1, edgeColor: [1, 0.5, 0]}),
     },
+    mask: {
+        change: (s) => (s.mask = {map: texture('shape'), channel: 'a', mapUV: uv(), distorted: false}),
+    },
 };
 
 describe('renderer settings contract', () => {
@@ -155,5 +159,6 @@ function shared(base: VFXBatchSettings): Partial<VFXBatchSettings> {
         uvDistortion: base.uvDistortion,
         gradientMap: base.gradientMap,
         erosion: base.erosion,
+        mask: base.mask,
     };
 }

@@ -410,6 +410,30 @@ export function surfaceColor(lang: Language, tileBlend: boolean): string {
     const mutable = glsl ? 'vec2' : 'var';
     const sample = glsl ? 'vec4 texColor' : 'var texColor';
     const offsetCondition = offsets.join(' || ');
+    // Switches whose code reads the push; with no layer pushing, they read zero.
+    const offsetReaders = SURFACE_PIPELINE.flatMap((def) =>
+        fieldsOf(def)
+            .filter(([, field]) => field.kind === 'boolean' && field.readsUVOffset)
+            .map(([key]) => `defined(${def.define}_${upperSnake(key)})`)
+    ).join(' || ');
+    const zeroOffset = `    ${glsl ? 'vec2' : 'let'} quarksUVOffset = ${vec2}(0.0);`;
+    const offsetBlock = offsetCondition
+        ? `#if ${offsetCondition}
+    ${glsl ? 'vec2' : 'var'} quarksUVOffset = ${vec2}(0.0);
+${hookCode(lang, 'uv')}
+    mapUV += quarksUVOffset;
+${
+    offsetReaders
+        ? `#elif ${offsetReaders}
+${zeroOffset}
+`
+        : ''
+}#endif`
+        : offsetReaders
+          ? `#if ${offsetReaders}
+${zeroOffset}
+#endif`
+          : '';
     const tile = tileBlend
         ? `
     #ifdef TILE_BLEND
@@ -449,15 +473,7 @@ ${hookCode(lang, 'start')}
 #else
     ${mutable} mapUV = ${v('vUV')};
 #endif
-${
-    offsetCondition
-        ? `#if ${offsetCondition}
-    ${glsl ? 'vec2' : 'var'} quarksUVOffset = ${vec2}(0.0);
-${hookCode(lang, 'uv')}
-    mapUV += quarksUVOffset;
-#endif`
-        : ''
-}
+${offsetBlock}
 #if ${texel}
 #ifdef USE_MAP
     ${sample} = quarksSampleMap(mapUV);${tile}

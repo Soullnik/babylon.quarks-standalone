@@ -15,11 +15,14 @@ const prefab = (types: string[]): QuarksNodeJSON =>
     }) as unknown as QuarksNodeJSON;
 
 describe('format migrations', () => {
-    it('step through every version that changed meaning, ending at the current one', () => {
+    it('step through every version that changed meaning, none past the current one', () => {
         const versions = FORMAT_MIGRATIONS.map((step) => step.to);
         expect(versions).toEqual([...versions].sort((a, b) => a - b));
         expect(new Set(versions).size).toBe(versions.length);
-        expect(versions[versions.length - 1]).toBe(QUARKS_FORMAT_VERSION);
+        expect(versions[versions.length - 1]).toBeLessThanOrEqual(QUARKS_FORMAT_VERSION);
+        // Formats 1 and 4 only added fields: a file of the version before them means the same.
+        expect(versions).toEqual([2, 3]);
+        expect(QUARKS_FORMAT_VERSION).toBe(4);
     });
 
     it('give a system from before format 2 the Scaling Mode that keeps its look', () => {

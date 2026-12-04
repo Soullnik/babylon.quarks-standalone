@@ -72,9 +72,11 @@ const RAMPS = {
  * - A beam reaching out: a bolt laid between two points, and an erosion mask on UV channel 1,
  *   which runs once along the whole beam, reveals it from its start as its alpha rises, so it
  *   reaches out to the target and draws back.
+ * - `mask`: a noise map rising and distorted, coloured by a fire ramp, through a still round
+ *   shape (the masked panner): the fire moves, the outline does not.
  */
 export function init({scene, camera, add, controls}: DemoContext): DemoRun {
-    camera.setPosition(new BVector3(0, 3.8, 12.5));
+    camera.setPosition(new BVector3(0, 4.4, 15.5));
     camera.setTarget(new BVector3(0, 1.3, 0));
     addGround(scene);
     // Each pad is a faint ring marked on the floor, so the effect is what reads.
@@ -83,8 +85,8 @@ export function init({scene, camera, add, controls}: DemoContext): DemoRun {
     padMaterial.specularColor = Color3.Black();
     padMaterial.emissiveColor = new Color3(0.3, 0.33, 0.42);
     padMaterial.disableLighting = true;
-    const spots = ['mapUV scroll', 'gradientMap', 'erosion', 'Beam + mask on UV1'].map((name, i) => {
-        const x = (i - 1.5) * 4;
+    const spots = ['mapUV scroll', 'gradientMap', 'erosion', 'Beam + mask on UV1', 'mask'].map((name, i) => {
+        const x = (i - 2) * 4;
         const pad = MeshBuilder.CreateTorus(`pad:${name}`, {diameter: 3, thickness: 0.04, tessellation: 64}, scene);
         pad.position.set(x, 0.01, 0);
         pad.isPickable = false;
@@ -250,6 +252,19 @@ export function init({scene, camera, add, controls}: DemoContext): DemoRun {
     bolt.addBehavior(new FrameOverLife(new ConstantValue(0), {fps: 16, frameCount: 8, random: true}));
     bolt.emitter.position.set(-0.9, 0.2, 0);
     bolt.beamEnd = target;
+
+    // mask: fire noise rising and wavering through a still round shape.
+    const noise = baseTexture(scene, 'swirl', true);
+    system(4, 'Masked fire', {
+        ...standing,
+        startSize: new ConstantValue(2.6),
+        startColor: new ConstantColor(new Color4(1, 1, 1, 1)),
+        texture: noise,
+        mapUV: {tiling: [1, 1.5], scroll: [0, -0.5]},
+        uvDistortion: {map: noise, strength: 0.05, mapUV: {tiling: [2, 2], scroll: [0.1, -0.8]}},
+        mask: {map: baseTexture(scene, 'glow'), channel: 'a'},
+        gradientMap: {ramp: ramps.Fire, channel: 'r'},
+    }).emitter.position.y = 1.5;
 
     let t = 0;
     return {

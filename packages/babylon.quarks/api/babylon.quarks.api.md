@@ -1360,7 +1360,7 @@ export interface GradientJSON {
 }
 
 // @public
-export type GradientMapChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
+export type GradientMapChannel = TextureChannel;
 
 // @public
 export function gradientMapEqual(a: ParticleGradientMap | undefined, b: ParticleGradientMap | undefined): boolean;
@@ -1943,6 +1943,19 @@ export interface ParticleGradientMap {
 }
 
 // @public
+export interface ParticleMask {
+    channel: TextureChannel;
+    distorted: boolean;
+    map: BaseTexture | null;
+    mapUV: TextureUV;
+}
+
+// @public
+export type ParticleMaskOptions = Partial<Omit<ParticleMask, 'mapUV'>> & {
+    mapUV?: Partial<TextureUV>;
+};
+
+// @public
 export interface ParticleMaterialSource {
     albedoTexture?: BaseTexture | null;
     alpha?: number;
@@ -2087,6 +2100,8 @@ export class ParticleSystem implements IParticleSystem {
     looping: boolean;
     get mapUV(): TextureUV | undefined;
     set mapUV(uv: Partial<TextureUV> | undefined);
+    get mask(): ParticleMask | undefined;
+    set mask(mask: ParticleMaskOptions | undefined);
     get material(): ParticleMaterialSource | null;
     set material(material: ParticleMaterialSource | null);
     get materialColor(): Color4Like;
@@ -2454,7 +2469,7 @@ export interface ProgramCompiledInfo {
 }
 
 // @public
-export const QUARKS_FORMAT_VERSION = 3;
+export const QUARKS_FORMAT_VERSION = 4;
 
 // @public
 export interface QuarksBatchLoadOptions extends QuarksLoadOptions {
@@ -3474,6 +3489,7 @@ export const SURFACE_STAGES: readonly SurfaceStage[];
 // @public
 export interface SurfaceBooleanField extends SurfaceFieldInfo {
     readonly kind: 'boolean';
+    readonly readsUVOffset?: boolean;
 }
 
 // @public
@@ -3548,6 +3564,7 @@ export interface SurfaceLayerOptions {
     erosion: ParticleErosionOptions;
     gradientMap: Partial<ParticleGradientMap>;
     mapUV: Partial<TextureUV>;
+    mask: ParticleMaskOptions;
     uvDistortion: ParticleUVDistortionOptions;
 }
 
@@ -3567,6 +3584,7 @@ export interface SurfaceLayerValues {
     erosion: ParticleErosion;
     gradientMap: ParticleGradientMap;
     mapUV: TextureUV;
+    mask: ParticleMask;
     uvDistortion: ParticleUVDistortion;
 }
 
@@ -3596,6 +3614,9 @@ export interface SurfaceTextureUVField extends SurfaceFieldInfo {
     readonly kind: 'textureUV';
     readonly texture: string;
 }
+
+// @public
+export type TextureChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
 
 // @public
 export class TextureSequencer implements Sequencer {

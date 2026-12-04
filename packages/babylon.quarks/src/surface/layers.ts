@@ -265,6 +265,79 @@ const erosion: SurfaceLayerDefinition = {
     },
 };
 
+/** The texture mask: one channel of its texture scales the texel's alpha. */
+const mask: SurfaceLayerDefinition = {
+    name: 'mask',
+    label: 'Mask',
+    description:
+        "One channel of a second texture, at its own UV, scales the map's alpha before the gradient map and erosion read it, so a moving map runs through a still shape (Shader Graph's mask, Unreal's masked panner). Without a map it shapes the particle colour.",
+    stage: 'mask',
+    define: 'MASK',
+    prefix: 'mask',
+    requires: 'map',
+    readsTexel: true,
+    fields: {
+        map: {
+            kind: 'texture',
+            content: 'data',
+            label: 'Mask',
+            description: 'The shape, read as data; its channel scales the alpha.',
+        },
+        channel: {
+            kind: 'enum',
+            default: 'r',
+            values: ['r', 'g', 'b', 'a', 'luminance'],
+            encode: (value) => GRADIENT_MAP_WEIGHTS[value as GradientMapChannel],
+            label: 'Channel',
+            description: 'The texel value that scales the alpha, clamped to 0..1.',
+        },
+        mapUV: {
+            kind: 'textureUV',
+            texture: 'map',
+            default: {},
+            label: 'Mask UV',
+            description: 'How the mask is laid over the particle.',
+        },
+        distorted: {
+            kind: 'boolean',
+            readsUVOffset: true,
+            label: 'Distorted',
+            description: 'Whether the UV distortion pushes the mask as it does the map; off, the shape stays still.',
+        },
+    },
+    glsl: {
+        texel: /* glsl */ `
+    {
+        vec2 maskAt = mask_mapUV;
+    #ifdef MASK_DISTORTED
+        maskAt += quarksUVOffset;
+    #endif
+        float maskValue = clamp(dot(texture2D(maskMap, maskAt), mask_channel), 0.0, 1.0);
+    #ifdef MAP_PREMULTIPLIED
+        // A premultiplied texel is scaled whole, as its colour already carries its alpha.
+        texColor *= maskValue;
+    #else
+        texColor.a *= maskValue;
+    #endif
+    }`,
+    },
+    wgsl: {
+        texel: /* wgsl */ `
+    {
+        var maskAt = mask_mapUV;
+    #ifdef MASK_DISTORTED
+        maskAt += quarksUVOffset;
+    #endif
+        let maskValue = clamp(dot(textureSample(maskMap, maskMapSampler, maskAt), mask_channel), 0.0, 1.0);
+    #ifdef MAP_PREMULTIPLIED
+        texColor *= maskValue;
+    #else
+        texColor.a *= maskValue;
+    #endif
+    }`,
+    },
+};
+
 /** `value` and every object and array it holds, frozen; functions are left as they are. */
 function deepFreeze<T>(value: T): T {
     if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -289,13 +362,16 @@ function deepFreeze<T>(value: T): T {
  * 2. **Distortion** (`'distortion'`, `uvDistortion`): a noise texture, read at its own UV, pushes
  *    the map's UV.
  * 3. **Map.** The map is sampled at the distorted UV, its sprite sheet cell and tile blend applied.
- * 4. **Gradient map** (`'gradient'`, `gradientMap`): a channel of the texel picks the colour along
+ * 4. **Mask** (`'mask'`, `mask`): one channel of its texture, at its own UV (distorted only when
+ *    `distorted` is set), scales the texel's alpha (the whole texel under a premultiplied map).
+ * 5. **Gradient map** (`'gradient'`, `gradientMap`): a channel of the texel picks the colour along
  *    a ramp.
- * 5. **Particle colour.** The texel is multiplied by the particle's colour and the material's.
- * 6. **Erosion** (`'erosion'`, `erosion`): the particle's alpha cuts its mask (its own texture at
+ * 6. **Particle colour.** The texel is multiplied by the particle's colour and the material's.
+ * 7. **Erosion** (`'erosion'`, `erosion`): the particle's alpha cuts its mask (its own texture at
  *    its own UV, else the texel's alpha), and the edge band is added untinted.
  *
- * Only the map reads the distorted UV; every other texture reads its own UV undistorted.
+ * Only the map, and a mask set to `distorted`, read the distorted UV; every other texture reads its
+ * own UV undistorted.
  * Afterwards come, as always, lighting (meshes), the alpha test, the blend, soft particles, fog
  * and image processing.
  */
@@ -304,6 +380,7 @@ export const SURFACE_LAYERS: readonly SurfaceLayerDefinition[] = deepFreeze([
     gradientMap,
     erosion,
     uvDistortion,
+    mask,
 ]);
 
 /**

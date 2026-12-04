@@ -232,8 +232,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Textures and materials',
         description:
-            'A spiral of light climbing a pillar (mapUV scroll), one greyscale fire sheet burning as fire, ice, poison or arcane (gradientMap, switch it in the panel), smoke burning away through a mask (erosion), and a bolt reaching out and back (a mask on UV channel 1).',
-        tags: ['mapUV', 'gradientMap', 'erosion'],
+            'A spiral of light climbing a pillar (mapUV scroll), one greyscale fire sheet burning as fire, ice, poison or arcane (gradientMap, switch it in the panel), smoke burning away through a mask (erosion), a bolt reaching out and back (a mask on UV channel 1), and fire rising through a still shape (mask).',
+        tags: ['mapUV', 'gradientMap', 'erosion', 'mask'],
         captureAt: 2,
     },
     {
