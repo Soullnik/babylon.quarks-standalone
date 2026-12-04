@@ -104,6 +104,18 @@ export interface Particle extends IParticle {
      */
     rotationAxis?: Vector3 | null;
     /**
+     * The particle's first custom data stream, Unity's `Custom1`: four numbers a behavior writes
+     * (the `CustomData` behavior, or any custom one) and a material reads where it binds a layer's
+     * parameter to them, as Unity's custom vertex streams and Unreal's Dynamic Parameter do. Each
+     * starts at zero when the particle is born. The system keeps the column only once something
+     * reads this, so a particle that never touches it costs nothing; implementations that keep no
+     * custom data leave it undefined.
+     * @type {Vector4 | undefined}
+     */
+    readonly customData1?: Vector4;
+    /** The second custom data stream, Unity's `Custom2`; see {@link Particle.customData1}. */
+    readonly customData2?: Vector4;
+    /**
      * Speed modifier of the particle.
      * @type {number}
      */
@@ -408,6 +420,36 @@ export class SpriteParticle implements Particle {
         }
     }
 
+    /** View of this particle's first custom data stream, made on first use; see {@link customData1}. */
+    private customData1View: Vector4View | undefined = undefined;
+    /** See {@link customData1View}. */
+    private customData2View: Vector4View | undefined = undefined;
+
+    /**
+     * See {@link Particle.customData1}. The first read starts the store keeping custom data for
+     * every particle of the system.
+     */
+    get customData1(): Vector4 {
+        let view = this.customData1View;
+        if (view === undefined) {
+            this.store.keepCustomData();
+            view = new Vector4View(this.store.customData, this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE);
+            this.customData1View = view;
+        }
+        return view;
+    }
+
+    /** See {@link Particle.customData2} and {@link customData1}. */
+    get customData2(): Vector4 {
+        let view = this.customData2View;
+        if (view === undefined) {
+            this.store.keepCustomData();
+            view = new Vector4View(this.store.customData, this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE + 4);
+            this.customData2View = view;
+        }
+        return view;
+    }
+
     /** See {@link Particle.rotationAxis}. Kept on the particle object, which follows its store row. */
     rotationAxis: Vector3 | null = null;
 
@@ -507,6 +549,9 @@ export class SpriteParticle implements Particle {
         (this.startColor as Vector4View).bind(store.startColor, offset4);
         this.rotationQuaternion?.bind(store.rotationQuaternion, offset4);
         this.angularVelocityQuaternion?.bind(store.angularVelocityQuaternion, offset4);
+        const offset8 = this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
+        this.customData1View?.bind(store.customData, offset8);
+        this.customData2View?.bind(store.customData, offset8 + 4);
         this.scalars = store.scalars;
         this.scalarOffset = this.storeIndex * ParticleStore.SCALAR_STRIDE;
     }
@@ -764,8 +809,41 @@ export class TrailParticle implements Particle {
         (this.startSize as Vector3View).bind(store.startSize, offset3);
         (this.color as Vector4View).bind(store.color, offset4);
         (this.startColor as Vector4View).bind(store.startColor, offset4);
+        const offset8 = this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
+        this.customData1View?.bind(store.customData, offset8);
+        this.customData2View?.bind(store.customData, offset8 + 4);
         this.scalars = store.scalars;
         this.scalarOffset = this.storeIndex * ParticleStore.SCALAR_STRIDE;
+    }
+
+    /** View of this particle's first custom data stream, made on first use; see {@link customData1}. */
+    private customData1View: Vector4View | undefined = undefined;
+    /** See {@link customData1View}. */
+    private customData2View: Vector4View | undefined = undefined;
+
+    /**
+     * See {@link Particle.customData1}. The first read starts the store keeping custom data for
+     * every particle of the system.
+     */
+    get customData1(): Vector4 {
+        let view = this.customData1View;
+        if (view === undefined) {
+            this.store.keepCustomData();
+            view = new Vector4View(this.store.customData, this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE);
+            this.customData1View = view;
+        }
+        return view;
+    }
+
+    /** See {@link Particle.customData2} and {@link customData1}. */
+    get customData2(): Vector4 {
+        let view = this.customData2View;
+        if (view === undefined) {
+            this.store.keepCustomData();
+            view = new Vector4View(this.store.customData, this.storeIndex * ParticleStore.CUSTOM_DATA_STRIDE + 4);
+            this.customData2View = view;
+        }
+        return view;
     }
 
     /**

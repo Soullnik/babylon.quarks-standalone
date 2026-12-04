@@ -21,7 +21,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Batched rendering** — heterogeneous particle systems share draw calls via `BatchedRenderer`.
 - **Render modes** — billboard, vertical/horizontal billboard, stretched billboard, mesh particles, **trails** and **beams** (not available in Babylon's built-in particle systems).
 - **Sub-emitters** and a rich set of composable behaviors (color/size/speed over life, noise turbulence, forces, attractors, collision, and more from `quarks.core`).
-- **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
+- **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
 - **Trails** — texture modes (stretch, tile, per segment) with a texture scale, a minimum vertex distance and a lifetime (Unity's TrailRenderer settings), swept weapon trails along an emitter axis, world-space recording behind a moving emitter, and `clearTrails()` for teleports.
 - **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, and an `EffectPool` that plays one-shot effects without allocating.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
@@ -188,15 +188,15 @@ A particle's surface is built by a fixed pipeline of layers, the same in every r
 the system, off until set, and each of its textures has its own UV layout (`TextureUV`: UV channel,
 Tiling / Offset, and a scroll like Unreal's Panner).
 
-| Stage      | Setting         | What it does                                        | Reads the distorted UV        |
-| ---------- | --------------- | --------------------------------------------------- | ----------------------------- |
-| UV         | `mapUV`         | lays the main map                                   | —                             |
-| Distortion | `uvDistortion`  | a noise texture pushes the main map's UV            | no (its noise is undistorted) |
-| —          | the map         | sampled, sprite sheet cell and tile blend applied   | yes                           |
-| Mask       | `mask`          | one channel of a second texture scales the alpha    | when `distorted` is set       |
-| Gradient   | `gradientMap`   | a channel of the map picks a colour along a ramp    | the map's texel               |
-| —          | particle colour | multiplies the texel                                | —                             |
-| Erosion    | `erosion`       | the particle's alpha cuts a mask, with an edge band | no (its mask is undistorted)  |
+| Stage      | Setting         | What it does                                         | Reads the distorted UV        |
+| ---------- | --------------- | ---------------------------------------------------- | ----------------------------- |
+| UV         | `mapUV`         | lays the main map                                    | —                             |
+| Distortion | `uvDistortion`  | a noise texture pushes the main map's UV             | no (its noise is undistorted) |
+| —          | the map         | sampled, sprite sheet cell and tile blend applied    | yes                           |
+| Mask       | `mask`          | one channel of a second texture scales the alpha     | when `distorted` is set       |
+| Gradient   | `gradientMap`   | a channel of the map picks a colour along a ramp     | the map's texel               |
+| —          | particle colour | multiplies the texel                                 | —                             |
+| Erosion    | `erosion`       | its level (the alpha) cuts a mask, with an edge band | no (its mask is undistorted)  |
 
 ```ts
 const system = new ParticleSystem({
@@ -209,6 +209,34 @@ const system = new ParticleSystem({
 ```
 
 `SURFACE_LAYERS` describes every layer, its fields, defaults and ranges, for tools and editors.
+
+### Custom Data
+
+A layer's parameter can be read per particle instead of from its constant, as a Shader Graph reads
+Unity's custom vertex streams and an Unreal material its Dynamic Parameter. The `CustomData`
+behavior fills two streams per particle, each component a constant, a random, or a curve over life;
+a layer's `bind` names the component it reads (`'custom1.x'` … `'custom2.w'`), and a texture's
+`TextureUV.bind.offset` a pair (`'custom2.xy'`). A stream nothing fills reads 0.
+
+```ts
+const system = new ParticleSystem({
+    texture,
+    // Each particle dissolves on its own curve while ColorOverLife fades it,
+    erosion: {mask: dissolve, edgeWidth: 0.05, bind: {level: 'custom1.x'}},
+    // and shows its own part of the texture.
+    mapUV: {bind: {offset: 'custom2.xy'}},
+    behaviors: [
+        new CustomData({
+            custom1: {x: new PiecewiseBezier([[new Bezier(1, 0.8, 0.3, 0), 0]])},
+            custom2: {x: new IntervalValue(0, 1), y: new IntervalValue(0, 1)},
+        }),
+    ],
+});
+```
+
+Bindable: `erosion.level`, `erosion.softness`, `erosion.edgeWidth`, `uvDistortion.strength`,
+`gradientMap.offset`, and the offset of every texture's `TextureUV`. With nothing bound, nothing is
+allocated or compiled in.
 
 ## Author & load effects
 

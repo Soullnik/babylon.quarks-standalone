@@ -2,7 +2,7 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Vector3} from 'quarks.core';
 import {ShaderContext, ShaderImageProcessing, shaderProgram, ShaderProgram, ShaderSettings} from './shaderProgram';
-import {normalizeLayer, SurfaceLayerDefinition} from './surface/fields';
+import {bindableKeys, normalizeLayer, SurfaceLayerDefinition} from './surface/fields';
 import {SURFACE_LAYERS} from './surface/layers';
 import type {SurfaceLayerSettings} from './surface/layerTypes';
 import {normalizeMeshRim, RenderMode} from './VFXBatch';
@@ -156,25 +156,36 @@ const BLEND: Axis[] = [
     {name: 'opaque', settings: {materialTransparent: false}},
 ];
 
+/** The custom data a bound variant reads: a component per bindable field, a pair per offset. */
+const BOUND_COMPONENTS = ['custom1.x', 'custom1.w', 'custom2.y', 'custom2.z'];
+const BOUND_OFFSET = {offset: 'custom2.xy'};
+
 /**
  * The value of `def` with every texture of `textures` set (its required one always), each laid on
  * UV channel `channel`, and every switch of `switches` on; a layout layer tiled on `channel`.
+ * `bound`: every bindable field and every texture's offset read from custom data.
  */
 function layerVariant(
     def: SurfaceLayerDefinition,
     channel: 0 | 1,
     textures: readonly string[],
     switches: readonly string[] = [],
-    texture: BaseTexture = TEXTURE
+    texture: BaseTexture = TEXTURE,
+    bound = false
 ): unknown {
     if (def.layout) {
-        return normalizeLayer(def, {channel, tiling: [2, 2]});
+        return normalizeLayer(def, {channel, tiling: [2, 2], bind: bound ? BOUND_OFFSET : undefined});
     }
     const value: Record<string, unknown> = {};
     for (const [key, field] of Object.entries(def.fields)) {
         if (field.kind === 'texture' && (key === def.requires || textures.includes(key))) value[key] = texture;
-        if (field.kind === 'textureUV') value[key] = {channel};
+        if (field.kind === 'textureUV') value[key] = {channel, bind: bound ? BOUND_OFFSET : undefined};
         if (field.kind === 'boolean' && switches.includes(key)) value[key] = true;
+    }
+    if (bound) {
+        value.bind = Object.fromEntries(
+            bindableKeys(def).map((key, i) => [key, BOUND_COMPONENTS[i % BOUND_COMPONENTS.length]])
+        );
     }
     return normalizeLayer(def, value);
 }
@@ -186,20 +197,31 @@ function fieldKeys(def: SurfaceLayerDefinition, kind: string): string[] {
         .map(([key]) => key);
 }
 
-/** Every layer with all its textures and switches, on `channel`, the map's layout on `mapChannel`. */
-function everyLayer(channel: 0 | 1, mapChannel: 0 | 1 = channel): SurfaceLayerSettings {
+/**
+ * Every layer with all its textures and switches, on `channel`, the map's layout on `mapChannel`;
+ * `bound`, with everything it can read from custom data bound to it.
+ */
+function everyLayer(channel: 0 | 1, mapChannel: 0 | 1 = channel, bound = false): SurfaceLayerSettings {
     return Object.fromEntries(
         SURFACE_LAYERS.map((def) => [
             def.name,
-            layerVariant(def, def.layout ? mapChannel : channel, fieldKeys(def, 'texture'), fieldKeys(def, 'boolean')),
+            layerVariant(
+                def,
+                def.layout ? mapChannel : channel,
+                fieldKeys(def, 'texture'),
+                fieldKeys(def, 'boolean'),
+                TEXTURE,
+                bound
+            ),
         ])
     );
 }
 
 /**
  * The surface layers (`surface/layers.ts`), from their table: each alone with only what it
- * requires, with each of its other textures, each texture on UV channel 1, and each switch on;
- * then every layer together on channel 0, on channel 1, and the map alone on channel 1.
+ * requires, with each of its other textures, each texture on UV channel 1, each switch on, and
+ * with everything it can read from custom data bound (`CUSTOM_DATA`); then every layer together
+ * on channel 0, on channel 1, the map alone on channel 1, and every layer bound.
  */
 const SURFACE: Axis[] = (() => {
     const axes: Axis[] = [];
@@ -207,6 +229,11 @@ const SURFACE: Axis[] = (() => {
         const name = (suffix: string) => (suffix ? `${def.name} ${suffix}` : def.name);
         const textures = fieldKeys(def, 'texture').filter((key) => key !== def.requires);
         axes.push({name: name(''), settings: {[def.name]: layerVariant(def, 0, [])}});
+        // Everything bound, with every texture set so each texture's offset is read too.
+        axes.push({
+            name: name('bound'),
+            settings: {[def.name]: layerVariant(def, 0, fieldKeys(def, 'texture'), [], TEXTURE, true)},
+        });
         if (def.layout) {
             axes.push({name: name('uv1'), settings: {[def.name]: layerVariant(def, 1, [])}});
             continue;
@@ -225,6 +252,8 @@ const SURFACE: Axis[] = (() => {
     axes.push({name: 'every layer', settings: everyLayer(0)});
     axes.push({name: 'every layer on uv1', settings: everyLayer(1)});
     axes.push({name: 'every layer, map on uv1', settings: everyLayer(0, 1)});
+    axes.push({name: 'every layer bound', settings: everyLayer(0, 0, true)});
+    axes.push({name: 'every layer bound on uv1', settings: everyLayer(1, 1, true)});
     return axes;
 })();
 

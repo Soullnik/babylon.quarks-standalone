@@ -32,6 +32,7 @@ import {
     ConeEmitter,
     ConstantColor,
     ConstantValue,
+    CustomData,
     DonutEmitter,
     EdgeEmitter,
     EmitterFromJSON,
@@ -184,6 +185,8 @@ const behaviors: Record<string, () => Behavior> = {
         new Rotation3DOverLife(new EulerGenerator(curve(), new ConstantValue(1), new IntervalValue(0, 2), 'YXZ'), {
             integration: 'angles',
         }),
+    CustomData: () =>
+        new CustomData({custom1: {x: curve(), z: new IntervalValue(1, 3)}, custom2: {w: new ConstantValue(0.5)}}),
     SizeOverLife: () => new SizeOverLife(new Vector3Function(curve(), new ConstantValue(2), new IntervalValue(1, 3))),
     ColorBySpeed: () => new ColorBySpeed(gradient(), new IntervalValue(1, 5)),
     RotationBySpeed: () => new RotationBySpeed(curve(), new IntervalValue(1, 5)),

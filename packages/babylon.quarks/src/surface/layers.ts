@@ -90,6 +90,7 @@ const uvDistortion: SurfaceLayerDefinition = {
             kind: 'number',
             default: UV_DISTORTION_DEFAULT_STRENGTH,
             min: 0,
+            bindable: true,
             label: 'Strength',
             description: "How far the map's UV is pushed at most, in UV units.",
         },
@@ -131,6 +132,16 @@ const gradientMap: SurfaceLayerDefinition = {
             description:
                 "The texel value the ramp is looked up by. With 'a' the ramp's alpha becomes the texel's; with any other the ramp's alpha multiplies the map's.",
         },
+        offset: {
+            kind: 'number',
+            default: 0,
+            min: -1,
+            max: 1,
+            bindable: true,
+            label: 'Offset',
+            description:
+                'Added to the looked-up value before the ramp is read, so the texel reads further along the ramp (to the right when positive). Bound to custom data, each particle reads its own part of the ramp: a fire that cools as it rises.',
+        },
     },
     derived: [
         {
@@ -148,7 +159,7 @@ const gradientMap: SurfaceLayerDefinition = {
     glsl: {
         texel: /* glsl */ `
     {
-        float rampAt = clamp(dot(texColor, gradient_channel), 0.0, 1.0);
+        float rampAt = clamp(dot(texColor, gradient_channel) + gradient_offset, 0.0, 1.0);
         vec4 ramp = texture2D(gradientRamp, vec2(mix(gradient_range.x, gradient_range.y, rampAt), 0.5));
     #ifdef GRADIENT_MAP_RAMP_LINEAR
         ramp.rgb = quarksFromLinear(ramp.rgb);
@@ -161,7 +172,7 @@ const gradientMap: SurfaceLayerDefinition = {
     wgsl: {
         texel: /* wgsl */ `
     {
-        let rampAt = clamp(dot(texColor, gradient_channel), 0.0, 1.0);
+        let rampAt = clamp(dot(texColor, gradient_channel) + gradient_offset, 0.0, 1.0);
         var ramp = textureSample(gradientRamp, gradientRampSampler, vec2f(mix(gradient_range.x, gradient_range.y, rampAt), 0.5));
     #ifdef GRADIENT_MAP_RAMP_LINEAR
         ramp = vec4f(quarksFromLinear(ramp.rgb), ramp.a);
@@ -180,11 +191,17 @@ const erosion: SurfaceLayerDefinition = {
     name: 'erosion',
     label: 'Erosion',
     description:
-        "The particle's alpha decides how much of its shape is left instead of how transparent it is: a noise mask dissolves the shape as alpha falls, a gradient mask wipes it.",
+        "The particle's alpha (or the custom data its level is bound to) decides how much of its shape is left instead of how transparent it is: a noise mask dissolves the shape as alpha falls, a gradient mask wipes it.",
     stage: 'erosion',
     define: 'EROSION',
     prefix: 'erosion',
     fields: {
+        level: {
+            kind: 'input',
+            label: 'Level',
+            description:
+                "How much of the shape is left, 1 all of it, 0 none. The particle's alpha, unless it is bound to custom data; the alpha then stays a transparency.",
+        },
         mask: {
             kind: 'texture',
             content: 'data',
@@ -204,6 +221,7 @@ const erosion: SurfaceLayerDefinition = {
             kind: 'number',
             default: EROSION_DEFAULT_SOFTNESS,
             min: 0.0001,
+            bindable: true,
             label: 'Softness',
             description: 'Width of the soft transition at the cut, in mask units.',
         },
@@ -211,6 +229,7 @@ const erosion: SurfaceLayerDefinition = {
             kind: 'number',
             default: 0,
             min: 0,
+            bindable: true,
             label: 'Edge width',
             description: 'Width of the glowing band above the cut, in mask units; 0 draws none.',
         },
@@ -223,8 +242,12 @@ const erosion: SurfaceLayerDefinition = {
     },
     glsl: {
         start: /* glsl */ `
+#ifdef EROSION_LEVEL_CUSTOM
+    float erosionLevel = clamp(erosion_level, 0.0, 1.0);
+#else
     float erosionLevel = baseColor.a;
     baseColor.a = 1.0;
+#endif
     float erosionMaskValue = 1.0;`,
         texel: /* glsl */ `
     erosionMaskValue = texColor.a;`,
@@ -244,8 +267,12 @@ const erosion: SurfaceLayerDefinition = {
     },
     wgsl: {
         start: /* wgsl */ `
+#ifdef EROSION_LEVEL_CUSTOM
+    let erosionLevel = clamp(erosion_level, 0.0, 1.0);
+#else
     let erosionLevel = baseColor.a;
     baseColor.a = 1.0;
+#endif
     var erosionMaskValue = 1.0;`,
         texel: /* wgsl */ `
     erosionMaskValue = texColor.a;`,

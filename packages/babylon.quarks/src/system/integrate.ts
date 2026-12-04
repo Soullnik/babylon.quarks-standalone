@@ -42,7 +42,7 @@ const tempV = new Vector3();
  * Remembers where everything starts this step, so the renderer can carry the motion the step
  * produces on into the part of the frame that comes after it. Size and colour are only
  * snapshotted when some behavior can change them; otherwise the columns stay what spawn wrote
- * and the renderer reads them as they are. Only stretched billboards draw from velocity, and only
+ * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it. Only stretched billboards draw from velocity, and only
  * they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
  * move a position directly add to (`keepAnimatedVelocity`), which starts each step at zero;
  * `rebind` is called when keeping either first allocates its column, since every particle then
@@ -82,6 +82,9 @@ export function snapshotPreviousState(
     }
     if (snapshotColor) {
         copyPrefix(store.previousColor, 0, store.color, particleCount * 4);
+    }
+    if (store.customData.length > 0) {
+        copyPrefix(store.previousCustomData, 0, store.customData, particleCount * ParticleStore.CUSTOM_DATA_STRIDE);
     }
 }
 
@@ -227,6 +230,9 @@ export function integrateSprites(
     const animated = store.animatedVelocity;
     const previousAnimated = store.previousAnimatedVelocity;
     const hasAnimated = animated.length > 0;
+    const curCustom = store.customData;
+    const prevCustom = store.previousCustomData;
+    const hasCustom = curCustom.length > 0;
     for (let i = 0; i < liveParticleCount; i++) {
         const scalar = i * stride;
         let age = scalars[scalar + ParticleStore.AGE];
@@ -250,6 +256,9 @@ export function integrateSprites(
                 prevColor[o4 + 1] = curColor[o4 + 1];
                 prevColor[o4 + 2] = curColor[o4 + 2];
                 prevColor[o4 + 3] = curColor[o4 + 3];
+            }
+            if (hasCustom) {
+                collapseCustomData(prevCustom, curCustom, i);
             }
         }
         const life = scalars[scalar + ParticleStore.LIFE];
@@ -299,7 +308,8 @@ export function integrateSprites(
                 const wrapped = loopStart + ((age - ring.loopEnd * life) % ((ring.loopEnd - ring.loopStart) * life));
                 // Never exactly 0, which is a newborn's age: Birth sub emitters would fire again.
                 scalars[scalar + ParticleStore.AGE] = wrapped > 0 ? wrapped : HELD_AGE * life;
-                // The jump back is not motion: the renderer must not extrapolate size or colour across it.
+                // The jump back is not motion: the renderer must not extrapolate size, colour or custom
+                // data across it.
                 prevSize[offset] = curSize[offset];
                 prevSize[offset + 1] = curSize[offset + 1];
                 prevSize[offset + 2] = curSize[offset + 2];
@@ -308,6 +318,9 @@ export function integrateSprites(
                 prevColor[o4 + 1] = curColor[o4 + 1];
                 prevColor[o4 + 2] = curColor[o4 + 2];
                 prevColor[o4 + 3] = curColor[o4 + 3];
+                if (hasCustom) {
+                    collapseCustomData(prevCustom, curCustom, i);
+                }
             }
         } else if (age >= life) {
             const particle = retire(particles, store, i, liveParticleCount - 1);
@@ -337,6 +350,14 @@ export function integrateSprites(
     return liveParticleCount;
 }
 
+/** A newborn's custom data starts from this step's: it has no last step to carry on from. */
+function collapseCustomData(previous: Float32Array, current: Float32Array, row: number): void {
+    const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+    for (let o = row * stride, end = o + stride; o < end; o++) {
+        previous[o] = current[o];
+    }
+}
+
 /** The newborn collapse of the trail path, see {@link integrateSprites}; trails keep their history on the objects, so it is its own pass. */
 export function collapseTrailNewborns(
     store: ParticleStore,
@@ -364,6 +385,9 @@ export function collapseTrailNewborns(
             prevColor[o4 + 1] = curColor[o4 + 1];
             prevColor[o4 + 2] = curColor[o4 + 2];
             prevColor[o4 + 3] = curColor[o4 + 3];
+        }
+        if (store.customData.length > 0) {
+            collapseCustomData(store.previousCustomData, store.customData, i);
         }
     }
 }

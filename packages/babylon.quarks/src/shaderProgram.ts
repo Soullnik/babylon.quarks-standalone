@@ -22,7 +22,7 @@ import trail_frag_wgsl from './shaders/trail_frag.wgsl';
 import trail_vert from './shaders/trail_vert.glsl';
 import trail_vert_wgsl from './shaders/trail_vert.wgsl';
 import type {SurfaceLayerSettings} from './surface/layerTypes';
-import {surfaceProgramParts} from './surface/shader';
+import {surfaceProgramParts, surfaceReadsCustomData} from './surface/shader';
 import {linearTexture} from './surface/textureUV';
 
 export {linearTexture};
@@ -152,6 +152,11 @@ const SPRITE_INSTANCE_ATTRIBUTES = ['offset', 'color', 'size', 'rotation', 'uvTi
 const MESH_INSTANCE_ATTRIBUTES = ['stretchX', 'stretchY', 'stretchZ'];
 /** The material colour's uniforms, which every vertex shader reads, see `chunks/colorSpace.ts`. */
 const MATERIAL_COLOR_UNIFORMS = ['materialColor', 'materialColorScale'];
+/**
+ * The particle's two custom data streams, per instance on a sprite or mesh and per vertex on a
+ * trail, under `CUSTOM_DATA`: only while a surface layer is bound to them.
+ */
+const CUSTOM_DATA_ATTRIBUTES = ['customData1', 'customData2'];
 /** The vertex attributes the trail shader reads. */
 const TRAIL_ATTRIBUTES = ['position', 'previous', 'next', 'side', 'width', 'uv', 'color'];
 /** The fog uniforms, declared on every material so a scene can turn its fog on without a recompile. */
@@ -388,6 +393,9 @@ function spriteShaderProgram(settings: ShaderSettings, context: ShaderContext): 
     if (drawsAlongVelocity(renderMode)) {
         attributes.push('velocity');
     }
+    if (surfaceReadsCustomData(settings)) {
+        attributes.push(...CUSTOM_DATA_ATTRIBUTES);
+    }
     return {name, vertex, fragment, defines, attributes, uniforms, samplers};
 }
 
@@ -410,6 +418,9 @@ function trailShaderProgram(settings: ShaderSettings, context: ShaderContext): S
     if (readsUV1(settings)) {
         // A trail's channel 1 arrives as its own vertex buffer.
         attributes.push('uv2');
+    }
+    if (surfaceReadsCustomData(settings)) {
+        attributes.push(...CUSTOM_DATA_ATTRIBUTES);
     }
     return {
         name: 'quarksTrail',

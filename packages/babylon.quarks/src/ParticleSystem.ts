@@ -805,8 +805,11 @@ export class ParticleSystem implements IParticleSystem {
      * how much of the shape is left rather than how transparent it is, so a
      * `ColorOverLife` alpha curve dissolves the shape through a noise mask or
      * wipes it through a gradient one — and an effect told to stop can fade
-     * out that way. Undefined (the default): alpha is plain transparency.
-     * Fields left out take their defaults; assign a new object to change it.
+     * out that way. Bound to custom data (`bind.level`, see
+     * {@link ParticleErosion.bind}), each particle erodes on its own curve
+     * and its alpha stays a transparency. Undefined (the default): alpha is
+     * plain transparency. Fields left out take their defaults; assign a new
+     * object to change it.
      * Saved with the material in the effect JSON.
      */
     get erosion(): ParticleErosion | undefined {

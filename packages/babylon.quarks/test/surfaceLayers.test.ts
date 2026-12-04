@@ -236,8 +236,15 @@ describe('surface layers', () => {
             transform: 'probeExtraTransform',
             uv1: 'PROBE_EXTRA_UV1',
             uv: 'probe_extraUV',
+            offsetCustom: 'PROBE_EXTRA_OFFSET_CUSTOM',
+            offsetIndex: 'probeExtraOffsetCustom',
         });
-        expect(uniformNames(PROBE, 'amount')).toEqual({uniform: 'probeAmount', local: 'probe_amount'});
+        expect(uniformNames(PROBE, 'amount')).toEqual({
+            uniform: 'probeAmount',
+            local: 'probe_amount',
+            custom: 'PROBE_AMOUNT_CUSTOM',
+            index: 'probeAmountCustom',
+        });
         expect(textureNames(surfaceLayer('gradientMap'), 'ramp').linear).toBe('GRADIENT_MAP_RAMP_LINEAR');
         expect(textureNames(surfaceLayer('erosion'), 'mask')).toMatchObject({
             sampler: 'erosionMask',

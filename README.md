@@ -17,7 +17,7 @@ This monorepo holds the `babylon.quarks` npm package, an in-house visual effect 
 - **GPU-batched rendering** — one draw call across many systems for high particle counts, with adaptive performance scaling
 - **Full behavior stack** — color / size / rotation over life, noise, turbulence, forces, collision, velocity, by-speed modifiers, and sub-emitters
 - **Trails, beams, stretched billboards & mesh particles** — plus emission from mesh surfaces, and smoothed trails with curve tension
-- **Texture effects** — per-texture UV layout (channel, tiling, offset, scroll), gradient maps, alpha erosion, UV distortion, flip, soft particles, rim lighting on meshes
+- **Texture effects** — per-texture UV layout (channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, soft particles, rim lighting on meshes
 - **Scene integration** — render order, layer masks, fog, culling modes, sort modes, screen-size limits and an `EffectPool` for one-shot effects
 - **Shuriken-style visual editor** — module inspector, curves, gradients and a timeline; export / import Quarks JSON
 - **WebGL & WebGPU** · **TypeScript-first** · **Unity → Quarks exporter**

@@ -24,6 +24,7 @@ const INERT_FOR_SIZE_AND_COLOR = new Set([
     'EmitSubParticleSystem',
     'LimitSpeedOverLife',
     'ApplyCollision',
+    'CustomData',
 ]);
 
 /**

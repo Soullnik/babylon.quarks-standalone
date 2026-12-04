@@ -8,7 +8,8 @@ export interface Constructable<T> {
  * vector, a generator of some kind, a reference to a mesh or system, an enum (`'emitterMode'`,
  * `'boxEmitFrom'`, `'coneEmitFrom'`, `'gridSampling'`), a shape's local transform
  * (`'shapeTransform'`), the properties a sub emitter inherits (`'subEmitterInherit'`, a list of
- * `SubEmitterInheritance`), a list of collision planes (`'collisionPlanes'`), and so on.
+ * `SubEmitterInheritance`), a list of collision planes (`'collisionPlanes'`), a custom data
+ * stream's four component generators (`'customDataStream'`), and so on.
  */
 export type FieldType =
     | 'vec3'
@@ -31,6 +32,7 @@ export type FieldType =
     | 'subEmitterInherit'
     | 'shapeTransform'
     | 'collisionPlanes'
+    | 'customDataStream'
     | 'vec3Func';
 /** A {@link FieldType}, or `'self'` for a field that refers to the system itself. */
 export type ParameterType = FieldType | 'self';

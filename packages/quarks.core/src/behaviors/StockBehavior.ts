@@ -7,6 +7,7 @@ import {ChangeEmitDirection} from './ChangeEmitDirection';
 import {ColorBySpeed} from './ColorBySpeed';
 import {ColorOverLength} from './ColorOverLength';
 import {ColorOverLife} from './ColorOverLife';
+import {CustomData} from './CustomData';
 import {EmitSubParticleSystem} from './EmitSubParticleSystem';
 import {ForceOverLife} from './ForceOverLife';
 import {FrameOverLife} from './FrameOverLife';
@@ -38,6 +39,7 @@ const STOCK_BEHAVIORS: {readonly [type: string]: Constructable<Behavior>} = {
     ColorBySpeed,
     ColorOverLength,
     ColorOverLife,
+    CustomData,
     EmitSubParticleSystem,
     ForceOverLife,
     FrameOverLife,

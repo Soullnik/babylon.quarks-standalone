@@ -1,5 +1,14 @@
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
-import {normalizeTextureUV, textureLayoutEqual, TextureUV, textureUVEqual, textureUVToJSON} from './textureUV';
+import {CustomDataComponent, normalizeCustomDataComponent} from './customData';
+import {
+    boundOffset,
+    normalizeTextureUV,
+    textureLayoutEqual,
+    TextureUV,
+    textureUVEqual,
+    textureUVShaderKeyEqual,
+    textureUVToJSON,
+} from './textureUV';
 
 // How a surface layer is declared: its fields, each of a kind that says how it is normalised,
 // compared, drawn, saved and described, and the code it adds to the fragment shader. Everything
@@ -48,6 +57,21 @@ export interface SurfaceNumberField extends SurfaceFieldInfo {
     readonly min?: number;
     /** The largest value it takes; a larger one is lowered to it. */
     readonly max?: number;
+    /**
+     * True when the layer's `bind` may tie it to a {@link CustomDataComponent}, which it then reads
+     * per particle in place of its constant, kept within {@link min} and {@link max}.
+     */
+    readonly bindable?: boolean;
+}
+
+/**
+ * A number the layer reads from elsewhere unless it is bound to a {@link CustomDataComponent} in
+ * the layer's `bind`: it has no constant of its own (erosion's level, the particle's alpha until it
+ * is bound). The layer's code reads `<prefix>_<field>` under `<DEFINE>_<FIELD>_CUSTOM`.
+ */
+export interface SurfaceInputField extends SurfaceFieldInfo {
+    /** See {@link SurfaceField}. */
+    readonly kind: 'input';
 }
 
 /** One of a set of names, read by the shader as the vector `encode` gives it. */
@@ -92,8 +116,13 @@ export interface SurfaceBooleanField extends SurfaceFieldInfo {
  * | `enum` | — | `encode(value)` | when it differs from its default |
  * | `color3` | — | the colour | when it differs from its default |
  * | `boolean` | on or off | — | when on |
+ * | `input` | bound or not | the component it is bound to | in `bind` |
+ *
+ * A `bindable` number, and a `textureUV`'s offset, can be bound to custom data as well: whether it
+ * is bound is part of the shader key, which component it reads is live.
  */
 export type SurfaceField =
+    | SurfaceInputField
     | SurfaceTextureField
     | SurfaceTextureUVField
     | SurfaceNumberField
@@ -192,6 +221,56 @@ function isRecord(value: unknown): value is LayerRecord {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** A layer's bindings as a normalised value holds them: field key to component. */
+type Bindings = Readonly<Record<string, CustomDataComponent>>;
+
+/** The keys of `def`'s fields its `bind` may tie to custom data: bindable numbers and inputs. */
+export function bindableKeys(def: SurfaceLayerDefinition): string[] {
+    return Object.entries(def.fields)
+        .filter(([, field]) => field.kind === 'input' || (field.kind === 'number' && field.bindable === true))
+        .map(([key]) => key);
+}
+
+/** The bindings of a normalised layer value, or undefined for none. */
+export function layerBindings(layer: unknown): Bindings | undefined {
+    return (layer as {bind?: Bindings} | undefined)?.bind;
+}
+
+function normalizeBindings(def: SurfaceLayerDefinition, value: unknown): Bindings | undefined {
+    if (!isRecord(value)) return undefined;
+    const out: Record<string, CustomDataComponent> = {};
+    let any = false;
+    for (const key of bindableKeys(def)) {
+        const component = normalizeCustomDataComponent(value[key]);
+        if (component !== undefined) {
+            out[key] = component;
+            any = true;
+        }
+    }
+    return any ? out : undefined;
+}
+
+function bindingsEqual(a: Bindings | undefined, b: Bindings | undefined): boolean {
+    if (a === b) return true;
+    const x = a ?? {};
+    const y = b ?? {};
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    for (const key of keys) {
+        if (x[key] !== y[key]) return false;
+    }
+    return true;
+}
+
+function boundKeysEqual(a: Bindings | undefined, b: Bindings | undefined): boolean {
+    const x = a ?? {};
+    const y = b ?? {};
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    for (const key of keys) {
+        if ((x[key] === undefined) !== (y[key] === undefined)) return false;
+    }
+    return true;
+}
+
 /** The complete value of `def` from a partial one, or undefined when the layer is off. */
 export function normalizeLayer(def: SurfaceLayerDefinition, value: unknown): unknown {
     if (!isRecord(value)) {
@@ -206,8 +285,10 @@ export function normalizeLayer(def: SurfaceLayerDefinition, value: unknown): unk
     }
     const out: LayerRecord = {};
     for (const [key, field] of Object.entries(def.fields)) {
-        out[key] = normalizeField(field, value[key]);
+        if (field.kind !== 'input') out[key] = normalizeField(field, value[key]);
     }
+    const bind = normalizeBindings(def, value.bind);
+    if (bind !== undefined) out.bind = bind;
     return out;
 }
 
@@ -235,6 +316,8 @@ function normalizeField(field: SurfaceField, value: unknown): unknown {
         }
         case 'boolean':
             return value === true;
+        case 'input':
+            return undefined;
     }
 }
 
@@ -266,7 +349,7 @@ export function layerEqual(def: SurfaceLayerDefinition, a: unknown, b: unknown):
             return false;
         }
     }
-    return true;
+    return bindingsEqual(layerBindings(x), layerBindings(y));
 }
 
 /** The texture `field` lays, when the layer has it set: a layout without its texture compiles to nothing. */
@@ -276,14 +359,15 @@ function laidTexture(layer: LayerRecord, field: SurfaceTextureUVField): unknown 
 
 /**
  * Whether two normalised values of `def` compile to the same shader: both off, or both on with
- * the same textures, the same UV channel for each texture set, and the same switches.
+ * the same textures, the same UV channel for each texture set, the same switches, and the same
+ * parameters bound to custom data.
  */
 export function layerShaderKeyEqual(def: SurfaceLayerDefinition, a: unknown, b: unknown): boolean {
     if (!a || !b) {
         return !a === !b;
     }
     if (def.layout) {
-        return (a as TextureUV).channel === (b as TextureUV).channel;
+        return textureUVShaderKeyEqual(a as TextureUV, b as TextureUV);
     }
     const x = a as LayerRecord;
     const y = b as LayerRecord;
@@ -291,15 +375,16 @@ export function layerShaderKeyEqual(def: SurfaceLayerDefinition, a: unknown, b: 
         if (field.kind === 'texture' || field.kind === 'boolean') {
             if (x[key] !== y[key]) return false;
         } else if (field.kind === 'textureUV' && laidTexture(x, field)) {
-            if ((x[key] as TextureUV).channel !== (y[key] as TextureUV).channel) return false;
+            if (!textureUVShaderKeyEqual(x[key] as TextureUV, y[key] as TextureUV)) return false;
         }
     }
-    return true;
+    return boundKeysEqual(layerBindings(x), layerBindings(y));
 }
 
 /**
  * Whether two normalised values of `def` with the same shader key set its uniforms to the same
- * values: its numbers, names and colours, and how each texture is tiled, offset and scrolled.
+ * values: its numbers, names and colours, how each texture is tiled, offset and scrolled, and the
+ * custom data components its bindings read.
  */
 export function layerLiveEqual(def: SurfaceLayerDefinition, a: unknown, b: unknown): boolean {
     if (!a || !b) {
@@ -327,7 +412,27 @@ export function layerLiveEqual(def: SurfaceLayerDefinition, a: unknown, b: unkno
                 break;
         }
     }
-    return true;
+    return bindingsEqual(layerBindings(x), layerBindings(y));
+}
+
+/** Whether the normalised `layer` reads the particle's custom data: a binding, or a bound offset of a texture it lays. */
+export function layerReadsCustomData(def: SurfaceLayerDefinition, layer: unknown): boolean {
+    if (!layer) {
+        return false;
+    }
+    if (def.layout) {
+        return boundOffset(layer as TextureUV) !== undefined;
+    }
+    const record = layer as LayerRecord;
+    if (layerBindings(record) !== undefined) {
+        return true;
+    }
+    return Object.entries(def.fields).some(
+        ([key, field]) =>
+            field.kind === 'textureUV' &&
+            !!laidTexture(record, field) &&
+            boundOffset(record[key] as TextureUV) !== undefined
+    );
 }
 
 /** Whether a texture of the normalised `layer` is sampled on UV channel 1. */
@@ -389,6 +494,10 @@ export function layerToJSON(
             json[key] = written;
         }
     }
+    const bind = layerBindings(record);
+    if (bind !== undefined) {
+        json.bind = {...bind};
+    }
     return json;
 }
 
@@ -440,6 +549,14 @@ export function layerSchema(def: SurfaceLayerDefinition): Record<string, unknown
                 break;
         }
     }
+    const bindable = bindableKeys(def);
+    if (bindable.length > 0) {
+        properties.bind = {
+            type: 'object',
+            additionalProperties: false,
+            properties: Object.fromEntries(bindable.map((key) => [key, {$ref: '#/$defs/customDataComponent'}])),
+        };
+    }
     return {type: 'object', additionalProperties: false, properties};
 }
 
@@ -470,15 +587,32 @@ export function textureNames(def: SurfaceLayerDefinition, key: string) {
         uv1: `${define}_UV1`,
         /** The shader local holding the UV it is sampled at. */
         uv: `${def.prefix}_${key}UV`,
+        /** Defined when its layout's offset is bound to custom data. */
+        offsetCustom: `${define}_OFFSET_CUSTOM`,
+        /** The `vec2` uniform holding where in the custom data the bound offset lies. */
+        offsetIndex: `${sampler}OffsetCustom`,
     };
 }
 
 /** The names the main map's layout (a {@link SurfaceLayerDefinition.layout} layer) goes by. */
 export function layoutNames(def: SurfaceLayerDefinition) {
-    return {transform: `${def.prefix}Transform`, uv1: `${def.define}_UV1`};
+    return {
+        transform: `${def.prefix}Transform`,
+        uv1: `${def.define}_UV1`,
+        offsetCustom: `${def.define}_OFFSET_CUSTOM`,
+        offsetIndex: `${def.prefix}OffsetCustom`,
+    };
 }
 
 /** The uniform a number, name, colour or derived value of `def` is written to, and its shader local. */
 export function uniformNames(def: SurfaceLayerDefinition, key: string) {
-    return {uniform: def.prefix + capitalize(key), local: `${def.prefix}_${key}`};
+    const uniform = def.prefix + capitalize(key);
+    return {
+        uniform,
+        local: `${def.prefix}_${key}`,
+        /** Defined when the field is bound to custom data. */
+        custom: `${def.define}_${upperSnake(key)}_CUSTOM`,
+        /** The `float` uniform holding where in the custom data the bound component lies. */
+        index: `${uniform}Custom`,
+    };
 }

@@ -643,6 +643,58 @@ export function createSeededRandom(seed: number): RandomSource;
 export function currentFormatPath(): string;
 
 // @public
+export class CustomData implements Behavior {
+    constructor(settings?: CustomDataSettings);
+    // (undocumented)
+    clone(): Behavior;
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+    // (undocumented)
+    frameUpdate(delta: number): void;
+    static fromJSON(json: CustomDataJSON): Behavior;
+    // (undocumented)
+    initialize(particle: Particle): void;
+    // (undocumented)
+    reset(): void;
+    // (undocumented)
+    toJSON(): CustomDataJSON;
+    // (undocumented)
+    type: string;
+    // (undocumented)
+    update(particle: Particle, delta: number): void;
+    // (undocumented)
+    updateAll(particles: Array<Particle>, count: number, delta: number): void;
+}
+
+// @public
+export type CustomDataGenerator = ValueGenerator | FunctionValueGenerator;
+
+// @public
+export interface CustomDataJSON extends BehaviorJSON {
+    custom1?: CustomDataStreamJSON;
+    custom2?: CustomDataStreamJSON;
+}
+
+// @public
+export interface CustomDataSettings {
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+}
+
+// @public
+export interface CustomDataStream {
+    w?: CustomDataGenerator;
+    x?: CustomDataGenerator;
+    y?: CustomDataGenerator;
+    z?: CustomDataGenerator;
+}
+
+// @public
+export type CustomDataStreamJSON = {
+    [C in keyof CustomDataStream]?: ValueGeneratorJSON | number;
+};
+
+// @public
 export function damp(x: number, y: number, lambda: number, dt: number): number;
 
 // @public
@@ -902,7 +954,7 @@ export interface EulerJSON {
 export type EulerOrder = 'XYZ' | 'YXZ' | 'ZXY' | 'ZYX' | 'YZX' | 'XZY' | 'XYX' | 'YZY' | 'ZXZ' | 'XZX' | 'YXY' | 'ZYZ';
 
 // @public
-export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'vec3Func';
+export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'customDataStream' | 'vec3Func';
 
 // @public
 export function floorPowerOfTwo(value: number): number;
@@ -1670,6 +1722,8 @@ export type ParameterType = FieldType | 'self';
 export interface Particle extends IParticle {
     angularVelocity?: number | Quaternion;
     animatedVelocity?: Vector3;
+    readonly customData1?: Vector4;
+    readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
     previousPosition?: Vector3;
@@ -1692,10 +1746,13 @@ export class ParticleStore {
     animatedVelocity: Float32Array;
     capacity: number;
     color: Float32Array;
+    static readonly CUSTOM_DATA_STRIDE = 8;
+    customData: Float32Array;
     ensureCapacity(count: number): boolean;
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
+    keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
     memory: Float64Array;
@@ -1703,6 +1760,7 @@ export class ParticleStore {
     position: Float32Array;
     previousAnimatedVelocity: Float32Array;
     previousColor: Float32Array;
+    previousCustomData: Float32Array;
     previousPosition: Float32Array;
     previousSize: Float32Array;
     previousVelocity: Float32Array;
@@ -2445,6 +2503,8 @@ export class SpriteParticle implements Particle {
     set angularVelocity(value: number | Quaternion | undefined);
     animatedVelocity: Vector3 | undefined;
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     get flip(): number;
     set flip(value: number);
@@ -2547,6 +2607,8 @@ export class TrailParticle implements Particle {
     get age(): number;
     set age(value: number);
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     dropOldest(): void;
     ensureBaseColorHistory(): void;

@@ -69,7 +69,7 @@ function trail(overrides: Partial<ParticleSystemParameters> = {}) {
 interface Buffers {
     positionBuffer: Float32Array;
     uvBuffer: Float32Array;
-    widthBuffer: Float32Array;
+    sideWidthBuffer: Float32Array;
     indexCount: number;
 }
 const buffers = (renderer: BatchedRenderer) => renderer.batches[0] as unknown as Buffers;
@@ -229,9 +229,11 @@ describe('the live tip of a trail', () => {
         system.addBehavior(new WidthOverLength(new PiecewiseBezier([[new Bezier(0.2, 0.2, 0.2, 0.2), 0]])));
         frameWithResidual(system, renderer, false);
         const count = particle.historyCount;
-        const widths = buffers(renderer).widthBuffer;
-        expect(widths[(count - 1) * 2]).toBeCloseTo(0.2, 5);
-        expect(widths[count * 2]).toBeCloseTo(widths[(count - 1) * 2], 5);
+        // Side and width interleaved: vertex v's width is at v * 2 + 1.
+        const sideWidth = buffers(renderer).sideWidthBuffer;
+        const width = (vertex: number) => sideWidth[vertex * 2 + 1];
+        expect(width((count - 1) * 2)).toBeCloseTo(0.2, 5);
+        expect(width(count * 2)).toBeCloseTo(width((count - 1) * 2), 5);
         renderer.dispose();
     });
 });

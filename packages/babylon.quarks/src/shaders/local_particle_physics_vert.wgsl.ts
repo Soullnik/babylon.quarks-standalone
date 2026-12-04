@@ -23,6 +23,13 @@ ${sheetVertexDeclarationWGSL}
 
 varying vUV: vec2f;
 varying vColor: vec4f;
+#ifdef CUSTOM_DATA
+// The particle's custom data, for the surface layers bound to it.
+attribute customData1: vec4f;
+attribute customData2: vec4f;
+varying vCustomData1: vec4f;
+varying vCustomData2: vec4f;
+#endif
 #ifdef UV1
 #ifdef MESH_UV2
 // The mesh's second UV set.
@@ -124,6 +131,10 @@ ${sheetVertexWGSL('vertexInputs.uv')}
 #endif
     // The particle colour, times the material's, comes into the working space here, so it is
     // interpolated there too.
+#ifdef CUSTOM_DATA
+    vertexOutputs.vCustomData1 = vertexInputs.customData1;
+    vertexOutputs.vCustomData2 = vertexInputs.customData2;
+#endif
     vertexOutputs.vColor = quarksParticleColor(vertexInputs.color);
 #ifdef MESH_COLOR
     // Times the mesh's vertex colour, as it is in either working space: Unity converts the

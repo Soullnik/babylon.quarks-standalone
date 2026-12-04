@@ -4,6 +4,7 @@ import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import type {Vector3Like} from 'quarks.core';
 import type {SurfaceLayerSettings} from './surface/layerTypes';
 
+export type {CustomDataAxis, CustomDataComponent, CustomDataPair, CustomDataStreamName} from './surface/customData';
 export {SURFACE_STAGES} from './surface/fields';
 export type {
     SurfaceBooleanField,
@@ -13,6 +14,7 @@ export type {
     SurfaceField,
     SurfaceFieldInfo,
     SurfaceHook,
+    SurfaceInputField,
     SurfaceLayerDefinition,
     SurfaceNumberField,
     SurfaceShaderCode,
@@ -44,11 +46,14 @@ export {
 export type {
     GradientMapChannel,
     ParticleErosion,
+    ParticleErosionBindings,
     ParticleErosionOptions,
     ParticleGradientMap,
+    ParticleGradientMapBindings,
     ParticleMask,
     ParticleMaskOptions,
     ParticleUVDistortion,
+    ParticleUVDistortionBindings,
     ParticleUVDistortionOptions,
     SurfaceLayerName,
     SurfaceLayerOptions,
@@ -58,7 +63,7 @@ export type {
     TextureChannel,
 } from './surface/layerTypes';
 export {normalizeTextureUV, textureUVEqual, textureUVToJSON} from './surface/textureUV';
-export type {TextureUV, UVChannel} from './surface/textureUV';
+export type {TextureUV, TextureUVBindings, UVChannel} from './surface/textureUV';
 
 // The settings a batch's systems share and the helpers that normalise and compare them. They live
 // apart from VFXBatch so the batch key (batchKey.ts) can read them without importing the batch.

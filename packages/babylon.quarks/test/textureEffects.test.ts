@@ -108,7 +108,7 @@ describe('texture effects', () => {
         forceSet(badUV, 'channel', 3);
         expect(normalizeTextureUV(badUV).channel).toBe(0);
         const ramp = new Texture(null, scene);
-        expect(normalizeGradientMap({ramp})).toEqual({ramp, channel: 'r'});
+        expect(normalizeGradientMap({ramp})).toEqual({ramp, channel: 'r', offset: 0});
         const badMap = {ramp};
         forceSet(badMap, 'channel', 'x');
         expect(normalizeGradientMap(badMap)!.channel).toBe('r');
@@ -240,7 +240,7 @@ describe('texture effects', () => {
 
         for (const copy of [ParticleSystem.fromJSON(json, meta, scene), s.clone()]) {
             expect(copy.mapUV).toEqual({channel: 0, tiling: [1, 1], offset: [0, 0], scroll: [0.5, 1]});
-            expect(copy.gradientMap).toEqual({ramp, channel: 'a'});
+            expect(copy.gradientMap).toEqual({ramp, channel: 'a', offset: 0});
             expect(copy.erosion).toEqual({
                 mask,
                 maskUV: {...maskUV, offset: [0, 0]},

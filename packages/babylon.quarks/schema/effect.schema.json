@@ -263,8 +263,28 @@
                 },
                 "scroll": {
                     "$ref": "#/$defs/vec2"
+                },
+                "bind": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Parts of the layout read from the particle's custom data instead of the constants: offset, a pair of one stream's components.",
+                    "properties": {
+                        "offset": {
+                            "$ref": "#/$defs/customDataPair"
+                        }
+                    }
                 }
             }
+        },
+        "customDataComponent": {
+            "type": "string",
+            "pattern": "^custom([12])\\.([xyzw])$",
+            "description": "One component of a particle's custom data, custom1.x to custom2.w."
+        },
+        "customDataPair": {
+            "type": "string",
+            "pattern": "^custom([12])\\.([xyzw])([xyzw])$",
+            "description": "Two components of one custom data stream, such as custom1.xy."
         },
         "material": {
             "type": "object",
@@ -340,6 +360,18 @@
                         },
                         "channel": {
                             "enum": ["r", "g", "b", "a", "luminance"]
+                        },
+                        "offset": {
+                            "type": "number"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "offset": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
                         }
                     }
                 },
@@ -361,6 +393,21 @@
                         },
                         "edgeColor": {
                             "$ref": "#/$defs/vec3"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "level": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                },
+                                "softness": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                },
+                                "edgeWidth": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
                         }
                     }
                 },
@@ -376,6 +423,15 @@
                         },
                         "strength": {
                             "type": "number"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "strength": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
                         }
                     }
                 },

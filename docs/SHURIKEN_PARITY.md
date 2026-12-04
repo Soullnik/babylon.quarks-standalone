@@ -54,7 +54,8 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - ❌ collision Min / Max Kill Speed
 - ✅ Trail Renderer (as a one-particle trail system: Time → `lifetime`, Min Vertex Distance, width curve → `WidthOverLength`, Color → `ColorOverLength`)
 - 🟡 external forces — point/directional `ApplyForce` (Gravity) + Turbulence shipped; no Unity "External Forces" multiplier UI
-- 🔴 collision triggers, arbitrary collider shapes (plane only), lights, custom data
+- 🟡 Custom Data — Vector mode (`CustomData` behavior: two streams, each component a constant, random, curve or random between curves), read by the surface layers' `bind` as Shader Graph reads custom vertex streams; no Color mode, no editor panel yet
+- 🔴 collision triggers, arbitrary collider shapes (plane only), lights
 
 ## Sub Emitters
 - ✅ death/birth/frame triggers (a Birth emission lasts as long as its parent, looping target included), probability, velocity basis, target edited via hierarchy, inherit properties (`inherit`: color / size / rotation / lifetime)
@@ -112,4 +113,4 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 7. ~~3D start size + gradient start color + Randomize Direction + host mesh assets (`geometryOptions`)~~ (done)
 8. ~~Noise scroll/remap, radial/orbital-offset velocity, align-to-direction, sub emitter inherit~~ (done)
 9. ~~Cone tilt and volume, Scaling Mode, Random Between Two Curves, Limit Velocity separate axes, Stop Action, Ring Buffer~~ (done in 0.29)
-10. After 1.0, in minors: collision triggers and collider shapes → Limit Velocity drag → noise quality → texture-based emission → lights and custom data
+10. After 1.0, in minors: collision triggers and collider shapes → Limit Velocity drag → noise quality → texture-based emission → lights (custom data: Vector mode in 1.2)

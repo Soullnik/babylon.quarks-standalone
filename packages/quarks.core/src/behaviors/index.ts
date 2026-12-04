@@ -7,6 +7,7 @@ export * from './ChangeEmitDirection';
 export * from './ColorBySpeed';
 export * from './ColorOverLength';
 export * from './ColorOverLife';
+export * from './CustomData';
 export * from './EmitSubParticleSystem';
 export * from './EmitterFrame';
 export * from './ForceOverLife';

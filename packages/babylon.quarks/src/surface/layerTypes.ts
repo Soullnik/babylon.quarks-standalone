@@ -1,4 +1,5 @@
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
+import type {CustomDataComponent} from './customData';
 import type {TextureUV} from './textureUV';
 
 // The public types of the surface layers: what each layer holds once normalised, and what may be
@@ -32,6 +33,24 @@ export interface ParticleGradientMap {
      * alpha multiplies the map's.
      */
     channel: GradientMapChannel;
+    /**
+     * Added to the looked-up value before the ramp is read, -1 to 1, so the texel reads further
+     * along the ramp (to the right when positive). Default 0, which a normalised gradient map
+     * always holds; optional so settings written before it was added still type-check.
+     */
+    offset?: number;
+    /**
+     * Parameters read per particle from its custom data instead of their constants, see
+     * {@link CustomDataComponent}: bound to `offset`, each particle reads its own part of the
+     * ramp, a fire that cools as it rises. Left out (the default), none.
+     */
+    bind?: ParticleGradientMapBindings;
+}
+
+/** What of a {@link ParticleGradientMap} a particle's custom data may drive. */
+export interface ParticleGradientMapBindings {
+    /** See {@link ParticleGradientMap.offset}. */
+    offset?: CustomDataComponent;
 }
 
 /**
@@ -58,6 +77,26 @@ export interface ParticleErosion {
     edgeWidth: number;
     /** Colour added in the edge band, in gamma space like the particle colours, may exceed 1. Default `[1, 1, 1]`. */
     edgeColor: [number, number, number];
+    /**
+     * Parameters read per particle from its custom data instead of their constants, see
+     * {@link CustomDataComponent}. Bound to `level`, the erosion follows the custom data rather
+     * than the alpha, which then stays a transparency: a shape can dissolve and fade apart. Left
+     * out (the default), none.
+     */
+    bind?: ParticleErosionBindings;
+}
+
+/** What of a {@link ParticleErosion} a particle's custom data may drive. */
+export interface ParticleErosionBindings {
+    /**
+     * How much of the shape is left, 1 all of it, 0 none, clamped to that range. Unbound, the
+     * particle's alpha.
+     */
+    level?: CustomDataComponent;
+    /** See {@link ParticleErosion.softness}. */
+    softness?: CustomDataComponent;
+    /** See {@link ParticleErosion.edgeWidth}. */
+    edgeWidth?: CustomDataComponent;
 }
 // Limits worth knowing: with neither a mask nor a map there is
 // nothing to order the cut by, so the shape goes all at once near alpha 0.
@@ -87,6 +126,17 @@ export interface ParticleUVDistortion {
     mapUV: TextureUV;
     /** How far the map's UV is pushed at most, in UV units. Default 0.05. */
     strength: number;
+    /**
+     * Parameters read per particle from its custom data instead of their constants, see
+     * {@link CustomDataComponent}. Left out (the default), none.
+     */
+    bind?: ParticleUVDistortionBindings;
+}
+
+/** What of a {@link ParticleUVDistortion} a particle's custom data may drive. */
+export interface ParticleUVDistortionBindings {
+    /** See {@link ParticleUVDistortion.strength}. */
+    strength?: CustomDataComponent;
 }
 
 /** {@link ParticleUVDistortion} as given: any field may be left out, the noise's layout too. */

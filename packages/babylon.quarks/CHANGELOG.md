@@ -22,6 +22,40 @@ and the package's version moves in lockstep with `quarks.core`.
   The Texture Effects demo shows it. New types `ParticleMask`, `ParticleMaskOptions` and
   `TextureChannel` (which `GradientMapChannel` now names).
 
+- **Custom Data: per-particle parameters for the surface layers**, Unity's Custom Data module (in
+  its Vector mode) with the custom vertex streams a Shader Graph reads, and Unreal's Dynamic
+  Parameter.
+  - quarks.core's new **`CustomData` behavior** fills two streams per particle,
+    `particle.customData1` and `customData2` (`Vector4`). Each component is a constant, a random
+    between two constants drawn once per particle, a curve over life or a random between two
+    curves, read at the age the step ends at like the other over-life curves. A component left out
+    reads 0. JSON: `{"type": "CustomData", "custom1": {"x": <generator>, "y": 0.04}}`, a bare
+    number being a constant. The store keeps the columns only once a particle reads them.
+  - A surface layer's **`bind`** ties a parameter to a component (`'custom1.x'` … `'custom2.w'`)
+    in place of its constant: `erosion.level`, `erosion.softness`, `erosion.edgeWidth`,
+    `uvDistortion.strength` and `gradientMap.offset`. Each particle then dissolves, distorts or
+    reads its ramp at its own value. Binding or unbinding recompiles; which component is read is a
+    live uniform. A bound value keeps its field's range.
+  - **`erosion.level`** is what the cut is compared with. Unbound it is the particle's alpha, as
+    before; bound, the alpha is a transparency again, so a particle can dissolve and fade apart.
+  - **`TextureUV.bind.offset`** reads a texture's offset from a pair (`'custom2.xy'`, …), for the
+    main map (`mapUV`), the mask and every layer's texture, so each particle can show its own part
+    of a texture. The scroll still runs on top; the constant offset is kept (and saved) for when
+    the binding is removed, and while bound it does not keep two systems in separate batches.
+  - **`gradientMap.offset`** (-1 to 1, default 0) moves the lookup along the ramp, constant or
+    bound.
+  - The renderer hands the streams to the shader per instance on billboards, stretched
+    billboards, meshes and beams, and per vertex on trails, where the whole trail takes its
+    particle's current values. They are carried on between steps as the colour is. A stream no
+    behavior fills reads 0. With nothing bound nothing is allocated or compiled in. GLSL and WGSL.
+  - Saved with the material (`bind` and `offset`, non-defaults only), in the schema
+    (`customDataComponent`, `customDataPair`), cloned and loaded. The Texture Effects demo shows
+    it. New types `CustomDataGenerator`, `CustomDataStream`, `CustomDataSettings`,
+    `CustomDataJSON`, `CustomDataStreamJSON` (quarks.core, re-exported), `CustomDataComponent`,
+    `CustomDataPair`, `CustomDataStreamName`, `CustomDataAxis`, `TextureUVBindings`,
+    `ParticleErosionBindings`, `ParticleGradientMapBindings`, `ParticleUVDistortionBindings` and
+    `SurfaceInputField`; `SurfaceNumberField.bindable`.
+
 - **`SURFACE_LAYERS`: the texture effects of a particle's surface as one table.** `mapUV`,
   `uvDistortion`, `gradientMap` and `erosion` are each declared once: their fields (kind, default,
   range, label and description), their textures and the `TextureUV` each is laid by, their stage in
@@ -42,7 +76,7 @@ and the package's version moves in lockstep with `quarks.core`.
 ### Changed
 
 - **Effect files are format 4** (`metadata.quarksFormat`), for the `mask` field of a material
-  entry; the schema moves to `effect-4.schema.json`, and `effect-3.schema.json` stays published
+  entry, the surface layers' `bind`, `gradientMap.offset` and the `CustomData` behavior; the schema moves to `effect-4.schema.json`, and `effect-3.schema.json` stays published
   for files that name it. Format 4 only adds fields: a format-3 file means the same and loads
   without an upgrade step, and babylon.quarks 1.1 and 1.0 load a format-4 file after a
   newer-format warning, without the fields they do not know. The Unity exporter writes format 4.
@@ -56,6 +90,12 @@ and the package's version moves in lockstep with `quarks.core`.
   `UV_DISTORTION_MAP_UV1`; `MAP_UV1` is `MAP_TRANSFORM_UV1`. Defines and uniforms are not part of
   the 1.x contract (`onProgramCompiledObservable` reports them for diagnostics); the effects look
   exactly as before, pixel for pixel, and files load and save as before.
+
+### Fixed
+
+- **A disposed mesh-particle batch freed its stretch buffer only on a resize.** The interleaved GPU
+  buffer behind the mesh's `stretch*` attributes is now released with the batch, so creating and
+  disposing mesh systems no longer leaks GPU memory.
 
 ## [1.1.0] — 2026-11-30
 

@@ -849,6 +849,70 @@ export type CullingMode = 'always' | 'pause' | 'pauseAndCatchUp';
 export function currentFormatPath(): string;
 
 // @public
+export class CustomData implements Behavior {
+    constructor(settings?: CustomDataSettings);
+    // (undocumented)
+    clone(): Behavior;
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+    // (undocumented)
+    frameUpdate(delta: number): void;
+    static fromJSON(json: CustomDataJSON): Behavior;
+    // (undocumented)
+    initialize(particle: Particle): void;
+    // (undocumented)
+    reset(): void;
+    // (undocumented)
+    toJSON(): CustomDataJSON;
+    // (undocumented)
+    type: string;
+    // (undocumented)
+    update(particle: Particle, delta: number): void;
+    // (undocumented)
+    updateAll(particles: Array<Particle>, count: number, delta: number): void;
+}
+
+// @public
+export type CustomDataAxis = 'x' | 'y' | 'z' | 'w';
+
+// @public
+export type CustomDataComponent = `${CustomDataStreamName}.${CustomDataAxis}`;
+
+// @public
+export type CustomDataGenerator = ValueGenerator | FunctionValueGenerator;
+
+// @public
+export interface CustomDataJSON extends BehaviorJSON {
+    custom1?: CustomDataStreamJSON;
+    custom2?: CustomDataStreamJSON;
+}
+
+// @public
+export type CustomDataPair = `${CustomDataStreamName}.${CustomDataAxis}${CustomDataAxis}`;
+
+// @public
+export interface CustomDataSettings {
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+}
+
+// @public
+export interface CustomDataStream {
+    w?: CustomDataGenerator;
+    x?: CustomDataGenerator;
+    y?: CustomDataGenerator;
+    z?: CustomDataGenerator;
+}
+
+// @public
+export type CustomDataStreamJSON = {
+    [C in keyof CustomDataStream]?: ValueGeneratorJSON | number;
+};
+
+// @public
+export type CustomDataStreamName = 'custom1' | 'custom2';
+
+// @public
 export function decodeSoftDepth(sample: number, params: Vector4_2): number;
 
 // @public
@@ -1129,7 +1193,7 @@ export interface EulerJSON {
 export type EulerOrder = 'XYZ' | 'YXZ' | 'ZXY' | 'ZYX' | 'YZX' | 'XZY' | 'XYX' | 'YZY' | 'ZXZ' | 'XZX' | 'YXY' | 'ZYZ';
 
 // @public
-export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'vec3Func';
+export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'customDataStream' | 'vec3Func';
 
 // @public
 export type FogTarget = 'color' | 'black' | 'white';
@@ -1879,6 +1943,8 @@ export type ParameterType = FieldType | 'self';
 export interface Particle extends IParticle {
     angularVelocity?: number | Quaternion;
     animatedVelocity?: Vector3;
+    readonly customData1?: Vector4;
+    readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
     previousPosition?: Vector3;
@@ -1924,11 +1990,19 @@ export interface ParticleEmitterJSON {
 
 // @public
 export interface ParticleErosion {
+    bind?: ParticleErosionBindings;
     edgeColor: [number, number, number];
     edgeWidth: number;
     mask: BaseTexture | null;
     maskUV: TextureUV;
     softness: number;
+}
+
+// @public
+export interface ParticleErosionBindings {
+    edgeWidth?: CustomDataComponent;
+    level?: CustomDataComponent;
+    softness?: CustomDataComponent;
 }
 
 // @public
@@ -1938,8 +2012,15 @@ export type ParticleErosionOptions = Partial<Omit<ParticleErosion, 'maskUV'>> & 
 
 // @public
 export interface ParticleGradientMap {
+    bind?: ParticleGradientMapBindings;
     channel: GradientMapChannel;
+    offset?: number;
     ramp: BaseTexture | null;
+}
+
+// @public
+export interface ParticleGradientMapBindings {
+    offset?: CustomDataComponent;
 }
 
 // @public
@@ -1986,10 +2067,13 @@ export class ParticleStore {
     animatedVelocity: Float32Array;
     capacity: number;
     color: Float32Array;
+    static readonly CUSTOM_DATA_STRIDE = 8;
+    customData: Float32Array;
     ensureCapacity(count: number): boolean;
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
+    keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
     memory: Float64Array;
@@ -1997,6 +2081,7 @@ export class ParticleStore {
     position: Float32Array;
     previousAnimatedVelocity: Float32Array;
     previousColor: Float32Array;
+    previousCustomData: Float32Array;
     previousPosition: Float32Array;
     previousSize: Float32Array;
     previousVelocity: Float32Array;
@@ -2364,9 +2449,15 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
 
 // @public
 export interface ParticleUVDistortion {
+    bind?: ParticleUVDistortionBindings;
     map: BaseTexture | null;
     mapUV: TextureUV;
     strength: number;
+}
+
+// @public
+export interface ParticleUVDistortionBindings {
+    strength?: CustomDataComponent;
 }
 
 // @public
@@ -3363,6 +3454,8 @@ export class SpriteParticle implements Particle {
     set angularVelocity(value: number | Quaternion | undefined);
     animatedVelocity: Vector3 | undefined;
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     get flip(): number;
     set flip(value: number);
@@ -3516,7 +3609,7 @@ export interface SurfaceEnumField extends SurfaceFieldInfo {
 }
 
 // @public
-export type SurfaceField = SurfaceTextureField | SurfaceTextureUVField | SurfaceNumberField | SurfaceEnumField | SurfaceColorField | SurfaceBooleanField;
+export type SurfaceField = SurfaceInputField | SurfaceTextureField | SurfaceTextureUVField | SurfaceNumberField | SurfaceEnumField | SurfaceColorField | SurfaceBooleanField;
 
 // @public
 export interface SurfaceFieldInfo {
@@ -3526,6 +3619,11 @@ export interface SurfaceFieldInfo {
 
 // @public
 export type SurfaceHook = 'start' | 'uv' | 'texel' | 'final';
+
+// @public
+export interface SurfaceInputField extends SurfaceFieldInfo {
+    readonly kind: 'input';
+}
 
 // @public
 export function surfaceLayer(name: SurfaceLayerName): SurfaceLayerDefinition;
@@ -3590,6 +3688,7 @@ export interface SurfaceLayerValues {
 
 // @public
 export interface SurfaceNumberField extends SurfaceFieldInfo {
+    readonly bindable?: boolean;
     readonly default: number;
     readonly kind: 'number';
     readonly max?: number;
@@ -3650,10 +3749,16 @@ export function textureSourceUrl(texture: Texture): string | undefined;
 
 // @public
 export interface TextureUV {
+    bind?: TextureUVBindings;
     channel: UVChannel;
     offset: [number, number];
     scroll: [number, number];
     tiling: [number, number];
+}
+
+// @public
+export interface TextureUVBindings {
+    offset?: CustomDataPair;
 }
 
 // @public
@@ -3680,6 +3785,8 @@ export class TrailParticle implements Particle {
     get age(): number;
     set age(value: number);
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     dropOldest(): void;
     ensureBaseColorHistory(): void;

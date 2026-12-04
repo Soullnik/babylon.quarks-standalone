@@ -9,6 +9,7 @@ import {ChangeEmitDirection} from './ChangeEmitDirection';
 import {ColorBySpeed} from './ColorBySpeed';
 import {ColorOverLength} from './ColorOverLength';
 import {ColorOverLife} from './ColorOverLife';
+import {CustomData} from './CustomData';
 import {EmitSubParticleSystem} from './EmitSubParticleSystem';
 import {ForceOverLife} from './ForceOverLife';
 import {FrameOverLife} from './FrameOverLife';
@@ -297,6 +298,15 @@ export const BehaviorTypes: {[key: string]: BehaviorPlugin} = {
             ['space', ['string']],
         ],
         loadJSON: OrbitOverLife.fromJSON,
+    },
+    CustomData: {
+        type: 'CustomData',
+        constructor: CustomData,
+        params: [
+            ['custom1', ['customDataStream']],
+            ['custom2', ['customDataStream']],
+        ],
+        loadJSON: CustomData.fromJSON,
     },
     WidthOverLength: {
         type: 'WidthOverLength',

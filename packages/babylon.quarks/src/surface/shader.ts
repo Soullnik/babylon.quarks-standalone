@@ -1,6 +1,9 @@
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Vector2, Vector3, Vector4} from '@babylonjs/core/Maths/math.vector';
+import {customDataIndex} from './customData';
 import {
+    layerBindings,
+    layerReadsCustomData,
     layoutNames,
     SurfaceField,
     SurfaceHook,
@@ -11,7 +14,7 @@ import {
 } from './fields';
 import type {SurfaceLayerName, SurfaceLayerSettings} from './layerTypes';
 import {readsUV1, SURFACE_PIPELINE} from './layers';
-import {linearTexture, textureTransform, TextureUV} from './textureUV';
+import {boundOffset, boundOffsetIndices, linearTexture, textureTransform, TextureUV} from './textureUV';
 
 // The surface layers' part of a material, derived from their declarations: the defines, uniforms
 // and samplers a program is built with, the shader code in both languages, and the values a batch
@@ -36,6 +39,14 @@ function fieldsOf(def: SurfaceLayerDefinition): Array<[string, SurfaceField]> {
     return Object.entries(def.fields);
 }
 
+/**
+ * Whether a layer of `settings` reads the particle's custom data, so its batch gives the material
+ * the `customData1` and `customData2` attributes (`CUSTOM_DATA`).
+ */
+export function surfaceReadsCustomData(settings: SurfaceLayerSettings): boolean {
+    return activeLayers(settings).some(([def, value]) => layerReadsCustomData(def, value));
+}
+
 /** The texture-UV field that lays the texture field `key`, if any. */
 function layoutOf(def: SurfaceLayerDefinition, key: string): string | undefined {
     return fieldsOf(def).find(([, field]) => field.kind === 'textureUV' && field.texture === key)?.[0];
@@ -54,6 +65,9 @@ export function surfaceProgramParts(
     if (readsUV1(settings)) {
         defines.push('UV1');
     }
+    if (surfaceReadsCustomData(settings)) {
+        defines.push('CUSTOM_DATA');
+    }
     for (const [def, value] of activeLayers(settings)) {
         defines.push(def.define);
         if (def.layout) {
@@ -62,9 +76,18 @@ export function surfaceProgramParts(
             if ((value as TextureUV).channel === 1) {
                 defines.push(names.uv1);
             }
+            if (boundOffset(value as TextureUV) !== undefined) {
+                defines.push(names.offsetCustom);
+                uniforms.push(names.offsetIndex);
+            }
             continue;
         }
         const layer = value as LayerRecord;
+        for (const key of Object.keys(layerBindings(layer) ?? {})) {
+            const names = uniformNames(def, key);
+            defines.push(names.custom);
+            uniforms.push(names.index);
+        }
         for (const [key, field] of fieldsOf(def)) {
             switch (field.kind) {
                 case 'texture': {
@@ -78,6 +101,10 @@ export function surfaceProgramParts(
                     if (uv !== undefined) {
                         uniforms.push(names.transform);
                         if ((layer[uv] as TextureUV).channel === 1) defines.push(names.uv1);
+                        if (boundOffset(layer[uv] as TextureUV) !== undefined) {
+                            defines.push(names.offsetCustom);
+                            uniforms.push(names.offsetIndex);
+                        }
                     }
                     break;
                 }
@@ -135,11 +162,25 @@ export function bindSurfaceTextures(settings: SurfaceLayerSettings, material: Un
     }
 }
 
-/** Writes the uniforms the layers' live parameters set: their numbers, names and colours. */
+/**
+ * Writes the uniforms the layers' live parameters set: their numbers, names and colours, and
+ * where in the custom data each binding reads.
+ */
 export function writeSurfaceUniforms(settings: SurfaceLayerSettings, material: UniformTarget): void {
     for (const [def, value] of activeLayers(settings)) {
-        if (def.layout) continue;
+        if (def.layout) {
+            if (boundOffset(value as TextureUV) !== undefined) {
+                const indices = new Vector2();
+                boundOffsetIndices(value as TextureUV, indices);
+                material.setVector2(layoutNames(def).offsetIndex, indices);
+            }
+            continue;
+        }
         const layer = value as LayerRecord;
+        const bind = layerBindings(layer);
+        for (const key of Object.keys(bind ?? {})) {
+            material.setFloat(uniformNames(def, key).index, customDataIndex(bind![key]));
+        }
         for (const [key, field] of fieldsOf(def)) {
             const name = uniformNames(def, key).uniform;
             if (field.kind === 'number') {
@@ -150,6 +191,10 @@ export function writeSurfaceUniforms(settings: SurfaceLayerSettings, material: U
             } else if (field.kind === 'color3') {
                 const [x, y, z] = layer[key] as number[];
                 material.setVector3(name, new Vector3(x, y, z));
+            } else if (field.kind === 'textureUV' && layer[field.texture] && boundOffset(layer[key] as TextureUV)) {
+                const indices = new Vector2();
+                boundOffsetIndices(layer[key] as TextureUV, indices);
+                material.setVector2(textureNames(def, field.texture).offsetIndex, indices);
             }
         }
     }
@@ -262,7 +307,9 @@ export function surfaceDeclarations(lang: Language): string {
     for (const def of SURFACE_PIPELINE) {
         out.push(`#ifdef ${def.define}`);
         if (def.layout) {
-            out.push(uniformDeclaration(lang, layoutNames(def).transform, 'vec4'));
+            const names = layoutNames(def);
+            out.push(uniformDeclaration(lang, names.transform, 'vec4'));
+            out.push(`#ifdef ${names.offsetCustom}`, uniformDeclaration(lang, names.offsetIndex, 'vec2'), '#endif');
         }
         for (const [key, field] of fieldsOf(def)) {
             const type = uniformType(field);
@@ -273,8 +320,19 @@ export function surfaceDeclarations(lang: Language): string {
                 const optional = def.requires !== key;
                 if (optional) out.push(`#ifdef ${names.define}`);
                 out.push(samplerDeclaration(lang, names.sampler));
-                if (layoutOf(def, key) !== undefined) out.push(uniformDeclaration(lang, names.transform, 'vec4'));
+                if (layoutOf(def, key) !== undefined) {
+                    out.push(uniformDeclaration(lang, names.transform, 'vec4'));
+                    out.push(
+                        `#ifdef ${names.offsetCustom}`,
+                        uniformDeclaration(lang, names.offsetIndex, 'vec2'),
+                        '#endif'
+                    );
+                }
                 if (optional) out.push('#endif');
+            }
+            if (bindable(field)) {
+                const names = uniformNames(def, key);
+                out.push(`#ifdef ${names.custom}`, uniformDeclaration(lang, names.index, 'float'), '#endif');
             }
         }
         for (const derived of def.derived ?? []) {
@@ -284,6 +342,22 @@ export function surfaceDeclarations(lang: Language): string {
         out.push('#endif');
     }
     return out.join('\n');
+}
+
+/** Whether `field` can be bound to custom data by the layer's `bind`. */
+function bindable(field: SurfaceField): boolean {
+    return field.kind === 'input' || (field.kind === 'number' && field.bindable === true);
+}
+
+/** The custom data component at the `float` index `index` (an expression), in `lang`. */
+function customRead(index: string): string {
+    return `quarksCustomData(quarksCustom1, quarksCustom2, ${index})`;
+}
+
+/** `+ <the custom data pair at the vec2 uniform `indices`>` for a bound offset, in `lang`. */
+function customPair(lang: Language, indices: string): string {
+    const i = uniformRef(lang, indices);
+    return ` + ${lang === 'glsl' ? 'vec2' : 'vec2f'}(${customRead(`${i}.x`)}, ${customRead(`${i}.y`)})`;
 }
 
 /** `name` read from the material's uniforms in `lang`. */
@@ -300,14 +374,39 @@ function local(lang: Language, name: string, type: string, value: string): strin
     return lang === 'glsl' ? `    ${TYPES.glsl[type]} ${name} = ${value};` : `    let ${name} = ${value};`;
 }
 
-/** `uv` laid by the `vec4` uniform `transform`, on `vUV1` under `uv1`, on `vUV` otherwise. */
-function laidUV(lang: Language, name: string, transform: string, uv1: string, declare: 'let' | 'var' = 'let'): string {
+/**
+ * `uv` laid by the `vec4` uniform `transform`, on `vUV1` under `uv1`, on `vUV` otherwise, plus the
+ * custom data pair at the uniform `offsetIndex` under `offsetCustom`.
+ */
+function laidUV(
+    lang: Language,
+    name: string,
+    transform: string,
+    uv1: string,
+    offsetCustom: string,
+    offsetIndex: string
+): string {
     const t = uniformRef(lang, transform);
-    const decl = (source: string) =>
+    const decl = (source: string, extra: string) =>
         lang === 'glsl'
-            ? `    vec2 ${name} = ${varyingRef(lang, source)} * ${t}.xy + ${t}.zw;`
-            : `    ${declare} ${name} = ${varyingRef(lang, source)} * ${t}.xy + ${t}.zw;`;
-    return [`#ifdef ${uv1}`, decl('vUV1'), '#else', decl('vUV'), '#endif'].join('\n');
+            ? `    vec2 ${name} = ${varyingRef(lang, source)} * ${t}.xy + ${t}.zw${extra};`
+            : `    let ${name} = ${varyingRef(lang, source)} * ${t}.xy + ${t}.zw${extra};`;
+    const lay = (extra: string) => [`#ifdef ${uv1}`, decl('vUV1', extra), '#else', decl('vUV', extra), '#endif'];
+    return [`#ifdef ${offsetCustom}`, ...lay(customPair(lang, offsetIndex)), '#else', ...lay(''), '#endif'].join('\n');
+}
+
+/** A bound number read from custom data, kept within the field's range. */
+function boundValue(lang: Language, field: SurfaceField, index: string): string {
+    let value = customRead(uniformRef(lang, index));
+    if (field.kind === 'number' && field.min !== undefined) value = `max(${value}, ${float(field.min)})`;
+    if (field.kind === 'number' && field.max !== undefined) value = `min(${value}, ${float(field.max)})`;
+    return value;
+}
+
+/** A number as a shader float literal. */
+function float(value: number): string {
+    const text = String(value);
+    return /[.e]/.test(text) ? text : `${text}.0`;
 }
 
 /** Each layer's prologue: its parameters as locals and its textures' UVs. */
@@ -319,13 +418,27 @@ function prologues(lang: Language): string {
         for (const [key, field] of fieldsOf(def)) {
             const type = uniformType(field);
             const names = uniformNames(def, key);
-            if (type) {
+            if (field.kind === 'input') {
+                lines.push(
+                    `#ifdef ${names.custom}`,
+                    local(lang, names.local, 'float', boundValue(lang, field, names.index)),
+                    '#endif'
+                );
+            } else if (type && bindable(field)) {
+                lines.push(
+                    `#ifdef ${names.custom}`,
+                    local(lang, names.local, type, boundValue(lang, field, names.index)),
+                    '#else',
+                    local(lang, names.local, type, uniformRef(lang, names.uniform)),
+                    '#endif'
+                );
+            } else if (type) {
                 lines.push(local(lang, names.local, type, uniformRef(lang, names.uniform)));
             } else if (field.kind === 'texture' && layoutOf(def, key) !== undefined) {
                 const tex = textureNames(def, key);
                 const optional = def.requires !== key;
                 if (optional) lines.push(`#ifdef ${tex.define}`);
-                lines.push(laidUV(lang, tex.uv, tex.transform, tex.uv1));
+                lines.push(laidUV(lang, tex.uv, tex.transform, tex.uv1, tex.offsetCustom, tex.offsetIndex));
                 if (optional) lines.push('#endif');
             }
         }
@@ -389,7 +502,31 @@ ${gamma}
     return texel;
 }
 #endif`;
-    return `${sampleMap}\n${surfaceDeclarations(lang)}\n`;
+    const customData =
+        lang === 'glsl'
+            ? /* glsl */ `
+#ifdef CUSTOM_DATA
+varying vec4 vCustomData1;
+varying vec4 vCustomData2;
+// The component at index of the particle's custom data: 0 to 3 custom1.xyzw, 4 to 7 custom2.xyzw.
+float quarksCustomData(vec4 custom1, vec4 custom2, float index) {
+    vec4 stream = index < 3.5 ? custom1 : custom2;
+    float axis = index < 3.5 ? index : index - 4.0;
+    return dot(stream, vec4(lessThan(abs(vec4(axis) - vec4(0.0, 1.0, 2.0, 3.0)), vec4(0.5))));
+}
+#endif`
+            : /* wgsl */ `
+#ifdef CUSTOM_DATA
+varying vCustomData1: vec4f;
+varying vCustomData2: vec4f;
+// The component at index of the particle's custom data: 0 to 3 custom1.xyzw, 4 to 7 custom2.xyzw.
+fn quarksCustomData(custom1: vec4f, custom2: vec4f, index: f32) -> f32 {
+    let stream = select(custom2, custom1, index < 3.5);
+    let axis = select(index - 4.0, index, index < 3.5);
+    return dot(stream, select(vec4f(0.0), vec4f(1.0), abs(vec4f(axis) - vec4f(0.0, 1.0, 2.0, 3.0)) < vec4f(0.5)));
+}
+#endif`;
+    return `${sampleMap}\n${customData}\n${surfaceDeclarations(lang)}\n`;
 }
 
 /**
@@ -401,7 +538,9 @@ export function surfaceColor(lang: Language, tileBlend: boolean): string {
     const glsl = lang === 'glsl';
     const v = (name: string) => varyingRef(lang, name);
     const mapLayout = SURFACE_PIPELINE.find((def) => def.layout)!;
-    const {transform, uv1} = layoutNames(mapLayout);
+    const {transform, uv1, offsetCustom, offsetIndex} = layoutNames(mapLayout);
+    const mapOffset = (name: string, indent: string) =>
+        `${indent}#ifdef ${offsetCustom}\n${indent}    ${name} = ${name}${customPair(lang, offsetIndex)};\n${indent}#endif`;
     const t = uniformRef(lang, transform);
     const offsets = anyOn((def) => !!def[lang].uv);
     const texel = ['defined(USE_MAP)', ...anyOn((def) => !!def.readsTexel)].join(' || ');
@@ -442,6 +581,7 @@ ${zeroOffset}
     #else
         #ifdef ${mapLayout.define}
             ${mutable} mapUV2 = ${v('vUV2')} * ${t}.xy + ${t}.zw;
+${mapOffset('mapUV2', '            ')}
         #else
             ${mutable} mapUV2 = ${v('vUV2')};
         #endif
@@ -459,6 +599,10 @@ ${zeroOffset}
         : '';
     return `
     ${glsl ? 'vec4' : 'var'} baseColor = ${v('vColor')};
+#ifdef CUSTOM_DATA
+    ${glsl ? 'vec4' : 'let'} quarksCustom1 = ${v('vCustomData1')};
+    ${glsl ? 'vec4' : 'let'} quarksCustom2 = ${v('vCustomData2')};
+#endif
 #ifdef MAP_PREMULTIPLIED
     // A premultiplied map's alpha does not cover its colour: it only lets the frame through,
     // and is put on the alpha after the blend resolve (see blend.ts).
@@ -472,6 +616,9 @@ ${hookCode(lang, 'start')}
     ${mutable} mapUV = ${v('vUV')} * ${t}.xy + ${t}.zw;
 #else
     ${mutable} mapUV = ${v('vUV')};
+#endif
+#ifdef ${mapLayout.define}
+${mapOffset('mapUV', '    ')}
 #endif
 ${offsetBlock}
 #if ${texel}
