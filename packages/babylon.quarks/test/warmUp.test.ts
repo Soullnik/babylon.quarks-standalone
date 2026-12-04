@@ -608,8 +608,8 @@ describe('a batch made before its map loaded', () => {
         ps.gradientMap = {ramp};
         renderer.addSystem(ps);
         expect(batchDefines(renderer)).toContain('GRADIENT_MAP');
-        expect(batchDefines(renderer)).not.toContain('GRADIENT_MAP_LINEAR');
+        expect(batchDefines(renderer)).not.toContain('GRADIENT_MAP_RAMP_LINEAR');
         loadedAsSRGB(ramp);
-        expect(batchDefines(renderer)).toContain('GRADIENT_MAP_LINEAR');
+        expect(batchDefines(renderer)).toContain('GRADIENT_MAP_RAMP_LINEAR');
     });
 });

@@ -21,6 +21,11 @@ import trail_frag from './shaders/trail_frag.glsl';
 import trail_frag_wgsl from './shaders/trail_frag.wgsl';
 import trail_vert from './shaders/trail_vert.glsl';
 import trail_vert_wgsl from './shaders/trail_vert.wgsl';
+import type {SurfaceLayerSettings} from './surface/layerTypes';
+import {surfaceProgramParts} from './surface/shader';
+import {linearTexture} from './surface/textureUV';
+
+export {linearTexture};
 
 /**
  * The part of a batch's settings that decides its shader: the render mode, which textures and
@@ -51,11 +56,8 @@ export type ShaderSettings = Partial<
         | 'maxParticleSize'
         | 'lighting'
         | 'rim'
-        | 'mapUV'
-        | 'uvDistortion'
-        | 'gradientMap'
-        | 'erosion'
-    >;
+    > &
+    SurfaceLayerSettings;
 
 /** What the material needs to know about the depth texture soft particles read. */
 export interface ShaderDepth {
@@ -167,16 +169,6 @@ export function drawsAlongVelocity(renderMode: RenderMode): boolean {
  */
 export function samplesMap(settings: {renderMode: RenderMode; texture: unknown}): boolean {
     return settings.texture !== null || settings.renderMode === RenderMode.Mesh;
-}
-
-/**
- * Whether a colour texture's texels are read in linear space: its `gammaSpace` is false, as Babylon
- * reports for a texture in an sRGB GPU buffer (`useSRGBBuffer`), which the hardware decodes and
- * filters in linear space, or for one marked as holding linear colours. Every other colour texture
- * is in gamma space and converted in the shader. See `shaders/chunks/colorSpace.ts`.
- */
-export function linearTexture(texture: {gammaSpace?: boolean} | null | undefined): boolean {
-    return texture?.gammaSpace === false;
 }
 
 /**
@@ -376,7 +368,7 @@ function spriteShaderProgram(settings: ShaderSettings, context: ShaderContext): 
     if (envAtlas || rim) {
         uniforms.push('eyePosition');
     }
-    surfaceDefines(settings, defines, uniforms, samplers);
+    surfaceProgramParts(settings, defines, uniforms, samplers);
     imageProcessingDefines(settings, context, defines, uniforms, samplers);
     if (isMesh && readsUV1(settings) && context.meshUV2) {
         defines.push('MESH_UV2');
@@ -412,7 +404,7 @@ function trailShaderProgram(settings: ShaderSettings, context: ShaderContext): S
             defines.push('MAP_LINEAR');
         }
     }
-    surfaceDefines(settings, defines, uniforms, samplers);
+    surfaceProgramParts(settings, defines, uniforms, samplers);
     softDefines(settings, context, defines, uniforms, samplers);
     imageProcessingDefines(settings, context, defines, uniforms, samplers);
     if (readsUV1(settings)) {
@@ -544,48 +536,5 @@ function softDefines(
     if (settings.materialAlphaTest > 0) {
         defines.push('USE_ALPHATEST');
         uniforms.push('alphaTest');
-    }
-}
-
-/** The texture effects of `chunks/surface.ts`: the map's layout, distortion, gradient map and erosion. */
-function surfaceDefines(settings: ShaderSettings, defines: string[], uniforms: string[], samplers: string[]): void {
-    const {mapUV, uvDistortion, gradientMap, erosion} = settings;
-    if (readsUV1(settings)) {
-        defines.push('UV1');
-    }
-    if (mapUV) {
-        defines.push('MAP_TRANSFORM');
-        if (mapUV.channel === 1) {
-            defines.push('MAP_UV1');
-        }
-        uniforms.push('mapTransform');
-    }
-    if (uvDistortion) {
-        defines.push('UV_DISTORTION');
-        if (uvDistortion.mapUV.channel === 1) {
-            defines.push('UV_DISTORTION_UV1');
-        }
-        samplers.push('distortionMap');
-        uniforms.push('distortionTransform', 'distortionStrength');
-    }
-    if (gradientMap) {
-        defines.push('GRADIENT_MAP');
-        if (linearTexture(gradientMap.ramp)) {
-            defines.push('GRADIENT_MAP_LINEAR');
-        }
-        samplers.push('gradientMap');
-        uniforms.push('gradientMapRange', 'gradientMapChannel');
-    }
-    if (erosion) {
-        defines.push('EROSION');
-        uniforms.push('erosionParams', 'erosionEdgeColor');
-        if (erosion.mask) {
-            defines.push('EROSION_MASK');
-            if (erosion.maskUV.channel === 1) {
-                defines.push('EROSION_MASK_UV1');
-            }
-            samplers.push('erosionMask');
-            uniforms.push('erosionMaskTransform');
-        }
     }
 }

@@ -13,7 +13,7 @@
  *   effect colours are given, into the working space.
  * - `quarksFromLinear`: a colour in linear space into the working space: a texel of a texture
  *   whose `gammaSpace` is false, which an sRGB GPU buffer (`useSRGBBuffer`) reads as, decoding
- *   and filtering it in linear space in the hardware (see `MAP_LINEAR`, `GRADIENT_MAP_LINEAR`).
+ *   and filtering it in linear space in the hardware (see `MAP_LINEAR`, `GRADIENT_MAP_RAMP_LINEAR`).
  *
  * The vertex shaders take the particle colour in through `quarksParticleColor`, which multiplies
  * it by the material colour (`materialColor`, in gamma space like the particle's) once both are in

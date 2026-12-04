@@ -124,7 +124,7 @@ describe('texture effects', () => {
         renderer.update(3);
         const mat = materialOf(renderer, s);
         expect(defines(mat)).toContain('MAP_TRANSFORM');
-        expect(defines(mat)).not.toContain('MAP_UV1');
+        expect(defines(mat)).not.toContain('MAP_TRANSFORM_UV1');
         expect(uniforms(mat)).toContain('mapTransform');
         notifyBind(mat);
         const t = mat['_vectors4'].mapTransform;
@@ -150,13 +150,16 @@ describe('texture effects', () => {
         for (const s of all) {
             const mat = materialOf(renderer, s);
             expect(defines(mat)).toEqual(expect.arrayContaining(['GRADIENT_MAP', 'EROSION', 'EROSION_MASK']));
-            expect(samplers(mat)).toEqual(expect.arrayContaining(['gradientMap', 'erosionMask']));
-            expect(uniforms(mat)).toEqual(expect.arrayContaining(['erosionParams', 'erosionEdgeColor']));
-            expect(mat['_textures'].gradientMap).toBe(ramp);
+            expect(samplers(mat)).toEqual(expect.arrayContaining(['gradientRamp', 'erosionMask']));
+            expect(uniforms(mat)).toEqual(
+                expect.arrayContaining(['erosionSoftness', 'erosionEdgeWidth', 'erosionEdgeColor'])
+            );
+            expect(mat['_textures'].gradientRamp).toBe(ramp);
             expect(mat['_textures'].erosionMask).toBe(mask);
-            const params = mat['_vectors2'].erosionParams;
-            expect([params.x, params.y]).toEqual([0.1, 0.2].map((v) => expect.closeTo(v, 6)));
-            const channel = mat['_vectors4'].gradientMapChannel;
+            expect([mat['_floats'].erosionSoftness, mat['_floats'].erosionEdgeWidth]).toEqual(
+                [0.1, 0.2].map((v) => expect.closeTo(v, 6))
+            );
+            const channel = mat['_vectors4'].gradientChannel;
             expect([channel.x, channel.y, channel.z, channel.w]).toEqual([1, 0, 0, 0]);
             // Channel 0 everywhere: nothing reads the particle's own UV.
             expect(defines(mat)).not.toContain('UV1');
@@ -286,18 +289,18 @@ describe('texture effects', () => {
         const weights = (channel: GradientMapChannel) => {
             const s = system({gradientMap: {ramp, channel}});
             renderer.addSystem(s);
-            const v = materialOf(renderer, s)['_vectors4'].gradientMapChannel;
+            const v = materialOf(renderer, s)['_vectors4'].gradientChannel;
             return [v.x, v.y, v.z, v.w];
         };
         expect(weights('g')).toEqual([0, 1, 0, 0]);
         expect(weights('a')).toEqual([0, 0, 0, 1]);
         expect(weights('luminance')).toEqual([0.2126, 0.7152, 0.0722, 0].map((v) => expect.closeTo(v, 6)));
         for (const source of [particleFragGLSL, physicsFragGLSL, trailFragGLSL]) {
-            expect(source).toContain('dot(texColor, gradientMapChannel)');
-            expect(source).toContain('mix(texColor.a, 1.0, gradientMapChannel.a)');
+            expect(source).toContain('dot(texColor, gradient_channel)');
+            expect(source).toContain('mix(texColor.a, 1.0, gradient_channel.a)');
         }
         for (const source of [particleFragWGSL, physicsFragWGSL, trailFragWGSL]) {
-            expect(source).toContain('dot(texColor, uniforms.gradientMapChannel)');
+            expect(source).toContain('dot(texColor, gradient_channel)');
         }
     });
 
@@ -357,7 +360,7 @@ describe('texture effects', () => {
             renderer.update(0.1);
             renderer.update(0.1);
             expect(defines(materialOf(renderer, sprites))).toEqual(
-                expect.arrayContaining(['UV1', 'UV_DISTORTION_UV1'])
+                expect.arrayContaining(['UV1', 'UV_DISTORTION_MAP_UV1'])
             );
             const trailMat = materialOf(renderer, trail);
             expect(defines(trailMat)).toEqual(expect.arrayContaining(['UV1', 'EROSION_MASK_UV1']));
@@ -437,7 +440,7 @@ describe('texture effects', () => {
             const s = system({uTileCount: 4, mapUV: {channel: 1, scroll: [0.5, 0]}});
             renderer.addSystem(s);
             expect(defines(materialOf(renderer, s))).toEqual(
-                expect.arrayContaining(['UV1', 'MAP_TRANSFORM', 'MAP_UV1'])
+                expect.arrayContaining(['UV1', 'MAP_TRANSFORM', 'MAP_TRANSFORM_UV1'])
             );
             expect(normalizeMapUV({channel: 1})).toEqual({channel: 1, tiling: [1, 1], offset: [0, 0], scroll: [0, 0]});
         });
@@ -628,10 +631,10 @@ describe('texture effects', () => {
                 const mat = materialOf(renderer, s);
                 expect(defines(mat)).toContain('UV_DISTORTION');
                 expect(samplers(mat)).toContain('distortionMap');
-                expect(uniforms(mat)).toEqual(expect.arrayContaining(['distortionTransform', 'distortionStrength']));
+                expect(uniforms(mat)).toEqual(expect.arrayContaining(['distortionMapTransform', 'distortionStrength']));
                 notifyBind(mat);
                 expect(mat['_floats'].distortionStrength).toBeCloseTo(0.1, 6);
-                const t = mat['_vectors4'].distortionTransform;
+                const t = mat['_vectors4'].distortionMapTransform;
                 expect([t.x, t.y]).toEqual([2, 2]);
                 expect(t.z).toBeCloseTo(0.75, 6);
                 expect(t.w).toBeCloseTo(1.5, 6);

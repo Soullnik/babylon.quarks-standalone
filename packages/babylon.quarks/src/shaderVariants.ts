@@ -2,14 +2,10 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Vector3} from 'quarks.core';
 import {ShaderContext, ShaderImageProcessing, shaderProgram, ShaderProgram, ShaderSettings} from './shaderProgram';
-import {
-    normalizeErosion,
-    normalizeGradientMap,
-    normalizeMapUV,
-    normalizeMeshRim,
-    normalizeUVDistortion,
-    RenderMode,
-} from './VFXBatch';
+import {normalizeLayer, SurfaceLayerDefinition} from './surface/fields';
+import {SURFACE_LAYERS} from './surface/layers';
+import type {SurfaceLayerSettings} from './surface/layerTypes';
+import {normalizeMeshRim, RenderMode} from './VFXBatch';
 
 /**
  * One shader the library can compile: a {@link ShaderProgram} with the settings that produce it,
@@ -49,10 +45,7 @@ function bare(renderMode: RenderMode): ShaderSettings {
         lighting: renderMode === RenderMode.Mesh ? 'fixed' : undefined,
         renderAlignment: 'simulation',
         rim: undefined,
-        mapUV: undefined,
-        uvDistortion: undefined,
-        gradientMap: undefined,
-        erosion: undefined,
+        ...Object.fromEntries(SURFACE_LAYERS.map((def) => [def.name, undefined])),
     };
 }
 
@@ -163,50 +156,92 @@ const BLEND: Axis[] = [
     {name: 'opaque', settings: {materialTransparent: false}},
 ];
 
-/** Texture effects (`chunks/surface.ts`), alone and together, on both UV channels. */
+/**
+ * The value of `def` with every texture of `textures` set (its required one always), each laid on
+ * UV channel `channel`, and every switch of `switches` on; a layout layer tiled on `channel`.
+ */
+function layerVariant(
+    def: SurfaceLayerDefinition,
+    channel: 0 | 1,
+    textures: readonly string[],
+    switches: readonly string[] = [],
+    texture: BaseTexture = TEXTURE
+): unknown {
+    if (def.layout) {
+        return normalizeLayer(def, {channel, tiling: [2, 2]});
+    }
+    const value: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(def.fields)) {
+        if (field.kind === 'texture' && (key === def.requires || textures.includes(key))) value[key] = texture;
+        if (field.kind === 'textureUV') value[key] = {channel};
+        if (field.kind === 'boolean' && switches.includes(key)) value[key] = true;
+    }
+    return normalizeLayer(def, value);
+}
+
+/** The keys of `def`'s fields of `kind`. */
+function fieldKeys(def: SurfaceLayerDefinition, kind: string): string[] {
+    return Object.entries(def.fields)
+        .filter(([, field]) => field.kind === kind)
+        .map(([key]) => key);
+}
+
+/** Every layer with all its textures and switches, on `channel`, the map's layout on `mapChannel`. */
+function everyLayer(channel: 0 | 1, mapChannel: 0 | 1 = channel): SurfaceLayerSettings {
+    return Object.fromEntries(
+        SURFACE_LAYERS.map((def) => [
+            def.name,
+            layerVariant(def, def.layout ? mapChannel : channel, fieldKeys(def, 'texture'), fieldKeys(def, 'boolean')),
+        ])
+    );
+}
+
+/**
+ * The surface layers (`surface/layers.ts`), from their table: each alone with only what it
+ * requires, with each of its other textures, each texture on UV channel 1, and each switch on;
+ * then every layer together on channel 0, on channel 1, and the map alone on channel 1.
+ */
 const SURFACE: Axis[] = (() => {
-    const uv0 = normalizeMapUV({tiling: [2, 2]});
-    const uv1 = normalizeMapUV({channel: 1, tiling: [2, 2]});
-    const distortion0 = normalizeUVDistortion({map: TEXTURE});
-    const distortion1 = normalizeUVDistortion({map: TEXTURE, mapUV: {channel: 1}});
-    const gradient = normalizeGradientMap({ramp: TEXTURE});
-    const erosion = normalizeErosion({});
-    const erosionMask0 = normalizeErosion({mask: TEXTURE});
-    const erosionMask1 = normalizeErosion({mask: TEXTURE, maskUV: {channel: 1}});
-    return [
-        {name: 'map transform', settings: {mapUV: uv0}},
-        {name: 'map transform uv1', settings: {mapUV: uv1}},
-        {name: 'gradient map', settings: {gradientMap: gradient}},
-        {name: 'erosion', settings: {erosion}},
-        {name: 'erosion mask', settings: {erosion: erosionMask0}},
-        {name: 'erosion mask uv1', settings: {erosion: erosionMask1}},
-        {name: 'distortion', settings: {uvDistortion: distortion0}},
-        {name: 'distortion uv1', settings: {uvDistortion: distortion1}},
-        {
-            name: 'map transform distortion gradient erosion mask',
-            settings: {mapUV: uv0, uvDistortion: distortion0, gradientMap: gradient, erosion: erosionMask0},
-        },
-        {
-            name: 'map transform uv1 distortion gradient erosion',
-            settings: {mapUV: uv1, uvDistortion: distortion0, gradientMap: gradient, erosion},
-        },
-        {
-            name: 'every effect on uv1',
-            settings: {mapUV: uv1, uvDistortion: distortion1, gradientMap: gradient, erosion: erosionMask1},
-        },
-    ];
+    const axes: Axis[] = [];
+    for (const def of SURFACE_LAYERS) {
+        const name = (suffix: string) => (suffix ? `${def.name} ${suffix}` : def.name);
+        const textures = fieldKeys(def, 'texture').filter((key) => key !== def.requires);
+        axes.push({name: name(''), settings: {[def.name]: layerVariant(def, 0, [])}});
+        if (def.layout) {
+            axes.push({name: name('uv1'), settings: {[def.name]: layerVariant(def, 1, [])}});
+            continue;
+        }
+        for (const key of textures) {
+            axes.push({name: name(key), settings: {[def.name]: layerVariant(def, 0, [key])}});
+        }
+        for (const key of fieldKeys(def, 'textureUV')) {
+            const texture = (def.fields[key] as {texture: string}).texture;
+            axes.push({name: name(`${key} uv1`), settings: {[def.name]: layerVariant(def, 1, [texture])}});
+        }
+        for (const key of fieldKeys(def, 'boolean')) {
+            axes.push({name: name(key), settings: {[def.name]: layerVariant(def, 0, [], [key])}});
+        }
+    }
+    axes.push({name: 'every layer', settings: everyLayer(0)});
+    axes.push({name: 'every layer on uv1', settings: everyLayer(1)});
+    axes.push({name: 'every layer, map on uv1', settings: everyLayer(0, 1)});
+    return axes;
 })();
 
 /** A colour texture whose texels are read in linear space, as an sRGB buffer's are (see `linearTexture`). */
 const LINEAR_TEXTURE = {gammaSpace: false} as BaseTexture;
 
-/** The map and the gradient map's ramp in linear space. */
+/** The map, and with it each colour texture of a layer, in linear space. */
 const LINEAR_TEXTURES: Axis[] = [
     {name: 'linear map', settings: {texture: LINEAR_TEXTURE}},
-    {
-        name: 'linear map linear gradient',
-        settings: {texture: LINEAR_TEXTURE, gradientMap: normalizeGradientMap({ramp: LINEAR_TEXTURE})},
-    },
+    ...SURFACE_LAYERS.flatMap((def) =>
+        Object.entries(def.fields)
+            .filter(([, field]) => field.kind === 'texture' && field.content === 'color')
+            .map(([key]) => ({
+                name: `linear map linear ${def.name} ${key}`,
+                settings: {texture: LINEAR_TEXTURE, [def.name]: layerVariant(def, 0, [key], [], LINEAR_TEXTURE)},
+            }))
+    ),
 ];
 
 /** The targets the texture effects are tried on: one per vertex shader and fragment family. */
@@ -376,7 +411,7 @@ export function shaderVariants(): ShaderVariant[] {
             for (const blend of IMAGE_PROCESSING_BLEND) for (const map of MAP) add([target, ip, blend, map]);
 
     // With the rest of the fragment: soft, alpha-tested, fogged and with every texture effect.
-    const everySurface = SURFACE[SURFACE.length - 3];
+    const everySurface = SURFACE.find((axis) => axis.name === 'every layer')!;
     for (const target of TARGETS.filter((t) => SURFACE_TARGETS.includes(t.name)))
         for (const ip of IMAGE_PROCESSING) add([target, ip, everySurface, MAP[MAP.length - 1], EVERYTHING_ELSE]);
 

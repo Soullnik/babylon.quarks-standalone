@@ -107,6 +107,7 @@ import {
     normalizeGradientMap,
     normalizeMapUV,
     normalizeMeshRim,
+    normalizeSurfaceLayers,
     normalizeUVDistortion,
     ParticleErosion,
     ParticleErosionOptions,
@@ -118,6 +119,7 @@ import {
     RenderMode,
     SortMode,
     STRETCHED_LENGTH_FACTOR,
+    surfaceLayersOf,
     TextureUV,
 } from './VFXBatch';
 
@@ -1434,10 +1436,7 @@ export class ParticleSystem implements IParticleSystem {
             applyImageProcessing: parameters.applyImageProcessing ?? true,
             lighting: validLighting(parameters.lighting),
             rim: normalizeMeshRim(parameters.rim),
-            mapUV: normalizeMapUV(parameters.mapUV),
-            gradientMap: normalizeGradientMap(parameters.gradientMap),
-            erosion: normalizeErosion(parameters.erosion),
-            uvDistortion: normalizeUVDistortion(parameters.uvDistortion),
+            ...normalizeSurfaceLayers(parameters),
         };
         this.flip = parameters.flip;
         this.playbackSpeed = parameters.playbackSpeed ?? 1;
@@ -2404,10 +2403,7 @@ export class ParticleSystem implements IParticleSystem {
             behaviors: newBehaviors,
             lighting: this.lighting,
             rim: this.rim,
-            mapUV: this.mapUV,
-            gradientMap: this.gradientMap,
-            erosion: this.erosion,
-            uvDistortion: this.uvDistortion,
+            ...surfaceLayersOf(this.rendererSettings),
             scene: this.emitter.getScene(),
         });
         // A sub emitter behavior transforms by its parent system's emitter;

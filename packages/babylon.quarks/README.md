@@ -181,6 +181,33 @@ const system = new ParticleSystem({
 });
 ```
 
+## Texture effects
+
+A particle's surface is built by a fixed pipeline of layers, the same in every render mode
+(billboard, stretched, mesh, trail and beam) and in both GLSL and WGSL. Each layer is a setting of
+the system, off until set, and each of its textures has its own UV layout (`TextureUV`: UV channel,
+Tiling / Offset, and a scroll like Unreal's Panner).
+
+| Stage      | Setting         | What it does                                        | Reads the distorted UV        |
+| ---------- | --------------- | --------------------------------------------------- | ----------------------------- |
+| UV         | `mapUV`         | lays the main map                                   | —                             |
+| Distortion | `uvDistortion`  | a noise texture pushes the main map's UV            | no (its noise is undistorted) |
+| —          | the map         | sampled, sprite sheet cell and tile blend applied   | yes                           |
+| Gradient   | `gradientMap`   | a channel of the map picks a colour along a ramp    | the map's texel               |
+| —          | particle colour | multiplies the texel                                | —                             |
+| Erosion    | `erosion`       | the particle's alpha cuts a mask, with an edge band | no (its mask is undistorted)  |
+
+```ts
+const system = new ParticleSystem({
+    texture,
+    uvDistortion: {map: noise, strength: 0.05, mapUV: {scroll: [0, 0.5]}},
+    gradientMap: {ramp, channel: 'r'},
+    erosion: {mask: dissolve, maskUV: {channel: 1}, edgeWidth: 0.05, edgeColor: [3, 1.5, 0.5]},
+});
+```
+
+`SURFACE_LAYERS` describes every layer, its fields, defaults and ranges, for tools and editors.
+
 ## Author & load effects
 
 Design an effect with one of these tools, then load the exported JSON with `QuarksLoader`. [Authoring an effect](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/AUTHORING.md) walks through the editor step by step:

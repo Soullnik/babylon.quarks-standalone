@@ -37,6 +37,7 @@ import {disposeEffect, retainEffectResources} from './effectResources';
 import {upgradeEffectNodes} from './formatMigrations';
 import {ensureTriangleIndices} from './geometryUtil';
 import {fileNodeId, setQuarksNodeId} from './nodeId';
+import {surfaceLayersFromJSON} from './surface/layers';
 import {colorAttributeRGBA} from './system/geometry';
 import type {ParticleSystemJSONParameters} from './system/types';
 import {setTextureSourceUrl} from './textureSource';
@@ -1312,32 +1313,12 @@ export class QuarksLoader {
             if (matDef.rim && typeof matDef.rim === 'object') {
                 matInfo.rim = matDef.rim;
             }
-            // Texture effects (QuarksMaterial): mapUV {channel, tiling, offset, scroll},
-            // gradientMap {ramp (texture uuid), channel},
-            // erosion {mask (texture uuid), maskUV {channel, tiling, offset, scroll}, softness, edgeWidth,
-            // edgeColor}.
-            if (matDef.mapUV && typeof matDef.mapUV === 'object') {
-                matInfo.mapUV = matDef.mapUV;
-            }
-            if (matDef.gradientMap && typeof matDef.gradientMap === 'object') {
-                matInfo.gradientMap = {
-                    ...matDef.gradientMap,
-                    ramp: texture(matDef.gradientMap.ramp),
-                };
-            }
-            if (matDef.erosion && typeof matDef.erosion === 'object') {
-                matInfo.erosion = {
-                    ...matDef.erosion,
-                    mask: texture(matDef.erosion.mask),
-                };
-            }
-            // uvDistortion {map (texture uuid), mapUV {channel, tiling, offset, scroll}, strength}.
-            if (matDef.uvDistortion && typeof matDef.uvDistortion === 'object') {
-                matInfo.uvDistortion = {
-                    ...matDef.uvDistortion,
-                    map: texture(matDef.uvDistortion.map),
-                };
-            }
+            // Surface layers (QuarksMaterial): each its own field, its textures by uuid; see
+            // SURFACE_LAYERS. Their values are normalised by the system.
+            Object.assign(
+                matInfo,
+                surfaceLayersFromJSON(matDef, (ref) => texture(ref as MaterialTextureRef | undefined))
+            );
 
             // QuarksMaterial (what `materialMeta` in system/serialization.ts writes) writes `alphaMode`
             // directly as a Babylon alpha-mode constant; three.js materials (MeshBasicMaterial

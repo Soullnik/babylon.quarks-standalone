@@ -6,6 +6,37 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`SURFACE_LAYERS`: the texture effects of a particle's surface as one table.** `mapUV`,
+  `uvDistortion`, `gradientMap` and `erosion` are each declared once: their fields (kind, default,
+  range, label and description), their textures and the `TextureUV` each is laid by, their stage in
+  the pipeline and their GLSL and WGSL code. Normalisation, batching, the material's defines,
+  uniforms and samplers, binding and the file fields are derived from the table (and the schema is
+  tested against it), so
+  each behaves the same in every render mode and both shader languages, and an editor can build
+  its panels from the declarations (`SurfaceLayerDefinition`, `SurfaceField`). The order is fixed
+  by stage (`SURFACE_STAGES`: UV, distortion, mask, gradient, erosion) and documented on
+  `SURFACE_LAYERS`; only the main map reads the distorted UV. `surfaceLayer(name)`,
+  `normalizeSurfaceLayer(name, value)` and `surfaceLayerEqual(name, a, b)` work on any layer; the
+  per-layer helpers (`normalizeErosion`, `erosionEqual` and the rest) remain and call them.
+- **Types for the table**: `SurfaceLayerName`, `SurfaceLayerValues`, `SurfaceLayerOptions`,
+  `SurfaceLayerSettings`, `SurfaceLayerParameters`, and, for a material entry,
+  `SurfaceLayerJSON<name>` and `SurfaceLayersJSON`. `VFXBatchSettings`, `ParticleSystemParameters`
+  and `QuarksMaterialJSON` take their layer fields from them; the fields are the same as before.
+
+### Changed
+
+- **The shader inputs of the texture effects are named after their layer.** Each texture is
+  `<prefix><Texture>` with `<…>Transform` and `<DEFINE>_<TEXTURE>_UV1`, each number, name or colour
+  `<prefix><Field>`. So `gradientMap` (sampler) is `gradientRamp`, `gradientMapChannel`
+  `gradientChannel`, `gradientMapRange` `gradientRange`, `GRADIENT_MAP_LINEAR`
+  `GRADIENT_MAP_RAMP_LINEAR`; `erosionParams` is split into `erosionSoftness` and
+  `erosionEdgeWidth`; `distortionTransform` is `distortionMapTransform`, `UV_DISTORTION_UV1`
+  `UV_DISTORTION_MAP_UV1`; `MAP_UV1` is `MAP_TRANSFORM_UV1`. Defines and uniforms are not part of
+  the 1.x contract (`onProgramCompiledObservable` reports them for diagnostics); the effects look
+  exactly as before, pixel for pixel, and files load and save as before.
+
 ## [1.1.0] — 2026-11-30
 
 ### Added

@@ -221,8 +221,9 @@ describe('live parameters: uniform values change in place', () => {
         expect(renderer.batches).toHaveLength(1);
         expect(batchOf(renderer, s)).toBe(batch);
         expect(materialOf(renderer, s)).toBe(material);
-        const params = uniforms(material)._vectors2.erosionParams;
-        expect([params.x, params.y]).toEqual([0.3, 0.4]);
+        expect([uniforms(material)._floats.erosionSoftness, uniforms(material)._floats.erosionEdgeWidth]).toEqual([
+            0.3, 0.4,
+        ]);
         const color = uniforms(material)._vectors3.erosionEdgeColor;
         expect([color.x, color.y, color.z]).toEqual([0, 1, 0]);
         expect(batch.settings.erosion?.edgeWidth).toBe(0.4);
@@ -255,7 +256,7 @@ describe('live parameters: uniform values change in place', () => {
         frame(renderer);
         expect(materialOf(renderer, s)).toBe(material);
         expect(uniforms(material)._floats.distortionStrength).toBeCloseTo(0.2, 6);
-        const channel = uniforms(material)._vectors4.gradientMapChannel;
+        const channel = uniforms(material)._vectors4.gradientChannel;
         expect([channel.x, channel.y, channel.z, channel.w]).toEqual([0, 0, 0, 1]);
         renderer.dispose();
     });
@@ -343,8 +344,8 @@ describe('live parameters: uniform values change in place', () => {
         expect(batchOf(renderer, a)).toBe(batch);
         expect(materialOf(renderer, a)).toBe(material);
         expect(batchOf(renderer, b)).not.toBe(batch);
-        expect(uniforms(materialOf(renderer, a))._vectors2.erosionParams.x).toBe(0.1);
-        expect(uniforms(materialOf(renderer, b))._vectors2.erosionParams.x).toBe(0.5);
+        expect(uniforms(materialOf(renderer, a))._floats.erosionSoftness).toBe(0.1);
+        expect(uniforms(materialOf(renderer, b))._floats.erosionSoftness).toBe(0.5);
         renderer.dispose();
     });
 
@@ -391,7 +392,7 @@ describe('live parameters: uniform values change in place', () => {
         s.erosion = {softness: 0.7};
         frame(renderer);
         expect(materialOf(renderer, s)).toBe(material);
-        expect(uniforms(material)._vectors2.erosionParams.x).toBe(0.7);
+        expect(uniforms(material)._floats.erosionSoftness).toBe(0.7);
         renderer.dispose();
     });
 });

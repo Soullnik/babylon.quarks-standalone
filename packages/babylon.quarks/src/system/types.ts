@@ -27,14 +27,11 @@ import type {
 import type {
     MeshLighting,
     MeshRim,
-    ParticleErosionOptions,
-    ParticleGradientMap,
-    ParticleUVDistortionOptions,
     RenderAlignment,
     RenderFace,
     RenderMode,
     SortMode,
-    TextureUV,
+    SurfaceLayerParameters,
 } from '../VFXBatch';
 import type {GeometryEntry, QuarksMaterialJSON} from '../effectDocumentJSON';
 import type {TrailOptions} from '../trailSettings';
@@ -213,9 +210,11 @@ export type BeamEnd =
 
 /**
  * Settings for a new {@link ParticleSystem}. Every one is optional: a setting left out takes the
- * default named on it, the same default `fromJSON` gives a file that leaves it out.
+ * default named on it, the same default `fromJSON` gives a file that leaves it out. The surface
+ * layers (`mapUV`, `uvDistortion`, `gradientMap`, `erosion`, see {@link SURFACE_LAYERS}) are given
+ * each partial, or left out for none.
  */
-export interface ParticleSystemParameters {
+export interface ParticleSystemParameters extends SurfaceLayerParameters {
     /** What the system does once it has finished, see {@link StopAction}. Default `'none'`. */
     stopAction?: StopAction;
     /** See {@link ParticleSystem.looping}. Default true. */
@@ -339,14 +338,6 @@ export interface ParticleSystemParameters {
     lighting?: MeshLighting;
     /** Rim (Fresnel) term on mesh particles, see {@link ParticleSystem.rim}. Default none. */
     rim?: Partial<MeshRim>;
-    /** The main map's layout, see {@link ParticleSystem.mapUV}. Default as drawn. */
-    mapUV?: Partial<TextureUV>;
-    /** Colour ramp for the map, see {@link ParticleSystem.gradientMap}. Default none. */
-    gradientMap?: Partial<ParticleGradientMap>;
-    /** Alpha erosion, see {@link ParticleSystem.erosion}. Default none. */
-    erosion?: ParticleErosionOptions;
-    /** Map UV distortion, see {@link ParticleSystem.uvDistortion}. Default none. */
-    uvDistortion?: ParticleUVDistortionOptions;
     /** Multiplier on the time the system is advanced by, see {@link ParticleSystem.playbackSpeed}. Default 1. */
     playbackSpeed?: number;
     /** What the system does while off screen, see {@link CullingMode}. Default `'always'`. */

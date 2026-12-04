@@ -23,14 +23,11 @@ import {
     MeshLighting,
     MeshLightingSettings,
     MeshRim,
-    ParticleErosion,
-    ParticleGradientMap,
-    ParticleUVDistortion,
     RenderAlignment,
     RenderFace,
     RenderMode,
     SortMode,
-    TextureUV,
+    SurfaceLayerSettings,
     VFXBatch,
 } from './VFXBatch';
 
@@ -52,7 +49,7 @@ import {
  * Prefer the system's own setters, which also move it to a matching batch; after changing a
  * field directly, set {@link ParticleSystem.neededToUpdateRender}.
  */
-export interface VFXBatchSettings {
+export interface VFXBatchSettings extends SurfaceLayerSettings {
     /** Mesh particles' vertex positions, see {@link ParticleSystem.instancingGeometry}. A quad for other modes. */
     instancingGeometry: Float32Array;
     /** Triangle indices into {@link instancingGeometry}. */
@@ -189,14 +186,6 @@ export interface VFXBatchSettings {
     lighting?: MeshLighting;
     /** Rim (Fresnel) term on mesh particles; unset draws none. See {@link MeshRim}. */
     rim?: MeshRim;
-    /** How the main map is laid over the particle, see {@link TextureUV}. Unset: as drawn. Systems that differ are batched apart. */
-    mapUV?: TextureUV;
-    /** Colour ramp the map is recoloured through, see {@link ParticleGradientMap}. Unset: none. Systems that differ are batched apart. */
-    gradientMap?: ParticleGradientMap;
-    /** Map UV distortion by a noise texture, see {@link ParticleUVDistortion}. Unset: none. Systems that differ are batched apart. */
-    uvDistortion?: ParticleUVDistortion;
-    /** Alpha erosion (dissolve / wipe), see {@link ParticleErosion}. Unset: none. Systems that differ are batched apart. */
-    erosion?: ParticleErosion;
 }
 
 /**

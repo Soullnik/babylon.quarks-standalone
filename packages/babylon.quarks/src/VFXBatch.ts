@@ -14,10 +14,12 @@ import {IParticleSystem, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
-import {GRADIENT_MAP_WEIGHTS, MeshLightingSettings, readsUV1, StoredBatchSettings, TextureUV} from './batchSettings';
+import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
-import {imageProcessingParts, linearTexture, ShaderImageProcessing} from './shaderProgram';
+import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
 import {DepthBinding, softDepthParams} from './softDepth';
+import {bindSurfaceTextures, surfaceBindWriter, surfaceColorTextures, writeSurfaceUniforms} from './surface/shader';
+import {linearTexture} from './surface/textureUV';
 import {installTransparentSort, setSortingFudge} from './transparentSort';
 
 export * from './batchSettings';
@@ -409,77 +411,28 @@ export abstract class VFXBatch {
     }
 
     /**
-     * Sets the material colour, the texture effects' textures and constants, and advances their
+     * Sets the material colour, the surface layers' textures and constants, and advances their
      * scrolling on every bind.
      */
     protected bindSurface(material: ShaderMaterial): void {
         this.writeMaterialColor(material);
-        const {mapUV, uvDistortion, gradientMap, erosion} = this.settings;
-        if (uvDistortion?.map) {
-            material.setTexture('distortionMap', uvDistortion.map);
-        }
-        if (gradientMap?.ramp) {
-            material.setTexture('gradientMap', gradientMap.ramp);
-        }
-        if (erosion?.mask) {
-            material.setTexture('erosionMask', erosion.mask);
-        }
+        bindSurfaceTextures(this.settings, material);
         this.writeSurfaceParams(material);
-        if (!mapUV && !uvDistortion && !erosion?.mask && !gradientMap) {
+        // Written to the material for the next bind and to the bound effect for this one:
+        // ShaderMaterial uploads its values before the bind observers run. The layers are read off
+        // the settings on every bind, so a live change to a tiling or scroll reaches the next draw.
+        const write = surfaceBindWriter(() => this.settings);
+        if (!write) {
             return;
         }
-        // Wrapped on the CPU: a raw speed × time grows until float32 UVs lose their fraction.
-        // Over two repeats, not one: a mirrored texture repeats every two, and
-        // wrapped over one it jumped to its mirror image at every wrap.
-        const wrap = (value: number) => value - 2 * Math.floor(value / 2);
-        const mapTransform = new BVector4();
-        const distortionTransform = new BVector4();
-        const maskTransform = new BVector4();
-        const gradientRange = new BVector2(0, 1);
-        // Only the scroll is wrapped: an offset is kept as given, so a clamped
-        // texture moved off its edge stays moved.
-        const transform = (uv: TextureUV, time: number, out: BVector4) =>
-            out.set(
-                uv.tiling[0],
-                uv.tiling[1],
-                uv.offset[0] + wrap(uv.scroll[0] * time),
-                uv.offset[1] + wrap(uv.scroll[1] * time)
-            );
-        // Written to the material for the next bind and to the bound effect for
-        // this one: ShaderMaterial uploads its values before the bind observers run.
-        // The layouts are read off the settings on every bind, so a live change
-        // to a tiling or scroll reaches the next draw.
-        const write = () => {
-            const time = this.time;
-            const effect = material.getEffect();
-            const {mapUV, uvDistortion, gradientMap, erosion} = this.settings;
-            if (mapUV) {
-                transform(mapUV, time, mapTransform);
-                material.setVector4('mapTransform', mapTransform);
-                effect?.setVector4('mapTransform', mapTransform);
-            }
-            if (uvDistortion) {
-                transform(uvDistortion.mapUV, time, distortionTransform);
-                material.setVector4('distortionTransform', distortionTransform);
-                effect?.setVector4('distortionTransform', distortionTransform);
-            }
-            if (erosion?.mask) {
-                transform(erosion.maskUV, time, maskTransform);
-                material.setVector4('erosionMaskTransform', maskTransform);
-                effect?.setVector4('erosionMaskTransform', maskTransform);
-            }
-            if (gradientMap?.ramp) {
-                // Texel centres of the first and last texel, so a repeating
-                // ramp does not blend its two ends at black and white.
-                const width = gradientMap.ramp.getSize().width;
-                const half = width > 0 ? 0.5 / width : 0;
-                gradientRange.set(half, 1 - half);
-                material.setVector2('gradientMapRange', gradientRange);
-                effect?.setVector2('gradientMapRange', gradientRange);
-            }
+        // One array for every bind: the observer runs each draw.
+        const targets: [ShaderMaterial, Effect | null] = [material, null];
+        const bind = () => {
+            targets[1] = material.getEffect();
+            write(this.time, targets);
         };
-        write();
-        material.onBindObservable.add(write);
+        bind();
+        material.onBindObservable.add(bind);
     }
 
     /** Writes the material colour and its scale, see {@link VFXBatchSettings.materialColor}. */
@@ -489,23 +442,9 @@ export abstract class VFXBatch {
         material.setFloat('materialColorScale', this.settings.materialColorScale);
     }
 
-    /** Writes the texture effects' constants (the uniforms their live parameters set). */
+    /** Writes the surface layers' constants (the uniforms their live parameters set). */
     private writeSurfaceParams(material: ShaderMaterial): void {
-        const {uvDistortion, gradientMap, erosion} = this.settings;
-        if (uvDistortion?.map) {
-            material.setFloat('distortionStrength', uvDistortion.strength);
-        }
-        if (gradientMap?.ramp) {
-            const [r, g, b, a] = GRADIENT_MAP_WEIGHTS[gradientMap.channel];
-            material.setVector4('gradientMapChannel', new BVector4(r, g, b, a));
-        }
-        if (erosion) {
-            material.setVector2('erosionParams', new BVector2(erosion.softness, erosion.edgeWidth));
-            material.setVector3(
-                'erosionEdgeColor',
-                new BVector3(erosion.edgeColor[0], erosion.edgeColor[1], erosion.edgeColor[2])
-            );
-        }
+        writeSurfaceUniforms(this.settings, material);
     }
 
     /**
@@ -919,11 +858,12 @@ export abstract class VFXBatch {
     }
 
     /**
-     * Waits for the map and the gradient ramp: a KTX2 in an sRGB format turns its `gammaSpace`
-     * false only once loaded, and the program reads its texels by it (`MAP_LINEAR`). @internal
+     * Waits for the map and the surface layers' colour textures (the gradient ramp): a KTX2 in an
+     * sRGB format turns its `gammaSpace` false only once loaded, and the program reads its texels
+     * by it (`MAP_LINEAR`). @internal
      */
     protected rebuildOnColorSpaces(): void {
-        for (const texture of [this.settings.texture, this.settings.gradientMap?.ramp]) {
+        for (const texture of [this.settings.texture, ...surfaceColorTextures(this.settings)]) {
             const linear = linearTexture(texture);
             this.rebuildOnLoad(texture, () => linearTexture(texture) !== linear);
         }
