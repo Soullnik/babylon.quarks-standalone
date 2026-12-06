@@ -78,12 +78,14 @@ describe('TrailBatch', () => {
         }
 
         const batch = getTrailBatch(renderer);
-        const widthBuffer = batch['widthBuffer'] as Float32Array;
+        const sideWidthBuffer = batch['sideWidthBuffer'] as Float32Array;
         expect(system.particleNum).toBeGreaterThan(0);
         expect(batch.mesh.isEnabled()).toBe(true);
         expect(batch.mesh.subMeshes[0].indexCount).toBeGreaterThan(0);
         expect(batch.mesh.subMeshes[0].verticesCount).toBeGreaterThan(0);
-        expect(widthBuffer[0]).toBeGreaterThan(1);
+        // The first vertex's side, then its width.
+        expect(sideWidthBuffer[0]).toBe(1);
+        expect(sideWidthBuffer[1]).toBeGreaterThan(1);
 
         renderer.dispose();
         system.dispose();

@@ -2,6 +2,68 @@ import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Color3} from '@babylonjs/core/Maths/math.color';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import type {Vector3Like} from 'quarks.core';
+import type {SurfaceLayerSettings} from './surface/layerTypes';
+
+export type {CustomDataAxis, CustomDataComponent, CustomDataPair, CustomDataStreamName} from './surface/customData';
+export {SURFACE_STAGES} from './surface/fields';
+export type {
+    SurfaceBooleanField,
+    SurfaceColorField,
+    SurfaceDerivedUniform,
+    SurfaceEnumField,
+    SurfaceField,
+    SurfaceFieldInfo,
+    SurfaceHook,
+    SurfaceInputField,
+    SurfaceLayerDefinition,
+    SurfaceNumberField,
+    SurfaceShaderCode,
+    SurfaceStage,
+    SurfaceTextureField,
+    SurfaceTextureUVField,
+} from './surface/fields';
+export {
+    EROSION_DEFAULT_SOFTNESS,
+    erosionEqual,
+    GRADIENT_MAP_WEIGHTS,
+    gradientMapEqual,
+    mapUVEqual,
+    normalizeErosion,
+    normalizeGradientMap,
+    normalizeMapUV,
+    normalizeSurfaceLayer,
+    normalizeSurfaceLayers,
+    normalizeUVDistortion,
+    readsUV1,
+    SURFACE_LAYERS,
+    surfaceLayer,
+    surfaceLayerEqual,
+    surfaceLayersOf,
+    UV_DISTORTION_DEFAULT_STRENGTH,
+    UV_DISTORTION_DEFAULT_UV,
+    uvDistortionEqual,
+} from './surface/layers';
+export type {
+    GradientMapChannel,
+    ParticleErosion,
+    ParticleErosionBindings,
+    ParticleErosionOptions,
+    ParticleGradientMap,
+    ParticleGradientMapBindings,
+    ParticleMask,
+    ParticleMaskOptions,
+    ParticleUVDistortion,
+    ParticleUVDistortionBindings,
+    ParticleUVDistortionOptions,
+    SurfaceLayerName,
+    SurfaceLayerOptions,
+    SurfaceLayerParameters,
+    SurfaceLayerSettings,
+    SurfaceLayerValues,
+    TextureChannel,
+} from './surface/layerTypes';
+export {normalizeTextureUV, textureUVEqual, textureUVToJSON} from './surface/textureUV';
+export type {TextureUV, TextureUVBindings, UVChannel} from './surface/textureUV';
 
 // The settings a batch's systems share and the helpers that normalise and compare them. They live
 // apart from VFXBatch so the batch key (batchKey.ts) can read them without importing the batch.
@@ -208,319 +270,12 @@ export function meshRimEqual(a: MeshRim | undefined, b: MeshRim | undefined): bo
 }
 
 /**
- * Which texture coordinates a texture is sampled with, as Unity's UV channels
- * and Niagara's ribbon UV0 / UV1:
- *
- * - `0`: the particle's first UV, with the sprite sheet's cell applied: on a
- *   sheet the current frame's cell, on a trail the cell's stretch along it, on
- *   a mesh its first UV set. Read before the map's own layout and distortion,
- *   so a texture on it does not move with them.
- * - `1`: the particle's own UV, never moved by the sheet. The whole quad on a
- *   billboard, a stretched billboard or a beam (mirrored with the quad when it
- *   flips); on a trail U along it the way the map's runs (from the tail, or
- *   from the head with `uvFromHead`) and V across it; on a mesh its second UV
- *   set (`instancingUVs2`), or its first when it has none.
- *
- * A mesh can then repeat its picture along UV0 while a mask on UV1 runs once
- * across its whole length, as a lightmap UV does in a game engine.
- */
-export type UVChannel = 0 | 1;
-
-/**
- * How a texture is laid over the particle: its UV channel, then tiling and
- * offset as in Unity's material Tiling / Offset, then a scroll on the
- * renderer's clock as Unreal's Panner. Sampled at
- * `uv(channel) * tiling + offset + scroll * time`; the offset is used as
- * given, so a clamped texture can be moved off its edge, and only the
- * scroll's share is wrapped (over two repeats, so a mirrored texture stays
- * seamless). A texture that scrolls or tiles should repeat.
- */
-export interface TextureUV {
-    /** See {@link UVChannel}. Default 0. */
-    channel: UVChannel;
-    /** Repeats across the channel's 0…1, `[u, v]`. Default `[1, 1]`. */
-    tiling: [number, number];
-    /** Added after tiling, in texture UV units. Default `[0, 0]`. */
-    offset: [number, number];
-    /** UV units per second on the renderer's clock. Default `[0, 0]`. */
-    scroll: [number, number];
-}
-
-/** A complete {@link TextureUV} from a partial one, with `defaults` under the fields left out. */
-export function normalizeTextureUV(
-    uv: Partial<TextureUV> | null | undefined,
-    defaults: Partial<TextureUV> = {}
-): TextureUV {
-    const source = uv && typeof uv === 'object' ? uv : {};
-    const num = (value: unknown, fallback: number) =>
-        typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-    const pair = (value: unknown, fallback: [number, number]): [number, number] =>
-        Array.isArray(value) ? [num(value[0], fallback[0]), num(value[1], fallback[1])] : [fallback[0], fallback[1]];
-    const channel = source.channel ?? defaults.channel;
-    return {
-        channel: channel === 1 ? 1 : 0,
-        tiling: pair(source.tiling, defaults.tiling ?? [1, 1]),
-        offset: pair(source.offset, defaults.offset ?? [0, 0]),
-        scroll: pair(source.scroll, defaults.scroll ?? [0, 0]),
-    };
-}
-
-/** True when both lay a texture the same way. */
-export function textureUVEqual(a: TextureUV, b: TextureUV): boolean {
-    return (
-        a === b ||
-        (a.channel === b.channel &&
-            a.tiling[0] === b.tiling[0] &&
-            a.tiling[1] === b.tiling[1] &&
-            a.offset[0] === b.offset[0] &&
-            a.offset[1] === b.offset[1] &&
-            a.scroll[0] === b.scroll[0] &&
-            a.scroll[1] === b.scroll[1])
-    );
-}
-
-/** The fields of `uv` that differ from `defaults`, for JSON written only when set. */
-export function textureUVToJSON(uv: TextureUV, defaults: Partial<TextureUV> = {}): Partial<TextureUV> | undefined {
-    const base = normalizeTextureUV(undefined, defaults);
-    const json: Partial<TextureUV> = {};
-    if (uv.channel !== base.channel) json.channel = uv.channel;
-    if (uv.tiling[0] !== base.tiling[0] || uv.tiling[1] !== base.tiling[1]) json.tiling = [...uv.tiling];
-    if (uv.offset[0] !== base.offset[0] || uv.offset[1] !== base.offset[1]) json.offset = [...uv.offset];
-    if (uv.scroll[0] !== base.scroll[0] || uv.scroll[1] !== base.scroll[1]) json.scroll = [...uv.scroll];
-    return Object.keys(json).length > 0 ? json : undefined;
-}
-
-/**
- * Which value of the map's texel picks the colour along a gradient map's
- * ramp: one channel, so a texture can pack several masks (Unreal's and
- * Unity's channel-packed textures), or the Rec. 709 luminance of its colour.
- */
-export type GradientMapChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
-
-/**
- * A gradient map (colour ramp): the map is recoloured by looking its
- * {@link channel} up along U of {@link ramp}. Without a map the lookup reads
- * white, so the ramp's right-hand end tints every particle, in every render
- * mode alike. See {@link VFXBatchSettings.gradientMap}.
- */
-export interface ParticleGradientMap {
-    /**
-     * The ramp, read along U at mid V: low values on the left. Make it without
-     * mipmaps and clamped. Required: without one there is no gradient map.
-     */
-    ramp: BaseTexture | null;
-    /**
-     * The texel value the ramp is looked up by. Default `'r'`. With `'a'` the
-     * ramp's alpha becomes the texel's alpha, so a soft shape can glow at its
-     * fringe and stay solid at its heart; with any other channel the ramp's
-     * alpha multiplies the map's.
-     */
-    channel: GradientMapChannel;
-}
-
-/** The weights a texel is dotted with to look up the ramp, per {@link GradientMapChannel}. */
-export const GRADIENT_MAP_WEIGHTS: Readonly<Record<GradientMapChannel, readonly [number, number, number, number]>> = {
-    r: [1, 0, 0, 0],
-    g: [0, 1, 0, 0],
-    b: [0, 0, 1, 0],
-    a: [0, 0, 0, 1],
-    luminance: [0.2126, 0.7152, 0.0722, 0],
-};
-
-/** A complete gradient map, or undefined when unset or without a ramp. */
-export function normalizeGradientMap(
-    gradientMap: Partial<ParticleGradientMap> | null | undefined
-): ParticleGradientMap | undefined {
-    if (!gradientMap || typeof gradientMap !== 'object' || !gradientMap.ramp) {
-        return undefined;
-    }
-    const channel = gradientMap.channel;
-    return {
-        ramp: gradientMap.ramp,
-        channel: channel !== undefined && channel in GRADIENT_MAP_WEIGHTS ? channel : 'r',
-    };
-}
-
-/** True when both recolour the same way (or both not at all). */
-export function gradientMapEqual(a: ParticleGradientMap | undefined, b: ParticleGradientMap | undefined): boolean {
-    return a === b || (!!a && !!b && a.ramp === b.ramp && a.channel === b.channel);
-}
-
-/**
- * Alpha erosion: the particle's alpha decides how much of its shape is left
- * instead of how transparent it is, so `ColorOverLife` fading alpha out
- * dissolves (noise mask) or wipes (gradient mask) the shape away. See
- * {@link VFXBatchSettings.erosion}.
- */
-export interface ParticleErosion {
-    /**
-     * Mask whose red channel orders what goes first, laid by {@link maskUV}.
-     * Null: the map's own alpha, so a soft shape shrinks from its edges.
-     */
-    mask: BaseTexture | null;
-    /**
-     * How the mask is laid over the particle, see {@link TextureUV}. On UV
-     * channel 1 a gradient mask wipes a whole trail or mesh however its map
-     * repeats. Default channel 0, untiled, still.
-     */
-    maskUV: TextureUV;
-    /** Width of the soft transition at the cut, in mask units. Default 0.05. */
-    softness: number;
-    /** Width of the glowing band above the cut, in mask units; 0 (default) draws none. */
-    edgeWidth: number;
-    /** Colour added in the edge band, in gamma space like the particle colours, may exceed 1. Default `[1, 1, 1]`. */
-    edgeColor: [number, number, number];
-}
-// Limits worth knowing: with neither a mask nor a map there is
-// nothing to order the cut by, so the shape goes all at once near alpha 0.
-// Scrolling runs on the renderer's clock, not a system's playback speed.
-
-/** {@link ParticleErosion} as given: any field may be left out, the mask's layout too. */
-export type ParticleErosionOptions = Partial<Omit<ParticleErosion, 'maskUV'>> & {
-    /** See {@link ParticleErosion.maskUV}; fields left out take their defaults. */
-    maskUV?: Partial<TextureUV>;
-};
-
-/** The width of the soft band an erosion cut fades over when `softness` is left out, in mask units. */
-export const EROSION_DEFAULT_SOFTNESS = 0.05;
-
-/** A complete erosion from a partial one, every field defaulted, or undefined when `erosion` is unset. */
-export function normalizeErosion(erosion: ParticleErosionOptions | null | undefined): ParticleErosion | undefined {
-    if (!erosion || typeof erosion !== 'object') {
-        return undefined;
-    }
-    const num = (value: unknown, fallback: number) =>
-        typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-    const color = Array.isArray(erosion.edgeColor) ? erosion.edgeColor : [1, 1, 1];
-    return {
-        mask: erosion.mask ?? null,
-        maskUV: normalizeTextureUV(erosion.maskUV),
-        softness: Math.max(0.0001, num(erosion.softness, EROSION_DEFAULT_SOFTNESS)),
-        edgeWidth: Math.max(0, num(erosion.edgeWidth, 0)),
-        edgeColor: [num(color[0], 1), num(color[1], 1), num(color[2], 1)],
-    };
-}
-
-/** True when both describe the same erosion (or both none). */
-export function erosionEqual(a: ParticleErosion | undefined, b: ParticleErosion | undefined): boolean {
-    if (a === b) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-    return (
-        a.mask === b.mask &&
-        textureUVEqual(a.maskUV, b.maskUV) &&
-        a.softness === b.softness &&
-        a.edgeWidth === b.edgeWidth &&
-        a.edgeColor[0] === b.edgeColor[0] &&
-        a.edgeColor[1] === b.edgeColor[1] &&
-        a.edgeColor[2] === b.edgeColor[2]
-    );
-}
-
-/** The distortion noise's default layout: drifting up half a repeat a second. */
-export const UV_DISTORTION_DEFAULT_UV: Partial<TextureUV> = {scroll: [0, 0.5]};
-
-/**
- * UV distortion: the map's UV pushed about by a noise texture, for heat
- * shimmer, licking flames and breathing auras. See
- * {@link VFXBatchSettings.uvDistortion}.
- */
-export interface ParticleUVDistortion {
-    /**
-     * Noise whose red and green channels, around 0.5, push U and V. It should
-     * wrap (repeat). Required: without one there is no distortion.
-     */
-    map: BaseTexture | null;
-    /**
-     * How the noise is laid over the particle, see {@link TextureUV}. Default
-     * channel 0, untiled, scrolling `[0, 0.5]`.
-     */
-    mapUV: TextureUV;
-    /** How far the map's UV is pushed at most, in UV units. Default 0.05. */
-    strength: number;
-}
-
-/** {@link ParticleUVDistortion} as given: any field may be left out, the noise's layout too. */
-export type ParticleUVDistortionOptions = Partial<Omit<ParticleUVDistortion, 'mapUV'>> & {
-    /** See {@link ParticleUVDistortion.mapUV}; fields left out take their defaults. */
-    mapUV?: Partial<TextureUV>;
-};
-
-/** How far a distortion pushes the map's UV at most when `strength` is left out, in UV units. */
-export const UV_DISTORTION_DEFAULT_STRENGTH = 0.05;
-
-/** A complete distortion from a partial one, or undefined when unset or without a map. */
-export function normalizeUVDistortion(
-    distortion: ParticleUVDistortionOptions | null | undefined
-): ParticleUVDistortion | undefined {
-    if (!distortion || typeof distortion !== 'object' || !distortion.map) {
-        return undefined;
-    }
-    const strength = distortion.strength;
-    return {
-        map: distortion.map,
-        mapUV: normalizeTextureUV(distortion.mapUV, UV_DISTORTION_DEFAULT_UV),
-        strength: Math.max(
-            0,
-            typeof strength === 'number' && Number.isFinite(strength) ? strength : UV_DISTORTION_DEFAULT_STRENGTH
-        ),
-    };
-}
-
-/** True when both describe the same distortion (or both none). */
-export function uvDistortionEqual(a: ParticleUVDistortion | undefined, b: ParticleUVDistortion | undefined): boolean {
-    if (a === b) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-    return a.map === b.map && a.strength === b.strength && textureUVEqual(a.mapUV, b.mapUV);
-}
-
-/**
- * The main map's layout, or undefined when it is the identity (channel 0,
- * untiled, unmoved, still), which costs nothing in the shader.
- */
-export function normalizeMapUV(uv: Partial<TextureUV> | null | undefined): TextureUV | undefined {
-    if (!uv || typeof uv !== 'object') {
-        return undefined;
-    }
-    const normalized = normalizeTextureUV(uv);
-    return textureUVToJSON(normalized) === undefined ? undefined : normalized;
-}
-
-/** True when both lay the map the same way (or both as drawn). */
-export function mapUVEqual(a: TextureUV | undefined, b: TextureUV | undefined): boolean {
-    return a === b || (!!a && !!b && textureUVEqual(a, b));
-}
-
-/**
- * True when a texture effect of `settings` samples UV channel 1, see
- * {@link UVChannel}: the map, the distortion noise or an erosion mask laid
- * on it.
- */
-export function readsUV1(settings: {
-    mapUV?: TextureUV;
-    uvDistortion?: ParticleUVDistortion;
-    erosion?: ParticleErosion;
-}): boolean {
-    const {mapUV, uvDistortion, erosion} = settings;
-    return (
-        mapUV?.channel === 1 || uvDistortion?.mapUV.channel === 1 || (!!erosion?.mask && erosion.maskUV.channel === 1)
-    );
-}
-
-/**
  * A batch's copy of the {@link VFXBatchSettings} its systems share: every optional field
  * defaulted, and every field the batch's render mode ignores at its default (an opaque batch's
  * `materialBlendMode` reads `ALPHA_DISABLE`, a billboard batch's `rim` is unset). The renderer
  * adds a system to the batch whose settings match its own.
  */
-export interface StoredBatchSettings {
+export interface StoredBatchSettings extends SurfaceLayerSettings {
     /** See {@link VFXBatchSettings.instancingGeometry}. */
     instancingGeometry: Float32Array;
     /** See {@link VFXBatchSettings.instancingIndices}. */
@@ -605,12 +360,4 @@ export interface StoredBatchSettings {
     lighting?: MeshLighting;
     /** Mesh particle rim, see {@link VFXBatchSettings.rim}. */
     rim?: MeshRim;
-    /** The main map's layout, see {@link VFXBatchSettings.mapUV}. */
-    mapUV?: TextureUV;
-    /** Map UV distortion, see {@link VFXBatchSettings.uvDistortion}. */
-    uvDistortion?: ParticleUVDistortion;
-    /** Colour ramp for the map, see {@link VFXBatchSettings.gradientMap}. */
-    gradientMap?: ParticleGradientMap;
-    /** Alpha erosion, see {@link VFXBatchSettings.erosion}. */
-    erosion?: ParticleErosion;
 }

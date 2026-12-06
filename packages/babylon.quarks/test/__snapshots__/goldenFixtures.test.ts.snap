@@ -102,7 +102,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -648,7 +648,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -3309,7 +3309,7 @@ exports[`golden fixtures babylon.quarks-0.27.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -5232,7 +5232,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -5778,7 +5778,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -8439,7 +8439,7 @@ exports[`golden fixtures babylon.quarks-0.28.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -10362,7 +10362,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -10908,7 +10908,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -13569,7 +13569,7 @@ exports[`golden fixtures babylon.quarks-0.29.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -15492,7 +15492,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.AcidBoiling.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -16038,7 +16038,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.SimplePortalRed.json loads, with 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -18699,7 +18699,7 @@ exports[`golden fixtures babylon.quarks-0.30.0.subEmitter2.json loads, with the 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -20520,6 +20520,401 @@ exports[`golden fixtures babylon.quarks-0.30.0.subEmitter2.json loads, with the 
 }
 `;
 
+exports[`golden fixtures babylon.quarks-1.1.0.TextureEffects.json loads, with the warnings it has, and saves to the format of today 1`] = `
+{
+  "saved": {
+    "geometries": [
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          0,
+          2,
+          3,
+        ],
+        "positions": [
+          -0.5,
+          -0.5,
+          0,
+          0.5,
+          -0.5,
+          0,
+          0.5,
+          0.5,
+          0,
+          -0.5,
+          0.5,
+          0,
+        ],
+        "type": "QuarksGeometry",
+        "uuid": "quarks_geometry_1",
+        "uvs": [
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          1,
+        ],
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          0,
+          2,
+          3,
+        ],
+        "normals": [
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+        ],
+        "positions": [
+          -0.5,
+          -0.5,
+          0,
+          0.5,
+          -0.5,
+          0,
+          0.5,
+          0.5,
+          0,
+          -0.5,
+          0.5,
+          0,
+        ],
+        "type": "QuarksGeometry",
+        "uuid": "quarks_geometry_8",
+        "uvs": [
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          1,
+        ],
+      },
+    ],
+    "images": [
+      {
+        "url": "flame.png",
+        "uuid": "quarks_image_1",
+      },
+      {
+        "url": "ramp.png",
+        "uuid": "quarks_image_2",
+      },
+      {
+        "url": "mask.png",
+        "uuid": "quarks_image_3",
+      },
+      {
+        "url": "noise.png",
+        "uuid": "quarks_image_4",
+      },
+    ],
+    "materials": [
+      {
+        "alphaMode": 1,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "erosion": {
+          "edgeColor": [
+            3,
+            1.5,
+            0.5,
+          ],
+          "edgeWidth": 0.05,
+          "mask": "quarks_texture_5",
+          "maskUV": {
+            "channel": 1,
+            "scroll": [
+              0,
+              0.3,
+            ],
+            "tiling": [
+              1,
+              2,
+            ],
+          },
+          "softness": 0.1,
+        },
+        "gradientMap": {
+          "channel": "luminance",
+          "ramp": "quarks_texture_4",
+        },
+        "mapUV": {
+          "offset": [
+            0.25,
+            0,
+          ],
+          "scroll": [
+            0,
+            -0.6,
+          ],
+          "tiling": [
+            2,
+            1,
+          ],
+        },
+        "reflectionLevel": 1,
+        "texture": "quarks_texture_2",
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_3",
+        "uvDistortion": {
+          "map": "quarks_texture_6",
+          "mapUV": {
+            "scroll": [
+              0.1,
+              0.2,
+            ],
+            "tiling": [
+              3,
+              3,
+            ],
+          },
+          "strength": 0.08,
+        },
+      },
+      {
+        "alphaMode": 1,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "erosion": {},
+        "gradientMap": {
+          "ramp": "quarks_texture_4",
+        },
+        "reflectionLevel": 1,
+        "texture": "quarks_texture_2",
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_7",
+        "uvDistortion": {
+          "map": "quarks_texture_6",
+        },
+      },
+      {
+        "alphaMode": 1,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "erosion": {
+          "edgeWidth": 0.2,
+        },
+        "gradientMap": {
+          "channel": "a",
+          "ramp": "quarks_texture_4",
+        },
+        "mapUV": {
+          "channel": 1,
+          "scroll": [
+            -0.6,
+            0,
+          ],
+          "tiling": [
+            1.5,
+            2,
+          ],
+        },
+        "reflectionLevel": 1,
+        "texture": "quarks_texture_2",
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_9",
+      },
+      {
+        "alphaMode": 1,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "erosion": {
+          "mask": "quarks_texture_5",
+          "maskUV": {
+            "offset": [
+              0.5,
+              0.5,
+            ],
+          },
+        },
+        "reflectionLevel": 1,
+        "texture": "quarks_texture_2",
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_10",
+        "uvDistortion": {
+          "map": "quarks_texture_6",
+          "mapUV": {
+            "channel": 1,
+          },
+          "strength": 0.02,
+        },
+      },
+      {
+        "alphaMode": 1,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "erosion": {
+          "mask": "quarks_texture_5",
+          "maskUV": {
+            "channel": 1,
+          },
+          "softness": 0.3,
+        },
+        "reflectionLevel": 1,
+        "texture": "quarks_texture_2",
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_11",
+      },
+    ],
+    "metadata": {
+      "generator": "babylon.quarks",
+      "quarksFormat": 4,
+      "type": "Object3D",
+      "version": 4.5,
+    },
+    "object": {
+      "children": [
+        {
+          "name": "every effect",
+          "ps": {
+            "blendTiles": true,
+            "instancingGeometry": "quarks_geometry_1",
+            "material": "quarks_material_3",
+            "shape": {
+              "type": "point",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 1,
+            },
+            "uTileCount": 4,
+            "vTileCount": 2,
+          },
+          "type": "ParticleEmitter",
+          "uuid": "7d60da05-d205-4fe5-9c23-79537e5cf4e5",
+        },
+        {
+          "name": "defaults",
+          "ps": {
+            "instancingGeometry": "quarks_geometry_1",
+            "material": "quarks_material_7",
+            "shape": {
+              "type": "point",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 1,
+            },
+          },
+          "type": "ParticleEmitter",
+          "uuid": "6959999d-2147-4712-bfe0-8dcc03e21d79",
+        },
+        {
+          "name": "mesh uv1",
+          "ps": {
+            "instancingGeometry": "quarks_geometry_8",
+            "material": "quarks_material_9",
+            "renderMode": 2,
+            "shape": {
+              "type": "point",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 1,
+            },
+          },
+          "type": "ParticleEmitter",
+          "uuid": "f3c62eaa-f3bc-42e6-9fd9-dd48883ea4b4",
+        },
+        {
+          "name": "trail",
+          "ps": {
+            "instancingGeometry": "quarks_geometry_1",
+            "material": "quarks_material_10",
+            "renderMode": 3,
+            "rendererEmitterSettings": {
+              "startLength": {
+                "type": "ConstantValue",
+                "value": 30,
+              },
+            },
+            "shape": {
+              "type": "point",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 1,
+            },
+          },
+          "type": "ParticleEmitter",
+          "uuid": "65e7571e-dee7-46ec-93e0-b04bd9297af4",
+        },
+        {
+          "name": "beam",
+          "ps": {
+            "instancingGeometry": "quarks_geometry_1",
+            "material": "quarks_material_11",
+            "renderMode": 6,
+            "shape": {
+              "type": "point",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 1,
+            },
+          },
+          "type": "ParticleEmitter",
+          "uuid": "954e1d73-0a46-476e-8452-d9b3eb96b1eb",
+        },
+      ],
+      "name": "TextureEffects",
+      "type": "Group",
+      "uuid": "27710842-ba78-4480-b9f5-8ccad4cc0a2c",
+    },
+    "textures": [
+      {
+        "image": "quarks_image_1",
+        "uuid": "quarks_texture_2",
+      },
+      {
+        "image": "quarks_image_2",
+        "uuid": "quarks_texture_4",
+      },
+      {
+        "image": "quarks_image_3",
+        "uuid": "quarks_texture_5",
+      },
+      {
+        "image": "quarks_image_4",
+        "uuid": "quarks_texture_6",
+      },
+    ],
+  },
+  "warnings": [],
+}
+`;
+
 exports[`golden fixtures three.quarks.AcidBoiling.json loads, with the warnings it has, and saves to the format of today 1`] = `
 {
   "saved": {
@@ -20622,7 +21017,7 @@ exports[`golden fixtures three.quarks.AcidBoiling.json loads, with the warnings 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -23106,7 +23501,7 @@ exports[`golden fixtures three.quarks.subEmitter2.json loads, with the warnings 
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -25072,7 +25467,7 @@ exports[`golden fixtures unity-exporter.SimplePortalRed.json loads, with the war
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },
@@ -25727,7 +26122,7 @@ exports[`golden fixtures unity-exporter.SparkleSoloBlue.json loads, with the war
     ],
     "metadata": {
       "generator": "babylon.quarks",
-      "quarksFormat": 3,
+      "quarksFormat": 4,
       "type": "Object3D",
       "version": 4.5,
     },

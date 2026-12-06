@@ -46,7 +46,10 @@ function blade(worldSpace = true, sideAxis: Vector3 | null = new Vector3(1, 0, 0
 
 const buffers = (renderer: BatchedRenderer) => {
     const batch = renderer.batches[0] as TrailBatch;
-    return {positions: batch['positionBuffer'], widths: batch['widthBuffer']};
+    // Each vertex's side and width are interleaved; the widths are every second value.
+    const sideWidth = batch['sideWidthBuffer'] as Float32Array;
+    const widths = Float32Array.from({length: sideWidth.length / 2}, (_, v) => sideWidth[v * 2 + 1]);
+    return {positions: batch['positionBuffer'], widths};
 };
 
 describe('swept trail', () => {

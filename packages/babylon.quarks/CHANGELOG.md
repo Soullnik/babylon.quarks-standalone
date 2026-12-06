@@ -6,6 +6,99 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-04
+
+### Added
+
+- **`ParticleSystem.mask`: a texture mask**, the mask slot of Unity's Shader Graph VFX and the
+  masked panner of Unreal's particle materials. One channel (`'r'`, `'g'`, `'b'`, `'a'` or
+  `'luminance'`) of a second texture, laid by its own `TextureUV`, scales the map's alpha before
+  the gradient map and erosion read it, so a scrolling, distorted map runs through a still shape;
+  without a map it shapes the particle colour. Under a premultiplied map it scales the whole
+  texel. A gradient map reads the masked texel, so where it looks its ramp up by the alpha the
+  ramp's left end decides what is cut. `distorted: true` lets the UV distortion push the mask as
+  it pushes the map. Every render
+  mode (billboard, stretched, mesh, trail, beam), GLSL and WGSL; the channel and layout are live
+  uniforms, the texture and `distorted` part of the shader key. Saved with the material
+  (`mask: {map, channel, mapUV, distorted}`, non-defaults only), in the schema, cloned and loaded.
+  The Texture Effects demo shows it. New types `ParticleMask`, `ParticleMaskOptions` and
+  `TextureChannel` (which `GradientMapChannel` now names).
+
+- **Custom Data: per-particle parameters for the surface layers**, Unity's Custom Data module (in
+  its Vector mode) with the custom vertex streams a Shader Graph reads, and Unreal's Dynamic
+  Parameter.
+  - quarks.core's new **`CustomData` behavior** fills two streams per particle,
+    `particle.customData1` and `customData2` (`Vector4`). Each component is a constant, a random
+    between two constants drawn once per particle, a curve over life or a random between two
+    curves, read at the age the step ends at like the other over-life curves. A component left out
+    reads 0. JSON: `{"type": "CustomData", "custom1": {"x": <generator>, "y": 0.04}}`, a bare
+    number being a constant. The store keeps the columns only once a particle reads them.
+  - A surface layer's **`bind`** ties a parameter to a component (`'custom1.x'` … `'custom2.w'`)
+    in place of its constant: `erosion.level`, `erosion.softness`, `erosion.edgeWidth`,
+    `uvDistortion.strength` and `gradientMap.offset`. Each particle then dissolves, distorts or
+    reads its ramp at its own value. Binding or unbinding recompiles; which component is read is a
+    live uniform. A bound value keeps its field's range.
+  - **`erosion.level`** is what the cut is compared with. Unbound it is the particle's alpha, as
+    before; bound, the alpha is a transparency again, so a particle can dissolve and fade apart.
+  - **`TextureUV.bind.offset`** reads a texture's offset from a pair (`'custom2.xy'`, …), for the
+    main map (`mapUV`), the mask and every layer's texture, so each particle can show its own part
+    of a texture. The scroll still runs on top; the constant offset is kept (and saved) for when
+    the binding is removed, and while bound it does not keep two systems in separate batches.
+  - **`gradientMap.offset`** (-1 to 1, default 0) moves the lookup along the ramp, constant or
+    bound.
+  - The renderer hands the streams to the shader per instance on billboards, stretched
+    billboards, meshes and beams, and per vertex on trails, where the whole trail takes its
+    particle's current values. They are carried on between steps as the colour is. A stream no
+    behavior fills reads 0. With nothing bound nothing is allocated or compiled in. GLSL and WGSL.
+  - Saved with the material (`bind` and `offset`, non-defaults only), in the schema
+    (`customDataComponent`, `customDataPair`), cloned and loaded. The Texture Effects demo shows
+    it. New types `CustomDataGenerator`, `CustomDataStream`, `CustomDataSettings`,
+    `CustomDataJSON`, `CustomDataStreamJSON` (quarks.core, re-exported), `CustomDataComponent`,
+    `CustomDataPair`, `CustomDataStreamName`, `CustomDataAxis`, `TextureUVBindings`,
+    `ParticleErosionBindings`, `ParticleGradientMapBindings`, `ParticleUVDistortionBindings` and
+    `SurfaceInputField`; `SurfaceNumberField.bindable`.
+
+- **`SURFACE_LAYERS`: the texture effects of a particle's surface as one table.** `mapUV`,
+  `uvDistortion`, `gradientMap` and `erosion` are each declared once: their fields (kind, default,
+  range, label and description), their textures and the `TextureUV` each is laid by, their stage in
+  the pipeline and their GLSL and WGSL code. Normalisation, batching, the material's defines,
+  uniforms and samplers, binding and the file fields are derived from the table (and the schema is
+  tested against it), so
+  each behaves the same in every render mode and both shader languages, and an editor can build
+  its panels from the declarations (`SurfaceLayerDefinition`, `SurfaceField`). The order is fixed
+  by stage (`SURFACE_STAGES`: UV, distortion, mask, gradient, erosion) and documented on
+  `SURFACE_LAYERS`; only the main map reads the distorted UV. `surfaceLayer(name)`,
+  `normalizeSurfaceLayer(name, value)` and `surfaceLayerEqual(name, a, b)` work on any layer; the
+  per-layer helpers (`normalizeErosion`, `erosionEqual` and the rest) remain and call them.
+- **Types for the table**: `SurfaceLayerName`, `SurfaceLayerValues`, `SurfaceLayerOptions`,
+  `SurfaceLayerSettings`, `SurfaceLayerParameters`, and, for a material entry,
+  `SurfaceLayerJSON<name>` and `SurfaceLayersJSON`. `VFXBatchSettings`, `ParticleSystemParameters`
+  and `QuarksMaterialJSON` take their layer fields from them; the fields are the same as before.
+
+### Changed
+
+- **Effect files are format 4** (`metadata.quarksFormat`), for the `mask` field of a material
+  entry, the surface layers' `bind`, `gradientMap.offset` and the `CustomData` behavior; the schema moves to `effect-4.schema.json`, and `effect-3.schema.json` stays published
+  for files that name it. Format 4 only adds fields: a format-3 file means the same and loads
+  without an upgrade step, and babylon.quarks 1.1 and 1.0 load a format-4 file after a
+  newer-format warning, without the fields they do not know. The Unity exporter writes format 4.
+
+- **The shader inputs of the texture effects are named after their layer.** Each texture is
+  `<prefix><Texture>` with `<…>Transform` and `<DEFINE>_<TEXTURE>_UV1`, each number, name or colour
+  `<prefix><Field>`. So `gradientMap` (sampler) is `gradientRamp`, `gradientMapChannel`
+  `gradientChannel`, `gradientMapRange` `gradientRange`, `GRADIENT_MAP_LINEAR`
+  `GRADIENT_MAP_RAMP_LINEAR`; `erosionParams` is split into `erosionSoftness` and
+  `erosionEdgeWidth`; `distortionTransform` is `distortionMapTransform`, `UV_DISTORTION_UV1`
+  `UV_DISTORTION_MAP_UV1`; `MAP_UV1` is `MAP_TRANSFORM_UV1`. Defines and uniforms are not part of
+  the 1.x contract (`onProgramCompiledObservable` reports them for diagnostics); the effects look
+  exactly as before, pixel for pixel, and files load and save as before.
+
+### Fixed
+
+- **A disposed mesh-particle batch freed its stretch buffer only on a resize.** The interleaved GPU
+  buffer behind the mesh's `stretch*` attributes is now released with the batch, so creating and
+  disposing mesh systems no longer leaks GPU memory.
+
 ## [1.1.0] — 2026-11-30
 
 ### Added

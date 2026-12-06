@@ -100,7 +100,7 @@ describe('Renderer module', () => {
         const {system, container} = setup();
         expect(hasRow(container, 'Ramp channel')).toBe(false);
         pick(controlsOf(rowOf(container, 'Ramp'))[0], 'tex/ramp.png');
-        expect(system.gradientMap).toEqual({ramp: {url: 'tex/ramp.png'}, channel: 'r'});
+        expect(system.gradientMap).toEqual({ramp: {url: 'tex/ramp.png'}, channel: 'r', offset: 0});
         pick(controlsOf(rowOf(container, 'Ramp channel'))[0], 'luminance');
         expect(system.gradientMap?.channel).toBe('luminance');
         pick(controlsOf(rowOf(container, 'Ramp'))[0], '__none');

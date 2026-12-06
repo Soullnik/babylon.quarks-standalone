@@ -27,6 +27,7 @@ const STATE: {[type: string]: string[]} = {
     ApplySequences: ['time', 'index', 'pCount', 'states'],
     EmitSubParticleSystem: ['subEmissions', 'spareEmissions'],
     ApplyCollision: ['resolver'],
+    CustomData: ['generators1', 'generators2', 'fills1', 'fills2'],
     circle: ['currentValue', 'memory'],
     cone: ['currentValue', 'memory'],
     edge: ['currentValue', 'memory'],

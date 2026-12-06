@@ -24,6 +24,19 @@ export const STRETCH_ATTRIBUTE: InstanceAttribute = [
 ];
 
 /**
+ * A particle's custom data, its two streams interleaved, read as `customData1` and `customData2`:
+ * one vertex buffer binding for both, which keeps a mesh batch with a stretch within WebGPU's 8.
+ */
+export const CUSTOM_DATA_ATTRIBUTE: InstanceAttribute = [
+    'customData',
+    8,
+    [
+        ['customData1', 0, 4],
+        ['customData2', 4, 4],
+    ],
+];
+
+/**
  * A later run of a sprite batch's systems (see `VFXBatch.runCount`): a mesh over the batch's
  * geometry and material with instance buffers of its own, into which the batch copies the run's
  * instances each frame. Its buffers grow and are kept, so a run drawn every frame reallocates

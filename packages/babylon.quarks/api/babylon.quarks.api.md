@@ -849,6 +849,70 @@ export type CullingMode = 'always' | 'pause' | 'pauseAndCatchUp';
 export function currentFormatPath(): string;
 
 // @public
+export class CustomData implements Behavior {
+    constructor(settings?: CustomDataSettings);
+    // (undocumented)
+    clone(): Behavior;
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+    // (undocumented)
+    frameUpdate(delta: number): void;
+    static fromJSON(json: CustomDataJSON): Behavior;
+    // (undocumented)
+    initialize(particle: Particle): void;
+    // (undocumented)
+    reset(): void;
+    // (undocumented)
+    toJSON(): CustomDataJSON;
+    // (undocumented)
+    type: string;
+    // (undocumented)
+    update(particle: Particle, delta: number): void;
+    // (undocumented)
+    updateAll(particles: Array<Particle>, count: number, delta: number): void;
+}
+
+// @public
+export type CustomDataAxis = 'x' | 'y' | 'z' | 'w';
+
+// @public
+export type CustomDataComponent = `${CustomDataStreamName}.${CustomDataAxis}`;
+
+// @public
+export type CustomDataGenerator = ValueGenerator | FunctionValueGenerator;
+
+// @public
+export interface CustomDataJSON extends BehaviorJSON {
+    custom1?: CustomDataStreamJSON;
+    custom2?: CustomDataStreamJSON;
+}
+
+// @public
+export type CustomDataPair = `${CustomDataStreamName}.${CustomDataAxis}${CustomDataAxis}`;
+
+// @public
+export interface CustomDataSettings {
+    custom1?: CustomDataStream;
+    custom2?: CustomDataStream;
+}
+
+// @public
+export interface CustomDataStream {
+    w?: CustomDataGenerator;
+    x?: CustomDataGenerator;
+    y?: CustomDataGenerator;
+    z?: CustomDataGenerator;
+}
+
+// @public
+export type CustomDataStreamJSON = {
+    [C in keyof CustomDataStream]?: ValueGeneratorJSON | number;
+};
+
+// @public
+export type CustomDataStreamName = 'custom1' | 'custom2';
+
+// @public
 export function decodeSoftDepth(sample: number, params: Vector4_2): number;
 
 // @public
@@ -1095,9 +1159,7 @@ export const EROSION_DEFAULT_SOFTNESS = 0.05;
 export function erosionEqual(a: ParticleErosion | undefined, b: ParticleErosion | undefined): boolean;
 
 // @public
-export type ErosionJSON = Omit<ParticleErosionOptions, 'mask'> & {
-    mask?: MaterialTextureRef;
-};
+export type ErosionJSON = SurfaceLayerJSON<'erosion'>;
 
 // @public
 export class EulerGenerator implements RotationGenerator {
@@ -1131,7 +1193,7 @@ export interface EulerJSON {
 export type EulerOrder = 'XYZ' | 'YXZ' | 'ZXY' | 'ZYX' | 'YZX' | 'XZY' | 'XYX' | 'YZY' | 'ZXZ' | 'XZX' | 'YXY' | 'ZYZ';
 
 // @public
-export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'vec3Func';
+export type FieldType = 'vec3' | 'value' | 'number' | 'range' | 'colorFunc' | 'valueFunc' | 'rotationFunc' | 'radian' | 'mesh' | 'particleSystem' | 'boolean' | 'string' | 'geometry' | 'emitterMode' | 'boxEmitFrom' | 'coneEmitFrom' | 'gridSampling' | 'subEmitterInherit' | 'shapeTransform' | 'collisionPlanes' | 'customDataStream' | 'vec3Func';
 
 // @public
 export type FogTarget = 'color' | 'black' | 'white';
@@ -1362,15 +1424,13 @@ export interface GradientJSON {
 }
 
 // @public
-export type GradientMapChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
+export type GradientMapChannel = TextureChannel;
 
 // @public
 export function gradientMapEqual(a: ParticleGradientMap | undefined, b: ParticleGradientMap | undefined): boolean;
 
 // @public
-export interface GradientMapJSON extends Omit<Partial<ParticleGradientMap>, 'ramp'> {
-    ramp?: MaterialTextureRef;
-}
+export type GradientMapJSON = SurfaceLayerJSON<'gradientMap'>;
 
 // @public
 export interface GradientRangeJSON {
@@ -1814,6 +1874,9 @@ export function normalizeMapUV(uv: Partial<TextureUV> | null | undefined): Textu
 export function normalizeMeshRim(rim: Partial<MeshRim> | null | undefined): MeshRim | undefined;
 
 // @public
+export function normalizeSurfaceLayer<K extends SurfaceLayerName>(name: K, value: SurfaceLayerOptions[K] | null | undefined): SurfaceLayerValues[K] | undefined;
+
+// @public
 export function normalizeTextureUV(uv: Partial<TextureUV> | null | undefined, defaults?: Partial<TextureUV>): TextureUV;
 
 // @public
@@ -1880,6 +1943,8 @@ export type ParameterType = FieldType | 'self';
 export interface Particle extends IParticle {
     angularVelocity?: number | Quaternion;
     animatedVelocity?: Vector3;
+    readonly customData1?: Vector4;
+    readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
     previousPosition?: Vector3;
@@ -1925,11 +1990,19 @@ export interface ParticleEmitterJSON {
 
 // @public
 export interface ParticleErosion {
+    bind?: ParticleErosionBindings;
     edgeColor: [number, number, number];
     edgeWidth: number;
     mask: BaseTexture | null;
     maskUV: TextureUV;
     softness: number;
+}
+
+// @public
+export interface ParticleErosionBindings {
+    edgeWidth?: CustomDataComponent;
+    level?: CustomDataComponent;
+    softness?: CustomDataComponent;
 }
 
 // @public
@@ -1939,9 +2012,29 @@ export type ParticleErosionOptions = Partial<Omit<ParticleErosion, 'maskUV'>> & 
 
 // @public
 export interface ParticleGradientMap {
+    bind?: ParticleGradientMapBindings;
     channel: GradientMapChannel;
+    offset?: number;
     ramp: BaseTexture | null;
 }
+
+// @public
+export interface ParticleGradientMapBindings {
+    offset?: CustomDataComponent;
+}
+
+// @public
+export interface ParticleMask {
+    channel: TextureChannel;
+    distorted: boolean;
+    map: BaseTexture | null;
+    mapUV: TextureUV;
+}
+
+// @public
+export type ParticleMaskOptions = Partial<Omit<ParticleMask, 'mapUV'>> & {
+    mapUV?: Partial<TextureUV>;
+};
 
 // @public
 export interface ParticleMaterialSource {
@@ -1974,10 +2067,13 @@ export class ParticleStore {
     animatedVelocity: Float32Array;
     capacity: number;
     color: Float32Array;
+    static readonly CUSTOM_DATA_STRIDE = 8;
+    customData: Float32Array;
     ensureCapacity(count: number): boolean;
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
+    keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
     memory: Float64Array;
@@ -1985,6 +2081,7 @@ export class ParticleStore {
     position: Float32Array;
     previousAnimatedVelocity: Float32Array;
     previousColor: Float32Array;
+    previousCustomData: Float32Array;
     previousPosition: Float32Array;
     previousSize: Float32Array;
     previousVelocity: Float32Array;
@@ -2088,6 +2185,8 @@ export class ParticleSystem implements IParticleSystem {
     looping: boolean;
     get mapUV(): TextureUV | undefined;
     set mapUV(uv: Partial<TextureUV> | undefined);
+    get mask(): ParticleMask | undefined;
+    set mask(mask: ParticleMaskOptions | undefined);
     get material(): ParticleMaterialSource | null;
     set material(material: ParticleMaterialSource | null);
     get materialColor(): Color4Like;
@@ -2276,7 +2375,7 @@ export interface ParticleSystemJSONParameters {
 }
 
 // @public
-export interface ParticleSystemParameters {
+export interface ParticleSystemParameters extends SurfaceLayerParameters {
     alignToDirection?: boolean;
     alphaTest?: number;
     applyFog?: boolean;
@@ -2291,9 +2390,7 @@ export interface ParticleSystemParameters {
     emissionBursts?: Array<BurstParameters>;
     emissionOverDistance?: ValueGenerator | FunctionValueGenerator;
     emissionOverTime?: ValueGenerator | FunctionValueGenerator;
-    erosion?: ParticleErosionOptions;
     flip?: Vector2Like;
-    gradientMap?: Partial<ParticleGradientMap>;
     instancingColors?: Float32Array;
     instancingGeometry?: Float32Array;
     instancingIndices?: Uint32Array | Uint16Array;
@@ -2303,7 +2400,6 @@ export interface ParticleSystemParameters {
     layerMask?: number;
     lighting?: MeshLighting;
     looping?: boolean;
-    mapUV?: Partial<TextureUV>;
     material?: ParticleMaterialSource | null;
     materialColor?: Color4Like;
     materialColorScale?: number;
@@ -2347,16 +2443,21 @@ export interface ParticleSystemParameters {
     texture?: Texture | null;
     transparent?: boolean;
     uTileCount?: number;
-    uvDistortion?: ParticleUVDistortionOptions;
     vTileCount?: number;
     worldSpace?: boolean;
 }
 
 // @public
 export interface ParticleUVDistortion {
+    bind?: ParticleUVDistortionBindings;
     map: BaseTexture | null;
     mapUV: TextureUV;
     strength: number;
+}
+
+// @public
+export interface ParticleUVDistortionBindings {
+    strength?: CustomDataComponent;
 }
 
 // @public
@@ -2459,7 +2560,7 @@ export interface ProgramCompiledInfo {
 }
 
 // @public
-export const QUARKS_FORMAT_VERSION = 3;
+export const QUARKS_FORMAT_VERSION = 4;
 
 // @public
 export interface QuarksBatchLoadOptions extends QuarksLoadOptions {
@@ -2571,17 +2672,14 @@ export interface QuarksLoadOptions {
 }
 
 // @public
-export interface QuarksMaterialJSON {
+export interface QuarksMaterialJSON extends SurfaceLayersJSON {
     alphaMode?: number;
     alphaTest?: number;
     blending?: number;
     depthTest?: boolean;
     depthWrite?: boolean;
-    erosion?: ErosionJSON;
-    gradientMap?: GradientMapJSON;
     lighting?: MeshLighting;
     map?: string;
-    mapUV?: Partial<TextureUV>;
     reflectionAtlas?: MaterialTextureRef;
     reflectionLevel?: number;
     rim?: Partial<MeshRim>;
@@ -2591,7 +2689,6 @@ export interface QuarksMaterialJSON {
     transparent?: boolean;
     type?: string;
     uuid: string;
-    uvDistortion?: UVDistortionJSON;
 }
 
 // @public
@@ -2864,11 +2961,7 @@ export function readFormat<T>(options: FormatReadOptions, read: () => T): T;
 export function readFormatPart<T>(segment: string, read: () => T): T;
 
 // @public
-export function readsUV1(settings: {
-    mapUV?: TextureUV;
-    uvDistortion?: ParticleUVDistortion;
-    erosion?: ParticleErosion;
-}): boolean;
+export function readsUV1(settings: SurfaceLayerSettings): boolean;
 
 // @public
 export class RectangleEmitter implements EmitterShape {
@@ -3140,7 +3233,7 @@ export interface ShaderProgram {
 export function shaderProgram(settings: ShaderSettings, context: ShaderContext): ShaderProgram;
 
 // @public
-export type ShaderSettings = Partial<Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor'>> & Pick<StoredBatchSettings, 'renderMode' | 'texture' | 'reflectionAtlas' | 'uTileCount' | 'vTileCount' | 'blendTiles' | 'softParticles' | 'materialAlphaTest' | 'materialTransparent' | 'materialBlendMode' | 'applyFog' | 'applyImageProcessing' | 'pivot' | 'minParticleSize' | 'maxParticleSize' | 'lighting' | 'rim' | 'mapUV' | 'uvDistortion' | 'gradientMap' | 'erosion'>;
+export type ShaderSettings = Partial<Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor'>> & Pick<StoredBatchSettings, 'renderMode' | 'texture' | 'reflectionAtlas' | 'uTileCount' | 'vTileCount' | 'blendTiles' | 'softParticles' | 'materialAlphaTest' | 'materialTransparent' | 'materialBlendMode' | 'applyFog' | 'applyImageProcessing' | 'pivot' | 'minParticleSize' | 'maxParticleSize' | 'lighting' | 'rim'> & SurfaceLayerSettings;
 
 // @public
 export interface ShaderSources {
@@ -3361,6 +3454,8 @@ export class SpriteParticle implements Particle {
     set angularVelocity(value: number | Quaternion | undefined);
     animatedVelocity: Vector3 | undefined;
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     get flip(): number;
     set flip(value: number);
@@ -3405,12 +3500,10 @@ export function stepEndLife(particle: Particle, delta: number): number;
 export type StopAction = 'none' | 'disable' | 'destroy';
 
 // @public
-export interface StoredBatchSettings {
+export interface StoredBatchSettings extends SurfaceLayerSettings {
     applyFog: boolean;
     applyImageProcessing: boolean;
     blendTiles: boolean;
-    erosion?: ParticleErosion;
-    gradientMap?: ParticleGradientMap;
     instancingColors?: Float32Array;
     instancingGeometry: Float32Array;
     instancingIndices: Uint32Array | Uint16Array;
@@ -3419,7 +3512,6 @@ export interface StoredBatchSettings {
     instancingUVs2?: Float32Array;
     layerMask: number;
     lighting?: MeshLighting;
-    mapUV?: TextureUV;
     materialAlphaTest: number;
     materialBlendMode: number;
     materialColor: readonly [number, number, number, number];
@@ -3448,7 +3540,6 @@ export interface StoredBatchSettings {
     sortMode: SortMode;
     texture: BaseTexture | null;
     uTileCount: number;
-    uvDistortion?: ParticleUVDistortion;
     vTileCount: number;
 }
 
@@ -3483,6 +3574,150 @@ export enum SubParticleEmitMode {
 }
 
 // @public
+export const SURFACE_LAYERS: readonly SurfaceLayerDefinition[];
+
+// @public
+export const SURFACE_STAGES: readonly SurfaceStage[];
+
+// @public
+export interface SurfaceBooleanField extends SurfaceFieldInfo {
+    readonly kind: 'boolean';
+    readonly readsUVOffset?: boolean;
+}
+
+// @public
+export interface SurfaceColorField extends SurfaceFieldInfo {
+    readonly default: readonly [number, number, number];
+    readonly kind: 'color3';
+}
+
+// @public
+export interface SurfaceDerivedUniform {
+    readonly name: string;
+    readonly type: 'vec2';
+    value(layer: Record<string, unknown>, out: {
+        set(x: number, y: number): unknown;
+    }): void;
+}
+
+// @public
+export interface SurfaceEnumField extends SurfaceFieldInfo {
+    readonly default: string;
+    encode(value: string): readonly [number, number, number, number];
+    readonly kind: 'enum';
+    readonly values: readonly string[];
+}
+
+// @public
+export type SurfaceField = SurfaceInputField | SurfaceTextureField | SurfaceTextureUVField | SurfaceNumberField | SurfaceEnumField | SurfaceColorField | SurfaceBooleanField;
+
+// @public
+export interface SurfaceFieldInfo {
+    readonly description: string;
+    readonly label: string;
+}
+
+// @public
+export type SurfaceHook = 'start' | 'uv' | 'texel' | 'final';
+
+// @public
+export interface SurfaceInputField extends SurfaceFieldInfo {
+    readonly kind: 'input';
+}
+
+// @public
+export function surfaceLayer(name: SurfaceLayerName): SurfaceLayerDefinition;
+
+// @public
+export interface SurfaceLayerDefinition {
+    readonly define: string;
+    readonly derived?: readonly SurfaceDerivedUniform[];
+    readonly description: string;
+    readonly fields: Readonly<Record<string, SurfaceField>>;
+    readonly glsl: SurfaceShaderCode;
+    readonly label: string;
+    readonly layout?: boolean;
+    readonly mapAsData?: boolean;
+    readonly name: string;
+    readonly prefix: string;
+    readonly readsTexel?: boolean;
+    readonly requires?: string;
+    readonly stage: SurfaceStage;
+    readonly wgsl: SurfaceShaderCode;
+}
+
+// @public
+export function surfaceLayerEqual<K extends SurfaceLayerName>(name: K, a: SurfaceLayerValues[K] | undefined, b: SurfaceLayerValues[K] | undefined): boolean;
+
+// @public
+export type SurfaceLayerJSON<K extends SurfaceLayerName> = {
+    [F in keyof SurfaceLayerOptions[K]]: NonNullable<SurfaceLayerOptions[K][F]> extends BaseTexture ? MaterialTextureRef : SurfaceLayerOptions[K][F];
+};
+
+// @public
+export type SurfaceLayerName = keyof SurfaceLayerValues;
+
+// @public
+export interface SurfaceLayerOptions {
+    erosion: ParticleErosionOptions;
+    gradientMap: Partial<ParticleGradientMap>;
+    mapUV: Partial<TextureUV>;
+    mask: ParticleMaskOptions;
+    uvDistortion: ParticleUVDistortionOptions;
+}
+
+// @public
+export type SurfaceLayerParameters = Partial<SurfaceLayerOptions>;
+
+// @public
+export type SurfaceLayerSettings = Partial<SurfaceLayerValues>;
+
+// @public
+export type SurfaceLayersJSON = {
+    [K in keyof SurfaceLayerOptions]?: SurfaceLayerJSON<K>;
+};
+
+// @public
+export interface SurfaceLayerValues {
+    erosion: ParticleErosion;
+    gradientMap: ParticleGradientMap;
+    mapUV: TextureUV;
+    mask: ParticleMask;
+    uvDistortion: ParticleUVDistortion;
+}
+
+// @public
+export interface SurfaceNumberField extends SurfaceFieldInfo {
+    readonly bindable?: boolean;
+    readonly default: number;
+    readonly kind: 'number';
+    readonly max?: number;
+    readonly min?: number;
+}
+
+// @public
+export type SurfaceShaderCode = Partial<Record<SurfaceHook | 'declarations', string>>;
+
+// @public
+export type SurfaceStage = 'uv' | 'distortion' | 'mask' | 'gradient' | 'erosion';
+
+// @public
+export interface SurfaceTextureField extends SurfaceFieldInfo {
+    readonly content: 'color' | 'data';
+    readonly kind: 'texture';
+}
+
+// @public
+export interface SurfaceTextureUVField extends SurfaceFieldInfo {
+    readonly default: Readonly<Partial<TextureUV>>;
+    readonly kind: 'textureUV';
+    readonly texture: string;
+}
+
+// @public
+export type TextureChannel = 'r' | 'g' | 'b' | 'a' | 'luminance';
+
+// @public
 export class TextureSequencer implements Sequencer {
     constructor(scaleX?: number, scaleY?: number, position?: Vector3Like);
     clone(): Sequencer;
@@ -3514,10 +3749,16 @@ export function textureSourceUrl(texture: Texture): string | undefined;
 
 // @public
 export interface TextureUV {
+    bind?: TextureUVBindings;
     channel: UVChannel;
     offset: [number, number];
     scroll: [number, number];
     tiling: [number, number];
+}
+
+// @public
+export interface TextureUVBindings {
+    offset?: CustomDataPair;
 }
 
 // @public
@@ -3544,6 +3785,8 @@ export class TrailParticle implements Particle {
     get age(): number;
     set age(value: number);
     color: Vector4;
+    get customData1(): Vector4;
+    get customData2(): Vector4;
     get died(): boolean;
     dropOldest(): void;
     ensureBaseColorHistory(): void;
@@ -3700,9 +3943,7 @@ export type UVChannel = 0 | 1;
 export function uvDistortionEqual(a: ParticleUVDistortion | undefined, b: ParticleUVDistortion | undefined): boolean;
 
 // @public
-export type UVDistortionJSON = Omit<ParticleUVDistortionOptions, 'map'> & {
-    map?: MaterialTextureRef;
-};
+export type UVDistortionJSON = SurfaceLayerJSON<'uvDistortion'>;
 
 // @public
 export interface ValueGenerator {
@@ -4013,12 +4254,10 @@ export abstract class VFXBatch {
 }
 
 // @public
-export interface VFXBatchSettings {
+export interface VFXBatchSettings extends SurfaceLayerSettings {
     applyFog: boolean;
     applyImageProcessing?: boolean;
     blendTiles: boolean;
-    erosion?: ParticleErosion;
-    gradientMap?: ParticleGradientMap;
     instancingColors?: Float32Array;
     instancingGeometry: Float32Array;
     instancingIndices: Uint32Array | Uint16Array;
@@ -4027,7 +4266,6 @@ export interface VFXBatchSettings {
     instancingUVs2?: Float32Array;
     layerMask: number;
     lighting?: MeshLighting;
-    mapUV?: TextureUV;
     materialAlphaTest: number;
     materialBlendMode: number;
     materialColor?: readonly [number, number, number, number];
@@ -4056,7 +4294,6 @@ export interface VFXBatchSettings {
     sortMode?: SortMode;
     texture: Texture | null;
     uTileCount: number;
-    uvDistortion?: ParticleUVDistortion;
     vTileCount: number;
 }
 

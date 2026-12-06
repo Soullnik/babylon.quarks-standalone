@@ -9,12 +9,14 @@ import {
     ConeEmitter,
     ConstantColor,
     ConstantValue,
+    CustomData,
     FrameOverLife,
     Gradient,
     IntervalValue,
     ParticleSystem,
     type ParticleSystemParameters,
     PointEmitter,
+    RandomBetweenCurves,
     RandomColor,
     RenderMode,
     RotationOverLife,
@@ -72,9 +74,15 @@ const RAMPS = {
  * - A beam reaching out: a bolt laid between two points, and an erosion mask on UV channel 1,
  *   which runs once along the whole beam, reveals it from its start as its alpha rises, so it
  *   reaches out to the target and draws back.
+ * - `mask`: a noise map rising and distorted, coloured by a fire ramp, through a still round
+ *   shape (the masked panner): the fire moves, the outline does not.
+ * - Custom Data: fire puffs that each dissolve on their own curve (`erosion.level` bound to
+ *   `custom1.x`) while their colour fades on its own, read their own stretch of the fire ramp
+ *   (`gradientMap.offset` bound to `custom1.y`) and show their own part of the noise
+ *   (`mapUV.bind.offset` on `custom2.xy`), all from one `CustomData` behavior.
  */
 export function init({scene, camera, add, controls}: DemoContext): DemoRun {
-    camera.setPosition(new BVector3(0, 3.8, 12.5));
+    camera.setPosition(new BVector3(0, 4.6, 17.5));
     camera.setTarget(new BVector3(0, 1.3, 0));
     addGround(scene);
     // Each pad is a faint ring marked on the floor, so the effect is what reads.
@@ -83,8 +91,9 @@ export function init({scene, camera, add, controls}: DemoContext): DemoRun {
     padMaterial.specularColor = Color3.Black();
     padMaterial.emissiveColor = new Color3(0.3, 0.33, 0.42);
     padMaterial.disableLighting = true;
-    const spots = ['mapUV scroll', 'gradientMap', 'erosion', 'Beam + mask on UV1'].map((name, i) => {
-        const x = (i - 1.5) * 4;
+    const pads = ['mapUV scroll', 'gradientMap', 'erosion', 'Beam + mask on UV1', 'mask', 'Custom Data'];
+    const spots = pads.map((name, i) => {
+        const x = (i - (pads.length - 1) / 2) * 3.6;
         const pad = MeshBuilder.CreateTorus(`pad:${name}`, {diameter: 3, thickness: 0.04, tessellation: 64}, scene);
         pad.position.set(x, 0.01, 0);
         pad.isPickable = false;
@@ -250,6 +259,91 @@ export function init({scene, camera, add, controls}: DemoContext): DemoRun {
     bolt.addBehavior(new FrameOverLife(new ConstantValue(0), {fps: 16, frameCount: 8, random: true}));
     bolt.emitter.position.set(-0.9, 0.2, 0);
     bolt.beamEnd = target;
+
+    // mask: fire noise rising and wavering through a still round shape.
+    const noise = baseTexture(scene, 'swirl', true);
+    system(4, 'Masked fire', {
+        ...standing,
+        startSize: new ConstantValue(2.6),
+        startColor: new ConstantColor(new Color4(1, 1, 1, 1)),
+        texture: noise,
+        mapUV: {tiling: [1, 1.5], scroll: [0, -0.5]},
+        uvDistortion: {map: noise, strength: 0.05, mapUV: {tiling: [2, 2], scroll: [0.1, -0.8]}},
+        mask: {map: baseTexture(scene, 'glow'), channel: 'a'},
+        gradientMap: {ramp: ramps.Fire, channel: 'r'},
+    }).emitter.position.y = 1.5;
+
+    // Custom Data: each puff its own dissolve, its own stretch of the ramp, its own part of the noise.
+    const puffs = system(5, 'Custom Data puffs', {
+        startLife: new IntervalValue(1.4, 2),
+        startSpeed: new IntervalValue(0.5, 0.9),
+        startSize: new IntervalValue(1.5, 2.1),
+        startRotation: new IntervalValue(0, Math.PI * 2),
+        startColor: new ConstantColor(new Color4(1, 1, 1, 1)),
+        emissionOverTime: new ConstantValue(6),
+        shape: new SphereEmitter({radius: 0.35}),
+        texture: noise,
+        mapUV: {bind: {offset: 'custom2.xy'}},
+        mask: {map: baseTexture(scene, 'glow'), channel: 'a'},
+        gradientMap: {ramp: ramps.Fire, channel: 'r', bind: {offset: 'custom1.y'}},
+        erosion: {
+            mask: baseTexture(scene, 'swirl', true),
+            softness: 0.06,
+            edgeWidth: 0.1,
+            edgeColor: [2.6, 1.2, 0.3],
+            bind: {level: 'custom1.x'},
+        },
+    });
+    puffs.addBehavior(
+        new CustomData({
+            custom1: {
+                // Some puffs burn away early, some late: a random between two dissolve curves.
+                x: new RandomBetweenCurves(
+                    curve([
+                        [0, 1],
+                        [0.2, 0.9],
+                        [0.6, 0],
+                    ]),
+                    curve([
+                        [0, 1],
+                        [0.5, 0.85],
+                        [1, 0.1],
+                    ])
+                ),
+                // Cooler or hotter along the ramp, cooling as they rise.
+                y: new RandomBetweenCurves(
+                    curve([
+                        [0, 0.15],
+                        [1, -0.35],
+                    ]),
+                    curve([
+                        [0, 0.35],
+                        [1, 0],
+                    ])
+                ),
+            },
+            custom2: {x: new IntervalValue(0, 1), y: new IntervalValue(0, 1)},
+        })
+    );
+    // The colour only fades in and out at the ends; the dissolve is the curve's.
+    puffs.addBehavior(
+        new ColorOverLife(
+            new Gradient(
+                [
+                    [new Color3(1, 1, 1), 0],
+                    [new Color3(1, 1, 1), 1],
+                ],
+                [
+                    [0, 0],
+                    [1, 0.1],
+                    [1, 0.85],
+                    [0, 1],
+                ]
+            )
+        )
+    );
+    puffs.addBehavior(new RotationOverLife(new IntervalValue(-0.6, 0.6)));
+    puffs.emitter.position.y = 1.1;
 
     let t = 0;
     return {

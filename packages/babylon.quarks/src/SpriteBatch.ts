@@ -20,7 +20,7 @@ import {
 import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
-import {InstanceAttribute, InstanceRun, STRETCH_ATTRIBUTE} from './instanceRun';
+import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstanceRun, STRETCH_ATTRIBUTE} from './instanceRun';
 import {gather, sortByKey, SortScratch} from './instanceSort';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
@@ -28,6 +28,7 @@ import {copyPrefix, copyRange, PrefixViews} from './prefixViews';
 import {drawsAlongVelocity, shaderProgram} from './shaderProgram';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
+import {surfaceReadsCustomData} from './surface/shader';
 import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
@@ -71,6 +72,13 @@ export class SpriteBatch extends VFXBatch {
      * what the vertex shader applies after the particle's turn. Mesh batches only.
      */
     private stretchBuffer?: Float32Array;
+    /**
+     * Each instance's custom data, its two streams one after the other, `ParticleStore.CUSTOM_DATA_STRIDE`
+     * per instance: only while a surface layer of the batch is bound to custom data.
+     */
+    private customDataBuffer?: Float32Array;
+    /** The GPU side of {@link customDataBuffer}, which the two streams are views of. */
+    private customDataGPUBuffer?: Buffer;
 
     /** Concretely typed handle on the batch material, for the lighting and live-parameter writes. */
     private shaderMaterial: ShaderMaterial | null = null;
@@ -411,6 +419,9 @@ export class SpriteBatch extends VFXBatch {
         this.stretchGPUBuffer?.dispose();
         this.stretchGPUBuffer = undefined;
         this.stretchBuffer = undefined;
+        this.customDataGPUBuffer?.dispose();
+        this.customDataGPUBuffer = undefined;
+        this.customDataBuffer = undefined;
     }
 
     private buildExpandableBuffers(): void {
@@ -466,8 +477,25 @@ export class SpriteBatch extends VFXBatch {
         if (this.velocityBuffer) {
             this.instanceLayout.push(['velocity', 4]);
         }
+        if (surfaceReadsCustomData(this.settings)) {
+            this.customDataBuffer = new Float32Array(this.maxParticles * ParticleStore.CUSTOM_DATA_STRIDE);
+            this.customDataGPUBuffer = new Buffer(
+                engine,
+                this.customDataBuffer,
+                true,
+                ParticleStore.CUSTOM_DATA_STRIDE,
+                false,
+                true
+            );
+            for (const [kind, offset, size] of CUSTOM_DATA_ATTRIBUTE[2]!) {
+                this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer(kind, offset, size));
+            }
+        }
         if (this.stretchBuffer) {
             this.instanceLayout.push(STRETCH_ATTRIBUTE);
+        }
+        if (this.customDataBuffer) {
+            this.instanceLayout.push(CUSTOM_DATA_ATTRIBUTE);
         }
 
         this.mesh.forcedInstanceCount = 0;
@@ -555,6 +583,11 @@ export class SpriteBatch extends VFXBatch {
         if (sortsStretch) {
             spares[6] = this.spareFor(6, this.stretchBuffer!);
         }
+        const sortsCustomData = this.customDataBuffer !== undefined;
+        const customStride = ParticleStore.CUSTOM_DATA_STRIDE;
+        if (sortsCustomData) {
+            spares[7] = this.spareFor(7, this.customDataBuffer!);
+        }
         const rotationStride = turnsByQuaternion ? 4 : 1;
         const starts = this.systemStarts;
         for (let s = 0; s < systems.length; s++) {
@@ -588,6 +621,9 @@ export class SpriteBatch extends VFXBatch {
                 if (sortsStretch) {
                     gather(this.stretchBuffer!, spares[6], order, n, 9, first);
                 }
+                if (sortsCustomData) {
+                    gather(this.customDataBuffer!, spares[7], order, n, customStride, first);
+                }
             } else {
                 copyRange(spares[0], first * 3, this.offsetBuffer, first * 3, (first + n) * 3);
                 copyRange(spares[1], first * 3, this.sizeBuffer, first * 3, (first + n) * 3);
@@ -606,6 +642,15 @@ export class SpriteBatch extends VFXBatch {
                 if (sortsStretch) {
                     copyRange(spares[6], first * 9, this.stretchBuffer!, first * 9, (first + n) * 9);
                 }
+                if (sortsCustomData) {
+                    copyRange(
+                        spares[7],
+                        first * customStride,
+                        this.customDataBuffer!,
+                        first * customStride,
+                        (first + n) * customStride
+                    );
+                }
             }
         }
         this.offsetBuffer = this.swapSpare(0, this.offsetBuffer);
@@ -618,6 +663,9 @@ export class SpriteBatch extends VFXBatch {
         }
         if (sortsStretch) {
             this.stretchBuffer = this.swapSpare(6, this.stretchBuffer!);
+        }
+        if (sortsCustomData) {
+            this.customDataBuffer = this.swapSpare(7, this.customDataBuffer!);
         }
     }
 
@@ -894,6 +942,7 @@ export class SpriteBatch extends VFXBatch {
         rotation: new PrefixViews(),
         velocity: new PrefixViews(),
         stretch: new PrefixViews(),
+        customData: new PrefixViews(),
     };
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
     private readonly stretch_ = new Float64Array(9);
@@ -1317,6 +1366,15 @@ export class SpriteBatch extends VFXBatch {
             if (tint !== undefined && index > firstIndex) {
                 SpriteBatch.applyTint(this.colorBuffer, firstIndex * 4, index - firstIndex, tint);
             }
+            if (this.customDataBuffer !== undefined && index > firstIndex) {
+                SpriteBatch.writeCustomData(
+                    this.customDataBuffer,
+                    firstIndex,
+                    index - firstIndex,
+                    index - firstIndex === particleNum ? store : undefined,
+                    stepFraction
+                );
+            }
             if (flipsSprites && system.flip !== undefined) {
                 if (store !== undefined) {
                     SpriteBatch.applyFlip(this.sizeBuffer, firstIndex * 3, store.flip, particleNum);
@@ -1395,8 +1453,12 @@ export class SpriteBatch extends VFXBatch {
                 sources[2] = this.colorBuffer;
                 sources[3] = this.uvTileBuffer;
                 sources[4] = this.rotationBuffer;
-                // The layout's next slot: the velocity or the stretch, as no batch has both.
-                sources[5] = this.velocityBuffer ?? this.stretchBuffer;
+                // The layout's next slots: the velocity or the stretch, as no batch has both, then
+                // the custom data.
+                let slot = 5;
+                const alongOrStretch = this.velocityBuffer ?? this.stretchBuffer;
+                if (alongOrStretch !== undefined) sources[slot++] = alongOrStretch;
+                if (this.customDataBuffer !== undefined) sources[slot] = this.customDataBuffer;
                 run.write(sources, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
                 mesh.isVisible = true;
@@ -1436,6 +1498,11 @@ export class SpriteBatch extends VFXBatch {
         }
         if (this.stretchGPUBuffer && this.stretchBuffer) {
             this.stretchGPUBuffer.update(this.uploadViews.stretch.of(this.stretchBuffer, count * 9));
+        }
+        if (this.customDataGPUBuffer && this.customDataBuffer) {
+            this.customDataGPUBuffer.update(
+                this.uploadViews.customData.of(this.customDataBuffer, count * ParticleStore.CUSTOM_DATA_STRIDE)
+            );
         }
     }
 
@@ -1830,6 +1897,36 @@ export class SpriteBatch extends VFXBatch {
         }
     }
 
+    /**
+     * Writes `count` instances' custom data at instance `first`: the store's rows `[0, count)`,
+     * carried on by `fraction` of the step as the colour is, or zero when the system keeps none
+     * (`store` undefined or without the column), as a stream nothing fills reads in Unity.
+     */
+    private static writeCustomData(
+        target: Float32Array,
+        first: number,
+        count: number,
+        store: ParticleStore | undefined,
+        fraction: number
+    ): void {
+        const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+        const base = first * stride;
+        const length = count * stride;
+        const current = store?.customData;
+        if (current === undefined || current.length === 0) {
+            target.fill(0, base, base + length);
+            return;
+        }
+        if (fraction === 0) {
+            copyPrefix(target, base, current, length);
+            return;
+        }
+        const previous = store!.previousCustomData;
+        for (let o = 0; o < length; o++) {
+            target[base + o] = current[o] + (current[o] - previous[o]) * fraction;
+        }
+    }
+
     /** The same for colour, whose alpha runs out at the end of a life too. */
     private static continueColor(
         target: Float32Array,
@@ -1915,8 +2012,12 @@ export class SpriteBatch extends VFXBatch {
         }
         this.disposeRuns();
         super.dispose();
-        // The mesh's vertex buffers are views of it and do not own it.
+        // The mesh's vertex buffers are views of these and do not own them.
         this.geometryBuffer?.dispose();
         this.geometryBuffer = undefined;
+        this.stretchGPUBuffer?.dispose();
+        this.stretchGPUBuffer = undefined;
+        this.customDataGPUBuffer?.dispose();
+        this.customDataGPUBuffer = undefined;
     }
 }

@@ -8,6 +8,7 @@ import {
     ColorOverLife,
     ConstantValue,
     createSeededRandom,
+    CustomData,
     ForceOverLife,
     FrameOverLife,
     Gradient,
@@ -213,6 +214,10 @@ const CASES: Record<string, Case> = {
             ),
         read: (p) => [p.color.x, p.color.y, p.color.z, p.color.w],
         tolerance: 0.05,
+    },
+    CustomData: {
+        behavior: () => new CustomData({custom1: {x: ramp(0, 2)}, custom2: {w: ramp(1, 3)}}),
+        read: (p) => [p.customData1!.x, p.customData2!.w],
     },
     FrameOverLife: {
         behavior: () => new FrameOverLife(ramp(0, 15)),

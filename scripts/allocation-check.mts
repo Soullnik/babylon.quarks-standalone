@@ -40,6 +40,7 @@ import {
     ColorOverLife,
     ConstantColor,
     ConstantValue,
+    CustomData,
     EmitterShape,
     EulerGenerator,
     ForceOverLife,
@@ -112,6 +113,8 @@ interface Case {
     behaviors: () => Behavior[];
     shape?: () => EmitterShape;
     sortMode?: SortMode;
+    /** Binds a layer number and the map's offset to custom data, so the batch draws the streams. */
+    bound?: boolean;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -128,6 +131,10 @@ const behaviorCases: Array<[string, () => Behavior, RenderMode?]> = [
     ['ApplySequences', () => new ApplySequences(0.01)],
     ['ChangeEmitDirection', () => new ChangeEmitDirection(new ConstantValue(0.5))],
     ['ColorBySpeed', () => new ColorBySpeed(fade(), new IntervalValue(0, 10))],
+    [
+        'CustomData',
+        () => new CustomData({custom1: {x: curve(), y: new IntervalValue(0, 1)}, custom2: {w: new ConstantValue(2)}}),
+    ],
     ['ColorOverLife', () => new ColorOverLife(fade())],
     ['ForceOverLife', () => new ForceOverLife(curve(), new ConstantValue(-2), curve())],
     [
@@ -221,6 +228,14 @@ function cases(): Case[] {
             renderMode,
             behaviors: () => everyBehavior(renderMode),
         })),
+        ...modes.map((renderMode) => ({
+            name: `${RenderMode[renderMode]}, custom data bound`,
+            renderMode,
+            behaviors: () => [
+                new CustomData({custom1: {x: curve()}, custom2: {x: curve(), y: new ConstantValue(0.5)}}),
+            ],
+            bound: true,
+        })),
         ...(['oldestInFront', 'distance'] as const).map((sortMode) => ({
             name: `BillBoard, sorted ${sortMode}`,
             renderMode: RenderMode.BillBoard,
@@ -264,6 +279,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
               : {}) as never,
         behaviors: testCase.behaviors(),
         sortMode: testCase.sortMode,
+        ...(testCase.bound ? {erosion: {bind: {level: 'custom1.x'}}, mapUV: {bind: {offset: 'custom2.xy'}}} : {}),
         uTileCount: 4,
         vTileCount: 4,
     });

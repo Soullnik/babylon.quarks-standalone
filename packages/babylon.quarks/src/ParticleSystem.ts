@@ -107,10 +107,14 @@ import {
     normalizeGradientMap,
     normalizeMapUV,
     normalizeMeshRim,
+    normalizeSurfaceLayer,
+    normalizeSurfaceLayers,
     normalizeUVDistortion,
     ParticleErosion,
     ParticleErosionOptions,
     ParticleGradientMap,
+    ParticleMask,
+    ParticleMaskOptions,
     ParticleUVDistortion,
     ParticleUVDistortionOptions,
     RenderAlignment,
@@ -118,6 +122,7 @@ import {
     RenderMode,
     SortMode,
     STRETCHED_LENGTH_FACTOR,
+    surfaceLayersOf,
     TextureUV,
 } from './VFXBatch';
 
@@ -800,8 +805,11 @@ export class ParticleSystem implements IParticleSystem {
      * how much of the shape is left rather than how transparent it is, so a
      * `ColorOverLife` alpha curve dissolves the shape through a noise mask or
      * wipes it through a gradient one — and an effect told to stop can fade
-     * out that way. Undefined (the default): alpha is plain transparency.
-     * Fields left out take their defaults; assign a new object to change it.
+     * out that way. Bound to custom data (`bind.level`, see
+     * {@link ParticleErosion.bind}), each particle erodes on its own curve
+     * and its alpha stays a transparency. Undefined (the default): alpha is
+     * plain transparency. Fields left out take their defaults; assign a new
+     * object to change it.
      * Saved with the material in the effect JSON.
      */
     get erosion(): ParticleErosion | undefined {
@@ -826,6 +834,23 @@ export class ParticleSystem implements IParticleSystem {
 
     set uvDistortion(distortion: ParticleUVDistortionOptions | undefined) {
         this.rendererSettings.uvDistortion = normalizeUVDistortion(distortion);
+        this.neededToUpdateRender = true;
+    }
+
+    /**
+     * Texture mask, see {@link ParticleMask}: one channel of a second texture, laid by its own
+     * {@link TextureUV}, scales the map's alpha before the gradient map and erosion read it, so a
+     * scrolling, distorted map runs through a still shape (Shader Graph's mask, Unreal's masked
+     * panner). Undefined (the default), or without a map: none. Every render mode. Fields left
+     * out take their defaults; assign a new object to change it. Saved with the material in the
+     * effect JSON (format 4).
+     */
+    get mask(): ParticleMask | undefined {
+        return this.rendererSettings.mask;
+    }
+
+    set mask(mask: ParticleMaskOptions | undefined) {
+        this.rendererSettings.mask = normalizeSurfaceLayer('mask', mask);
         this.neededToUpdateRender = true;
     }
 
@@ -1434,10 +1459,7 @@ export class ParticleSystem implements IParticleSystem {
             applyImageProcessing: parameters.applyImageProcessing ?? true,
             lighting: validLighting(parameters.lighting),
             rim: normalizeMeshRim(parameters.rim),
-            mapUV: normalizeMapUV(parameters.mapUV),
-            gradientMap: normalizeGradientMap(parameters.gradientMap),
-            erosion: normalizeErosion(parameters.erosion),
-            uvDistortion: normalizeUVDistortion(parameters.uvDistortion),
+            ...normalizeSurfaceLayers(parameters),
         };
         this.flip = parameters.flip;
         this.playbackSpeed = parameters.playbackSpeed ?? 1;
@@ -2404,10 +2426,7 @@ export class ParticleSystem implements IParticleSystem {
             behaviors: newBehaviors,
             lighting: this.lighting,
             rim: this.rim,
-            mapUV: this.mapUV,
-            gradientMap: this.gradientMap,
-            erosion: this.erosion,
-            uvDistortion: this.uvDistortion,
+            ...surfaceLayersOf(this.rendererSettings),
             scene: this.emitter.getScene(),
         });
         // A sub emitter behavior transforms by its parent system's emitter;

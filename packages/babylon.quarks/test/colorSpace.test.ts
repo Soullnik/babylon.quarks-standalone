@@ -136,12 +136,12 @@ describe('colour space', () => {
 
     it("reads a gradient map's ramp by the ramp's colour space, and its key as stored", () => {
         const gradient = (ramp: BaseTexture) => program({gradientMap: normalizeGradientMap({ramp})});
-        expect(gradient(GAMMA_TEXTURE).defines).not.toContain('GRADIENT_MAP_LINEAR');
-        expect(gradient(LINEAR_TEXTURE).defines).toContain('GRADIENT_MAP_LINEAR');
+        expect(gradient(GAMMA_TEXTURE).defines).not.toContain('GRADIENT_MAP_RAMP_LINEAR');
+        expect(gradient(LINEAR_TEXTURE).defines).toContain('GRADIENT_MAP_RAMP_LINEAR');
         for (const surface of [surfaceColorGLSL(true), surfaceColorWGSL(true)]) {
             const ramp = surface.slice(surface.indexOf('#ifdef GRADIENT_MAP'));
             expect(ramp).toMatch(
-                /#ifdef GRADIENT_MAP_LINEAR[\s\S]*quarksFromLinear\(ramp\.rgb\)[\s\S]*#else[\s\S]*quarksFromGamma\(ramp\.rgb\)/
+                /#ifdef GRADIENT_MAP_RAMP_LINEAR[\s\S]*quarksFromLinear\(ramp\.rgb\)[\s\S]*#else[\s\S]*quarksFromGamma\(ramp\.rgb\)/
             );
         }
     });
@@ -149,8 +149,8 @@ describe('colour space', () => {
     it('brings the fog, light, reflection, rim and erosion edge colours into the working space', () => {
         expect(fogFragmentGLSL('baseColor.rgb')).toContain('mix(quarksFromGamma(vFogColor), baseColor.rgb, fogFactor)');
         expect(fogFragmentDeclarationWGSL).toContain('mix(quarksFromGamma(uniforms.vFogColor), rgb, fogFactor)');
-        expect(surfaceFragmentDeclarationGLSL).toContain('quarksFromGamma(erosionEdgeColor) * edge');
-        expect(surfaceFragmentDeclarationWGSL).toContain('quarksFromGamma(uniforms.erosionEdgeColor) * edge');
+        expect(surfaceColorGLSL(false)).toContain('quarksFromGamma(erosion_edgeColor) * edge');
+        expect(surfaceColorWGSL(false)).toContain('quarksFromGamma(erosion_edgeColor) * edge');
 
         const mesh = program({
             renderMode: RenderMode.Mesh,
@@ -184,6 +184,6 @@ describe('colour space', () => {
         const linear = shaderVariants().filter((v) => v.program.defines.includes('MAP_LINEAR'));
         expect(linear.some((v) => v.program.defines.includes('IMAGEPROCESSINGPOSTPROCESS'))).toBe(true);
         expect(linear.some((v) => !v.program.defines.some((d) => d.startsWith('IMAGEPROCESSING')))).toBe(true);
-        expect(shaderVariants().some((v) => v.program.defines.includes('GRADIENT_MAP_LINEAR'))).toBe(true);
+        expect(shaderVariants().some((v) => v.program.defines.includes('GRADIENT_MAP_RAMP_LINEAR'))).toBe(true);
     });
 });

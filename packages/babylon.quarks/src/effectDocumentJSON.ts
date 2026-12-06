@@ -1,12 +1,5 @@
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
-import type {
-    MeshLighting,
-    MeshRim,
-    ParticleErosionOptions,
-    ParticleGradientMap,
-    ParticleUVDistortionOptions,
-    TextureUV,
-} from './batchSettings';
+import type {MeshLighting, MeshRim, SurfaceLayerName, SurfaceLayerOptions} from './batchSettings';
 import type {QuarksEffectJSON, QuarksNodeJSON, QuarksTextureJSON} from './QuarksSerializer';
 import type {ParticleMaterialSource} from './system/materialResolve';
 
@@ -181,29 +174,33 @@ export interface EffectImageJSON {
  */
 export type MaterialTextureRef = string | BaseTexture | null;
 
+/**
+ * A surface layer as a {@link QuarksMaterialJSON} holds it: its options, each texture a
+ * {@link MaterialTextureRef}. See `SURFACE_LAYERS`.
+ */
+export type SurfaceLayerJSON<K extends SurfaceLayerName> = {
+    [F in keyof SurfaceLayerOptions[K]]: NonNullable<SurfaceLayerOptions[K][F]> extends BaseTexture
+        ? MaterialTextureRef
+        : SurfaceLayerOptions[K][F];
+};
+
+/** The surface layers of a {@link QuarksMaterialJSON}, each its own field, unset when off. */
+export type SurfaceLayersJSON = {[K in keyof SurfaceLayerOptions]?: SurfaceLayerJSON<K>};
+
 /** The gradient mapping of a {@link QuarksMaterialJSON}; see `ParticleSystem.gradientMap`. */
-export interface GradientMapJSON extends Omit<Partial<ParticleGradientMap>, 'ramp'> {
-    /** The ramp texture. */
-    ramp?: MaterialTextureRef;
-}
+export type GradientMapJSON = SurfaceLayerJSON<'gradientMap'>;
 
 /** The erosion of a {@link QuarksMaterialJSON}; see `ParticleSystem.erosion`. */
-export type ErosionJSON = Omit<ParticleErosionOptions, 'mask'> & {
-    /** The mask texture. */
-    mask?: MaterialTextureRef;
-};
+export type ErosionJSON = SurfaceLayerJSON<'erosion'>;
 
 /** The UV distortion of a {@link QuarksMaterialJSON}; see `ParticleSystem.uvDistortion`. */
-export type UVDistortionJSON = Omit<ParticleUVDistortionOptions, 'map'> & {
-    /** The distortion texture. */
-    map?: MaterialTextureRef;
-};
+export type UVDistortionJSON = SurfaceLayerJSON<'uvDistortion'>;
 
 /**
  * A material entry of an effect document: what a particle system's material writes (`type`
  * `'QuarksMaterial'`), or a three.js material, whose `map` and `blending` the loader reads too.
  */
-export interface QuarksMaterialJSON {
+export interface QuarksMaterialJSON extends SurfaceLayersJSON {
     /** Unique within the file. */
     uuid: string;
     /** `'QuarksMaterial'`, or the three.js material type. */
@@ -234,14 +231,6 @@ export interface QuarksMaterialJSON {
     lighting?: MeshLighting;
     /** Mesh particle rim. */
     rim?: Partial<MeshRim>;
-    /** The particle texture's UV transform. */
-    mapUV?: Partial<TextureUV>;
-    /** Gradient mapping. */
-    gradientMap?: GradientMapJSON;
-    /** Erosion. */
-    erosion?: ErosionJSON;
-    /** UV distortion. */
-    uvDistortion?: UVDistortionJSON;
     /** While writing: the material the system read its settings from. Never written to a file. */
     sourceMaterial?: ParticleMaterialSource;
 }

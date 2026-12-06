@@ -7,6 +7,7 @@ import {
     ColorOverLife,
     ConstantValue,
     createSeededRandom,
+    CustomData,
     ForceOverLife,
     FrameOverLife,
     Gradient,
@@ -548,6 +549,49 @@ describe('behavior fusion', () => {
             }
         }
     );
+
+    it('matches the separate path for custom data', () => {
+        const build = (): Behavior[] => [
+            new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 0.8, 0.4, 0), 0]])),
+            new CustomData({
+                custom1: {x: new PiecewiseBezier([[new Bezier(0, 0.3, 0.7, 1), 0]]), z: new IntervalValue(2, 5)},
+                custom2: {y: new ConstantValue(0.5)},
+            }),
+            new CustomData({custom2: {w: new IntervalValue(-1, 1)}}),
+        ];
+        const fusedBehaviors = build();
+        const separateBehaviors = build();
+        const fused = makePool(COUNT);
+        const separate = makePool(COUNT);
+        withRandomSource(createSeededRandom(5), () => {
+            for (const p of fused) for (const b of fusedBehaviors) b.initialize(p, system);
+        });
+        withRandomSource(createSeededRandom(5), () => {
+            for (const p of separate) for (const b of separateBehaviors) b.initialize(p, system);
+        });
+
+        const plan = planBehaviorFusion(fusedBehaviors);
+        expect(plan).toHaveLength(1);
+        expect(plan[0].run).toBeDefined();
+
+        for (let frame = 0; frame < 3; frame++) {
+            runPlan(fusedBehaviors, fused, DELTA);
+            runSeparately(separateBehaviors, separate, DELTA);
+            for (let i = 0; i < COUNT; i++) {
+                fused[i].age += DELTA;
+                separate[i].age += DELTA;
+            }
+        }
+
+        const streams = (particles: Particle[]) =>
+            particles.flatMap((p) => [...p.customData1!.toArray(), ...p.customData2!.toArray()]);
+        const expected = streams(separate);
+        const actual = streams(fused);
+        expect(expected.some((v) => v !== 0)).toBe(true);
+        for (let i = 0; i < expected.length; i++) {
+            expect(actual[i]).toBeCloseTo(expected[i], 6);
+        }
+    });
 });
 
 describe('fused separate-axes speed limit', () => {

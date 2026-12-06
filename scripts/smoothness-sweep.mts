@@ -35,6 +35,7 @@ import {
     ColorOverLife,
     ConstantColor,
     ConstantValue,
+    CustomData,
     FrameOverLife,
     Gradient,
     GravityForce,
@@ -62,7 +63,7 @@ import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
 import {RenderMode} from '../packages/babylon.quarks/src/VFXBatch';
 
 /** Attributes the sprite batch uploads, by the buffer they land in. */
-type Attribute = 'position' | 'size' | 'colour' | 'rotation' | 'uvTile' | 'velocity' | 'ribbon';
+type Attribute = 'position' | 'size' | 'colour' | 'rotation' | 'uvTile' | 'velocity' | 'customData' | 'ribbon';
 
 /**
  * Attributes that step on purpose. A flipbook holds a tile until it changes;
@@ -102,6 +103,8 @@ interface Case {
     behaviors: () => Behavior[];
     /** Quaternion rotation needs mesh mode; trails need their settings. */
     settings?: unknown;
+    /** Further system parameters, such as a surface layer bound to custom data. */
+    parameters?: object;
 }
 
 function cases(): Case[] {
@@ -139,6 +142,10 @@ function cases(): Case[] {
         sprite('SizeBySpeed', () => [new SizeBySpeed(curve(), new IntervalValue(0, 30))]),
         sprite('RotationBySpeed', () => [new RotationBySpeed(new ConstantValue(4), new IntervalValue(0, 30))]),
         sprite('a plugin moving position', () => [new PluginDrift()]),
+        {
+            ...sprite('CustomData, bound', () => [new CustomData({custom1: {x: curve()}, custom2: {w: curve()}})]),
+            parameters: {erosion: {bind: {level: 'custom1.x'}}, mapUV: {bind: {offset: 'custom2.zw'}}},
+        },
         sprite(
             'stretched, decelerating',
             () => [new ApplyForce(new Vector3(0, 0, -1), new ConstantValue(20))],
@@ -178,6 +185,7 @@ function build(scene: Scene, testCase: Case) {
         behaviors: testCase.behaviors(),
         uTileCount: 4,
         vTileCount: 4,
+        ...testCase.parameters,
     });
     const renderer = new BatchedRenderer('sweep', scene);
     renderer.addSystem(system);
@@ -215,6 +223,7 @@ function sample(renderer: BatchedRenderer, renderMode: RenderMode, particle?: Pa
     out.set('rotation', take('rotationBuffer', renderMode === RenderMode.Mesh ? 4 : 1));
     out.set('uvTile', take('uvTileBuffer', 1));
     if (renderMode === RenderMode.StretchedBillBoard) out.set('velocity', take('velocityBuffer', 4));
+    if (batch.customDataBuffer) out.set('customData', take('customDataBuffer', 8));
     return out;
 }
 

@@ -290,6 +290,34 @@ function orbitInPlace(angle: string, ax: string, ay: string, az: string): string
 }
 
 /**
+ * CustomData's pass: the generators its frameUpdate read off the streams, each component written
+ * to the store's custom data column, a filled stream's missing components as 0.
+ */
+function customDataFragment(k: number): Fragment {
+    const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+    let setup = `const b${k} = behaviors[${k}];
+        const fills1_${k} = b${k}.fills1, fills2_${k} = b${k}.fills2;
+        if ((fills1_${k} || fills2_${k}) && store.customData.length === 0) store.keepCustomData();
+        const cd${k} = store.customData;`;
+    let body = '';
+    for (let stream = 0; stream < 2; stream++) {
+        let writes = '';
+        for (let c = 0; c < 4; c++) {
+            const column = stream * 4 + c;
+            const n = `cg${k}_${column}`;
+            setup += `${scalarSetup(n, `b${k}.generators${stream + 1}[${c}]`)}
+                const ${n}_on = ${n} !== undefined;`;
+            writes += `if (${n}_on) {
+                    ${scalarValue(n, 'v', 't')}
+                    cd${k}[cr + ${column}] = v;
+                } else cd${k}[cr + ${column}] = 0;`;
+        }
+        body += `if (fills${stream + 1}_${k}) {${writes}}`;
+    }
+    return {setup, body: `{const cr = row * ${stride}; ${body}}`};
+}
+
+/**
  * Source for one behavior, or null when it is not one this module knows.
  *
  * Everything is read out of `behaviors[k]` at pass time rather than captured,
@@ -390,6 +418,8 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 setup: scalarSetup(`g${k}`, `behaviors[${k}].speed`),
                 body: `{${scalarValue(`g${k}`, 'v', 't')} scalars[s + 2] = v;}`,
             };
+        case 'CustomData':
+            return customDataFragment(k);
         case 'ForceOverLife':
             return {
                 // The force is authored in b.space and converted into the simulation

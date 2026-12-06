@@ -54,7 +54,8 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - ❌ collision Min / Max Kill Speed
 - ✅ Trail Renderer (as a one-particle trail system: Time → `lifetime`, Min Vertex Distance, width curve → `WidthOverLength`, Color → `ColorOverLength`)
 - 🟡 external forces — point/directional `ApplyForce` (Gravity) + Turbulence shipped; no Unity "External Forces" multiplier UI
-- 🔴 collision triggers, arbitrary collider shapes (plane only), lights, custom data
+- 🟡 Custom Data — Vector mode (`CustomData` behavior: two streams, each component a constant, random, curve or random between curves), read by the surface layers' `bind` as Shader Graph reads custom vertex streams; no Color mode, no editor panel yet
+- 🔴 collision triggers, arbitrary collider shapes (plane only), lights
 
 ## Sub Emitters
 - ✅ death/birth/frame triggers (a Birth emission lasts as long as its parent, looping target included), probability, velocity basis, target edited via hierarchy, inherit properties (`inherit`: color / size / rotation / lifetime)
@@ -81,6 +82,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - ✅ texture thumbnail + mesh wireframe previews in the inspector
 - ✅ soft particles (+near/far fade), alpha test, depth write/test, layer mask (`layerMask`); depth write follows the surface until it is set, as the Standard Particles shaders' modes set ZWrite (Opaque and Cutout on; Fade, Transparent, Additive, Subtractive, Modulate off)
 - ✅ texture layout (UV channel, Tiling / Offset, scroll as Unreal's Panner), flip, gradient map, alpha erosion, UV distortion, rim on mesh particles
+- 🟡 texture mask (`ParticleSystem.mask`: Shader Graph's mask, Unreal's masked panner); no editor panel yet
 - ✅ render face (`renderFace`: both / front / back, mesh particles)
 - 🟡 materials of Unity's mesh shaders (exported from Unity): an opaque or cutout shader (RenderType Opaque / TransparentCutout: the legacy Diffuse and Transparent/Cutout/*, Unlit/Texture, Mobile/Diffuse, Standard's Opaque and Cutout modes) is an opaque surface that writes depth, draws before the transparent systems, clips at its `_Cutoff` and culls its back faces, and a lit one (Diffuse, Specular, Standard) is lit by quarks' Lambert mesh lighting, which matches Unity's legacy Diffuse under the same light and ambient (measured in Unity 6); not yet: quarks lights mesh particles only, where Unity lights a lit shader's billboards too; an opaque surface still discards its fragments of alpha 0, which Unity draws; and a transparent mesh shader without `_Cull` (Transparent/Diffuse, Standard's Fade) draws both faces where Unity culls the back ones
 - ✅ particle colour on or off (`particleColor`: off, a particle draws in its texture and material colour alone, alpha included, as Unity's mesh shaders (Legacy Diffuse and its family, Mobile, Unlit, Standard) draw one, measured in Unity 6; exported from Unity)
@@ -111,4 +113,4 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 7. ~~3D start size + gradient start color + Randomize Direction + host mesh assets (`geometryOptions`)~~ (done)
 8. ~~Noise scroll/remap, radial/orbital-offset velocity, align-to-direction, sub emitter inherit~~ (done)
 9. ~~Cone tilt and volume, Scaling Mode, Random Between Two Curves, Limit Velocity separate axes, Stop Action, Ring Buffer~~ (done in 0.29)
-10. After 1.0, in minors: collision triggers and collider shapes → Limit Velocity drag → noise quality → texture-based emission → lights and custom data
+10. After 1.0, in minors: collision triggers and collider shapes → Limit Velocity drag → noise quality → texture-based emission → lights (custom data: Vector mode in 1.2)

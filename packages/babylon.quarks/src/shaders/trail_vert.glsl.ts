@@ -15,6 +15,13 @@ uniform mat4 projection;
 
 varying vec2 vUV;
 varying vec4 vColor;
+#ifdef CUSTOM_DATA
+// The particle's custom data, for the surface layers bound to it.
+attribute vec4 customData1;
+attribute vec4 customData2;
+varying vec4 vCustomData1;
+varying vec4 vCustomData2;
+#endif
 #ifdef UV1
 // Along the trail and across it, without the sheet's cell (UV channel 1).
 attribute vec2 uv2;
@@ -79,6 +86,10 @@ ${fogVertexGLSL('point')}
 #endif
     // The particle colour, times the material's, comes into the working space here, so it is
     // interpolated there too.
+#ifdef CUSTOM_DATA
+    vCustomData1 = customData1;
+    vCustomData2 = customData2;
+#endif
     vColor = quarksParticleColor(color);
 }
 `;

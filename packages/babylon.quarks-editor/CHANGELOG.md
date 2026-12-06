@@ -7,6 +7,16 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.35.0] — 2026-12-04
+
+Released with babylon.quarks 1.2.0. No editor behaviour changes; the texture mask and Custom Data
+have no panels yet.
+
+### Changed
+
+- The peer dependency on babylon.quarks is `~1.2.0`. A narrower peer is a minor, so a project
+  that depends on the editor with `^0.34.0` stays on 0.34 with babylon.quarks 1.1.
+
 ## [0.34.0] — 2026-11-30
 
 Released with babylon.quarks 1.1.0. No editor behaviour changes.

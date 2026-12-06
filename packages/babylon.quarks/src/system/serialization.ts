@@ -18,6 +18,7 @@ import {
 } from 'quarks.core';
 import type {MaterialTextureRef} from '../effectDocumentJSON';
 import type {ParticleSystem} from '../ParticleSystem';
+import {surfaceLayersFromJSON, surfaceLayersToJSON} from '../surface/layers';
 import {
     trailCurveTension,
     trailLifetime,
@@ -27,13 +28,7 @@ import {
     trailTextureScale,
     type TrailOptions,
 } from '../trailSettings';
-import {
-    EROSION_DEFAULT_SOFTNESS,
-    RenderMode,
-    textureUVToJSON,
-    UV_DISTORTION_DEFAULT_STRENGTH,
-    UV_DISTORTION_DEFAULT_UV,
-} from '../VFXBatch';
+import {RenderMode} from '../VFXBatch';
 import {resolveGeometryData} from './geometry';
 import type {ParticleMaterialSource} from './materialResolve';
 import {settingsFromJSON, settingsToJSON} from './settingsSchema';
@@ -223,9 +218,6 @@ export function particleSystemParametersFromJSON(
     const material: ParticleMaterialSource | undefined =
         materialMeta?.sourceMaterial ??
         (materialMeta ? {...materialMeta, reflectionAtlas: resolveTexture(materialMeta.reflectionAtlas)} : undefined);
-    const erosionMeta = materialMeta?.erosion;
-    const gradientMeta = materialMeta?.gradientMap;
-    const distortionMeta = materialMeta?.uvDistortion;
     const resolvedGeometryEntry =
         typeof json.instancingGeometry === 'string'
             ? meta.geometries?.[json.instancingGeometry]
@@ -256,19 +248,7 @@ export function particleSystemParametersFromJSON(
         behaviors: [],
         lighting: materialMeta?.lighting,
         rim: materialMeta?.rim,
-        mapUV: materialMeta?.mapUV,
-        gradientMap:
-            gradientMeta && typeof gradientMeta === 'object'
-                ? {...gradientMeta, ramp: resolveTexture(gradientMeta.ramp)}
-                : undefined,
-        erosion:
-            erosionMeta && typeof erosionMeta === 'object'
-                ? {...erosionMeta, mask: resolveTexture(erosionMeta.mask)}
-                : undefined,
-        uvDistortion:
-            distortionMeta && typeof distortionMeta === 'object'
-                ? {...distortionMeta, map: resolveTexture(distortionMeta.map)}
-                : undefined,
+        ...surfaceLayersFromJSON(materialMeta, (ref) => resolveTexture(ref as MaterialTextureRef | undefined)),
     };
 }
 
@@ -365,10 +345,6 @@ function materialMeta(system: ParticleSystem, meta: BabylonMetaData): string {
     };
     const textureUUID = textureRef(system.rendererSettings.texture, true);
     const reflectionAtlasUUID = textureRef(system.rendererSettings.reflectionAtlas);
-    const erosion = system.erosion;
-    const distortion = system.uvDistortion;
-    const gradientMap = system.gradientMap;
-    const optional = <T>(key: string, value: T | undefined) => (value !== undefined ? {[key]: value} : {});
 
     const materialUUID = nextSerializationId(meta, 'quarks_material');
     meta.materials[materialUUID] = {
@@ -385,38 +361,7 @@ function materialMeta(system: ParticleSystem, meta: BabylonMetaData): string {
         // Written only when not the default, so existing effects serialise as before.
         ...(system.lighting !== 'fixed' ? {lighting: system.lighting} : {}),
         ...(system.rim ? {rim: {...system.rim, color: [...system.rim.color]}} : {}),
-        ...optional('mapUV', system.mapUV ? textureUVToJSON(system.mapUV) : undefined),
-        ...(gradientMap
-            ? {
-                  gradientMap: {
-                      ramp: textureRef(gradientMap.ramp, false, 'gradientMap.ramp'),
-                      ...(gradientMap.channel !== 'r' ? {channel: gradientMap.channel} : {}),
-                  },
-              }
-            : {}),
-        ...(erosion
-            ? {
-                  erosion: {
-                      ...optional('mask', textureRef(erosion.mask, false, 'erosion.mask')),
-                      ...optional('maskUV', textureUVToJSON(erosion.maskUV)),
-                      // Written only when not the default, like every other setting.
-                      ...(erosion.softness !== EROSION_DEFAULT_SOFTNESS ? {softness: erosion.softness} : {}),
-                      ...(erosion.edgeWidth !== 0 ? {edgeWidth: erosion.edgeWidth} : {}),
-                      ...(erosion.edgeColor.some((c) => c !== 1) ? {edgeColor: [...erosion.edgeColor]} : {}),
-                  },
-              }
-            : {}),
-        ...(distortion
-            ? {
-                  uvDistortion: {
-                      map: textureRef(distortion.map, false, 'uvDistortion.map'),
-                      ...optional('mapUV', textureUVToJSON(distortion.mapUV, UV_DISTORTION_DEFAULT_UV)),
-                      ...(distortion.strength !== UV_DISTORTION_DEFAULT_STRENGTH
-                          ? {strength: distortion.strength}
-                          : {}),
-                  },
-              }
-            : {}),
+        ...surfaceLayersToJSON(system.rendererSettings, (texture, slot) => textureRef(texture, false, slot)),
         sourceMaterial: system.material ?? undefined,
     };
     return materialUUID;

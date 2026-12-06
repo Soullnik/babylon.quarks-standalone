@@ -169,6 +169,32 @@ describe('effect schema', () => {
             expect(errors(save(system.emitter))).toEqual([]);
         });
 
+        it('with every surface layer, each field off its default', () => {
+            const system = new ParticleSystem({
+                scene,
+                texture: texture(),
+                mapUV: {channel: 1, tiling: [2, 1], scroll: [0, 0.5]},
+                uvDistortion: {map: texture(), mapUV: {tiling: [3, 3]}, strength: 0.1},
+                mask: {map: texture(), channel: 'a', mapUV: {channel: 1, offset: [0.5, 0]}, distorted: true},
+                gradientMap: {ramp: texture(), channel: 'luminance'},
+                erosion: {
+                    mask: texture(),
+                    maskUV: {scroll: [0, 1]},
+                    softness: 0.2,
+                    edgeWidth: 0.1,
+                    edgeColor: [2, 1, 0],
+                },
+            });
+            const saved = save(system.emitter) as {materials: Array<Record<string, unknown>>};
+            expect(saved.materials[0].mask).toEqual({
+                map: expect.any(String),
+                channel: 'a',
+                mapUV: {channel: 1, offset: [0.5, 0]},
+                distorted: true,
+            });
+            expect(errors(saved)).toEqual([]);
+        });
+
         it('in a prefab, with a particle track, a clip track and a mesh surface shape', () => {
             const prefab = new QuarksPrefab('fx', scene);
             const source = MeshBuilder.CreateBox('source', {}, scene);

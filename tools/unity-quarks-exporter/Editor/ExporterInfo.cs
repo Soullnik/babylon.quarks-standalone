@@ -7,7 +7,7 @@ namespace BabylonQuarks.UnityExporter
         /// The exporter's version: the babylon.quarks release it writes for. Kept equal to the
         /// package's <c>package.json</c> version; the exporter tests check it.
         /// </summary>
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         /// <summary>The <c>metadata.generator</c> of every exported file.</summary>
         public const string Generator = "babylon.quarks Unity exporter " + Version;
@@ -16,6 +16,6 @@ namespace BabylonQuarks.UnityExporter
         /// The babylon.quarks JSON format the export is written in, as <c>metadata.quarksFormat</c>.
         /// A loader that reads an older format warns that settings it does not know are left out.
         /// </summary>
-        public const int QuarksFormat = 3;
+        public const int QuarksFormat = 4;
     }
 }

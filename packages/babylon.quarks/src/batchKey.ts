@@ -1,18 +1,10 @@
 import {Constants} from '@babylonjs/core/Engines/constants';
 import type {Vector3Like} from 'quarks.core';
 import type {VFXBatchSettings} from './BatchedRenderer';
-import {
-    normalizeErosion,
-    normalizeGradientMap,
-    normalizeMapUV,
-    normalizeMeshRim,
-    normalizeUVDistortion,
-    readsUV1,
-    RenderAlignment,
-    RenderMode,
-    StoredBatchSettings,
-    TextureUV,
-} from './batchSettings';
+import {normalizeMeshRim, RenderAlignment, RenderMode, StoredBatchSettings} from './batchSettings';
+import {layerLiveEqual, layerShaderKeyEqual} from './surface/fields';
+import {normalizeSurfaceLayers, readsUV1, SURFACE_LAYERS} from './surface/layers';
+import type {SurfaceLayerName} from './surface/layerTypes';
 import {
     DEFAULT_SOFT_FAR_FADE,
     validMaterialColor,
@@ -32,7 +24,7 @@ import {
 // instance's parameters:
 //
 // - the shader key: the render mode, the geometry, the textures, the blend and depth state,
-//   and which effects are compiled in. A change here needs a new material;
+//   and which surface layers are compiled in. A change here needs a new material;
 // - the live parameters: the numbers the effects run on, such as a soft fade distance, an
 //   erosion edge width or a rim colour. They are uniforms, so a change here is written to the
 //   material in place.
@@ -89,10 +81,7 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
     const softParticles = settings.softParticles;
     const transparent = settings.materialTransparent;
     const pivot = settings.pivot;
-    const mapUV = normalizeMapUV(settings.mapUV);
-    const uvDistortion = normalizeUVDistortion(settings.uvDistortion);
-    const gradientMap = normalizeGradientMap(settings.gradientMap);
-    const erosion = normalizeErosion(settings.erosion);
+    const layers = normalizeSurfaceLayers(settings);
     const uTileCount = validTileCount(settings.uTileCount);
     const vTileCount = validTileCount(settings.vTileCount);
     const stored: StoredBatchSettings = {
@@ -103,7 +92,7 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
         instancingUVs: isTrail ? undefined : settings.instancingUVs,
         // Normals, vertex colours, and the second UV set when a texture reads it, only reach mesh
         // particles.
-        instancingUVs2: isMesh && readsUV1({mapUV, uvDistortion, erosion}) ? settings.instancingUVs2 : undefined,
+        instancingUVs2: isMesh && readsUV1(layers) ? settings.instancingUVs2 : undefined,
         instancingNormals: isMesh ? settings.instancingNormals : undefined,
         // The mesh's vertex colours multiply the particle's colour, and go with it.
         instancingColors: isMesh && settings.particleColor !== false ? settings.instancingColors : undefined,
@@ -147,10 +136,7 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
         maxParticleSize: quad ? positiveOrUnlimited(settings.maxParticleSize) : Infinity,
         lighting: isMesh ? (settings.lighting ?? 'fixed') : 'fixed',
         rim: isMesh ? normalizeMeshRim(settings.rim) : undefined,
-        mapUV,
-        uvDistortion,
-        gradientMap,
-        erosion,
+        ...layers,
     };
     return stored;
 }
@@ -200,14 +186,9 @@ export function shaderKeyEqual(a: StoredBatchSettings, b: StoredBatchSettings): 
         a.renderAlignment === b.renderAlignment &&
         !a.pivot === !b.pivot &&
         hasSizeLimits(a) === hasSizeLimits(b) &&
-        a.mapUV?.channel === b.mapUV?.channel &&
-        a.uvDistortion?.map === b.uvDistortion?.map &&
-        a.uvDistortion?.mapUV.channel === b.uvDistortion?.mapUV.channel &&
-        !a.gradientMap === !b.gradientMap &&
-        a.gradientMap?.ramp === b.gradientMap?.ramp &&
-        !a.erosion === !b.erosion &&
-        a.erosion?.mask === b.erosion?.mask &&
-        a.erosion?.maskUV.channel === b.erosion?.maskUV.channel
+        SURFACE_LAYERS.every((def) =>
+            layerShaderKeyEqual(def, a[def.name as SurfaceLayerName], b[def.name as SurfaceLayerName])
+        )
     );
 }
 
@@ -215,7 +196,7 @@ export function shaderKeyEqual(a: StoredBatchSettings, b: StoredBatchSettings): 
  * Whether two canonical settings with the same shader key set the material's uniforms to the
  * same values (or, for the sorting fudge, sort the batch mesh the same): the material colour, the
  * sorting fudge, the fade distances, alpha cutoff, pivot, size limits,
- * reflection level, rim colour, each effect's parameters and each texture's layout.
+ * reflection level, rim colour, and each surface layer's parameters and texture layouts.
  */
 export function liveParamsEqual(a: StoredBatchSettings, b: StoredBatchSettings): boolean {
     return (
@@ -231,14 +212,9 @@ export function liveParamsEqual(a: StoredBatchSettings, b: StoredBatchSettings):
         a.minParticleSize === b.minParticleSize &&
         a.maxParticleSize === b.maxParticleSize &&
         rimParamsEqual(a.rim, b.rim) &&
-        uvLayoutEqual(a.mapUV, b.mapUV) &&
-        a.uvDistortion?.strength === b.uvDistortion?.strength &&
-        uvLayoutEqual(a.uvDistortion?.mapUV, b.uvDistortion?.mapUV) &&
-        a.gradientMap?.channel === b.gradientMap?.channel &&
-        a.erosion?.softness === b.erosion?.softness &&
-        a.erosion?.edgeWidth === b.erosion?.edgeWidth &&
-        colorEqual(a.erosion?.edgeColor, b.erosion?.edgeColor) &&
-        uvLayoutEqual(a.erosion?.maskUV, b.erosion?.maskUV)
+        SURFACE_LAYERS.every((def) =>
+            layerLiveEqual(def, a[def.name as SurfaceLayerName], b[def.name as SurfaceLayerName])
+        )
     );
 }
 
@@ -267,19 +243,4 @@ function colorEqual(a: readonly number[] | undefined, b: readonly number[] | und
         return !a === !b;
     }
     return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
-}
-
-/** Whether two layouts tile, offset and scroll the texture the same; the channel is part of the shader key. */
-function uvLayoutEqual(a: TextureUV | undefined, b: TextureUV | undefined): boolean {
-    if (!a || !b) {
-        return !a === !b;
-    }
-    return (
-        a.tiling[0] === b.tiling[0] &&
-        a.tiling[1] === b.tiling[1] &&
-        a.offset[0] === b.offset[0] &&
-        a.offset[1] === b.offset[1] &&
-        a.scroll[0] === b.scroll[0] &&
-        a.scroll[1] === b.scroll[1]
-    );
 }

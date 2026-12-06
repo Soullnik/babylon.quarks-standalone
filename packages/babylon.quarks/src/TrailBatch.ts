@@ -1,4 +1,4 @@
-import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
+import {Buffer, VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {BoundingInfo} from '@babylonjs/core/Culling/boundingInfo';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
@@ -6,7 +6,7 @@ import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {Scene} from '@babylonjs/core/scene';
-import {IParticleSystem, Matrix4, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
+import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {copyRange, PrefixViews} from './prefixViews';
@@ -14,6 +14,7 @@ import {shaderProgram} from './shaderProgram';
 import {sheetCell} from './shaders/chunks/sheet';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
+import {surfaceReadsCustomData} from './surface/shader';
 import {
     trailCurveTension,
     trailMinVertexDistance,
@@ -110,9 +111,18 @@ export class TrailBatch extends VFXBatch {
     private uvBuffer!: Float32Array;
     /** UV channel 1: along the trail and across it, without the sheet's cell; only when a texture reads it. */
     private uv1Buffer: Float32Array | null = null;
-    private sideBuffer!: Float32Array;
-    private widthBuffer!: Float32Array;
+    /**
+     * Each vertex's side of the ribbon (+1 or -1, written once) and width, interleaved: one vertex
+     * buffer binding for both, which leaves room under WebGPU's 8 for the custom data.
+     */
+    private sideWidthBuffer!: Float32Array;
     private colorBuffer!: Float32Array;
+    /**
+     * Each vertex's custom data, its particle's two streams one after the other: only while a
+     * surface layer of the batch is bound to custom data. The whole ribbon takes its particle's
+     * current values.
+     */
+    private customDataBuffer: Float32Array | null = null;
     private indexBuffer!: Uint32Array;
     /** True while the batch is parked on the degenerate draw, see uploadGeometry. */
     private drawsNothing = false;
@@ -132,14 +142,19 @@ export class TrailBatch extends VFXBatch {
         uv1: new PrefixViews(),
         previous: new PrefixViews(),
         next: new PrefixViews(),
-        width: new PrefixViews(),
+        sideWidth: new PrefixViews(),
         color: new PrefixViews(),
+        customData: new PrefixViews(),
         index: new PrefixViews<Uint32Array>(),
     };
     private previousVB!: VertexBuffer;
     private nextVB!: VertexBuffer;
-    private sideVB!: VertexBuffer;
-    private widthVB!: VertexBuffer;
+    /** The GPU side of {@link sideWidthBuffer}, which `side` and `width` are views of. */
+    private sideWidthGPUBuffer!: Buffer;
+    /** The GPU side of {@link customDataBuffer}, which `customData1` and `customData2` are views of. */
+    private customDataGPUBuffer: Buffer | null = null;
+    /** One particle's custom data, carried on to the frame, written to each of its vertices. */
+    private readonly customScratch = new Float32Array(ParticleStore.CUSTOM_DATA_STRIDE);
 
     constructor(settings: VFXBatchSettings, scene: Scene, depth: DepthBinding | null = null) {
         super(settings, scene, depth);
@@ -168,15 +183,17 @@ export class TrailBatch extends VFXBatch {
         this.nextBuffer = new Float32Array(vertices * 3);
         this.uvBuffer = new Float32Array(vertices * 2);
         this.uv1Buffer = this.usesUV1() ? new Float32Array(vertices * 2) : null;
-        this.sideBuffer = new Float32Array(vertices);
-        this.widthBuffer = new Float32Array(vertices);
+        this.sideWidthBuffer = new Float32Array(vertices * 2);
         this.colorBuffer = new Float32Array(vertices * 4);
+        this.customDataBuffer = surfaceReadsCustomData(this.settings)
+            ? new Float32Array(vertices * ParticleStore.CUSTOM_DATA_STRIDE)
+            : null;
         this.indexBuffer = new Uint32Array(vertices * 3);
         // Vertices come in pairs, one per side of the ribbon, so the side never
-        // changes: written once here and never uploaded again.
-        for (let i = 0; i < this.sideBuffer.length; i += 2) {
-            this.sideBuffer[i] = 1;
-            this.sideBuffer[i + 1] = -1;
+        // changes: written once here, and uploaded with the widths.
+        for (let i = 0; i < this.sideWidthBuffer.length; i += 4) {
+            this.sideWidthBuffer[i] = 1;
+            this.sideWidthBuffer[i + 2] = -1;
         }
 
         // Initialize with full-capacity buffers (updatable) and a dummy triangle
@@ -222,12 +239,17 @@ export class TrailBatch extends VFXBatch {
         const engine = this.scene.getEngine();
         this.previousVB = new VertexBuffer(engine, this.previousBuffer, 'previous', true, false, 3, false);
         this.nextVB = new VertexBuffer(engine, this.nextBuffer, 'next', true, false, 3, false);
-        this.sideVB = new VertexBuffer(engine, this.sideBuffer, 'side', true, false, 1, false);
-        this.widthVB = new VertexBuffer(engine, this.widthBuffer, 'width', true, false, 1, false);
+        this.sideWidthGPUBuffer = new Buffer(engine, this.sideWidthBuffer, true, 2, false, false);
         this.mesh.setVerticesBuffer(this.previousVB);
         this.mesh.setVerticesBuffer(this.nextVB);
-        this.mesh.setVerticesBuffer(this.sideVB);
-        this.mesh.setVerticesBuffer(this.widthVB);
+        this.mesh.setVerticesBuffer(this.sideWidthGPUBuffer.createVertexBuffer('side', 0, 1));
+        this.mesh.setVerticesBuffer(this.sideWidthGPUBuffer.createVertexBuffer('width', 1, 1));
+        if (this.customDataBuffer) {
+            const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+            this.customDataGPUBuffer = new Buffer(engine, this.customDataBuffer, true, stride, false, false);
+            this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer('customData1', 0, 4));
+            this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer('customData2', 4, 4));
+        }
 
         // The bounds come from the ribbons each fill writes (configureMesh set
         // the placeholder); the sub meshes have to share them.
@@ -253,9 +275,15 @@ export class TrailBatch extends VFXBatch {
         // are not in the geometry's map, so they are released here.
         this.previousVB?.dispose();
         this.nextVB?.dispose();
-        this.sideVB?.dispose();
-        this.widthVB?.dispose();
+        this.disposeInterleavedBuffers();
         this.buildGeometryBuffers();
+    }
+
+    /** The interleaved buffers, which their views (in the mesh's geometry) do not own. */
+    private disposeInterleavedBuffers(): void {
+        this.sideWidthGPUBuffer?.dispose();
+        this.customDataGPUBuffer?.dispose();
+        this.customDataGPUBuffer = null;
     }
 
     /** @internal */
@@ -784,6 +812,10 @@ export class TrailBatch extends VFXBatch {
                 const tileOffset = Math.floor(tailDistance * tileScale);
                 const vTop = (vTileCount - row - 1) * tileHeight;
                 const vBottom = (vTileCount - row) * tileHeight;
+                const customData = this.customDataBuffer;
+                if (customData) {
+                    this.particleCustomData(system.store, particle.storeIndex, stepFraction);
+                }
 
                 for (let k = 0; k < drawnCount; k++, index += 2) {
                     const o = k * 3;
@@ -799,8 +831,8 @@ export class TrailBatch extends VFXBatch {
                         const ds = drawn.side;
                         this.writeSweptPair(pi, x, y, z, ds[o], ds[o + 1], ds[o + 2], size * 0.5);
                         // A zero width keeps the shader from pushing the pair.
-                        this.widthBuffer[index] = 0;
-                        this.widthBuffer[index + 1] = 0;
+                        this.sideWidthBuffer[index * 2 + 1] = 0;
+                        this.sideWidthBuffer[index * 2 + 3] = 0;
                     } else {
                         this.positionBuffer[pi] = x;
                         this.positionBuffer[pi + 1] = y;
@@ -808,8 +840,8 @@ export class TrailBatch extends VFXBatch {
                         this.positionBuffer[pi + 3] = x;
                         this.positionBuffer[pi + 4] = y;
                         this.positionBuffer[pi + 5] = z;
-                        this.widthBuffer[index] = size * widthScale;
-                        this.widthBuffer[index + 1] = size * widthScale;
+                        this.sideWidthBuffer[index * 2 + 1] = size * widthScale;
+                        this.sideWidthBuffer[index * 2 + 3] = size * widthScale;
                     }
 
                     this.previousBuffer[pi] = dp[prev];
@@ -873,6 +905,12 @@ export class TrailBatch extends VFXBatch {
                     this.colorBuffer[cci + 5] = dc[c + 1];
                     this.colorBuffer[cci + 6] = dc[c + 2];
                     this.colorBuffer[cci + 7] = dc[c + 3];
+                    if (customData) {
+                        const custom = this.customScratch;
+                        const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+                        customData.set(custom, index * stride);
+                        customData.set(custom, (index + 1) * stride);
+                    }
 
                     if (k + 1 < drawnCount) {
                         this.indexBuffer[triangles * 3] = index;
@@ -942,10 +980,10 @@ export class TrailBatch extends VFXBatch {
             if (z < minZ) minZ = z;
             if (z > maxZ) maxZ = z;
         }
-        const widths = this.widthBuffer;
+        const widths = this.sideWidthBuffer;
         let maxWidth = 0;
         for (let v = fromVertex; v < toVertex; v += 2) {
-            const w = widths[v];
+            const w = widths[v * 2 + 1];
             if (w > maxWidth) maxWidth = w;
         }
         system.setWorldBounds(minX, minY, minZ, maxX, maxY, maxZ, maxWidth, followsEmitter);
@@ -987,7 +1025,12 @@ export class TrailBatch extends VFXBatch {
             }
             this.previousVB.update(this.uploadViews.previous.of(this.previousBuffer, index * 3));
             this.nextVB.update(this.uploadViews.next.of(this.nextBuffer, index * 3));
-            this.widthVB.update(this.uploadViews.width.of(this.widthBuffer, index));
+            this.sideWidthGPUBuffer.update(this.uploadViews.sideWidth.of(this.sideWidthBuffer, index * 2));
+            if (this.customDataGPUBuffer && this.customDataBuffer) {
+                this.customDataGPUBuffer.update(
+                    this.uploadViews.customData.of(this.customDataBuffer, index * ParticleStore.CUSTOM_DATA_STRIDE)
+                );
+            }
 
             const colorVB = this.mesh.getVertexBuffer(VertexBuffer.ColorKind);
             if (colorVB) colorVB.update(this.uploadViews.color.of(this.colorBuffer, index * 4));
@@ -1096,11 +1139,30 @@ export class TrailBatch extends VFXBatch {
         }
     }
 
+    /**
+     * Writes the custom data of the particle in `row` of `store` to {@link customScratch}, carried
+     * on by `fraction` of the step as its colour is, or zero when the system keeps none.
+     */
+    private particleCustomData(store: ParticleStore | undefined, row: number, fraction: number): void {
+        const out = this.customScratch;
+        const current = store?.customData;
+        if (current === undefined || current.length === 0) {
+            out.fill(0);
+            return;
+        }
+        const previous = store!.previousCustomData;
+        const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+        for (let i = 0, o = row * stride; i < stride; i++, o++) {
+            out[i] = current[o] + (current[o] - previous[o]) * fraction;
+        }
+    }
+
     /** @internal */
     dispose(): void {
         if (this.mesh.material) {
             this.mesh.material.dispose();
         }
         super.dispose();
+        this.disposeInterleavedBuffers();
     }
 }

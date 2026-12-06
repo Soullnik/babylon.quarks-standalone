@@ -88,6 +88,11 @@ describe('golden fixtures', () => {
     const releaseSaves = fixtures
         .filter((name) => name.startsWith('babylon.quarks-'))
         .map((name) => [name, name.split('.').slice(-2)[0]] as const);
+    const originalOf = (effect: string) =>
+        fixtures.find((other) => !other.startsWith('babylon') && other.endsWith(`.${effect}.json`));
+    // Saves of effects built in code, with no file of another writer to compare with: each must
+    // save today as the release saved it, apart from the format version.
+    const codeSaves = releaseSaves.filter(([, effect]) => originalOf(effect) === undefined);
 
     it('has a save from every published release since 0.27', () => {
         const releases = new Set(
@@ -107,16 +112,33 @@ describe('golden fixtures', () => {
         geometries: saved.geometries?.map(({indices: _indices, ...geometry}) => geometry),
     });
 
-    it.each(releaseSaves)('%s loads as the file it was written from', (name, effect) => {
-        const original = fixtures.find((other) => !other.startsWith('babylon') && other.endsWith(`.${effect}.json`))!;
-        const today = resave(read(original)).saved as Saved;
-        const release = closeTo(resave(read(name)).saved, today) as Saved;
-        expect(withoutIndices(release)).toEqual(withoutIndices(today));
-        today.geometries?.forEach((geometry, i) => {
-            const kept = release.geometries![i].indices;
-            const built = (read(original) as {geometries?: Array<{type: string}>}).geometries?.[i]?.type;
-            const rewound = built === 'PlaneGeometry' || built === 'SphereGeometry';
-            expect(kept).toEqual(rewound && geometry.indices ? swapped(geometry.indices) : geometry.indices);
-        });
+    it.each(releaseSaves.filter(([, effect]) => originalOf(effect) !== undefined))(
+        '%s loads as the file it was written from',
+        (name, effect) => {
+            const original = originalOf(effect)!;
+            const today = resave(read(original)).saved as Saved;
+            const release = closeTo(resave(read(name)).saved, today) as Saved;
+            expect(withoutIndices(release)).toEqual(withoutIndices(today));
+            today.geometries?.forEach((geometry, i) => {
+                const kept = release.geometries![i].indices;
+                const built = (read(original) as {geometries?: Array<{type: string}>}).geometries?.[i]?.type;
+                const rewound = built === 'PlaneGeometry' || built === 'SphereGeometry';
+                expect(kept).toEqual(rewound && geometry.indices ? swapped(geometry.indices) : geometry.indices);
+            });
+        }
+    );
+
+    it('has a save of the texture effects from 1.1', () => {
+        expect(codeSaves.map(([name]) => name)).toContain('babylon.quarks-1.1.0.TextureEffects.json');
+    });
+
+    it.each(codeSaves)('%s saves today as its release saved it', (name) => {
+        type Doc = {metadata: Record<string, unknown>};
+        const file = read(name) as Doc;
+        const {saved, warnings} = resave(file);
+        expect(warnings).toEqual([]);
+        const {quarksFormat: _saved, ...metadata} = (saved as Doc).metadata;
+        const {quarksFormat: _file, ...fileMetadata} = file.metadata;
+        expect({...(saved as Doc), metadata}).toEqual({...file, metadata: fileMetadata});
     });
 });

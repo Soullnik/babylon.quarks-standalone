@@ -1,8 +1,8 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-3.schema.json",
-    "title": "babylon.quarks effect, format 3",
-    "description": "An effect file as babylon.quarks writes it with serializeEffect, format 3 (metadata.quarksFormat). Files of older formats, and three.quarks files, still load but need not validate. Behaviors and emitter shapes are extensible through plugins, so only their type is checked. See docs/FORMAT.md.",
+    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-4.schema.json",
+    "title": "babylon.quarks effect, format 4",
+    "description": "An effect file as babylon.quarks writes it with serializeEffect, format 4 (metadata.quarksFormat). Files of older formats, and three.quarks files, still load but need not validate. Behaviors and emitter shapes are extensible through plugins, so only their type is checked. See docs/FORMAT.md.",
     "type": "object",
     "required": ["metadata", "object"],
     "additionalProperties": false,
@@ -28,7 +28,7 @@
                     "description": "The tool that wrote the file."
                 },
                 "quarksFormat": {
-                    "const": 3
+                    "const": 4
                 }
             }
         },
@@ -263,8 +263,28 @@
                 },
                 "scroll": {
                     "$ref": "#/$defs/vec2"
+                },
+                "bind": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Parts of the layout read from the particle's custom data instead of the constants: offset, a pair of one stream's components.",
+                    "properties": {
+                        "offset": {
+                            "$ref": "#/$defs/customDataPair"
+                        }
+                    }
                 }
             }
+        },
+        "customDataComponent": {
+            "type": "string",
+            "pattern": "^custom([12])\\.([xyzw])$",
+            "description": "One component of a particle's custom data, custom1.x to custom2.w."
+        },
+        "customDataPair": {
+            "type": "string",
+            "pattern": "^custom([12])\\.([xyzw])([xyzw])$",
+            "description": "Two components of one custom data stream, such as custom1.xy."
         },
         "material": {
             "type": "object",
@@ -340,6 +360,18 @@
                         },
                         "channel": {
                             "enum": ["r", "g", "b", "a", "luminance"]
+                        },
+                        "offset": {
+                            "type": "number"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "offset": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
                         }
                     }
                 },
@@ -361,6 +393,21 @@
                         },
                         "edgeColor": {
                             "$ref": "#/$defs/vec3"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "level": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                },
+                                "softness": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                },
+                                "edgeWidth": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
                         }
                     }
                 },
@@ -376,6 +423,33 @@
                         },
                         "strength": {
                             "type": "number"
+                        },
+                        "bind": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "strength": {
+                                    "$ref": "#/$defs/customDataComponent"
+                                }
+                            }
+                        }
+                    }
+                },
+                "mask": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "map": {
+                            "$ref": "#/$defs/uuid"
+                        },
+                        "channel": {
+                            "enum": ["r", "g", "b", "a", "luminance"]
+                        },
+                        "mapUV": {
+                            "$ref": "#/$defs/textureUV"
+                        },
+                        "distorted": {
+                            "type": "boolean"
                         }
                     }
                 },

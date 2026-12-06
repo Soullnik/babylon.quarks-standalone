@@ -6,6 +6,7 @@ import {
     Matrix3,
     Matrix4,
     Particle,
+    ParticleStore,
     Quaternion,
     random,
     RotationGenerator,
@@ -330,6 +331,13 @@ export class ParticleSpawner {
                 }
             }
 
+            // A reused row still holds the custom data of the particle that had it: a newborn's
+            // streams start at zero, for the behaviors that fill them to set.
+            const customData = system.store.customData;
+            if (customData.length > 0) {
+                const row = (particle as StoreBackedParticle).storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
+                customData.fill(0, row, row + ParticleStore.CUSTOM_DATA_STRIDE);
+            }
             for (let j = 0; j < behaviorCount; j++) {
                 behaviors[j].initialize(particle, system);
             }

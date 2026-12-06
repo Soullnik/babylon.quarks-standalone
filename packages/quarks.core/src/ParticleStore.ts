@@ -115,6 +115,20 @@ export class ParticleStore {
     rotationQuaternion: Float32Array = ParticleStore.EMPTY;
     /** One step's quaternion turn, 4 per row; see {@link ParticleStore.rotationQuaternion}. */
     angularVelocityQuaternion: Float32Array = ParticleStore.EMPTY;
+    /**
+     * The particle's two custom data streams, Unity's `Custom1` and `Custom2`, {@link CUSTOM_DATA_STRIDE}
+     * per row: `custom1.xyzw` then `custom2.xyzw`. Filled by the `CustomData` behavior (or any
+     * behavior through `particle.customData1` / `customData2`) and read by a renderer whose material
+     * binds them. Empty until {@link keepCustomData} is asked for it, so a system that never touches
+     * custom data pays nothing.
+     */
+    customData: Float32Array = ParticleStore.EMPTY;
+    /**
+     * {@link customData} at the start of the current step, kept with it, for the same reason as
+     * {@link previousColor}: the values are read off curves at the step's end, and the renderer
+     * carries them on between steps.
+     */
+    previousCustomData: Float32Array = ParticleStore.EMPTY;
 
     /**
      * Numeric copy of each particle's generator memory, {@link memoryStride}
@@ -137,6 +151,8 @@ export class ParticleStore {
     static readonly LIFE = 1;
     /** Offset of the speed modifier in a {@link ParticleStore.scalars} row. */
     static readonly SPEED_MODIFIER = 2;
+    /** Values per row in {@link customData}: two `vec4` streams. */
+    static readonly CUSTOM_DATA_STRIDE = 8;
 
     constructor(capacity = 64) {
         this.capacity = Math.max(1, capacity);
@@ -198,6 +214,11 @@ export class ParticleStore {
         if (!colorAliased) {
             this.previousColor = ParticleStore.grow(this.previousColor, capacity * 4);
         }
+        if (this.customData.length > 0) {
+            const length = capacity * ParticleStore.CUSTOM_DATA_STRIDE;
+            this.customData = ParticleStore.grow(this.customData, length);
+            this.previousCustomData = ParticleStore.grow(this.previousCustomData, length);
+        }
         this.velocity = ParticleStore.grow(this.velocity, capacity * 3);
         this.size = ParticleStore.grow(this.size, capacity * 3);
         this.startSize = ParticleStore.grow(this.startSize, capacity * 3);
@@ -251,6 +272,21 @@ export class ParticleStore {
         }
         this.animatedVelocity = new Float32Array(this.capacity * 3);
         this.previousAnimatedVelocity = new Float32Array(this.capacity * 3);
+        return true;
+    }
+
+    /**
+     * Starts keeping {@link customData} and {@link previousCustomData}, every row zero. Harmless to
+     * call every step; returns true on the call that allocated, which leaves every particle without
+     * its view of them until rebound.
+     */
+    keepCustomData(): boolean {
+        const length = this.capacity * ParticleStore.CUSTOM_DATA_STRIDE;
+        if (this.customData.length >= length) {
+            return false;
+        }
+        this.customData = new Float32Array(length);
+        this.previousCustomData = new Float32Array(length);
         return true;
     }
 
@@ -362,6 +398,14 @@ export class ParticleStore {
         if (this.rotationQuaternion.length > 0) {
             ParticleStore.swap4(this.rotationQuaternion, a4, b4);
             ParticleStore.swap4(this.angularVelocityQuaternion, a4, b4);
+        }
+        if (this.customData.length > 0) {
+            const a8 = a * ParticleStore.CUSTOM_DATA_STRIDE;
+            const b8 = b * ParticleStore.CUSTOM_DATA_STRIDE;
+            ParticleStore.swap4(this.customData, a8, b8);
+            ParticleStore.swap4(this.customData, a8 + 4, b8 + 4);
+            ParticleStore.swap4(this.previousCustomData, a8, b8);
+            ParticleStore.swap4(this.previousCustomData, a8 + 4, b8 + 4);
         }
         ParticleStore.swap3(this.scalars, a * ParticleStore.SCALAR_STRIDE, b * ParticleStore.SCALAR_STRIDE);
         const stride = this.memoryStride;
