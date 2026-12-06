@@ -150,40 +150,55 @@ export class CustomData implements Behavior {
     }
 
     updateAll(particles: Array<Particle>, count: number, delta: number): void {
-        if (!this.fills1 && !this.fills2) return;
-        // One component over every particle at a time, written straight to the store's column: each
-        // loop keeps a single genValue call site, and no value goes through a view's setter, so a
-        // frame allocates nothing per particle.
-        for (let c = 0; c < 8; c++) {
-            if (!(c < 4 ? this.fills1 : this.fills2)) continue;
-            const generator = c < 4 ? this.generators1[c] : this.generators2[c - 4];
-            CustomData.writeComponent(particles, count, delta, generator as FunctionValueGenerator | undefined, c);
-        }
+        if (this.fills1) CustomData.writeStream(particles, count, delta, this.generators1, 0);
+        if (this.fills2) CustomData.writeStream(particles, count, delta, this.generators2, 4);
     }
 
-    /** Writes component `column` (0 to 7: custom1.xyzw, then custom2.xyzw) of every live particle. */
-    private static writeComponent(
+    /**
+     * Writes one stream (`offset` 0: custom1, 4: custom2) of every live particle straight to the
+     * store's column. A system normally runs the fused pass instead (BehaviorFusion), which reads
+     * a curve's table inline; this loop is what runs where that pass cannot be built.
+     */
+    private static writeStream(
         particles: Array<Particle>,
         count: number,
         delta: number,
-        generator: FunctionValueGenerator | undefined,
-        column: number
+        generators: Array<CustomDataGenerator | undefined>,
+        offset: number
     ): void {
         const stride = ParticleStore.CUSTOM_DATA_STRIDE;
+        const x = generators[0] as FunctionValueGenerator | undefined;
+        const y = generators[1] as FunctionValueGenerator | undefined;
+        const z = generators[2] as FunctionValueGenerator | undefined;
+        const w = generators[3] as FunctionValueGenerator | undefined;
         for (let i = 0; i < count; i++) {
             const particle = particles[i];
             if (particle.age >= particle.life) {
                 continue;
             }
-            const value =
-                generator !== undefined ? generator.genValue(particle.memory, stepEndLife(particle, delta)) : 0;
+            const memory = particle.memory;
+            const t = stepEndLife(particle, delta);
+            const vx = x !== undefined ? x.genValue(memory, t) : 0;
+            const vy = y !== undefined ? y.genValue(memory, t) : 0;
+            const vz = z !== undefined ? z.genValue(memory, t) : 0;
+            const vw = w !== undefined ? w.genValue(memory, t) : 0;
             const store = (particle as StoredParticle).store;
             if (store !== undefined) {
                 if (store.customData.length === 0) store.keepCustomData();
-                store.customData[(particle as StoredParticle).storeIndex! * stride + column] = value;
+                const data = store.customData;
+                const row = (particle as StoredParticle).storeIndex! * stride + offset;
+                data[row] = vx;
+                data[row + 1] = vy;
+                data[row + 2] = vz;
+                data[row + 3] = vw;
             } else {
-                const stream = column < 4 ? particle.customData1 : particle.customData2;
-                if (stream !== undefined) stream.setComponent(column & 3, value);
+                const stream = offset === 0 ? particle.customData1 : particle.customData2;
+                if (stream !== undefined) {
+                    stream.x = vx;
+                    stream.y = vy;
+                    stream.z = vz;
+                    stream.w = vw;
+                }
             }
         }
     }
