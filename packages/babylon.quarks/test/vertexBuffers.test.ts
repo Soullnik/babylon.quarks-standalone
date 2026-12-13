@@ -120,9 +120,9 @@ describe('vertex buffer bindings', () => {
         renderer.addSystem(s);
         const runs = bindingsOf(renderer, s);
         expect(runs[0]).toEqual(['position', 'uv', 'normal', 'uv2', 'meshColor']);
-        // The five instance attributes, then the stretch's three columns, one buffer.
-        expect(runs[runs.length - 1]).toEqual(['stretchX', 'stretchY', 'stretchZ']);
-        expect(runs.length).toBe(7);
+        // Every instance attribute, the stretch's three columns with them, in one more.
+        expect(runs[1]).toEqual(['offset', 'color', 'size', 'rotation', 'uvTile', 'stretchX', 'stretchY', 'stretchZ']);
+        expect(runs.length).toBe(2);
         const mesh = renderer.batches[renderer.systemToBatchIndex.get(s)!].mesh;
         expect(Array.from(mesh.getVerticesData('position')!)).toEqual(Array.from(quad));
         expect(Array.from(mesh.getVerticesData('uv')!)).toEqual(Array.from(quadUVs));

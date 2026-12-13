@@ -105,9 +105,13 @@ describe('batch meshes and buffers', () => {
         const grown = capacity(batch);
         for (let i = 0; i < VFXBatch.SHRINK_AFTER_FILLS + 10; i++) renderer.update(STEP);
         expect(capacity(batch)).toBe(grown / 2);
+        // The instance buffer the draw packs into gives its memory back with the arrays.
+        const packed = () => (batch as unknown as {pack: {capacity: number}}).pack.capacity;
+        expect(packed()).toBeLessThan(2 * capacity(batch));
         for (let i = 0; i < VFXBatch.SHRINK_AFTER_FILLS * 6; i++) renderer.update(STEP);
         // Never below where it started.
         expect(capacity(batch)).toBe(1000);
+        expect(packed()).toBe(1024);
     });
 
     it('keeps buffers a steady load uses', () => {

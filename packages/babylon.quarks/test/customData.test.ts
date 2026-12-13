@@ -6,6 +6,7 @@ import {Buffer} from '@babylonjs/core/Buffers/buffer';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
+import type {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {Scene} from '@babylonjs/core/scene';
 import fs from 'fs';
 import path from 'path';
@@ -365,19 +366,19 @@ describe('custom data in the batches', () => {
         expect(store.customData[0]).toBeGreaterThan(store.previousCustomData[0]);
     });
 
-    it('frees its streams’ GPU buffer with the batch', () => {
+    it('frees the GPU buffer its streams are packed in with the batch', () => {
         const renderer = new BatchedRenderer('freed', scene);
         const s = system({renderMode: RenderMode.Mesh, erosion: {bind: {level: 'custom1.x'}}});
         renderer.addSystem(s);
         renderer.update(0.1);
         const batch = batchOf(renderer, s);
-        const custom = batch.customDataGPUBuffer as Buffer;
-        const stretch = batch.stretchGPUBuffer as Buffer;
-        expect(stretch).toBeDefined();
+        const packed = (batch.pack as {buffer: Buffer}).buffer;
+        const mesh = batch.mesh as unknown as Mesh;
+        expect(mesh.getVertexBuffer('customData1')!.getBuffer()).toBe(packed.getBuffer());
+        expect(mesh.getVertexBuffer('stretchX')!.getBuffer()).toBe(packed.getBuffer());
         const freed = jest.spyOn(Buffer.prototype, 'dispose');
         (batch as unknown as {dispose(): void}).dispose();
-        expect(freed.mock.contexts).toContain(custom);
-        expect(freed.mock.contexts).toContain(stretch);
+        expect(freed.mock.contexts).toContain(packed);
         freed.mockRestore();
     });
 
