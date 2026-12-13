@@ -374,8 +374,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Performance',
         description:
-            'A hundred guns firing in waves, six one-shot systems each: six hundred systems drawn in a handful of batches, one per kind of layer.',
-        tags: ['BatchedRenderer', 'batching'],
+            'A hundred guns firing in waves, six one-shot systems each: six hundred systems drawn in a handful of batches, one per kind of layer. A particle budget picked in the panel thins every gun alike once they hold more live particles together (configureParticleBudget).',
+        tags: ['BatchedRenderer', 'batching', 'configureParticleBudget'],
         captureAt: 0.5,
     },
 ];

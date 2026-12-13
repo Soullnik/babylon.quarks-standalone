@@ -6,6 +6,34 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **A particle budget for the renderer**: a renderer-wide counterpart of Unity's per-system Max
+  Particles that thins emission instead of dropping what is over a cap.
+  `BatchedRenderer.configureParticleBudget({targetParticles, minScale, thinningStart})` scales
+  the emission (rate, distance and bursts) of every system by one factor: in full while the
+  systems together hold fewer than `thinningStart` of the target (half by default), then evenly
+  down to `minScale` at `targetParticles`. The scale is read off the count, so it settles where
+  emission and deaths balance rather than swinging with the lifetime the count lags by; in a
+  test of ten systems that keep 2,000 particles alive together, a target of 500 holds them
+  between 420 and 500. It is a target, not a cap: effects that ask for more even at `minScale`
+  go past it, and the particles alive are never cut. Within an update the scale follows the live
+  count as particles are born and die, a sub emitter's included, so of a crowd of effects started
+  on one frame the first play in full and the rest are thinned. Paused systems, culled ones their
+  `cullingMode` freezes and disabled emitters are not counted. A sub emitter is thinned on top of
+  its parents, as with the quality factor. It multiplies with adaptive performance, which reacts
+  to the CPU time of the update, and each system's `emissionMultiplier`; unlike adaptive
+  performance it bounds the particles a crowded frame draws on any device, GPU-bound ones
+  included. `disableParticleBudget()` and
+  `getParticleBudgetState()` (with the scale and live count now) go with it; new types
+  `ParticleBudgetOptions` and `ParticleBudgetState`. The Muzzle Flash demo has a budget switch.
+  Off by default.
+
+### Fixed
+
+- **A system taken out of a renderer with `deleteSystem` stays out.** It kept its link to the
+  renderer, so a change of its render settings, taken in its next step, added it back.
+
 ## [1.2.0] — 2026-12-04
 
 ### Added

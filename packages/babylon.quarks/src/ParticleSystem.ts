@@ -333,6 +333,15 @@ export class ParticleSystem implements IParticleSystem {
     }
     /** The live particle count behind {@link particleNum}, which the spawner and the step keep. @internal */
     liveCount = 0;
+
+    /** Sets {@link liveCount}, telling the renderer's particle budget of the change. @internal */
+    setLiveCount(count: number): void {
+        const change = count - this.liveCount;
+        this.liveCount = count;
+        if (change !== 0) {
+            this._renderer?._countLiveChange(change);
+        }
+    }
     /** Set by {@link pause}: the renderer skips the system's simulation while true. */
     paused: boolean;
     /** The particle pool; the first {@link particleNum} are alive. */
@@ -1637,7 +1646,7 @@ export class ParticleSystem implements IParticleSystem {
      * particles stay, and `particleDied` is not fired.
      */
     clear(): void {
-        this.liveCount = 0;
+        this.setLiveCount(0);
         this.bounds.valid = false;
         for (const behavior of this.behaviors) {
             if (behavior instanceof EmitSubParticleSystem) {
@@ -1664,18 +1673,20 @@ export class ParticleSystem implements IParticleSystem {
     /**
      * Scales how many particles the system emits, from 0.1 to 1 (values outside are clamped), for
      * lower quality settings or a crowded frame; the renderer's adaptive performance sets it. It
-     * multiplies with {@link emissionMultiplier}. Default 1.
+     * multiplies with {@link emissionMultiplier} and the renderer's particle budget
+     * ({@link BatchedRenderer.configureParticleBudget}). Default 1.
      */
     setQualityFactor(qualityFactor: number): void {
         this.qualityFactor = Math.max(0.1, Math.min(1, qualityFactor));
     }
 
     /**
-     * Quality factor times {@link emissionMultiplier}: what emission counts are scaled by.
+     * Quality factor times {@link emissionMultiplier} times the renderer's particle budget scale
+     * (see {@link BatchedRenderer.configureParticleBudget}): what emission counts are scaled by.
      * @internal
      */
     emissionFactor(): number {
-        return this.qualityFactor * this.emissionMultiplierValue;
+        return this.qualityFactor * this.emissionMultiplierValue * (this._renderer?._emissionScale ?? 1);
     }
 
     /**
@@ -1703,7 +1714,7 @@ export class ParticleSystem implements IParticleSystem {
         }
         this.destroyed = true;
         // Nothing updates a disposed system again, so its particles would never die.
-        this.liveCount = 0;
+        this.setLiveCount(0);
         if (this._renderer) this._renderer.deleteSystem(this);
         disposeEmitterForSystem(this.emitter);
         this.events.fire({type: 'destroy', particleSystem: this});
@@ -1738,7 +1749,7 @@ export class ParticleSystem implements IParticleSystem {
         }
         this.emission.memory.length = 0;
         this.paused = false;
-        this.liveCount = 0;
+        this.setLiveCount(0);
         this.bounds.valid = false;
         this.clock.reset();
         if (this.seedValue !== undefined) {
@@ -2178,7 +2189,7 @@ export class ParticleSystem implements IParticleSystem {
             liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied);
         }
         // A particleDied listener may have disposed the system, which drops every particle.
-        this.liveCount = this.destroyed ? 0 : liveParticleCount;
+        this.setLiveCount(this.destroyed ? 0 : liveParticleCount);
         this.notifyFinished();
     }
 

@@ -96,7 +96,7 @@ export class ParticleSpawner {
         }
         // Oldest first from the cursor: the survivors start `count - max` rows after it.
         this.rotateRows((this.ringCursor + count - max) % count, count);
-        system.liveCount = max;
+        system.setLiveCount(max);
         this.ringCursor = 0;
     }
 
@@ -176,6 +176,7 @@ export class ParticleSpawner {
                 : Math.min(count, Math.max(0, maxParticles - system.particleNum));
         }
 
+        const liveBefore = system.particleNum;
         for (let i = 0; i < count; i++) {
             emissionState.burstParticleIndex = i;
             let particle: Particle;
@@ -344,6 +345,11 @@ export class ParticleSpawner {
             // Every generator has claimed its slot by now; give the compiled
             // behavior passes a column copy of the samples.
             system.store.recordMemory((particle as StoreBackedParticle).storeIndex, particle.memory);
+        }
+        // Told here, where a sub emission's particles are born too: a parent spawns into its
+        // target while it updates, so neither system's count shows them as its own births.
+        if (system.particleNum > liveBefore) {
+            system._renderer?._countLiveChange(system.particleNum - liveBefore);
         }
     }
 }

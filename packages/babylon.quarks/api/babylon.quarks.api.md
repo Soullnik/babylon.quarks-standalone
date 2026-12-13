@@ -247,13 +247,19 @@ export class BatchedRenderer extends TransformNode {
     get batches(): ReadonlyArray<VFXBatch>;
     catchUpBudgetMs: number;
     configureAdaptivePerformance(options?: Partial<AdaptivePerformanceOptions>): void;
+    configureParticleBudget(options?: Partial<ParticleBudgetOptions>): void;
+    // @internal
+    _countLiveChange(change: number): void;
     cullingEnabled: boolean;
     deleteSystem(system: IParticleSystem): boolean;
     get depthEncoding(): SoftDepthEncoding | null;
     get depthTexture(): BaseTexture | null;
     set depthTexture(texture: BaseTexture | null);
     disableAdaptivePerformance(resetQuality?: boolean): void;
+    disableParticleBudget(): void;
     dispose(): void;
+    // @internal
+    get _emissionScale(): number;
     getAdaptivePerformanceState(): AdaptivePerformanceState;
     getBatchRenderStats(): Array<{
         batchIndex: number;
@@ -263,6 +269,7 @@ export class BatchedRenderer extends TransformNode {
         systemNames: string[];
     }>;
     getMeshLighting(): MeshLightingSettings;
+    getParticleBudgetState(): ParticleBudgetState;
     // @internal
     _invalidateUpdateOrder(): void;
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
@@ -1959,6 +1966,20 @@ export interface Particle extends IParticle {
 }
 
 // @public
+export interface ParticleBudgetOptions {
+    minScale: number;
+    targetParticles: number;
+    thinningStart: number;
+}
+
+// @public
+export interface ParticleBudgetState extends ParticleBudgetOptions {
+    currentScale: number;
+    enabled: boolean;
+    liveParticles: number;
+}
+
+// @public
 export class ParticleEmitter extends TransformNode {
     constructor(system: IParticleSystem, scene?: Scene);
     get alignedScale(): Vector3;
@@ -2247,6 +2268,8 @@ export class ParticleSystem implements IParticleSystem {
     scalingMode: ScalingMode;
     get seed(): number | undefined;
     set seed(seed: number | undefined);
+    // @internal
+    setLiveCount(count: number): void;
     setQualityFactor(qualityFactor: number): void;
     // @internal
     setWorldBounds(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number, padding: number, followsEmitter?: boolean): void;

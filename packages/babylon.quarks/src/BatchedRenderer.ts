@@ -218,6 +218,41 @@ export interface AdaptivePerformanceState extends AdaptivePerformanceOptions {
 }
 
 /**
+ * How {@link BatchedRenderer.configureParticleBudget} steers the renderer's live particles towards
+ * a count by thinning emission, where Unity's per-system Max Particles drops what is over a hard
+ * cap: every system's emission (rate, distance and bursts) runs in full while the systems together
+ * hold fewer than `thinningStart` of `targetParticles`, and is scaled down evenly from there to
+ * `minScale` at `targetParticles` and beyond.
+ *
+ * The scale is read off the count, so it settles where emission and deaths balance instead of
+ * swinging with the lifetime the count lags behind by; it is a target, not a cap. Effects that ask
+ * for more than `targetParticles` even at `minScale` go past it. The particles alive are never cut:
+ * within an update the scale follows the live count as each system's particles are born and die
+ * (a sub emitter's included), so of a crowd of effects started together the first play in full and
+ * the rest are thinned, but what one burst spawns at once is spawned. Only systems that simulate are counted: a paused system's particles, or a culled one's
+ * that its {@link ParticleSystem.cullingMode} freezes, are left out, as are a disabled emitter's.
+ * A sub emitter's emission is thinned on top of its parents', which are thinned already.
+ */
+export interface ParticleBudgetOptions {
+    /** Live particles at which emission is down to `minScale`. Default 4000. */
+    targetParticles: number;
+    /** Lowest emission scale, 0 to 1. Default 0.1. */
+    minScale: number;
+    /** Share of `targetParticles`, 0 to 1, from which emission starts to thin. Default 0.5. */
+    thinningStart: number;
+}
+
+/** A snapshot of the renderer's particle budget, from {@link BatchedRenderer.getParticleBudgetState}. */
+export interface ParticleBudgetState extends ParticleBudgetOptions {
+    /** Whether the budget is on. */
+    enabled: boolean;
+    /** What the budget scales every system's emission by now, `minScale` to 1; 1 while off. */
+    currentScale: number;
+    /** Particles alive, at the end of the last update, in the systems it counted. */
+    liveParticles: number;
+}
+
+/**
  * Draws particle systems, batching the ones that draw alike into one instanced mesh each, and
  * advances them every frame. It is a node in the scene; make one per scene, add each system with
  * {@link addSystem}, and call {@link update} once per frame:
@@ -286,6 +321,14 @@ export class BatchedRenderer extends TransformNode {
         lastFrameCpuMs: 0,
     };
     private lastAppliedQuality = Number.NaN;
+    private particleBudgetState: ParticleBudgetState = {
+        enabled: false,
+        targetParticles: 4000,
+        minScale: 0.1,
+        thinningStart: 0.5,
+        currentScale: 1,
+        liveParticles: 0,
+    };
     private meshLighting: MeshLightingSettings = defaultMeshLighting();
     private readonly programs = new ProgramCache();
 
@@ -644,6 +687,11 @@ export class BatchedRenderer extends TransformNode {
             this.systems.splice(index, 1);
             this.orderedSystemsStale = true;
         }
+        // Still linked, a settings change would add it back through updateSystem, and its
+        // emission would follow this renderer's particle budget.
+        if ((system as ParticleSystem)._renderer === this) {
+            (system as ParticleSystem)._renderer = undefined;
+        }
         // Also out of the ordered copy, which update() may be iterating right
         // now: a system that disposes itself from inside its own update leaves
         // the loop expecting the slot it vacated to hold the next one.
@@ -796,6 +844,79 @@ export class BatchedRenderer extends TransformNode {
         return {...this.adaptivePerformanceState};
     }
 
+    /**
+     * Turns on the particle budget: as the live particles near `targetParticles`, the renderer
+     * thins every system's emission by one scale, see {@link ParticleBudgetOptions}. It multiplies
+     * with adaptive performance and each system's own {@link ParticleSystem.emissionMultiplier}.
+     * Options left out keep their current values; one that is not a number of 0 or more is ignored.
+     * The scale is set from the count at the next update.
+     */
+    configureParticleBudget(options: Partial<ParticleBudgetOptions> = {}): void {
+        const state = this.particleBudgetState;
+        const valid = (value: unknown): value is number => typeof value === 'number' && value >= 0;
+        if (valid(options.targetParticles)) {
+            state.targetParticles = Math.floor(options.targetParticles);
+        }
+        if (valid(options.minScale)) {
+            state.minScale = Math.min(options.minScale, 1);
+        }
+        if (valid(options.thinningStart)) {
+            state.thinningStart = Math.min(options.thinningStart, 1);
+        }
+        state.enabled = true;
+    }
+
+    /** Turns the particle budget off: every system emits at its full rate again. */
+    disableParticleBudget(): void {
+        this.particleBudgetState.enabled = false;
+        this.particleBudgetState.currentScale = 1;
+    }
+
+    /** A copy of the particle budget settings, the scale it sets now and the live particle count. */
+    getParticleBudgetState(): ParticleBudgetState {
+        return {...this.particleBudgetState};
+    }
+
+    /** What the particle budget scales every system's emission by now. @internal */
+    get _emissionScale(): number {
+        return this.particleBudgetState.currentScale;
+    }
+
+    /** Live particles the budget reckons with during an update, kept as they are born and die. */
+    private budgetTally = 0;
+    private budgetCounting = false;
+
+    /**
+     * Counts a change of `change` particles in one of the systems, within an update, so the scale
+     * follows the live count as each system steps: a crowd of effects started together is thinned
+     * after the first rather than all played in full, and a prewarm's many steps or a short-lived
+     * system's deaths do not pile up as births. @internal
+     */
+    _countLiveChange(change: number): void {
+        if (this.budgetCounting) {
+            this.budgetTally = Math.max(0, this.budgetTally + change);
+            this.scaleToBudget(this.budgetTally);
+        }
+    }
+
+    /** Whether `system`'s particles count: frozen ones cost nothing, and would thin the rest for good. */
+    private static countsForBudget(system: ParticleSystem): boolean {
+        return system.emitter.visible && !system.paused && !system.culled;
+    }
+
+    /**
+     * Sets the budget's scale from a count of live particles. A scale steered by its own past
+     * value (cut to the budget's share of the count) swings: the count answers a lifetime late,
+     * and by then the scale has been cut again.
+     */
+    private scaleToBudget(live: number) {
+        const state = this.particleBudgetState;
+        const start = state.targetParticles * state.thinningStart;
+        const span = state.targetParticles - start;
+        const over = span > 0 ? (live - start) / span : live >= state.targetParticles ? 1 : 0;
+        state.currentScale = 1 - (1 - state.minScale) * BatchedRenderer.clamp(over, 0, 1);
+    }
+
     private applyAdaptiveQuality() {
         const quality = this.adaptivePerformanceState.currentQuality;
         if (quality === this.lastAppliedQuality) {
@@ -885,6 +1006,21 @@ export class BatchedRenderer extends TransformNode {
             this.simulationBudgetMs !== Infinity || this.catchUpBudgetMs !== Infinity ? performance.now() : 0;
         const stepDeadline = this.simulationBudgetMs === Infinity ? Infinity : budgetStart + this.simulationBudgetMs;
         const catchUpDeadline = this.catchUpBudgetMs === Infinity ? Infinity : budgetStart + this.catchUpBudgetMs;
+        const budget = this.particleBudgetState;
+        if (budget.enabled) {
+            // Counted afresh rather than taken from the last update: a system restarted, paused
+            // or taken out since then no longer holds what it held.
+            let start = 0;
+            for (let i = 0; i < systems.length; i++) {
+                const system = systems[i] as ParticleSystem;
+                if (BatchedRenderer.countsForBudget(system)) {
+                    start += system.particleNum;
+                }
+            }
+            this.budgetTally = start;
+            this.budgetCounting = true;
+        }
+        let live = 0;
         for (let i = 0; i < systems.length; i++) {
             const system = systems[i] as ParticleSystem;
             // A disabled emitter holds its particles frozen instead of simulating
@@ -899,12 +1035,20 @@ export class BatchedRenderer extends TransformNode {
                     system.onlyUsedByOther !== true &&
                     !this.isSystemInView(system);
                 system.update(delta, stepDeadline, catchUpDeadline);
+                if (BatchedRenderer.countsForBudget(system)) {
+                    live += system.particleNum;
+                }
             }
             // A system whose stop action is destroy disposes itself from inside update and drops
             // out of the list; stay on the slot it vacated.
             if (systems[i] !== system) {
                 i--;
             }
+        }
+        this.budgetCounting = false;
+        budget.liveParticles = live;
+        if (budget.enabled) {
+            this.scaleToBudget(live);
         }
         this.refreshBatches();
         if (!adaptiveState.enabled) {

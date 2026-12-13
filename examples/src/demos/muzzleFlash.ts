@@ -5,6 +5,7 @@ import {Vector3 as BVector3, Matrix} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import '@babylonjs/core/Meshes/thinInstanceMesh';
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Scene} from '@babylonjs/core/scene';
 import {
     ApplyForce,
@@ -26,6 +27,7 @@ import {
 } from 'babylon.quarks';
 import {createColorOverLifeRange} from '../shared/common';
 import {curve, fade} from '../shared/curves';
+import {addStatus} from '../shared/labels';
 import {addGround} from '../shared/stage';
 import {baseTexture, kenneySheet, kenneyTexture, sheetOf} from '../shared/textures';
 import type {DemoContext, DemoRun} from '../types';
@@ -36,6 +38,10 @@ const FIRE_PERIOD = 1;
 const SYSTEMS_PER_GUN = 6;
 /** The height of the floor under the guns, whose muzzles are at 0. */
 const FLOOR = -0.6;
+/** The particle budgets the panel picks from. */
+const BUDGETS = ['Off', '1500', '600'] as const;
+/** Seconds between redraws of the budget's status line, which draws a texture each time. */
+const STATUS_PERIOD = 0.25;
 
 /**
  * One gun on a post, its muzzle at the origin and its barrel along -x: a barrel with a brake at the
@@ -68,7 +74,7 @@ function createGun(scene: Scene): Mesh {
     return gun;
 }
 
-export function init({scene, camera, add, systems}: DemoContext): DemoRun {
+export function init({scene, camera, add, systems, batchRenderer, controls}: DemoContext): DemoRun {
     camera.setPosition(new BVector3(-6, 16, 20));
     camera.setTarget(new BVector3(-0.5, 0, -0.5));
     addGround(scene, FLOOR);
@@ -252,12 +258,36 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
         add(particles);
     }
 
+    // The particle budget thins every gun's emission alike once the guns together hold more.
+    const labels = new TransformNode('labels', scene);
+    const status = addStatus(scene, labels, new BVector3(-1, 0.4, 11.5));
+    let budget: (typeof BUDGETS)[number] = 'Off';
+    controls.choice('Particle budget', BUDGETS, budget, (value) => {
+        budget = value;
+        if (value === 'Off') {
+            batchRenderer.disableParticleBudget();
+        } else {
+            batchRenderer.configureParticleBudget({targetParticles: Number(value)});
+        }
+    });
+    let sinceStatus = STATUS_PERIOD;
+
     // The hundred guns fire in waves: within each second every gun fires once, in grid order.
     const groups = systems.length / SYSTEMS_PER_GUN;
     let time = 0;
     let fired = 0;
     return {
         update(delta) {
+            sinceStatus += delta;
+            if (sinceStatus >= STATUS_PERIOD) {
+                sinceStatus = 0;
+                const scale = batchRenderer.getParticleBudgetState().currentScale;
+                status(
+                    budget === 'Off'
+                        ? 'particle budget: off'
+                        : `targetParticles: ${budget}   emission × ${scale.toFixed(2)}`
+                );
+            }
             while (fired < groups && Math.floor((time / FIRE_PERIOD) * groups) >= fired) {
                 for (let s = fired * SYSTEMS_PER_GUN; s < (fired + 1) * SYSTEMS_PER_GUN; s++) {
                     systems[s].restart();
@@ -270,6 +300,9 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
                 time = 0;
                 fired = 0;
             }
+        },
+        dispose() {
+            batchRenderer.disableParticleBudget();
         },
     };
 }

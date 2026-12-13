@@ -240,7 +240,13 @@ export type {
     WidthOverLengthJSON,
 } from 'quarks.core';
 export {BatchedRenderer} from './BatchedRenderer';
-export type {AdaptivePerformanceOptions, AdaptivePerformanceState, VFXBatchSettings} from './BatchedRenderer';
+export type {
+    AdaptivePerformanceOptions,
+    AdaptivePerformanceState,
+    ParticleBudgetOptions,
+    ParticleBudgetState,
+    VFXBatchSettings,
+} from './BatchedRenderer';
 export type {
     BufferAttributeJSON,
     BufferGeometryAttributesJSON,
