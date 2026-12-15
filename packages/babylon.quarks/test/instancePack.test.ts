@@ -6,7 +6,9 @@ import {Scene} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, Particle, PointEmitter, Vector4} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {restoreContext} from './internals';
 
 /**
  * A sprite batch draws from one interleaved instance buffer per draw, packed from its arrays
@@ -176,6 +178,45 @@ describe('the instance pack', () => {
         expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
         expect(read(mesh, 'color').every((color) => color[3] === 1)).toBe(true);
         renderer.dispose();
+    });
+
+    it('is laid out whole again after a lost context and drawn without another step', () => {
+        const renderer = new BatchedRenderer('lost', scene);
+        renderer.addSystem(system(0, 3, RenderMode.BillBoard));
+        renderer.update(1 / 60);
+        const batch = renderer.batches[0] as SpriteBatch;
+        const made = restoreContext(engine);
+        const mesh = batch.mesh;
+        // The three drawn went up as one chunk of 256 values; the buffer is made from all of them.
+        expect(made.get(mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(batch['pack']!['array']);
+        expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
+        expect(read(mesh, 'offset').map(([x]) => Math.round(x))).toEqual([0, 1, 2]);
+        renderer.dispose();
+    });
+
+    it('lays every run out whole again after a lost context and draws it without another step', () => {
+        const renderer = new BatchedRenderer('lost-runs', scene);
+        renderer.addSystem(system(0, 2, RenderMode.BillBoard));
+        renderer.addSystem(system(5, 3, RenderMode.BillBoard));
+        renderer.addSystem(system(2.5, 1, RenderMode.BillBoard, {blendMode: 2}));
+        renderer.update(1 / 60);
+        const runs = (renderer.batches[0] as SpriteBatch)['runs'];
+        expect(runs).toHaveLength(1);
+        const made = restoreContext(engine);
+        expect(made.get(runs[0].mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(runs[0]['array']);
+        // Drawn far to near, the run is the nearest system: two particles at x 0 and 1, z 0.
+        expect(read(runs[0].mesh, 'offset').map(([x, , z]) => [Math.round(x), z])).toEqual([
+            [0, 0],
+            [1, 0],
+        ]);
+        renderer.dispose();
+    });
+
+    it('stops listening for a restored context once disposed', () => {
+        const renderer = new BatchedRenderer('lost-disposed', scene);
+        const observers = engine.onContextRestoredObservable.observers.length;
+        renderer.dispose();
+        expect(engine.onContextRestoredObservable.observers).toHaveLength(observers - 1);
     });
 
     it('lets go of every draw’s buffer with the renderer', () => {

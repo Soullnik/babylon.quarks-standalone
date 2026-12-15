@@ -332,6 +332,14 @@ export class SpriteBatch extends VFXBatch {
         return run;
     }
 
+    /** @internal */
+    override restoreBuffers(): void {
+        this.pack?.restore();
+        for (const run of this.runs) {
+            run.restore();
+        }
+    }
+
     private disposeRuns(): void {
         for (const run of this.runs) {
             run.mesh.dispose(false, false);

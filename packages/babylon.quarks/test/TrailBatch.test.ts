@@ -1,3 +1,4 @@
+import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
@@ -8,7 +9,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {TrailBatch} from '../src/TrailBatch';
 import {RenderMode} from '../src/VFXBatch';
-import {emptyMeta} from './internals';
+import {emptyMeta, restoreContext} from './internals';
 
 describe('TrailBatch', () => {
     let engine: NullEngine;
@@ -114,6 +115,27 @@ describe('TrailBatch', () => {
         expect(batch.mesh.isEnabled()).toBe(true);
         expect(batch.mesh.subMeshes[0].indexCount).toBeGreaterThan(0);
 
+        renderer.dispose();
+        system.dispose();
+    });
+
+    it('builds its buffers whole again after a lost context and draws without another step', () => {
+        const renderer = new BatchedRenderer('trail-lost', scene);
+        const system = createTrailSystem();
+        renderer.addSystem(system);
+        for (let i = 0; i < 5; i++) {
+            renderer.update(1 / 60);
+        }
+        const batch = getTrailBatch(renderer);
+        const drawn = batch.mesh.subMeshes[0].indexCount;
+        expect(drawn).toBeGreaterThan(6);
+        const made = restoreContext(engine);
+        const source = (kind: string) => made.get(batch.mesh.getVertexBuffer(kind)!.getBuffer()!);
+        expect(source(VertexBuffer.PositionKind)).toBe(batch['positionBuffer']);
+        expect(source(VertexBuffer.ColorKind)).toBe(batch['colorBuffer']);
+        expect(source('previous')).toBe(batch['previousBuffer']);
+        expect(source('side')).toBe(batch['sideWidthBuffer']);
+        expect(batch.mesh.subMeshes[0].indexCount).toBe(drawn);
         renderer.dispose();
         system.dispose();
     });
