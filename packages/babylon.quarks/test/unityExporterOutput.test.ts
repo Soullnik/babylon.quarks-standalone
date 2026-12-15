@@ -79,6 +79,7 @@ describe('Unity exporter output', () => {
         expect(inline.sort()).toEqual([
             'billboard.json',
             'blending.json',
+            'driver.json',
             'flipbooks.json',
             'mesh.json',
             'surfaces.json',
@@ -301,6 +302,14 @@ describe('Unity exporter output', () => {
         const limit = dust.behaviors.find((b) => b.type === 'LimitSpeedOverLife') as LimitSpeedOverLife;
         expect(limit.speed).toBeInstanceOf(Vector3Function);
         expect(limit.space).toBe('world');
+    });
+
+    it('keeps a driver Unity draws nothing of, with its renderer off, for the hit it starts', () => {
+        const {system} = load('driver.json');
+        const driver = system('Driver');
+        expect(driver.rendererEnabled).toBe(false);
+        expect(driver.behaviors.filter((b) => b.type === 'EmitSubParticleSystem')).toHaveLength(1);
+        expect(system('Hit').rendererEnabled).toBe(true);
     });
 
     it('keeps trails, sub-emitters and a hidden mesh emitter source', () => {

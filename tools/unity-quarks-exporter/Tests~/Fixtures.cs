@@ -18,6 +18,7 @@ namespace BabylonQuarks.UnityExporter.Tests
             ["blending"] = Blending,
             ["surfaces"] = Surfaces,
             ["flipbooks"] = Flipbooks,
+            ["driver"] = Driver,
         };
 
         // ---- builders ------------------------------------------------------------------------
@@ -558,6 +559,21 @@ namespace BabylonQuarks.UnityExporter.Tests
             var rocketTrail = go.AddComponent<TrailRenderer>();
             rocketTrail.alignment = LineAlignment.TransformZ;
             rocketTrail.sharedMaterial = legacy;
+            return go;
+        }
+
+        /// <summary>
+        /// A driver Unity draws nothing of, its renderer off: its particles only start the hit, a
+        /// Birth sub-emitter. It is exported with its renderer off too, so it still drives.
+        /// </summary>
+        private static GameObject Driver()
+        {
+            var (go, driver, driverRenderer) = MakeSystem("Driver");
+            driverRenderer.enabled = false;
+            var (_, hit, _) = MakeSystem("Hit", go.transform);
+            var subs = driver.subEmitters;
+            subs.enabled = true;
+            subs.AddSubEmitter(hit, ParticleSystemSubEmitterType.Birth, ParticleSystemSubEmitterProperties.InheritNothing, 1f);
             return go;
         }
 

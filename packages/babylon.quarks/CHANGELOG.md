@@ -8,6 +8,33 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Added
 
+- **`ParticleSystem.emitParticles(count, params?)`: emission from code**, Unity's
+  `ParticleSystem.Emit(EmitParams, count)`. Spawns `count` particles at once from where the
+  emitter stands, on the system's start settings and shape, with what `EmitParams` sets in their
+  place: `position` (a world point for a world-space system, the emitter's own axes for a local
+  one; `applyShapeToPosition` adds it to where the shape puts each particle), `velocity` (replaces
+  the shape's direction times the start speed; `alignToDirection` and the `'emission'` rotation
+  axis follow it), `startLifetime`, `startSize` and `startColor`. A value that is not a finite
+  number, a lifetime not above 0 or a size below 0 counts as left out. The particles are like any
+  other: behaviors run on them, their sub emitters fire, they count toward `maxParticles` and keep
+  the system alive. The system's own emission is untouched, and neither the quality factor nor
+  `emissionMultiplier` scales the count. A system paused off screen looks again whether it is seen,
+  and a `'pauseAndCatchUp'` one runs the time it owes first, so the new particles start at age 0.
+  Called from the system's own `particleDied` listener, the particles are born once the step ends.
+  Nothing is allocated per call. New type `EmitParams`.
+
+- **`ParticleSystem.rendererEnabled`: a system that simulates and draws nothing**, Unity's
+  `ParticleSystemRenderer.enabled` and Niagara's emitter without renderers. Off, the system stays
+  in the renderer's update (its particles live, run their behaviors, fire their sub emitters and
+  events, and keep it alive) but holds no batch, material or buffers and costs no draw call; it is
+  never paused off screen, and a warm-up compiles nothing for it. Toggling it moves the system out
+  of its batch or back at once, paused or not. Saved only when false (`rendererEnabled: false`), in
+  the schema, cloned and loaded; the editor's Renderer module has the switch on its header, and the
+  Unity exporter writes it for a system Unity draws nothing of but keeps for its sub-emitters,
+  which until now was exported drawing. With `emitParticles` it makes a driver: one system whose
+  particles, placed from code, start a hit's whole effect as Birth sub emitters, so many hits cost
+  the systems and draw calls of one. The new Scripted Hits demo shows it.
+
 - **`EffectPool.reserve(count)` and `EffectPool.trim(count)`: resize a pool after it is made**,
   like Niagara's `PrimePool` (a pool's Prime Size) and the culling of unused free components in
   its world pool. `reserve` makes idle copies until the pool holds `count`, playing and idle
@@ -21,6 +48,10 @@ and the package's version moves in lockstep with `quarks.core`.
   without one.
 
 ### Changed
+
+- **`BatchedRenderer.updateSystem` leaves alone a system the renderer does not hold**: one removed
+  with `deleteSystem` or disposed is no longer put back into the update and a batch by a change of
+  its render settings; `addSystem` brings it back.
 
 - `EffectPoolOptions.prewarm` goes through `reserve`: a fractional value is rounded down (`2.5`
   made 3 copies, now 2), and `Infinity` on a pool without `maxSize` throws a `RangeError` where it

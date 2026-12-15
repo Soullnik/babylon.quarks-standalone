@@ -1056,6 +1056,16 @@ export interface EmissionState {
 }
 
 // @public
+export interface EmitParams {
+    applyShapeToPosition?: boolean;
+    position?: Vector3Like;
+    startColor?: Color4Like;
+    startLifetime?: number;
+    startSize?: number;
+    velocity?: Vector3Like;
+}
+
+// @public
 export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[]);
@@ -2145,6 +2155,7 @@ export class ParticleSystem implements IParticleSystem {
     emissionOverTime: ValueGenerator | FunctionValueGenerator;
     readonly emissionState: EmissionState;
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void;
+    emitParticles(count: number, params?: EmitParams): void;
     emitter: ParticleEmitter;
     emitterShape: EmitterShape;
     emitterVelocity: Vector3;
@@ -2227,6 +2238,8 @@ export class ParticleSystem implements IParticleSystem {
     // @internal (undocumented)
     _renderer?: BatchedRenderer;
     rendererEmitterSettings: RendererEmitterSettings;
+    get rendererEnabled(): boolean;
+    set rendererEnabled(enabled: boolean);
     // @internal
     rendererSettings: VFXBatchSettings;
     get renderFace(): RenderFace;
@@ -2344,6 +2357,7 @@ export interface ParticleSystemJSONParameters {
     prewarmTime?: number;
     renderAlignment?: RenderAlignment;
     rendererEmitterSettings?: RendererEmitterSettingsJSON;
+    rendererEnabled?: boolean;
     renderFace?: RenderFace;
     renderingGroupId?: number;
     renderMode?: number;
@@ -2417,6 +2431,7 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     prewarmTime?: number;
     renderAlignment?: RenderAlignment;
     rendererEmitterSettings?: RendererEmitterSettings;
+    rendererEnabled?: boolean;
     renderFace?: RenderFace;
     renderingGroupId?: number;
     renderMode?: RenderMode;

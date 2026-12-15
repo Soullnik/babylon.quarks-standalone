@@ -136,6 +136,7 @@ const PARAMETERS: {[K in keyof Required<ParticleSystemParameters>]: Parameter<K>
     mask: () => ({map: mask, channel: 'a', mapUV: {tiling: [2, 1]}, distorted: true}),
     playbackSpeed: () => 1.5,
     cullingMode: () => 'pause',
+    rendererEnabled: () => false,
     scalingMode: () => 'hierarchy',
     rotationAxis: () => 'emission',
     seed: () => 42,

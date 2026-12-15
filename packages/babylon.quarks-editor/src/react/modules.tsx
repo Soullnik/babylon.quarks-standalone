@@ -1080,7 +1080,11 @@ export function RendererModule({
         binding.apply((s) => applyRendererMaterial(s, patch));
     };
     return (
-        <ModuleSection title="Renderer">
+        <ModuleSection
+            title="Renderer"
+            enabled={system.rendererEnabled}
+            onToggle={(enabled) => binding.apply((s) => (s.rendererEnabled = enabled))}
+        >
             <Row label="Render mode">
                 <SelectField
                     value={system.renderMode}
