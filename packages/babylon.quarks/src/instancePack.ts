@@ -135,6 +135,16 @@ export class InstancePack {
         this.buffer = buffer;
     }
 
+    /**
+     * Lays the buffer out again at its capacity, for a context that came back: Babylon remade it
+     * from the last upload, a view of its start too short for a fuller draw.
+     */
+    restore(): void {
+        if (this.buffer) {
+            this.build(this.capacity, this.layout);
+        }
+    }
+
     /** Lets go of the buffer; the mesh's views of it go with the mesh. */
     dispose(): void {
         this.buffer?.dispose();

@@ -6,7 +6,8 @@ const INSPECTOR_HINTS: Record<string, string> = {
     Shape: 'The volume or surface particles spawn from (sphere, box, cone, mesh, etc.).',
     'Size over Lifetime': 'Multiplies each particle’s size over its normalized lifetime (0 = birth, 1 = death).',
     'Color over Lifetime': 'Tints color and alpha over each particle’s normalized lifetime.',
-    Renderer: 'How particles are rendered: billboard mode, material, texture, depth, and sort order.',
+    Renderer:
+        'How particles are rendered: billboard mode, material, texture, depth, and sort order. Untick it to keep the system simulating while it draws nothing, as Unity does with the Renderer off: a driver whose particles only start sub emitters.',
     'Speed over Lifetime': 'Multiplies particle speed over normalized lifetime.',
     'Limit Speed over Lifetime': 'Clamps particle speed and optionally dampens velocity toward the limit.',
     'Force over Lifetime': 'Adds constant world-space acceleration (force per mass) over lifetime.',

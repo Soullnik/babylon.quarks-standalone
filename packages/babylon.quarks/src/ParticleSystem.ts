@@ -17,6 +17,7 @@ import {
     FunctionColorGenerator,
     FunctionValueGenerator,
     IParticleSystem,
+    Matrix3,
     Matrix4,
     Particle,
     ParticleStore,
@@ -90,7 +91,7 @@ import {
     validTileCount,
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
-import {ParticleSpawner} from './system/ParticleSpawner';
+import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -131,6 +132,7 @@ import type {
     BeamEnd,
     BurstParameters,
     CullingMode,
+    EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
     RingBufferMode,
@@ -145,6 +147,7 @@ export type {
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
+    EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
     RingBufferMode,
@@ -1267,6 +1270,33 @@ export class ParticleSystem implements IParticleSystem {
     /** What this system does while off screen, see {@link CullingMode}. `'always'` by default. */
     cullingMode: CullingMode = 'always';
 
+    /**
+     * Whether the system draws its particles, as Unity's `ParticleSystemRenderer.enabled`; true by
+     * default. A system that does not still simulates in its renderer: its particles live, move,
+     * run their behaviors, fire their sub emitters and events, and keep it alive, but it holds no
+     * batch, material or buffers and costs no draw call. Off screen it is never paused, whatever its
+     * {@link cullingMode}, as there is nothing of it to see, and a warm-up compiles nothing for it.
+     * A driver whose particles only start sub emitters is the use: one system that places hits,
+     * each hit the targets' whole effect.
+     */
+    get rendererEnabled(): boolean {
+        return this.rendererEnabledValue;
+    }
+
+    set rendererEnabled(enabled: boolean) {
+        const value = enabled !== false;
+        if (value === this.rendererEnabledValue) {
+            return;
+        }
+        this.rendererEnabledValue = value;
+        // At once rather than at the next step: a paused or frozen system leaves its batch too.
+        if (!this.destroyed) {
+            this._renderer?.updateSystem(this);
+        }
+    }
+
+    private rendererEnabledValue = true;
+
     /** What the emitter's scale does to the system, see {@link ScalingMode}. `'local'` by default. */
     scalingMode: ScalingMode = 'local';
 
@@ -1464,6 +1494,7 @@ export class ParticleSystem implements IParticleSystem {
         this.flip = parameters.flip;
         this.playbackSpeed = parameters.playbackSpeed ?? 1;
         this.cullingMode = validCullingMode(parameters.cullingMode);
+        this.rendererEnabledValue = parameters.rendererEnabled !== false;
         this.scalingMode = validScalingMode(parameters.scalingMode);
         this.rotationAxis = validRotationAxis(parameters.rotationAxis);
         this.alignToDirection = parameters.alignToDirection === true;
@@ -1687,6 +1718,231 @@ export class ParticleSystem implements IParticleSystem {
         this.emitEnded = true;
         this.events.fire({type: 'emitEnd', particleSystem: this});
     }
+
+    /**
+     * Emits `count` particles now, as Unity's `ParticleSystem.Emit(EmitParams, count)`: from the
+     * emitter where it stands at the call, on the system's start settings and shape, with what
+     * `params` sets in their place (see {@link EmitParams}). They are particles like any other:
+     * behaviors run on them, their sub emitters fire, they count toward {@link maxParticles} (a full
+     * system emits only what it has room for) and keep the system alive until they die. Nothing of
+     * the system's own emission changes, and neither the quality factor nor
+     * {@link emissionMultiplier} scales `count`, which is rounded down; one that is not a finite
+     * number of at least 1 emits nothing. A paused system holds them
+     * where they start until it plays; a disposed one emits nothing. A system paused off screen
+     * looks again whether it is seen, and one that catches up first runs the time it owes, so the
+     * new particles start at age 0. Called while the system steps, from its `particleDied`
+     * listener, the particles are born once the step has ended, where the emitter was at the call.
+     *
+     * For particles placed from code: one where each hit lands, or a driver system whose
+     * particles start sub emitters at chosen points and times.
+     */
+    emitParticles(count: number, params?: EmitParams): void {
+        if (this.destroyed || !Number.isFinite(count) || count < 1) {
+            return;
+        }
+        const whole = Math.floor(count);
+        this.emitter.computeWorldMatrix(true);
+        if (this.integrating) {
+            // The pass removing the dead holds the live count and the store's arrays: a row added
+            // now would be dropped when it writes the count back.
+            const matrix = this.emitter.matrixWorld;
+            const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
+            this.deferEmit(whole, matrix, overrides);
+            return;
+        }
+        if (this.clock.owesCatchUp) {
+            // Owed time belongs to the particles alive before this call, not to the new ones.
+            this.catchUp(performance.now() + ParticleSystem.catchUpBudgetMs);
+            if (this.destroyed) {
+                return;
+            }
+        }
+        const matrix = this.emitter.matrixWorld;
+        const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
+        this.spawnFromCode(whole, matrix, overrides);
+    }
+
+    /** Spawns what {@link emitParticles} asked for, on its own emission state. */
+    private spawnFromCode(count: number, matrix: Matrix4, overrides: SpawnOverrides | undefined): void {
+        const state = this.manualEmissionState;
+        state.time = this.emissionState.time;
+        state.burstParticleIndex = 0;
+        state.burstParticleCount = 0;
+        // Bounds measured before these particles would keep a system that pauses off screen
+        // paused while they are in view.
+        this.bounds.valid = false;
+        this.spawner.spawn(count, state, matrix, overrides);
+    }
+
+    /** Keeps an {@link emitParticles} call made during a step for {@link flushDeferredEmits}. */
+    private deferEmit(count: number, matrix: Matrix4, overrides: SpawnOverrides | undefined): void {
+        const pool = this.deferredEmits;
+        let entry = pool[this.deferredEmitCount];
+        if (entry === undefined) {
+            entry = {
+                count: 0,
+                matrix: new Matrix4(),
+                hasOverrides: false,
+                overrides: {
+                    position: undefined,
+                    addShapePosition: false,
+                    velocity: undefined,
+                    worldPosition: undefined,
+                    worldVelocity: undefined,
+                    life: undefined,
+                    size: undefined,
+                    color: undefined,
+                },
+                position: new Vector3(),
+                velocity: new Vector3(),
+                worldPosition: new Vector3(),
+                worldVelocity: new Vector3(),
+                color: new Vector4(),
+            };
+            pool.push(entry);
+        }
+        this.deferredEmitCount++;
+        entry.count = count;
+        entry.matrix.copy(matrix);
+        entry.hasOverrides = overrides !== undefined;
+        if (overrides !== undefined) {
+            const kept = entry.overrides;
+            kept.addShapePosition = overrides.addShapePosition;
+            kept.position = overrides.position && entry.position.copy(overrides.position);
+            kept.velocity = overrides.velocity && entry.velocity.copy(overrides.velocity);
+            kept.worldPosition = overrides.worldPosition && entry.worldPosition.copy(overrides.worldPosition);
+            kept.worldVelocity = overrides.worldVelocity && entry.worldVelocity.copy(overrides.worldVelocity);
+            kept.life = overrides.life;
+            kept.size = overrides.size;
+            kept.color = overrides.color && entry.color.copy(overrides.color);
+        }
+    }
+
+    /** Spawns the {@link emitParticles} calls made during the step that just ended. */
+    private flushDeferredEmits(): void {
+        // Index by index: a spawned particle's behaviors may defer more, which then run too.
+        for (let i = 0; i < this.deferredEmitCount && !this.destroyed; i++) {
+            const entry = this.deferredEmits[i];
+            this.spawnFromCode(entry.count, entry.matrix, entry.hasOverrides ? entry.overrides : undefined);
+        }
+        this.deferredEmitCount = 0;
+    }
+
+    /** Whether a step is removing the dead, see {@link emitParticles}. */
+    private integrating = false;
+
+    /** {@link emitParticles} calls a step deferred, pooled; the first {@link deferredEmitCount} are due. */
+    private readonly deferredEmits: Array<{
+        count: number;
+        matrix: Matrix4;
+        hasOverrides: boolean;
+        overrides: SpawnOverrides;
+        position: Vector3;
+        velocity: Vector3;
+        worldPosition: Vector3;
+        worldVelocity: Vector3;
+        color: Vector4;
+    }> = [];
+
+    private deferredEmitCount = 0;
+
+    /** What {@link emitParticles} hands the spawner, in the emitter's axes. */
+    private overridesFor(params: EmitParams, matrix: Matrix4): SpawnOverrides {
+        const scratch = (this.emitScratch ??= {
+            overrides: {
+                position: undefined,
+                addShapePosition: false,
+                velocity: undefined,
+                worldPosition: undefined,
+                worldVelocity: undefined,
+                life: undefined,
+                size: undefined,
+                color: undefined,
+            },
+            position: new Vector3(),
+            velocity: new Vector3(),
+            worldPosition: new Vector3(),
+            worldVelocity: new Vector3(),
+            color: new Vector4(),
+            inverse: new Matrix4(),
+            inverseLinear: new Matrix3(),
+        });
+        const overrides = scratch.overrides;
+        const add = params.applyShapeToPosition === true;
+        overrides.addShapePosition = add;
+        overrides.position = undefined;
+        overrides.velocity = undefined;
+        overrides.worldPosition = undefined;
+        overrides.worldVelocity = undefined;
+        const position = finiteVector(params.position)
+            ? scratch.position.set(params.position.x, params.position.y, params.position.z)
+            : undefined;
+        const velocity = finiteVector(params.velocity)
+            ? scratch.velocity.set(params.velocity.x, params.velocity.y, params.velocity.z)
+            : undefined;
+        if (!this.worldSpace) {
+            overrides.position = position;
+            overrides.velocity = velocity;
+        } else {
+            // The spawner writes the world values once the particle is in the world. The ones in the
+            // emitter's axes are what the shape's own steps read before: the rotation axis, the turn
+            // to the direction, a trail's local origin.
+            if (position !== undefined) {
+                if (add) {
+                    // An offset in the emitter's axes, added before the particle is carried into
+                    // the world, so a trail's local origin holds it too.
+                    overrides.position = position.applyMatrix3(scratch.inverseLinear.setFromMatrix4(matrix).invert());
+                } else {
+                    overrides.worldPosition = scratch.worldPosition.copy(position);
+                    overrides.position = position.applyMatrix4(scratch.inverse.copy(matrix).invert());
+                }
+            }
+            if (velocity !== undefined) {
+                overrides.worldVelocity = scratch.worldVelocity.copy(velocity);
+                overrides.velocity = velocity.applyMatrix3(scratch.inverseLinear.setFromMatrix4(matrix).invert());
+            }
+        }
+        const life = params.startLifetime;
+        overrides.life = life !== undefined && Number.isFinite(life) && life > 0 ? life : undefined;
+        const size = params.startSize;
+        overrides.size = size !== undefined && Number.isFinite(size) && size >= 0 ? size : undefined;
+        const color = params.startColor;
+        overrides.color =
+            color !== undefined &&
+            Number.isFinite(color.r) &&
+            Number.isFinite(color.g) &&
+            Number.isFinite(color.b) &&
+            Number.isFinite(color.a)
+                ? scratch.color.set(color.r, color.g, color.b, color.a)
+                : undefined;
+        return overrides;
+    }
+
+    /** Scratch {@link emitParticles} reuses, made on its first call. */
+    private emitScratch:
+        | {
+              overrides: SpawnOverrides;
+              position: Vector3;
+              velocity: Vector3;
+              worldPosition: Vector3;
+              worldVelocity: Vector3;
+              color: Vector4;
+              inverse: Matrix4;
+              inverseLinear: Matrix3;
+          }
+        | undefined;
+
+    /** The emission {@link emitParticles} spawns on: no parent, at the system's own time. */
+    private readonly manualEmissionState: EmissionState = {
+        isBursting: false,
+        burstParticleIndex: 0,
+        burstParticleCount: 0,
+        burstIndex: 0,
+        burstWaveIndex: 0,
+        time: 0,
+        waitEmiting: 0,
+        travelDistance: 0,
+    };
 
     /** Whether {@link dispose} has run. A disposed system emits nothing and cannot be restarted. */
     get isDisposed(): boolean {
@@ -2147,6 +2403,7 @@ export class ParticleSystem implements IParticleSystem {
         const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;
         // Read again: a behavior (a sub emitter aimed at this system) may have spawned more.
         let liveParticleCount = this.particleNum;
+        this.integrating = true;
         if (!isTrailMode) {
             liveParticleCount = integrateSprites(
                 delta,
@@ -2179,6 +2436,10 @@ export class ParticleSystem implements IParticleSystem {
         }
         // A particleDied listener may have disposed the system, which drops every particle.
         this.liveCount = this.destroyed ? 0 : liveParticleCount;
+        this.integrating = false;
+        if (this.deferredEmitCount > 0) {
+            this.flushDeferredEmits();
+        }
         this.notifyFinished();
     }
 
@@ -2461,4 +2722,9 @@ function indicesFit(indices: Uint32Array | Uint16Array, vertexCount: number): bo
         }
     }
     return true;
+}
+
+/** Whether `v` is set and its three components are finite numbers. */
+function finiteVector(v: Vector3Like | undefined): v is Vector3Like {
+    return v !== undefined && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }

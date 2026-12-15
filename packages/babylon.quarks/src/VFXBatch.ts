@@ -682,6 +682,14 @@ export abstract class VFXBatch {
     /** Rebuilds the instance buffers at the current {@link maxParticles}, after a shrink. @internal */
     protected abstract resizeBuffers(): void;
 
+    /**
+     * Builds the buffers again at their capacity once a lost context is back: Babylon remade each
+     * from its last upload, a view of its start too short for a fuller frame. @internal
+     */
+    restoreBuffers(): void {
+        this.resizeBuffers();
+    }
+
     /** The capacity a batch starts with and never shrinks below. @internal */
     protected abstract readonly initialCapacity: number;
 
