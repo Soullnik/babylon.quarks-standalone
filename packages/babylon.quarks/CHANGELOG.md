@@ -6,6 +6,12 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`BatchedRenderer.liveParticleCount`**: the live particles of every system the renderer
+  holds, for a game that keeps its own particle budget and decides, before it starts an effect,
+  whether the scene has room for it. Read only: the renderer thins nothing by it.
+
 ### Changed
 
 - **A sprite batch uploads one buffer a draw.** Billboard, stretched, mesh and beam batches pack
