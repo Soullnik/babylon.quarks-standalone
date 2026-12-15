@@ -265,6 +265,7 @@ export class BatchedRenderer extends TransformNode {
     getMeshLighting(): MeshLightingSettings;
     // @internal
     _invalidateUpdateOrder(): void;
+    get liveParticleCount(): number;
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
     releasePrograms(): void;

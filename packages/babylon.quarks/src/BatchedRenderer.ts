@@ -1006,6 +1006,20 @@ export class BatchedRenderer extends TransformNode {
         }
     }
 
+    /**
+     * The live particles of every system the renderer holds, paused or hidden ones included: what
+     * a game reads before it starts another effect, to keep the scene under a particle budget of
+     * its own. A trail counts as one particle however many points its ribbon has. Counted when
+     * read, so read it once a frame at most.
+     */
+    get liveParticleCount(): number {
+        let count = 0;
+        for (const system of this.systems) {
+            count += system.particleNum;
+        }
+        return count;
+    }
+
     /** Per-batch particle vs GPU instance counts — for diagnosing stale render state. */
     getBatchRenderStats(): Array<{
         /** Index into {@link batches}. */

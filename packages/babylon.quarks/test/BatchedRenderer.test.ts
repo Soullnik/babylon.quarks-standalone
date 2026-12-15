@@ -223,6 +223,28 @@ describe('BatchedRenderer', () => {
         system.dispose();
     });
 
+    it('counts the live particles of every system it holds, and none once a system leaves', () => {
+        const renderer = new BatchedRenderer('live-count', scene);
+        const a = createSystem();
+        const b = createSystem();
+        b.blending = Constants.ALPHA_ADD;
+        renderer.addSystem(a);
+        renderer.addSystem(b);
+        expect(renderer.liveParticleCount).toBe(0);
+        for (let i = 0; i < 30; i++) renderer.update(1 / 60);
+        expect(a.particleNum).toBeGreaterThan(0);
+        expect(b.particleNum).toBeGreaterThan(0);
+        expect(renderer.liveParticleCount).toBe(a.particleNum + b.particleNum);
+        a.pause();
+        renderer.update(1 / 60);
+        expect(renderer.liveParticleCount).toBe(a.particleNum + b.particleNum);
+        renderer.deleteSystem(b);
+        expect(renderer.liveParticleCount).toBe(a.particleNum);
+        renderer.dispose();
+        a.dispose();
+        b.dispose();
+    });
+
     it('deleteSystem ignores systems that were never registered', () => {
         const renderer = new BatchedRenderer('del-unknown', scene);
         const orphan = new ParticleSystem({

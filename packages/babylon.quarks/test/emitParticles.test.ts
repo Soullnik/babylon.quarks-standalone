@@ -347,12 +347,27 @@ describe('emitParticles', () => {
 
         test('one that catches up runs the time it owes before the new particles are born', () => {
             const renderer = new BatchedRenderer('catch up', scene);
+            renderer.catchUpBudgetMs = Infinity;
             const ps = culledSystem(renderer, 'pauseAndCatchUp');
             const old = ps.particles[0];
             // Frozen while culled, the time owed.
             expect(old.age).toBeLessThan(5 * STEP - 1e-6);
             ps.emitParticles(1, {position: {x: 0, y: 0, z: 0}});
             expect(old.age).toBeCloseTo(5 * STEP, 6);
+            renderer.update(STEP);
+            expect(ps.particles[1].age).toBeCloseTo(STEP, 6);
+            renderer.dispose();
+        });
+
+        test('one in a renderer catches up on the budget of the renderer, and drops the steps past it', () => {
+            const renderer = new BatchedRenderer('catch up budget', scene);
+            renderer.catchUpBudgetMs = 0;
+            const ps = culledSystem(renderer, 'pauseAndCatchUp');
+            const old = ps.particles[0];
+            const frozen = old.age;
+            ps.emitParticles(1, {position: {x: 0, y: 0, z: 0}});
+            // The first owed step always runs; the budget is spent by then.
+            expect(old.age).toBeCloseTo(frozen + STEP, 6);
             renderer.update(STEP);
             expect(ps.particles[1].age).toBeCloseTo(STEP, 6);
             renderer.dispose();

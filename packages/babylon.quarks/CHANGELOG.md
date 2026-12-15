@@ -19,7 +19,8 @@ and the package's version moves in lockstep with `quarks.core`.
   other: behaviors run on them, their sub emitters fire, they count toward `maxParticles` and keep
   the system alive. The system's own emission is untouched, and neither the quality factor nor
   `emissionMultiplier` scales the count. A system paused off screen looks again whether it is seen,
-  and a `'pauseAndCatchUp'` one runs the time it owes first, so the new particles start at age 0.
+  and a `'pauseAndCatchUp'` one runs the time it owes first, on its renderer's `catchUpBudgetMs`,
+  so the new particles start at age 0.
   Called from the system's own `particleDied` listener, the particles are born once the step ends.
   Nothing is allocated per call. New type `EmitParams`.
 
@@ -34,6 +35,10 @@ and the package's version moves in lockstep with `quarks.core`.
   which until now was exported drawing. With `emitParticles` it makes a driver: one system whose
   particles, placed from code, start a hit's whole effect as Birth sub emitters, so many hits cost
   the systems and draw calls of one. The new Scripted Hits demo shows it.
+
+- **`BatchedRenderer.liveParticleCount`**: the live particles of every system the renderer
+  holds, for a game that keeps its own particle budget and decides, before it starts an effect,
+  whether the scene has room for it. Read only: the renderer thins nothing by it.
 
 - **`EffectPool.reserve(count)` and `EffectPool.trim(count)`: resize a pool after it is made**,
   like Niagara's `PrimePool` (a pool's Prime Size) and the culling of unused free components in
