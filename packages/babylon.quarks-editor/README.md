@@ -11,8 +11,8 @@ npm install babylon.quarks-editor babylon.quarks @babylonjs/core @babylonjs/mate
 ```
 
 The editor is an ES module package (`import`, not `require`). It stays on 0.x, and each editor
-release names the babylon.quarks line it works with: editor 0.36 needs babylon.quarks 1.3
-(`~1.3.0`), and editor 0.30.x needs babylon.quarks 0.30.x.
+release names the babylon.quarks line it works with: editor 0.37 needs babylon.quarks 1.4
+(`~1.4.0`), and editor 0.30.x needs babylon.quarks 0.30.x.
 
 ## Usage
 

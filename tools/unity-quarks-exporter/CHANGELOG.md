@@ -4,6 +4,13 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-16
+
+### Changed
+
+- The exporter's version follows babylon.quarks 1.4.0. It writes the same files as 1.3.0: Unity's
+  sub emitters have nothing like `dieWithParent`, so it is never written.
+
 ## [1.3.0] — 2026-12-15
 
 ### Changed

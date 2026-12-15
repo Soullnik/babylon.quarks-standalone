@@ -7,11 +7,20 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-16
+
+Released with babylon.quarks 1.4.0.
+
 ### Added
 
 - **Sub Emitters module: Die with parent**, babylon.quarks' `EmitSubParticleSystem.dieWithParent`:
   a local-space sub emitter's particles die when the parent particle that carries them dies.
   Shown for a local-space target with a Birth or Every frame trigger, where it acts.
+
+### Changed
+
+- The peer dependency on babylon.quarks is `~1.4.0`. A narrower peer is a minor, so a project
+  that depends on the editor with `^0.36.0` stays on 0.36 with babylon.quarks 1.3.
 
 ## [0.36.0] — 2026-12-15
 

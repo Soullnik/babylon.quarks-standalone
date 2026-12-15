@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-16
+
 ### Added
 
 - **`EmitSubParticleSystem.dieWithParent`: a sub emission's carried particles die with their
