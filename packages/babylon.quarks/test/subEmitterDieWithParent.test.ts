@@ -7,6 +7,7 @@ import {
     Matrix4,
     PointEmitter,
     SubParticleEmitMode,
+    TrailParticle,
 } from 'quarks.core';
 import type {BurstParameters} from '../src';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -273,8 +274,10 @@ describe('a sub emitter whose particles die with their parent', () => {
         expect(target.particleNum).toBe(1);
         kill(parent);
         run(renderer, 2);
-        const trail = target.particles[0];
-        expect(target.particleNum === 0 || trail.age >= trail.life).toBe(true);
+        const trail = target.particles[0] as TrailParticle;
+        expect(target.particleNum).toBe(1);
+        expect(trail.age).toBeGreaterThanOrEqual(trail.life);
+        expect(trail.historyCount).toBeGreaterThan(0);
         run(renderer, 120);
         expect(target.particleNum).toBe(0);
         renderer.dispose();
