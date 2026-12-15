@@ -12,7 +12,24 @@ and the package's version moves in lockstep with `quarks.core`.
   holds, for a game that keeps its own particle budget and decides, before it starts an effect,
   whether the scene has room for it. Read only: the renderer thins nothing by it.
 
+- **`EffectPool.reserve(count)` and `EffectPool.trim(count)`: resize a pool after it is made**,
+  like Niagara's `PrimePool` (a pool's Prime Size) and the culling of unused free components in
+  its world pool. `reserve` makes idle copies until the pool holds `count`, playing and idle
+  together, never past `maxSize`, so a fight or a level that plays an effect many times at once
+  does not clone in play. `trim` disposes the idle copies over `count`, those parked longest
+  first, the way `dispose` does (their systems leave the renderer, their hold on the shared
+  textures and materials is let go); playing copies are never touched. Both work while copies
+  play (`trim` outside the renderer's update), return how many copies the pool holds, round the
+  count down (a negative or NaN count is 0) and do nothing once the pool is disposed.
+  `reserve(Infinity)` fills a pool up to its `maxSize` and throws a `RangeError` on a pool
+  without one.
+
 ### Changed
+
+- `EffectPoolOptions.prewarm` goes through `reserve`: a fractional value is rounded down (`2.5`
+  made 3 copies, now 2), and `Infinity` on a pool without `maxSize` throws a `RangeError` where it
+  hung the constructor. `EffectPoolOptions.maxSize` is rounded down too (`2.5` let the pool hold
+  3 copies, now 2), and a NaN one is unlimited.
 
 - **A sprite batch uploads one buffer a draw.** Billboard, stretched, mesh and beam batches pack
   every instance attribute (offset, size, colour, frame, rotation, velocity, the mesh stretch and

@@ -1028,7 +1028,9 @@ export class EffectPool {
     dispose(): void;
     get idleCount(): number;
     release(copy: TransformNode): void;
+    reserve(count: number): number;
     stop(copy: TransformNode): void;
+    trim(count: number): number;
 }
 
 // @public

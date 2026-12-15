@@ -246,6 +246,7 @@ the StackBlitz link), put your file and its textures in a `public/` folder next 
 - [Extending babylon.quarks](EXTENDING.md): your own behaviours, shapes and value generators.
 - `EffectPool` in the [API docs](https://soullnik.github.io/babylon.quarks-standalone/docs/), for
   effects that play many times, such as hits and footsteps: it keeps copies ready, so playing one
-  allocates nothing.
+  allocates nothing. Size it for what comes next with `reserve` (before a fight that plays an
+  effect many times at once) and `trim` (after it).
 - [The demo gallery](https://soullnik.github.io/babylon.quarks-standalone/): every demo has an
   **Open in editor** button, so you can take any of them apart.
