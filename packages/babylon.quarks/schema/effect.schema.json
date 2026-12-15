@@ -690,6 +690,9 @@
                 "cullingMode": {
                     "enum": ["always", "pause", "pauseAndCatchUp"]
                 },
+                "rendererEnabled": {
+                    "type": "boolean"
+                },
                 "scalingMode": {
                     "enum": ["local", "hierarchy", "shape"]
                 },

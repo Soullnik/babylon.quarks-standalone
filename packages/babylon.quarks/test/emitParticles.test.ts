@@ -1,11 +1,15 @@
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    Bezier,
     ConeEmitter,
     ConstantColor,
     ConstantValue,
     EmitSubParticleSystem,
     IntervalValue,
+    PiecewiseBezier,
     Quaternion,
     SpeedOverLife,
     SubParticleEmitMode,
@@ -149,7 +153,7 @@ describe('emitParticles', () => {
 
     test('the speed behaviors scale an overridden velocity, not the start speed it replaced', () => {
         const ps = system({worldSpace: false, startSpeed: new ConstantValue(100)});
-        ps.addBehavior(new SpeedOverLife(new ConstantValue(0.5)));
+        ps.addBehavior(new SpeedOverLife(new PiecewiseBezier([[new Bezier(0.5, 0.5, 0.5, 0.5), 0]])));
         ps.emitParticles(1, {velocity: {x: 0, y: 2, z: 0}});
         ps.update(STEP);
         close(ps.particles[0].position, 0, STEP, 0);
@@ -311,5 +315,87 @@ describe('emitParticles', () => {
             .map((p) => Math.round(p.position.x))
             .sort();
         expect(xs).toEqual([-3, -3, 3, 3]);
+    });
+
+    describe('off screen', () => {
+        let camera: FreeCamera;
+
+        beforeEach(() => {
+            camera = new FreeCamera('cam', new BVector3(0, 0, -10), scene);
+            camera.setTarget(BVector3.Zero());
+        });
+
+        /** A system off screen: its one particle far behind the camera, so it is culled. */
+        function culledSystem(renderer: BatchedRenderer, cullingMode: 'pause' | 'pauseAndCatchUp'): ParticleSystem {
+            const ps = system({cullingMode, startSpeed: new ConstantValue(0), startLife: new ConstantValue(10)});
+            renderer.addSystem(ps);
+            ps.emitParticles(1, {position: {x: 0, y: 0, z: -1000}});
+            for (let i = 0; i < 5; i++) renderer.update(STEP);
+            expect(ps.culled).toBe(true);
+            return ps;
+        }
+
+        test('a paused system looks again, so particles emitted in view run and draw', () => {
+            const renderer = new BatchedRenderer('pause', scene);
+            const ps = culledSystem(renderer, 'pause');
+            ps.emitParticles(1, {position: {x: 0, y: 0, z: 0}});
+            for (let i = 0; i < 3; i++) renderer.update(STEP);
+            expect(ps.culled).toBe(false);
+            expect(ps.particles[1].age).toBeCloseTo(3 * STEP, 6);
+            renderer.dispose();
+        });
+
+        test('one that catches up runs the time it owes before the new particles are born', () => {
+            const renderer = new BatchedRenderer('catch up', scene);
+            const ps = culledSystem(renderer, 'pauseAndCatchUp');
+            const old = ps.particles[0];
+            // Frozen while culled, the time owed.
+            expect(old.age).toBeLessThan(5 * STEP - 1e-6);
+            ps.emitParticles(1, {position: {x: 0, y: 0, z: 0}});
+            expect(old.age).toBeCloseTo(5 * STEP, 6);
+            renderer.update(STEP);
+            expect(ps.particles[1].age).toBeCloseTo(STEP, 6);
+            renderer.dispose();
+        });
+    });
+
+    test("from the system's own particleDied listener, the particles are born after the step", () => {
+        const ps = system({worldSpace: false, startSpeed: new ConstantValue(0), startLife: new ConstantValue(0.05)});
+        let reborn = 0;
+        ps.addEventListener('particleDied', () => {
+            if (reborn++ < 4) ps.emitParticles(1, {position: {x: 2, y: 0, z: 0}, startLifetime: 1});
+        });
+        ps.emitParticles(4);
+        for (let i = 0; i < 6; i++) ps.update(STEP);
+        expect(reborn).toBe(4);
+        expect(ps.particleNum).toBe(4);
+        for (let i = 0; i < 4; i++) close(ps.particles[i].position, 2, 0, 0);
+    });
+
+    test('calls deferred in one step reuse their entries in the next', () => {
+        const ps = system({worldSpace: false, startLife: new ConstantValue(0.05)});
+        let calls = 0;
+        ps.addEventListener('particleDied', () => {
+            calls++;
+            if (calls <= 2) ps.emitParticles(1, {startLifetime: calls === 1 ? 0.05 : 1});
+        });
+        ps.emitParticles(1);
+        for (let i = 0; i < 12; i++) ps.update(STEP);
+        expect(calls).toBe(2);
+        expect(ps.particleNum).toBe(1);
+        expect(ps.particles[0].life).toBe(1);
+    });
+
+    test("a world-space trail keeps an offset added to the shape's position in its local origin", () => {
+        const ps = system({
+            renderMode: RenderMode.Trail,
+            rendererEmitterSettings: {followLocalOrigin: true},
+            startSpeed: new ConstantValue(0),
+        });
+        ps.emitter.position.set(1, 0, 0);
+        ps.emitParticles(1, {position: {x: 0, y: 3, z: 0}, applyShapeToPosition: true});
+        close(ps.particles[0].position, 1, 3, 0);
+        ps.update(STEP);
+        close(ps.particles[0].position, 1, 3, 0);
     });
 });

@@ -37,9 +37,8 @@ export interface SpawnOverrides {
     /** The start velocity in the emitter's axes, at its full speed. */
     velocity: Vector3 | undefined;
     /**
-     * For a world-space system, the world position written (or with {@link addShapePosition} added)
-     * once the particle is in the world, so that it lands exactly there whatever the emitter's
-     * matrix, a singular one included.
+     * For a world-space system, the world position written once the particle is in the world, so
+     * that it lands exactly there whatever the emitter's matrix, a singular one included.
      */
     worldPosition: Vector3 | undefined;
     /** For a world-space system, the world velocity written once the particle is in the world. */
@@ -424,13 +423,8 @@ function placeAsOverridden(particle: Particle, overrides: SpawnOverrides): void 
 
 /** Writes what `overrides` sets in world space on a newborn already carried into the world. */
 function placeInWorldAsOverridden(particle: Particle, overrides: SpawnOverrides): void {
-    const position = overrides.worldPosition;
-    if (position !== undefined) {
-        if (overrides.addShapePosition) {
-            particle.position.add(position);
-        } else {
-            particle.position.copy(position);
-        }
+    if (overrides.worldPosition !== undefined) {
+        particle.position.copy(overrides.worldPosition);
     }
     if (overrides.worldVelocity !== undefined) {
         particle.velocity.copy(overrides.worldVelocity);

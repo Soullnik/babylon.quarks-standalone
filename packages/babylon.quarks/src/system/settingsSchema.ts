@@ -265,6 +265,12 @@ export const SETTINGS: ReadonlyArray<SettingDescriptor> = [
     ),
     plain('playbackSpeed', (s) => s.playbackSpeed, 1, number),
     plain('cullingMode', (s) => s.cullingMode, 'always', validCullingMode),
+    plain(
+        'rendererEnabled',
+        (s) => s.rendererEnabled,
+        true,
+        (json) => json !== false
+    ),
     plain('scalingMode', (s) => s.scalingMode, 'local', validScalingMode),
     plain('rotationAxis', (s) => s.rotationAxis, 'z', validRotationAxis),
     plain('seed', (s) => s.seed, undefined, number),

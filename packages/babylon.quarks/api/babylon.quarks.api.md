@@ -2236,6 +2236,8 @@ export class ParticleSystem implements IParticleSystem {
     // @internal (undocumented)
     _renderer?: BatchedRenderer;
     rendererEmitterSettings: RendererEmitterSettings;
+    get rendererEnabled(): boolean;
+    set rendererEnabled(enabled: boolean);
     // @internal
     rendererSettings: VFXBatchSettings;
     get renderFace(): RenderFace;
@@ -2353,6 +2355,7 @@ export interface ParticleSystemJSONParameters {
     prewarmTime?: number;
     renderAlignment?: RenderAlignment;
     rendererEmitterSettings?: RendererEmitterSettingsJSON;
+    rendererEnabled?: boolean;
     renderFace?: RenderFace;
     renderingGroupId?: number;
     renderMode?: number;
@@ -2426,6 +2429,7 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     prewarmTime?: number;
     renderAlignment?: RenderAlignment;
     rendererEmitterSettings?: RendererEmitterSettings;
+    rendererEnabled?: boolean;
     renderFace?: RenderFace;
     renderingGroupId?: number;
     renderMode?: RenderMode;

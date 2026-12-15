@@ -86,6 +86,7 @@ const HANDLED_BY: Record<keyof ParticleSystemParameters, 'table' | 'elsewhere'> 
     mask: 'elsewhere',
     playbackSpeed: 'table',
     cullingMode: 'table',
+    rendererEnabled: 'table',
     scalingMode: 'table',
     rotationAxis: 'table',
     seed: 'table',

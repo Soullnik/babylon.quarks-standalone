@@ -374,6 +374,8 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     playbackSpeed?: number;
     /** What the system does while off screen, see {@link CullingMode}. Default `'always'`. */
     cullingMode?: CullingMode;
+    /** Whether the system draws its particles, see {@link ParticleSystem.rendererEnabled}. Default true. */
+    rendererEnabled?: boolean;
     /** What the emitter's scale does to the system, see {@link ScalingMode}. Default `'local'`. */
     scalingMode?: ScalingMode;
     /** The axis a number rotation turns a mesh about, see {@link RotationAxis}. Default `'z'`. */
@@ -491,6 +493,8 @@ export interface ParticleSystemJSONParameters {
     playbackSpeed?: number;
     /** Written only when not `'always'`. */
     cullingMode?: CullingMode;
+    /** Written only when false. */
+    rendererEnabled?: boolean;
     /** Written only when not `'local'`. */
     scalingMode?: ScalingMode;
     /** Written only when not `'z'`. */

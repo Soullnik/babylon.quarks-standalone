@@ -85,6 +85,12 @@ namespace BabylonQuarks.UnityExporter
                     obj.Set("cullingMode", "pauseAndCatchUp");
                     break;
             }
+            // Exported though Unity draws nothing of it, for the sub-emitters its particles start
+            // (see IsExported): it simulates and draws nothing, as with Unity's renderer off.
+            if (WhyNothingIsDrawn(ps) != null)
+            {
+                obj.Set("rendererEnabled", false);
+            }
             switch (renderer.sortMode)
             {
                 case ParticleSystemSortMode.Distance:
@@ -554,7 +560,8 @@ namespace BabylonQuarks.UnityExporter
 
         /// <summary>
         /// Whether the system becomes a quarks emitter. One Unity draws nothing of is left out
-        /// (its node stays, for its children), unless its particles spawn sub-emitters.
+        /// (its node stays, for its children), unless its particles spawn sub-emitters: then it is
+        /// a system with its renderer off.
         /// </summary>
         internal static bool IsExported(ParticleSystem ps) => ps.subEmitters.enabled || WhyNothingIsDrawn(ps) == null;
 

@@ -324,6 +324,17 @@ export const demoManifest: DemoManifestEntry[] = [
         captureAt: 1.2,
     },
     {
+        key: 'ScriptedHitsDemo',
+        name: 'Scripted Hits',
+        module: 'scriptedHits',
+        section: 'features',
+        category: 'Playback and pooling',
+        description:
+            "Volleys of 25 hits on a 5×5 field from one effect: a driver system that draws nothing (rendererEnabled: false) places a particle on each cell from code (emitParticles with a position), and each particle starts the hit's layers as Birth sub emitters, so 25 hits cost the systems and draw calls of one.",
+        tags: ['emitParticles', 'rendererEnabled', 'EmitSubParticleSystem'],
+        captureAt: 0.5,
+    },
+    {
         key: 'TimelineDemo',
         name: 'Timeline (QuarksPrefab)',
         module: 'timeline',

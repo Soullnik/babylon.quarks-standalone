@@ -95,6 +95,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - ✅ sort mode (`sortMode`: distance / oldest in front / youngest in front), min/max particle size (`minParticleSize` / `maxParticleSize`, billboards and stretched), pivot (`pivot`)
 - ✅ renderer order: every transparent system sorts back to front by the centre of its bounds plus its Sorting Fudge, as Unity's renderers do, and a batch draws once per run of its systems that come one after another, so systems of different batches interleave by depth; where Unity ties (systems at the same place) and picks by internal ids, the system whose meshes are drawn farther goes first
 - ✅ Sorting Fudge (`sortingFudge`: added to the distance transparent systems sort by, as Unity adds it)
+- ✅ renderer off (`rendererEnabled`: the system simulates, starts its sub emitters and draws nothing, as with Unity's Renderer module unticked; exported from Unity)
 - 🔴 shadows
 
 ## Editor UX (Particle Effect panel)

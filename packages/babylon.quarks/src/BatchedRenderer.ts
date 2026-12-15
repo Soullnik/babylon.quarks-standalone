@@ -427,8 +427,14 @@ export class BatchedRenderer extends TransformNode {
         this.assignToBatch(particleSystem);
     }
 
-    /** Places a system into a compatible batch, creating one when none matches. */
+    /**
+     * Places a system into a compatible batch, creating one when none matches. A system that does
+     * not draw (see {@link ParticleSystem.rendererEnabled}) stays in none.
+     */
     private assignToBatch(particleSystem: ParticleSystem) {
+        if (!particleSystem.rendererEnabled) {
+            return;
+        }
         const system = particleSystem as IParticleSystem;
         const index = this.batchIndexFor(particleSystem.getRendererSettings());
         this.batchList[index].addSystem(system);
@@ -516,7 +522,9 @@ export class BatchedRenderer extends TransformNode {
                 if (particleSystem.emitter.getScene() !== this.getScene()) {
                     throw new Error('BatchedRenderer.warmUp: the system belongs to another scene');
                 }
-                given.push(particleSystem);
+                if (particleSystem.rendererEnabled) {
+                    given.push(particleSystem);
+                }
             }
         }
 
@@ -668,10 +676,20 @@ export class BatchedRenderer extends TransformNode {
     /**
      * Takes a system's changed render settings. When only live parameters changed (see
      * {@link VFXBatchSettings}) and the system is alone in its batch, the batch's material is
-     * written in place. Otherwise the system moves to the batch its settings now match. The
-     * system keeps its place in the update order, so this is safe to call mid-frame.
+     * written in place. Otherwise the system moves to the batch its settings now match, or leaves
+     * its batch when it no longer draws (see {@link ParticleSystem.rendererEnabled}). The system
+     * keeps its place in the update order, so this is safe to call mid-frame. A system the
+     * renderer does not hold is left alone.
      */
     updateSystem(system: IParticleSystem) {
+        if (this.systems.indexOf(system) === -1) {
+            // Removed (or never added): it stays out until addSystem brings it back.
+            return;
+        }
+        if (!(system as ParticleSystem).rendererEnabled) {
+            this.removeFromBatch(system);
+            return;
+        }
         const batchIndex = this.batchIndexOf.get(system);
         if (batchIndex !== undefined) {
             const batch = this.batchList[batchIndex];
@@ -892,11 +910,13 @@ export class BatchedRenderer extends TransformNode {
             // Pooled effects parked with setEnabled(false) then cost nothing.
             if (system.emitter.visible) {
                 // A system no camera sees pauses, by its own choice. One that
-                // only serves as a sub emitter target follows its parent.
+                // only serves as a sub emitter target follows its parent; one that
+                // draws nothing has nothing to be seen.
                 system.culled =
                     cameraCount > 0 &&
                     system.cullingMode !== 'always' &&
                     system.onlyUsedByOther !== true &&
+                    system.rendererEnabled &&
                     !this.isSystemInView(system);
                 system.update(delta, stepDeadline, catchUpDeadline);
             }
