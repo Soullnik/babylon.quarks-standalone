@@ -204,7 +204,11 @@ describe('the instance pack', () => {
         expect(runs).toHaveLength(1);
         const made = restoreContext(engine);
         expect(made.get(runs[0].mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(runs[0]['array']);
-        expect(read(runs[0].mesh, 'offset').length).toBeGreaterThan(0);
+        // Drawn far to near, the run is the nearest system: two particles at x 0 and 1, z 0.
+        expect(read(runs[0].mesh, 'offset').map(([x, , z]) => [Math.round(x), z])).toEqual([
+            [0, 0],
+            [1, 0],
+        ]);
         renderer.dispose();
     });
 
