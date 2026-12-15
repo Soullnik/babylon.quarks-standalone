@@ -75,7 +75,8 @@ function drawnZ(): number[] {
                 if (!mesh.forcedInstanceCount) {
                     continue;
                 }
-                z = (mesh.getVertexBuffer('offset')!.getData() as Float32Array)[2];
+                const offset = mesh.getVertexBuffer('offset')!;
+                z = (offset.getData() as Float32Array)[offset.byteOffset / 4 + 2];
             }
             subMesh._alphaIndex = mesh.alphaIndex;
             subMesh._distanceToCamera = 0;
@@ -128,8 +129,11 @@ describe('the order of the systems', () => {
         const batch = renderer.batches[0];
         expect(batch.mesh.forcedInstanceCount).toBe(2);
         // The far system's particle first in the batch's instances.
-        const offsets = batch.mesh.getVertexBuffer('offset')!.getData() as Float32Array;
-        expect([offsets[2], offsets[5]]).toEqual([5, 0]);
+        const offset = batch.mesh.getVertexBuffer('offset')!;
+        const data = offset.getData() as Float32Array;
+        const stride = offset.byteStride / 4;
+        const z = offset.byteOffset / 4 + 2;
+        expect([data[z], data[stride + z]]).toEqual([5, 0]);
         renderer.dispose();
     });
 
