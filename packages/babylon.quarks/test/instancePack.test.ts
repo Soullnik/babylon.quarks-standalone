@@ -194,6 +194,27 @@ describe('the instance pack', () => {
         renderer.dispose();
     });
 
+    it('lays every run out whole again after a lost context and draws it without another step', () => {
+        const renderer = new BatchedRenderer('lost-runs', scene);
+        renderer.addSystem(system(0, 2, RenderMode.BillBoard));
+        renderer.addSystem(system(5, 3, RenderMode.BillBoard));
+        renderer.addSystem(system(2.5, 1, RenderMode.BillBoard, {blendMode: 2}));
+        renderer.update(1 / 60);
+        const runs = (renderer.batches[0] as SpriteBatch)['runs'];
+        expect(runs).toHaveLength(1);
+        const made = restoreContext(engine);
+        expect(made.get(runs[0].mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(runs[0]['array']);
+        expect(read(runs[0].mesh, 'offset').length).toBeGreaterThan(0);
+        renderer.dispose();
+    });
+
+    it('stops listening for a restored context once disposed', () => {
+        const renderer = new BatchedRenderer('lost-disposed', scene);
+        const observers = engine.onContextRestoredObservable.observers.length;
+        renderer.dispose();
+        expect(engine.onContextRestoredObservable.observers).toHaveLength(observers - 1);
+    });
+
     it('lets go of every draw’s buffer with the renderer', () => {
         const renderer = new BatchedRenderer('freed', scene);
         renderer.addSystem(system(0, 2, RenderMode.BillBoard));

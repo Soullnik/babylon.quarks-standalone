@@ -4210,6 +4210,8 @@ export abstract class VFXBatch {
     // @internal
     protected abstract resizeBuffers(): void;
     // @internal
+    restoreBuffers(): void;
+    // @internal
     protected runCount: number;
     // @internal
     protected readonly runEnds: number[];
