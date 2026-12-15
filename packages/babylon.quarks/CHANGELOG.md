@@ -19,7 +19,8 @@ and the package's version moves in lockstep with `quarks.core`.
   other: behaviors run on them, their sub emitters fire, they count toward `maxParticles` and keep
   the system alive. The system's own emission is untouched, and neither the quality factor nor
   `emissionMultiplier` scales the count. A system paused off screen looks again whether it is seen,
-  and a `'pauseAndCatchUp'` one runs the time it owes first, so the new particles start at age 0.
+  and a `'pauseAndCatchUp'` one runs the time it owes first, on its renderer's `catchUpBudgetMs`,
+  so the new particles start at age 0.
   Called from the system's own `particleDied` listener, the particles are born once the step ends.
   Nothing is allocated per call. New type `EmitParams`.
 

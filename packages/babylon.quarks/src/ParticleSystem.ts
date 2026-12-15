@@ -1751,8 +1751,9 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
         if (this.clock.owesCatchUp) {
-            // Owed time belongs to the particles alive before this call, not to the new ones.
-            this.catchUp(performance.now() + ParticleSystem.catchUpBudgetMs);
+            // Owed time belongs to the particles alive before this call, not to the new ones; a
+            // system in a renderer runs it on the renderer's budget, as its update would.
+            this.catchUp(performance.now() + (this._renderer?.catchUpBudgetMs ?? ParticleSystem.catchUpBudgetMs));
             if (this.destroyed) {
                 return;
             }
