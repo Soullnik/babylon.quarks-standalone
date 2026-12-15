@@ -41,6 +41,18 @@ and the package's version moves in lockstep with `quarks.core`.
   with `deleteSystem` or disposed is no longer put back into the update and a batch by a change of
   its render settings; `addSystem` brings it back.
 
+- **A sprite batch uploads one buffer a draw.** Billboard, stretched, mesh and beam batches pack
+  every instance attribute (offset, size, colour, frame, rotation, velocity, the mesh stretch and
+  the custom data) into one interleaved vertex buffer per draw, and upload it in one call, where
+  each attribute had a buffer and an upload of its own: five to eight calls a draw. A batch drawn
+  in runs (systems of another batch sorted between its own) packs each run's slice the same way.
+  In a scene with about 600 systems in 160 batches and 3,500 live particles, the vertex buffer
+  uploads of a frame fell from about 470 to about 80; the bytes uploaded are the same. A batch
+  that shrinks after a burst gives back the buffer's memory as it gave back its attributes'.
+  The shaders and their attribute names are unchanged; a mesh's instance attributes are now
+  views of one buffer, so code that read `getVertexBuffer('offset').getData()` reads it at the
+  view's `byteOffset` and `byteStride`.
+
 ## [1.2.0] — 2026-12-04
 
 ### Added

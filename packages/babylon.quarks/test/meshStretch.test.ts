@@ -185,12 +185,14 @@ describe('the stretch of mesh particles', () => {
         expect(det).toBeGreaterThan(0);
     });
 
-    it('binds the stretch as one buffer of three views', () => {
+    it('binds the stretch as three views of the instance buffer, one column after another', () => {
         const ps = system();
         const batch = render(ps);
         const views = ['stretchX', 'stretchY', 'stretchZ'].map((kind) => batch.mesh.getVertexBuffer(kind)!);
-        expect(views.every((view) => view.getBuffer() === views[0].getBuffer())).toBe(true);
-        expect(views.map((view) => view.byteOffset)).toEqual([0, 12, 24]);
-        expect(views[0].byteStride).toBe(36);
+        const offset = batch.mesh.getVertexBuffer('offset')!;
+        expect(views.every((view) => view.getBuffer() === offset.getBuffer())).toBe(true);
+        const first = views[0].byteOffset;
+        expect(views.map((view) => view.byteOffset)).toEqual([first, first + 12, first + 24]);
+        expect(views.every((view) => view.byteStride === offset.byteStride)).toBe(true);
     });
 });

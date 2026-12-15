@@ -121,7 +121,7 @@ describe('SpriteBatch', () => {
         }
         expect(system.particleNum).toBe(0);
         const batch = getSpriteBatch(renderer);
-        const colorUploads = jest.spyOn(batch['colorVB'], 'update');
+        const colorUploads = jest.spyOn(batch['pack']!['buffer']!, 'update');
         for (let i = 0; i < 20; i++) {
             renderer.update(1 / 60);
         }
