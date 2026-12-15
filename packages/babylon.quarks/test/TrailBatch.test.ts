@@ -119,7 +119,7 @@ describe('TrailBatch', () => {
         system.dispose();
     });
 
-    it('builds its buffers whole again after a lost context, not as short as their last upload', () => {
+    it('builds its buffers whole again after a lost context and draws without another step', () => {
         const renderer = new BatchedRenderer('trail-lost', scene);
         const system = createTrailSystem();
         renderer.addSystem(system);
@@ -127,14 +127,15 @@ describe('TrailBatch', () => {
             renderer.update(1 / 60);
         }
         const batch = getTrailBatch(renderer);
-        restoreContext(engine);
-        const data = (kind: string) => batch.mesh.getVertexBuffer(kind)!.getWrapperBuffer().getData();
-        expect(data(VertexBuffer.PositionKind)).toBe(batch['positionBuffer']);
-        expect(data(VertexBuffer.ColorKind)).toBe(batch['colorBuffer']);
-        expect(data('previous')).toBe(batch['previousBuffer']);
-        expect(data('side')).toBe(batch['sideWidthBuffer']);
-        renderer.update(1 / 60);
-        expect(batch.mesh.subMeshes[0].indexCount).toBeGreaterThan(6);
+        const drawn = batch.mesh.subMeshes[0].indexCount;
+        expect(drawn).toBeGreaterThan(6);
+        const made = restoreContext(engine);
+        const source = (kind: string) => made.get(batch.mesh.getVertexBuffer(kind)!.getBuffer()!);
+        expect(source(VertexBuffer.PositionKind)).toBe(batch['positionBuffer']);
+        expect(source(VertexBuffer.ColorKind)).toBe(batch['colorBuffer']);
+        expect(source('previous')).toBe(batch['previousBuffer']);
+        expect(source('side')).toBe(batch['sideWidthBuffer']);
+        expect(batch.mesh.subMeshes[0].indexCount).toBe(drawn);
         renderer.dispose();
         system.dispose();
     });

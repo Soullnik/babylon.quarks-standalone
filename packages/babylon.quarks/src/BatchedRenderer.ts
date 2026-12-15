@@ -1,11 +1,12 @@
 import {Camera} from '@babylonjs/core/Cameras/camera';
+import type {AbstractEngine} from '@babylonjs/core/Engines/abstractEngine';
 import type {Effect} from '@babylonjs/core/Materials/effect';
 import {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Frustum} from '@babylonjs/core/Maths/math.frustum';
 import {Plane} from '@babylonjs/core/Maths/math.plane';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
-import type {Observable} from '@babylonjs/core/Misc/observable';
+import type {Observable, Observer} from '@babylonjs/core/Misc/observable';
 import type {DepthRenderer} from '@babylonjs/core/Rendering/depthRenderer';
 import {Scene} from '@babylonjs/core/scene';
 import type {Vector3Like} from 'quarks.core';
@@ -323,8 +324,18 @@ export class BatchedRenderer extends TransformNode {
     private readonly boundsMin = new Vector3();
     private readonly boundsMax = new Vector3();
 
+    private readonly contextRestored: Observer<AbstractEngine>;
+
     constructor(name: string, scene: Scene) {
         super(name, scene);
+        // Babylon remakes the batches' buffers from their last upload, only their filled start: built
+        // whole again and refilled from the particles as they are, a paused scene keeps its picture.
+        this.contextRestored = scene.getEngine().onContextRestoredObservable.add(() => {
+            for (const batch of this.batchList) {
+                batch.restoreBuffers();
+            }
+            this.refreshBatches();
+        });
     }
 
     /**
@@ -1025,6 +1036,7 @@ export class BatchedRenderer extends TransformNode {
         this.orderedSystems = [];
         this.orderedSystemsStale = true;
         this.batchIndexOf.clear();
+        this.contextRestored.remove();
         this.programs.dispose();
         super.dispose();
     }

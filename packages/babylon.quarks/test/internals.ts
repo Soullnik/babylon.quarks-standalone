@@ -1,9 +1,11 @@
+import type {DataBuffer} from '@babylonjs/core/Buffers/dataBuffer';
 import type {AbstractEngine} from '@babylonjs/core/Engines/abstractEngine';
 import type {Material} from '@babylonjs/core/Materials/material';
 import type {IShaderMaterialOptions} from '@babylonjs/core/Materials/shaderMaterial';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
+import type {DataArray} from '@babylonjs/core/types';
 import type {MaterialTextureRef} from '../src/effectDocumentJSON';
 import type {BabylonMetaData} from '../src/ParticleSystem';
 
@@ -53,8 +55,18 @@ export function jsonResponse(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body ?? null), {status, headers: {'content-type': 'application/json'}});
 }
 
-/** What the engine does once a lost context is back: remakes its buffers and textures, then says so. */
-export function restoreContext(engine: AbstractEngine): void {
-    engine._rebuildGraphicsResources();
-    engine._flagContextRestored();
+/**
+ * What the engine does once a lost context is back: remakes its buffers and textures, then says
+ * so. Returns the source data of each dynamic vertex buffer made meanwhile, by GPU buffer: a
+ * NullEngine keeps no sizes of its own.
+ */
+export function restoreContext(engine: AbstractEngine): Map<DataBuffer, DataArray | number> {
+    const created = jest.spyOn(engine, 'createDynamicVertexBuffer');
+    // Both protected in Babylon: the steps of its own restore, after the context is back.
+    for (const step of ['_rebuildGraphicsResources', '_flagContextRestored']) {
+        (Reflect.get(engine, step) as () => void).call(engine);
+    }
+    const made = new Map(created.mock.results.map((result, i) => [result.value, created.mock.calls[i][0]]));
+    created.mockRestore();
+    return made;
 }

@@ -6,6 +6,7 @@ import {Scene} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, Particle, PointEmitter, Vector4} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
 import {restoreContext} from './internals';
 
@@ -179,18 +180,17 @@ describe('the instance pack', () => {
         renderer.dispose();
     });
 
-    it('is laid out whole again after a lost context, not as short as its last upload', () => {
+    it('is laid out whole again after a lost context and drawn without another step', () => {
         const renderer = new BatchedRenderer('lost', scene);
         renderer.addSystem(system(0, 3, RenderMode.BillBoard));
         renderer.update(1 / 60);
-        const mesh = renderer.batches[0].mesh;
-        const stride = mesh.getVertexBuffer('offset')!.getWrapperBuffer().byteStride / 4;
-        restoreContext(engine);
-        // The batch's pack holds 1024 instances; the three drawn went up as one chunk of 256 values.
-        expect(mesh.getVertexBuffer('offset')!.getWrapperBuffer().getData()!.length).toBe(1024 * stride);
+        const batch = renderer.batches[0] as SpriteBatch;
+        const made = restoreContext(engine);
+        const mesh = batch.mesh;
+        // The three drawn went up as one chunk of 256 values; the buffer is made from all of them.
+        expect(made.get(mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(batch['pack']!['array']);
         expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
-        renderer.update(1 / 60);
-        expect(read(mesh, 'offset')).toHaveLength(3);
+        expect(read(mesh, 'offset').map(([x]) => Math.round(x))).toEqual([0, 1, 2]);
         renderer.dispose();
     });
 

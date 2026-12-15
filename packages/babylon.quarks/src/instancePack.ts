@@ -1,6 +1,5 @@
 import {Buffer} from '@babylonjs/core/Buffers/buffer';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
-import type {Observer} from '@babylonjs/core/Misc/observable';
 import {PrefixViews} from './prefixViews';
 
 /** A view of an interleaved instance attribute: its vertex buffer kind, offset and size, in floats. */
@@ -49,18 +48,9 @@ export class InstancePack {
     private capacity = 0;
     private layout: readonly InstanceAttribute[] = [];
     private stride = 0;
-    private readonly restored: Observer<unknown>;
 
     /** @param mesh - The mesh whose instances these are. */
-    constructor(readonly mesh: Mesh) {
-        // A lost context remakes the buffer from its last upload, a view of its start too short
-        // for a larger draw: laid out again, it is whole.
-        this.restored = mesh.getEngine().onContextRestoredObservable.add(() => {
-            if (this.buffer) {
-                this.build(this.capacity, this.layout);
-            }
-        });
-    }
+    constructor(readonly mesh: Mesh) {}
 
     /** Smallest capacity a pack starts with, in instances. */
     private static readonly MIN_CAPACITY = 64;
@@ -145,9 +135,18 @@ export class InstancePack {
         this.buffer = buffer;
     }
 
+    /**
+     * Lays the buffer out again at its capacity, for a context that came back: Babylon remade it
+     * from the last upload, a view of its start too short for a fuller draw.
+     */
+    restore(): void {
+        if (this.buffer) {
+            this.build(this.capacity, this.layout);
+        }
+    }
+
     /** Lets go of the buffer; the mesh's views of it go with the mesh. */
     dispose(): void {
-        this.restored.remove();
         this.buffer?.dispose();
         this.buffer = undefined;
         this.array = new Float32Array(0);

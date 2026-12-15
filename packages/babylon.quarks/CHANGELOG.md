@@ -25,8 +25,9 @@ and the package's version moves in lockstep with `quarks.core`.
 - **Particles draw again after a lost WebGL context.** Babylon remakes a buffer from its last
   upload, and a batch uploads only the filled start of its buffers: the buffers came back that
   short, and the first frame with more particles than before wrote past them (WebGL drops the
-  upload, WebGPU the draw). Sprite and trail batches now build their buffers again, whole, once
-  the context is back.
+  upload, WebGPU the draw). Once the context is back the renderer builds every batch's buffers
+  again, whole, and refills them from the particles as they are, so a paused scene keeps its
+  picture.
 
 ## [1.2.0] — 2026-12-04
 
