@@ -7,6 +7,7 @@ import {ConstantColor, ConstantValue, Particle, PointEmitter, Vector4} from 'qua
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
+import {restoreContext} from './internals';
 
 /**
  * A sprite batch draws from one interleaved instance buffer per draw, packed from its arrays
@@ -175,6 +176,21 @@ describe('the instance pack', () => {
         expect(mesh.getVertexBuffer('offset')!.getBuffer()).not.toBe(before);
         expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
         expect(read(mesh, 'color').every((color) => color[3] === 1)).toBe(true);
+        renderer.dispose();
+    });
+
+    it('is laid out whole again after a lost context, not as short as its last upload', () => {
+        const renderer = new BatchedRenderer('lost', scene);
+        renderer.addSystem(system(0, 3, RenderMode.BillBoard));
+        renderer.update(1 / 60);
+        const mesh = renderer.batches[0].mesh;
+        const stride = mesh.getVertexBuffer('offset')!.getWrapperBuffer().byteStride / 4;
+        restoreContext(engine);
+        // The batch's pack holds 1024 instances; the three drawn went up as one chunk of 256 values.
+        expect(mesh.getVertexBuffer('offset')!.getWrapperBuffer().getData()!.length).toBe(1024 * stride);
+        expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
+        renderer.update(1 / 60);
+        expect(read(mesh, 'offset')).toHaveLength(3);
         renderer.dispose();
     });
 

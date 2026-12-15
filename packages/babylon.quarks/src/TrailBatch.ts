@@ -5,6 +5,7 @@ import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
+import type {Observer} from '@babylonjs/core/Misc/observable';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
@@ -156,6 +157,8 @@ export class TrailBatch extends VFXBatch {
     /** One particle's custom data, carried on to the frame, written to each of its vertices. */
     private readonly customScratch = new Float32Array(ParticleStore.CUSTOM_DATA_STRIDE);
 
+    private readonly restored: Observer<unknown>;
+
     constructor(settings: VFXBatchSettings, scene: Scene, depth: DepthBinding | null = null) {
         super(settings, scene, depth);
         // For a trail batch `maxParticles` counts vertices, two per drawn point: the buffers are
@@ -164,6 +167,9 @@ export class TrailBatch extends VFXBatch {
         this.maxParticles = this.initialCapacity;
         this.setupBuffers();
         this.rebuildMaterial();
+        // A lost context remakes each buffer from its last upload, a view of its start too short
+        // for a longer frame: built again, they are whole.
+        this.restored = scene.getEngine().onContextRestoredObservable.add(() => this.resizeBuffers());
     }
 
     /** @internal */
@@ -1162,6 +1168,7 @@ export class TrailBatch extends VFXBatch {
         if (this.mesh.material) {
             this.mesh.material.dispose();
         }
+        this.restored.remove();
         super.dispose();
         this.disposeInterleavedBuffers();
     }

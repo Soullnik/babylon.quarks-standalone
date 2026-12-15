@@ -20,6 +20,14 @@ and the package's version moves in lockstep with `quarks.core`.
   views of one buffer, so code that read `getVertexBuffer('offset').getData()` reads it at the
   view's `byteOffset` and `byteStride`.
 
+### Fixed
+
+- **Particles draw again after a lost WebGL context.** Babylon remakes a buffer from its last
+  upload, and a batch uploads only the filled start of its buffers: the buffers came back that
+  short, and the first frame with more particles than before wrote past them (WebGL drops the
+  upload, WebGPU the draw). Sprite and trail batches now build their buffers again, whole, once
+  the context is back.
+
 ## [1.2.0] — 2026-12-04
 
 ### Added

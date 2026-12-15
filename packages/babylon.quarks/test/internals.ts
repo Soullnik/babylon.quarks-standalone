@@ -1,3 +1,4 @@
+import type {AbstractEngine} from '@babylonjs/core/Engines/abstractEngine';
 import type {Material} from '@babylonjs/core/Materials/material';
 import type {IShaderMaterialOptions} from '@babylonjs/core/Materials/shaderMaterial';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
@@ -50,4 +51,10 @@ export function notifyBind(material: Material): void {
 /** A fetch response with `body` as its JSON; `status` 200 unless given. */
 export function jsonResponse(body: unknown, status = 200): Response {
     return new Response(JSON.stringify(body ?? null), {status, headers: {'content-type': 'application/json'}});
+}
+
+/** What the engine does once a lost context is back: remakes its buffers and textures, then says so. */
+export function restoreContext(engine: AbstractEngine): void {
+    engine._rebuildGraphicsResources();
+    engine._flagContextRestored();
 }
