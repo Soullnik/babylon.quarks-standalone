@@ -5,6 +5,9 @@ import {ONE_VEC3, Z_VEC3} from '../util/MathUtil';
 import {random} from '../util/random';
 import {Behavior, BehaviorJSON} from './Behavior';
 
+/** How long past its age a particle that dies with its parent lives: under any step. */
+const DYING_LIFE = 1e-6;
+
 /** Below this, a speed counts as zero and a direction's X and Y as lying along Z. */
 const BASIS_EPSILON = 1e-6;
 
@@ -75,6 +78,8 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
     emitProbability?: number;
     /** What the sub particles inherit. */
     inherit?: SubEmitterInheritance[];
+    /** Whether the particles a parent carries in its frame die with it; written only when true. */
+    dieWithParent?: boolean;
 }
 
 /**
@@ -92,6 +97,8 @@ export class EmitSubParticleSystem implements Behavior {
     private subEmissions = new Array<SubEmissionState>();
     /** Finished emission states, kept for reuse: a burst of deaths would otherwise allocate one plus a matrix each. */
     private spareEmissions = new Array<SubEmissionState>();
+    /** The frames of the emissions {@link endCarried} ends the particles of. */
+    private readonly endingFrames = new Set<Matrix4>();
 
     /**
      * @param particleSystem - The system this behavior belongs to (the parent).
@@ -102,6 +109,7 @@ export class EmitSubParticleSystem implements Behavior {
      * @param mode - When to emit, see {@link SubParticleEmitMode}; every step by default.
      * @param emitProbability - Chance in [0, 1] that a parent particle emits at all; 1 by default.
      * @param inherit - See the property.
+     * @param dieWithParent - See the property.
      */
     constructor(
         public particleSystem: IParticleSystem,
@@ -116,7 +124,24 @@ export class EmitSubParticleSystem implements Behavior {
          * sub emitter ignores lifetime, since the parent has none left; Unity
          * would give its particles no life at all.
          */
-        public inherit: SubEmitterInheritance[] = []
+        public inherit: SubEmitterInheritance[] = [],
+        /**
+         * Whether the particles a Birth or Frame emission carries in its parent's frame die
+         * with the parent, as the parts of a moving object go with it, like a trail's
+         * `dieWithParticle`: while the emission runs, a local-space target's particles follow
+         * their parent, and they die as at the end of their life (over-life curves at their
+         * end, their own Death sub emitters firing), the emission ending with them. They die
+         * in the step the parent's life runs out when the target steps after it, else in the
+         * next one, as they do when the parent is killed or aged otherwise, or replaced in a
+         * ring buffer. Particles an emission left behind when it ran its course are no longer
+         * carried and live on, as do those of a parent system cleared, whose parents vanish
+         * rather than die, a world-space target's, which are on their own, and a ring buffer
+         * target's, which outlive their life. A Death emission has no parent left to die with.
+         * Each dying parent that carries any costs one pass over the target's particles.
+         * Unity's sub emitters have nothing like it; in Niagara a child that reads its parent
+         * gone kills itself.
+         */
+        public dieWithParent = false
     ) {
         const target = this.target;
         if (target) {
@@ -127,17 +152,36 @@ export class EmitSubParticleSystem implements Behavior {
     initialize(particle: Particle): void {}
 
     update(particle: Particle, delta: number): void {
+        // A ring buffer's particles are held or looped at the end of their life, not killed.
+        const dying = particle.age + delta >= particle.life && !this.particleSystem.ringBufferActive;
         if (this.mode === SubParticleEmitMode.Frame) {
             this.emit(particle, delta);
         } else if (this.mode === SubParticleEmitMode.Birth && particle.age === 0) {
             this.emit(particle, delta);
-        } else if (
-            this.mode === SubParticleEmitMode.Death &&
-            particle.age + delta >= particle.life &&
-            // A ring buffer's particles are held or looped at the end of their life, not killed.
-            !this.particleSystem.ringBufferActive
-        ) {
+        } else if (this.mode === SubParticleEmitMode.Death && dying) {
             this.emit(particle, delta);
+        }
+        if (dying && this.dieWithParent && this.mode !== SubParticleEmitMode.Death) {
+            this.endEmissionsOf(particle);
+        }
+    }
+
+    /**
+     * Ends the emissions `parent` runs and what they carry, in the step it dies rather than the
+     * next one, where `frameUpdate` would find it gone: with its Death emissions.
+     */
+    private endEmissionsOf(parent: Particle): void {
+        for (let i = 0; i < this.subEmissions.length; i++) {
+            const state = this.subEmissions[i];
+            if (state.particle !== parent || state.serial !== parent.serial) {
+                continue;
+            }
+            this.endingFrames.add(state.matrix);
+            this.finishEmission(i);
+            i--;
+        }
+        if (this.endingFrames.size > 0) {
+            this.endCarried();
         }
     }
 
@@ -224,8 +268,11 @@ export class EmitSubParticleSystem implements Behavior {
             // A dying parent has no life left to hand on.
             state.inherit &= ~SubEmitterInheritMask.lifetime;
         }
-        state.previousWorldPos = undefined;
         this.setMatrixFromParticle(state.matrix, particle);
+        // Distance is owed from where the parent was as the emission started, not from where
+        // the first step finds it, which would drop the way it went in between.
+        const e = state.matrix.elements;
+        (state.previousWorldPos ??= new Vector3()).set(e[12], e[13], e[14]);
         this.subEmissions.push(state);
         //(this.subParticleSystem.system as ParticleSystem).emit(delta, particle.emissionState, m);
     }
@@ -254,9 +301,12 @@ export class EmitSubParticleSystem implements Behavior {
                 (parent.age < parent.life || this.particleSystem.ringBufferActive)
             ) {
                 this.setMatrixFromParticle(subEmissionState.matrix, parent);
-            } else if (subEmissionState.endsWithParent) {
+            } else if (subEmissionState.endsWithParent || this.dieWithParent) {
                 // A Birth emission ends with its parent, rate and bursts still due alike (measured
                 // in Unity 6): a parent of 0.5 s with a sub system of 2 s at 10 per second emits 4.
+                if (this.dieWithParent) {
+                    this.endingFrames.add(subEmissionState.matrix);
+                }
                 this.finishEmission(i);
                 i--;
                 continue;
@@ -265,6 +315,9 @@ export class EmitSubParticleSystem implements Behavior {
                 subEmissionState.particle = undefined;
             }
             target.emit(delta, subEmissionState, subEmissionState.matrix);
+        }
+        if (this.endingFrames.size > 0) {
+            this.endCarried();
         }
     }
 
@@ -281,6 +334,27 @@ export class EmitSubParticleSystem implements Behavior {
         this.subEmissions.length = this.subEmissions.length - 1;
     }
 
+    /**
+     * Makes the target's particles that live in {@link endingFrames} die in their next step:
+     * those of the emissions ending, which share their matrix until it finishes and gets
+     * another. Their life is cut just past their age, not their age set to it, so their
+     * behaviors run that step and their own Death sub emitters fire.
+     */
+    private endCarried(): void {
+        const frames = this.endingFrames;
+        const target = this.target;
+        if (target !== undefined && !target.ringBufferActive) {
+            const particles = target.particles;
+            for (let i = 0; i < target.particleNum; i++) {
+                const particle = particles[i] as Particle;
+                if (particle.parentMatrix !== undefined && frames.has(particle.parentMatrix)) {
+                    particle.life = Math.min(particle.life, particle.age + DYING_LIFE);
+                }
+            }
+        }
+        frames.clear();
+    }
+
     toJSON(): EmitSubParticleSystemJSON {
         return {
             type: this.type,
@@ -295,6 +369,7 @@ export class EmitSubParticleSystem implements Behavior {
             mode: this.mode,
             emitProbability: this.emitProbability,
             ...(this.inherit.length > 0 ? {inherit: this.inherit.slice()} : {}),
+            ...(this.dieWithParent ? {dieWithParent: true} : {}),
         };
     }
 
@@ -309,7 +384,8 @@ export class EmitSubParticleSystem implements Behavior {
             json.subParticleSystem,
             json.mode,
             json.emitProbability,
-            EmitSubParticleSystem.validInherit(json.inherit)
+            EmitSubParticleSystem.validInherit(json.inherit),
+            json.dieWithParent === true
         );
     }
 
@@ -320,7 +396,8 @@ export class EmitSubParticleSystem implements Behavior {
             this.subParticleSystem,
             this.mode,
             this.emitProbability,
-            this.inherit.slice()
+            this.inherit.slice(),
+            this.dieWithParent
         );
     }
     /** Drops the emissions still running ({@link clearEmissions}), as the parent system restarts. */
@@ -335,6 +412,8 @@ export class EmitSubParticleSystem implements Behavior {
     clearEmissions(): void {
         for (const state of this.subEmissions) {
             state.particle = undefined;
+            // As finishEmission: what the emission laid keeps the frame, the next one gets another.
+            state.matrix = new Matrix4();
             this.spareEmissions.push(state);
         }
         this.subEmissions.length = 0;

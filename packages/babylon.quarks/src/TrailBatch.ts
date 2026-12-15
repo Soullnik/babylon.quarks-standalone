@@ -349,10 +349,27 @@ export class TrailBatch extends VFXBatch {
 
     private vector2_ = new Vector3();
     private vector3_ = new Vector3();
+    /** The parent frame {@link frameScale_} was last read from. */
+    private frameMatrix_: Matrix4 | null = null;
+    private frameScale_ = 1;
     private quaternion_ = new Quaternion();
 
     private readonly samples_ = new TrailSamples();
     private readonly curve_ = new TrailSamples();
+
+    /**
+     * The mean scale of a sub emitted particle's parent frame, as `objectScale` is the emitter's,
+     * kept for the next trail, which often shares it.
+     */
+    private frameScale(frame: Matrix4): number {
+        if (this.frameMatrix_ !== frame) {
+            const e = frame.elements;
+            this.frameMatrix_ = frame;
+            this.frameScale_ =
+                (Math.hypot(e[0], e[1], e[2]) + Math.hypot(e[4], e[5], e[6]) + Math.hypot(e[8], e[9], e[10])) / 3;
+        }
+        return this.frameScale_;
+    }
 
     /** The scratch a trail's samples are gathered into, room for `count`. */
     private trailSamples(count: number): TrailSamples {
@@ -594,6 +611,8 @@ export class TrailBatch extends VFXBatch {
 
         const systemVertices = this.systemVertices;
         const systemTriangles = this.systemTriangles;
+        // A frame matrix is rewritten in place as its parent particle moves on.
+        this.frameMatrix_ = null;
         for (let s = 0; s < visibleSystems.length; s++) {
             const system = visibleSystems[s];
             const firstVertex = index;
@@ -681,9 +700,12 @@ export class TrailBatch extends VFXBatch {
                 const {column: col, row} = sheetCell(particle.uvTile, uTileCount, vTileCount);
                 const particleMatrix = particle.parentMatrix as unknown as Matrix4 | undefined;
                 const me = (particleMatrix ?? emitterMatrix).elements;
-                const widthScale = systemWorldSpace || particle.parentMatrix ? 1 : objectScale;
-                // Recorded distances are world lengths once the samples are, a local trail's scale with the emitter.
-                const distanceScale = samplesInWorld || particle.parentMatrix ? 1 : objectScale;
+                // A local trail born in a parent particle's frame scales with that frame, as the
+                // rest of a local trail scales with the emitter.
+                const localScale = particleMatrix ? this.frameScale(particleMatrix) : objectScale;
+                const widthScale = systemWorldSpace ? 1 : localScale;
+                // Recorded distances are world lengths once the samples are.
+                const distanceScale = samplesInWorld ? 1 : localScale;
                 // A particle at the end of its life records nothing more (TrailParticle.update), so
                 // its trail ends at the last sample: a tip would follow the particle on as a growing spike.
                 const recording = particle.age < particle.life;

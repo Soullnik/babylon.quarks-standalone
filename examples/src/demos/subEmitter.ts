@@ -33,6 +33,9 @@ import type {DemoContext} from '../types';
  *
  * - Birth: while a rocket flies it sheds a stream of sparks, the spark system's rate running for
  *   each rocket as long as it lives.
+ * - Birth, carried: a glow rides on each rocket's head, a local-space system whose particles live
+ *   in the rocket's frame, and goes out the moment the rocket bursts (`dieWithParent`) rather
+ *   than hanging in the sky for the rest of its particles' life.
  * - Death: where a rocket dies a shell bursts, sparks thrown out round it, in the rocket's colour
  *   (`inherit: ['color']`), and a flash.
  * - Death with a probability: about a third of the shell's sparks crackle as they burn out
@@ -97,6 +100,21 @@ export function init({scene, camera, add}: DemoContext) {
     });
     trail.addBehavior(new ApplyForce(new BVector3(0, -1, 0), new ConstantValue(3)));
     trail.addBehavior(new ColorOverLife(fade(0, 0.3)));
+
+    // Birth, carried: a flickering glow on the rocket's head, moving with it.
+    const glow = system('Rocket glow', {
+        looping: true,
+        worldSpace: false,
+        onlyUsedByOther: true,
+        startLife: new IntervalValue(0.3, 0.5),
+        startSize: new IntervalValue(0.5, 0.8),
+        startRotation: new IntervalValue(0, Math.PI * 2),
+        startColor: new ConstantColor(new Color4(1, 0.85, 0.65, 0.8)),
+        emissionOverTime: new ConstantValue(24),
+        shape: new PointEmitter(),
+        texture: glint,
+    });
+    glow.addBehavior(new ColorOverLife(fade(0.2, 0.4)));
 
     // Death: the shell bursting, its sparks in the rocket's colour, eased out, falling.
     const shell = system('Shell', {
@@ -192,6 +210,17 @@ export function init({scene, camera, add}: DemoContext) {
             new EmitSubParticleSystem(parent, false, target.emitter as ParticleEmitter, mode, probability, ['color'])
         );
     sub(rockets, trail, SubParticleEmitMode.Birth);
+    rockets.addBehavior(
+        new EmitSubParticleSystem(
+            rockets,
+            false,
+            glow.emitter as ParticleEmitter,
+            SubParticleEmitMode.Birth,
+            1,
+            ['color'],
+            true
+        )
+    );
     sub(rockets, shell, SubParticleEmitMode.Death);
     sub(rockets, flash, SubParticleEmitMode.Death);
     sub(shell, crackle, SubParticleEmitMode.Death, 0.35);

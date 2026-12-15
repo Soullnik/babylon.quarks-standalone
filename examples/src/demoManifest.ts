@@ -308,7 +308,7 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Sub-emitters',
         description:
-            'Fireworks from sub emitters built in code: rockets shed sparks while they fly (Birth), burst into a shell in their own colour and flash where they die (Death, inherit colour), and some shell sparks crackle as they burn out (Death with a probability).',
+            'Fireworks from sub emitters built in code: rockets shed sparks while they fly (Birth) and carry a glow that goes out as they burst (Birth, dies with parent), burst into a shell in their own colour and flash where they die (Death, inherit colour), and some shell sparks crackle as they burn out (Death with a probability).',
         tags: ['EmitSubParticleSystem', 'SubParticleEmitMode', 'inherit'],
         captureAt: 3.5,
     },

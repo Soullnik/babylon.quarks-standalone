@@ -135,6 +135,8 @@ const INSPECTOR_HINTS: Record<string, string> = {
     // Sub emitters
     Trigger: 'When the child system is spawned: on particle birth, death, or every frame.',
     'Use velocity': 'Orients the sub-emitter spawn using the parent particle’s velocity.',
+    'Die with parent':
+        'The particles the parent carries in its frame die with it, their own death sub emitters firing.',
 
     // Object transform
     Position: 'Local X/Y/Z position of the selected emitter or group node.',

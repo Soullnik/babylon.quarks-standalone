@@ -6,6 +6,45 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`EmitSubParticleSystem.dieWithParent`: a sub emission's carried particles die with their
+  parent.** While a Birth or Frame emission runs, a local-space target's particles live in their
+  parent particle's frame and move with it; with this on, they also die with it, as at the end of
+  their life, their own Death sub emitters firing, and the emission ends with them, as the parts
+  of a moving object go with it (named after a trail's `dieWithParticle`): a projectile's glow or
+  crackle that should vanish on impact rather than hang where it hit. Particles an emission left
+  behind when it ran its course, those of a parent system cleared, a world-space target's and a
+  ring buffer target's live on, and a Death emission is untouched. Off by default; saved only when
+  on (`dieWithParent: true`), cloned and loaded, a constructor parameter after `inherit`, and a
+  switch in the editor's Sub Emitters module, shown for a local-space target with a Birth or Every
+  frame trigger. Unity's sub emitters have nothing like it, so the Unity exporter never writes it.
+  The Fireworks demo's rockets carry a glow that goes out as they burst.
+
+### Fixed
+
+- **A local-space sub emission draws at the scale of the frame it is born in**, as a world-space
+  one takes it into its size at birth (see `ScalingMode`): its billboards' and stretched
+  billboards' size, its meshes' stretch and its trails' width and texture distance. Until now only
+  where its particles stood took the scale of their parent particle's frame, which carries the
+  parent emitter's, and they drew at their own start size, so a driver placed in a scaled layer's
+  frame (the Scripted Hits pattern) drew that layer's particles too big or too small. A mesh's turn
+  in a scaled frame is now a turn of length 1.
+  - **Breaking for a look:** an effect whose local-space sub emitter is driven by a scaled parent
+    emitter draws its particles at that scale now. Effects whose parents stand at scale 1, and
+    every world-space sub emitter, look the same.
+
+- **A parent system cleared no longer hands its sub emissions' particles to the parents born
+  after it.** `clear()` put the running emissions' states back for reuse with the frame their
+  local-space particles live in, so the next emission rewrote that frame and the particles left
+  behind jumped onto the new parent.
+
+- **A particle reused for a world-space system lets go of the parent frame it had in a local one.**
+
+- **A sub emission by distance (`emissionOverDistance`) counts from where its parent was as it
+  started**, not from where its first step found it: the way the parent went in between was lost,
+  so a trail laid by distance behind a fast parent began a step's length late.
+
 ## [1.3.0] — 2026-12-15
 
 ### Added

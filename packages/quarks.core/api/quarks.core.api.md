@@ -789,10 +789,12 @@ export interface EmissionState {
 // @public
 export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
-    inherit?: SubEmitterInheritance[]);
+    inherit?: SubEmitterInheritance[],
+    dieWithParent?: boolean);
     clearEmissions(): void;
     // (undocumented)
     clone(): Behavior;
+    dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
     // (undocumented)
@@ -822,6 +824,7 @@ export class EmitSubParticleSystem implements Behavior {
 
 // @public
 export interface EmitSubParticleSystemJSON extends BehaviorJSON {
+    dieWithParent?: boolean;
     emitProbability?: number;
     inherit?: SubEmitterInheritance[];
     mode?: SubParticleEmitMode;
