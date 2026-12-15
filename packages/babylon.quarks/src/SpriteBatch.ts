@@ -20,11 +20,11 @@ import {
 import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
-import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstanceRun, STRETCH_ATTRIBUTE} from './instanceRun';
+import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
-import {copyPrefix, copyRange, PrefixViews} from './prefixViews';
+import {copyPrefix, copyRange} from './prefixViews';
 import {drawsAlongVelocity, shaderProgram} from './shaderProgram';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
@@ -77,8 +77,6 @@ export class SpriteBatch extends VFXBatch {
      * per instance: only while a surface layer of the batch is bound to custom data.
      */
     private customDataBuffer?: Float32Array;
-    /** The GPU side of {@link customDataBuffer}, which the two streams are views of. */
-    private customDataGPUBuffer?: Buffer;
 
     /** Concretely typed handle on the batch material, for the lighting and live-parameter writes. */
     private shaderMaterial: ShaderMaterial | null = null;
@@ -87,17 +85,8 @@ export class SpriteBatch extends VFXBatch {
     private readonly fixedLightColor = new BVector3();
     private readonly fixedAmbientColor = new BVector3();
 
-    private offsetVB!: VertexBuffer;
-    private rotationVB!: VertexBuffer;
-    private sizeVB!: VertexBuffer;
-    private colorVB!: VertexBuffer;
-    private uvTileVB!: VertexBuffer;
-    private velocityVB?: VertexBuffer;
-    /**
-     * The GPU side of {@link stretchBuffer}: one buffer the three columns are views of, so WebGPU
-     * binds them once.
-     */
-    private stretchGPUBuffer?: Buffer;
+    /** The batch mesh's instances, packed from the arrays above for its draw; see {@link InstancePack}. */
+    private pack?: InstancePack;
     /** The batch's geometry, interleaved; see {@link setupBuffers}. */
     private geometryBuffer?: Buffer;
     /** The geometry's vertex buffers in {@link geometryBuffer}: kind, offset and size in floats. */
@@ -105,10 +94,10 @@ export class SpriteBatch extends VFXBatch {
     private vertexCount = 0;
     /** The instance attributes, in the order of {@link instanceSources}. */
     private instanceLayout: InstanceAttribute[] = [];
-    /** The instance arrays in the order of {@link instanceLayout}, gathered each frame a run draws. */
+    /** The instance arrays in the order of {@link instanceLayout}, gathered each frame a batch draws. */
     private readonly instanceSources: Array<Float32Array | undefined> = [];
     /** The meshes of the runs after the first (see `runCount`), kept while the geometry is. */
-    private readonly runs: InstanceRun[] = [];
+    private readonly runs: InstancePack[] = [];
     /** Where each filled system's instances start, and past the last one where they end. */
     private readonly systemStarts: number[] = [];
     /** Instances the last fill wrote, over all runs. */
@@ -262,8 +251,10 @@ export class SpriteBatch extends VFXBatch {
     setupBuffers(): void {
         this.disposeRuns();
         this.mesh?.dispose();
+        this.pack?.dispose();
         this.geometryBuffer?.dispose();
         this.mesh = new Mesh('spriteBatch', this.scene);
+        this.pack = new InstancePack(this.mesh);
         this.configureMesh();
 
         const positions = this.settings.instancingGeometry;
@@ -329,13 +320,13 @@ export class SpriteBatch extends VFXBatch {
     }
 
     /** The mesh of the `index`th run after the first, made over the batch's geometry the first time. */
-    private runAt(index: number): InstanceRun {
+    private runAt(index: number): InstancePack {
         let run = this.runs[index];
         if (run === undefined) {
             const mesh = new Mesh('spriteBatchRun', this.scene);
             this.configureDrawMesh(mesh);
             this.bindGeometry(mesh);
-            run = new InstanceRun(mesh);
+            run = new InstancePack(mesh);
             this.runs[index] = run;
         }
         return run;
@@ -343,6 +334,7 @@ export class SpriteBatch extends VFXBatch {
 
     private disposeRuns(): void {
         for (const run of this.runs) {
+            run.mesh.dispose(false, false);
             run.dispose();
         }
         this.runs.length = 0;
@@ -405,68 +397,26 @@ export class SpriteBatch extends VFXBatch {
         return true;
     }
 
-    /** Releases the instance vertex buffers so a resize does not leak GPU memory. */
     private disposeExpandableBuffers(): void {
-        this.offsetVB?.dispose();
-        this.colorVB?.dispose();
-        this.sizeVB?.dispose();
-        this.uvTileVB?.dispose();
-        this.rotationVB?.dispose();
-        this.velocityVB?.dispose();
-        this.velocityVB = undefined;
         this.velocityBuffer = undefined;
-        // The column views do not own the buffer they read.
-        this.stretchGPUBuffer?.dispose();
-        this.stretchGPUBuffer = undefined;
         this.stretchBuffer = undefined;
-        this.customDataGPUBuffer?.dispose();
-        this.customDataGPUBuffer = undefined;
         this.customDataBuffer = undefined;
     }
 
     private buildExpandableBuffers(): void {
-        const engine = this.scene.getEngine();
-
         this.offsetBuffer = new Float32Array(this.maxParticles * 3);
-        this.offsetVB = new VertexBuffer(engine, this.offsetBuffer, 'offset', true, false, 3, true);
-        this.mesh.setVerticesBuffer(this.offsetVB);
-
         this.colorBuffer = new Float32Array(this.maxParticles * 4);
-        this.colorVB = new VertexBuffer(engine, this.colorBuffer, 'color', true, false, 4, true);
-        this.mesh.setVerticesBuffer(this.colorVB);
-
         this.sizeBuffer = new Float32Array(this.maxParticles * 3);
-        this.sizeVB = new VertexBuffer(engine, this.sizeBuffer, 'size', true, false, 3, true);
-        this.mesh.setVerticesBuffer(this.sizeVB);
-
         this.uvTileBuffer = new Float32Array(this.maxParticles);
-        this.uvTileVB = new VertexBuffer(engine, this.uvTileBuffer, 'uvTile', true, false, 1, true);
-        this.mesh.setVerticesBuffer(this.uvTileVB);
-
-        if (this.turnsByQuaternion()) {
-            this.rotationBuffer = new Float32Array(this.maxParticles * 4);
-            this.rotationVB = new VertexBuffer(engine, this.rotationBuffer, 'rotation', true, false, 4, true);
-        } else {
-            this.rotationBuffer = new Float32Array(this.maxParticles);
-            this.rotationVB = new VertexBuffer(engine, this.rotationBuffer, 'rotation', true, false, 1, true);
-        }
-        this.mesh.setVerticesBuffer(this.rotationVB);
-
+        this.rotationBuffer = new Float32Array(this.maxParticles * (this.turnsByQuaternion() ? 4 : 1));
         if (drawsAlongVelocity(this.settings.renderMode)) {
             this.velocityBuffer = new Float32Array(this.maxParticles * 4);
-            this.velocityVB = new VertexBuffer(engine, this.velocityBuffer, 'velocity', true, false, 4, true);
-            this.mesh.setVerticesBuffer(this.velocityVB);
         }
-
         if (this.settings.renderMode === RenderMode.Mesh) {
             this.stretchBuffer = new Float32Array(this.maxParticles * 9);
-            this.stretchGPUBuffer = new Buffer(engine, this.stretchBuffer, true, 9, false, true);
-            for (const [kind, offset, size] of STRETCH_ATTRIBUTE[2]!) {
-                this.mesh.setVerticesBuffer(this.stretchGPUBuffer.createVertexBuffer(kind, offset, size));
-            }
         }
 
-        this.instanceLayout = [
+        const layout: InstanceAttribute[] = [
             ['offset', 3],
             ['size', 3],
             ['color', 4],
@@ -475,28 +425,22 @@ export class SpriteBatch extends VFXBatch {
         ];
         // A mesh draws along no velocity, so a batch has one or the other, in the next slot.
         if (this.velocityBuffer) {
-            this.instanceLayout.push(['velocity', 4]);
+            layout.push(['velocity', 4]);
         }
         if (surfaceReadsCustomData(this.settings)) {
             this.customDataBuffer = new Float32Array(this.maxParticles * ParticleStore.CUSTOM_DATA_STRIDE);
-            this.customDataGPUBuffer = new Buffer(
-                engine,
-                this.customDataBuffer,
-                true,
-                ParticleStore.CUSTOM_DATA_STRIDE,
-                false,
-                true
-            );
-            for (const [kind, offset, size] of CUSTOM_DATA_ATTRIBUTE[2]!) {
-                this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer(kind, offset, size));
-            }
         }
         if (this.stretchBuffer) {
-            this.instanceLayout.push(STRETCH_ATTRIBUTE);
+            layout.push(STRETCH_ATTRIBUTE);
         }
         if (this.customDataBuffer) {
-            this.instanceLayout.push(CUSTOM_DATA_ATTRIBUTE);
+            layout.push(CUSTOM_DATA_ATTRIBUTE);
         }
+        // A layout that changed lays the packs out anew; one as before keeps them as they are.
+        if (!sameLayout(layout, this.instanceLayout)) {
+            this.instanceLayout = layout;
+        }
+        this.pack!.fit(this.maxParticles, this.instanceLayout);
 
         this.mesh.forcedInstanceCount = 0;
         this.mesh.doNotSyncBoundingInfo = true;
@@ -933,17 +877,6 @@ export class SpriteBatch extends VFXBatch {
     private rotationMat2_ = new Matrix3();
     /** Slot 0 holds the zero-alpha instance since the batch last went empty. */
     private clearedInstanceUploaded = false;
-    /** The filled start of each instance buffer, as uploaded; see {@link PrefixViews}. */
-    private readonly uploadViews = {
-        offset: new PrefixViews(),
-        size: new PrefixViews(),
-        color: new PrefixViews(),
-        uvTile: new PrefixViews(),
-        rotation: new PrefixViews(),
-        velocity: new PrefixViews(),
-        stretch: new PrefixViews(),
-        customData: new PrefixViews(),
-    };
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
     private readonly stretch_ = new Float64Array(9);
 
@@ -1407,7 +1340,7 @@ export class SpriteBatch extends VFXBatch {
             // Slot 0 only needs clearing once per stretch of empty frames; re-uploading it every
             // frame cost five buffer uploads per idle batch per frame.
             if (!this.clearedInstanceUploaded) {
-                this.uploadClearedInstance(turnsByQuaternion, usesVelocity);
+                this.uploadClearedInstance();
                 this.clearedInstanceUploaded = true;
             }
             return;
@@ -1417,7 +1350,7 @@ export class SpriteBatch extends VFXBatch {
         if (this.settings.sortMode !== 'none') {
             this.sortInstances(visibleSystems, index, turnsByQuaternion, usesVelocity);
         }
-        this.drawRuns(turnsByQuaternion, usesVelocity);
+        this.drawRuns();
     }
 
     /**
@@ -1425,9 +1358,9 @@ export class SpriteBatch extends VFXBatch {
      * the batch mesh, from the start of the buffers, each later one with a run mesh of its own,
      * and gives each draw the run's bounds and its place in the renderer's order.
      */
-    private drawRuns(turnsByQuaternion: boolean, usesVelocity: boolean): void {
+    private drawRuns(): void {
         const starts = this.systemStarts;
-        const sources = this.instanceSources;
+        const sources = this.gatherSources();
         let draws = 0;
         let fromSystem = 0;
         for (let r = 0; r < this.runCount; r++) {
@@ -1444,21 +1377,11 @@ export class SpriteBatch extends VFXBatch {
                 // Every run before this one is empty, so this one starts at instance 0.
                 mesh = this.mesh;
                 mesh.forcedInstanceCount = end;
-                this.uploadInstances(end, turnsByQuaternion, usesVelocity);
+                this.pack!.write(sources, this.instanceLayout, 0, end);
             } else {
                 const run = this.runAt(draws - 1);
                 mesh = run.mesh;
-                sources[0] = this.offsetBuffer;
-                sources[1] = this.sizeBuffer;
-                sources[2] = this.colorBuffer;
-                sources[3] = this.uvTileBuffer;
-                sources[4] = this.rotationBuffer;
-                // The layout's next slots: the velocity or the stretch, as no batch has both, then
-                // the custom data.
-                let slot = 5;
-                const alongOrStretch = this.velocityBuffer ?? this.stretchBuffer;
-                if (alongOrStretch !== undefined) sources[slot++] = alongOrStretch;
-                if (this.customDataBuffer !== undefined) sources[slot] = this.customDataBuffer;
+                mesh.forcedInstanceCount = end - first;
                 run.write(sources, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
                 mesh.isVisible = true;
@@ -1482,28 +1405,21 @@ export class SpriteBatch extends VFXBatch {
         }
     }
 
-    /** Uploads the first `count` instances to the batch mesh's buffers. */
-    private uploadInstances(count: number, turnsByQuaternion: boolean, usesVelocity: boolean): void {
-        // Upload only the slots filled this frame, to the next whole chunk: the buffers are sized
-        // for the high-water mark and are usually far larger than the live count.
-        this.offsetVB.update(this.uploadViews.offset.of(this.offsetBuffer, count * 3));
-        this.sizeVB.update(this.uploadViews.size.of(this.sizeBuffer, count * 3));
-        this.colorVB.update(this.uploadViews.color.of(this.colorBuffer, count * 4));
-        this.uvTileVB.update(this.uploadViews.uvTile.of(this.uvTileBuffer, count));
-        this.rotationVB.update(
-            this.uploadViews.rotation.of(this.rotationBuffer, turnsByQuaternion ? count * 4 : count)
-        );
-        if (usesVelocity && this.velocityVB && this.velocityBuffer) {
-            this.velocityVB.update(this.uploadViews.velocity.of(this.velocityBuffer, count * 4));
-        }
-        if (this.stretchGPUBuffer && this.stretchBuffer) {
-            this.stretchGPUBuffer.update(this.uploadViews.stretch.of(this.stretchBuffer, count * 9));
-        }
-        if (this.customDataGPUBuffer && this.customDataBuffer) {
-            this.customDataGPUBuffer.update(
-                this.uploadViews.customData.of(this.customDataBuffer, count * ParticleStore.CUSTOM_DATA_STRIDE)
-            );
-        }
+    /** The batch's instance arrays, in the order of {@link instanceLayout}. */
+    private gatherSources(): Array<Float32Array | undefined> {
+        const sources = this.instanceSources;
+        sources[0] = this.offsetBuffer;
+        sources[1] = this.sizeBuffer;
+        sources[2] = this.colorBuffer;
+        sources[3] = this.uvTileBuffer;
+        sources[4] = this.rotationBuffer;
+        // The layout's next slots: the velocity or the stretch, as no batch has both, then the
+        // custom data.
+        let slot = 5;
+        const alongOrStretch = this.velocityBuffer ?? this.stretchBuffer;
+        if (alongOrStretch !== undefined) sources[slot++] = alongOrStretch;
+        if (this.customDataBuffer !== undefined) sources[slot] = this.customDataBuffer;
+        return sources;
     }
 
     /** @internal */
@@ -1983,26 +1899,12 @@ export class SpriteBatch extends VFXBatch {
     }
 
     /** Pushes a zero-alpha instance so stale instancing data cannot linger on screen. */
-    private uploadClearedInstance(turnsByQuaternion: boolean, isStretchedRender: boolean): void {
+    private uploadClearedInstance(): void {
         this.colorBuffer[3] = 0;
         this.sizeBuffer[0] = 0;
         this.sizeBuffer[1] = 0;
         this.sizeBuffer[2] = 0;
-        this.colorVB.update(this.uploadViews.color.of(this.colorBuffer, 4));
-        this.sizeVB.update(this.uploadViews.size.of(this.sizeBuffer, 3));
-        this.offsetVB.update(this.uploadViews.offset.of(this.offsetBuffer, 3));
-        this.uvTileVB.update(this.uploadViews.uvTile.of(this.uvTileBuffer, 1));
-        if (turnsByQuaternion) {
-            this.rotationVB.update(this.uploadViews.rotation.of(this.rotationBuffer, 4));
-        } else {
-            this.rotationVB.update(this.uploadViews.rotation.of(this.rotationBuffer, 1));
-        }
-        if (isStretchedRender && this.velocityVB && this.velocityBuffer) {
-            this.velocityVB.update(this.uploadViews.velocity.of(this.velocityBuffer, 4));
-        }
-        if (this.stretchGPUBuffer && this.stretchBuffer) {
-            this.stretchGPUBuffer.update(this.uploadViews.stretch.of(this.stretchBuffer, 9));
-        }
+        this.pack!.write(this.gatherSources(), this.instanceLayout, 0, 1);
     }
 
     /** @internal */
@@ -2015,9 +1917,6 @@ export class SpriteBatch extends VFXBatch {
         // The mesh's vertex buffers are views of these and do not own them.
         this.geometryBuffer?.dispose();
         this.geometryBuffer = undefined;
-        this.stretchGPUBuffer?.dispose();
-        this.stretchGPUBuffer = undefined;
-        this.customDataGPUBuffer?.dispose();
-        this.customDataGPUBuffer = undefined;
+        this.pack?.dispose();
     }
 }
