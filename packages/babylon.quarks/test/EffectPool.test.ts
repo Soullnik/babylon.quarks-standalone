@@ -1,4 +1,6 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
+import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
@@ -15,6 +17,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {EffectPool} from '../src/EffectPool';
+import {disposeEffect, retainEffectResources} from '../src/effectResources';
 import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {QuarksUtil} from '../src/QuarksUtil';
@@ -246,5 +249,205 @@ describe('seeded systems, instantiate and the effect pool', () => {
         pool.dispose();
         expect(pool.acquire()).toBeNull();
         renderer.dispose();
+    });
+
+    describe('reserve and trim', () => {
+        /** A pool of a one-system, one-shot effect, and its renderer. */
+        function makePool(options: {prewarm?: number; maxSize?: number} = {}): {
+            pool: EffectPool;
+            renderer: BatchedRenderer;
+            template: TransformNode;
+        } {
+            const renderer = new BatchedRenderer('r', scene);
+            const template = new TransformNode('fx', scene);
+            makeSystem().emitter.parent = template;
+            template.setEnabled(false);
+            return {pool: new EffectPool(template, {renderer, ...options}), renderer, template};
+        }
+
+        /** The systems of a copy. */
+        function systemsOf(copy: TransformNode): ParticleSystem[] {
+            const systems: ParticleSystem[] = [];
+            QuarksUtil.runOnAllParticleEmitters(copy, (e) => systems.push(e.system as ParticleSystem));
+            return systems;
+        }
+
+        /** Acquires `n` copies. */
+        function acquireAll(pool: EffectPool, n: number): TransformNode[] {
+            return Array.from({length: n}, () => pool.acquire()!);
+        }
+
+        it('reserve grows the pool to the count, counting playing copies, and never shrinks it', () => {
+            const {pool, renderer} = makePool();
+            expect(pool.reserve(3)).toBe(3);
+            expect(pool.idleCount).toBe(3);
+            expect(renderer.systemToBatchIndex.size).toBe(3);
+
+            const playing = acquireAll(pool, 2);
+            expect(pool.reserve(4)).toBe(4);
+            expect(pool.activeCount).toBe(2);
+            expect(pool.idleCount).toBe(2);
+
+            expect(pool.reserve(1)).toBe(4);
+            expect(pool.idleCount).toBe(2);
+            playing.forEach((copy) => pool.release(copy));
+            expect(pool.idleCount).toBe(4);
+
+            // Reserved copies play: acquiring them makes nothing new.
+            const again = acquireAll(pool, 4);
+            expect(new Set(again).size).toBe(4);
+            expect(renderer.systemToBatchIndex.size).toBe(4);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('reserve stops at maxSize and acquire still respects it', () => {
+            const {pool, renderer} = makePool({maxSize: 2});
+            expect(pool.reserve(5)).toBe(2);
+            expect(pool.idleCount).toBe(2);
+            expect(pool.reserve(Infinity)).toBe(2);
+            acquireAll(pool, 2);
+            expect(pool.acquire()).toBeNull();
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('reserve(Infinity) fills a bounded pool and refuses an unbounded one', () => {
+            const bounded = makePool({maxSize: 3});
+            expect(bounded.pool.reserve(Infinity)).toBe(3);
+            const unbounded = makePool();
+            expect(() => unbounded.pool.reserve(Infinity)).toThrow(RangeError);
+            expect(unbounded.pool.idleCount).toBe(0);
+            for (const {pool, renderer} of [bounded, unbounded]) {
+                pool.dispose();
+                renderer.dispose();
+            }
+        });
+
+        it('rounds maxSize down and reads a NaN maxSize as unlimited', () => {
+            const fractional = makePool({maxSize: 2.5});
+            expect(fractional.pool.reserve(Infinity)).toBe(2);
+            acquireAll(fractional.pool, 2);
+            expect(fractional.pool.acquire()).toBeNull();
+            const nan = makePool({maxSize: NaN});
+            expect(nan.pool.reserve(3)).toBe(3);
+            expect(() => nan.pool.reserve(Infinity)).toThrow(RangeError);
+            for (const {pool, renderer} of [fractional, nan]) {
+                pool.dispose();
+                renderer.dispose();
+            }
+        });
+
+        it('rounds counts down and reads a negative or NaN count as 0', () => {
+            const {pool, renderer} = makePool();
+            expect(pool.reserve(2.9)).toBe(2);
+            expect(pool.reserve(-1)).toBe(2);
+            expect(pool.reserve(NaN)).toBe(2);
+            expect(pool.trim(1.9)).toBe(1);
+            expect(pool.trim(NaN)).toBe(0);
+            expect(pool.reserve(1)).toBe(1);
+            expect(pool.trim(-3)).toBe(0);
+            expect(renderer.systemToBatchIndex.size).toBe(0);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('trim disposes idle copies over the count, oldest parked first, and their systems leave the renderer', () => {
+            const {pool, renderer} = makePool({prewarm: 4});
+            const copies = acquireAll(pool, 4);
+            // Parked in this order: copies[0] longest.
+            copies.forEach((copy) => pool.release(copy));
+            const systems = copies.map(systemsOf);
+            expect(renderer.systemToBatchIndex.size).toBe(4);
+
+            expect(pool.trim(2)).toBe(2);
+            expect(pool.idleCount).toBe(2);
+            expect(copies.map((copy) => copy.isDisposed())).toEqual([true, true, false, false]);
+            for (const system of [...systems[0], ...systems[1]]) {
+                expect(renderer.systemToBatchIndex.has(system)).toBe(false);
+            }
+            expect(renderer.systemToBatchIndex.size).toBe(2);
+
+            expect(pool.trim(Infinity)).toBe(2);
+            expect(pool.trim(5)).toBe(2);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('trim never touches playing copies; trimming again once they return brings the pool down', () => {
+            const {pool, renderer} = makePool({prewarm: 3});
+            const playing = acquireAll(pool, 2);
+            expect(pool.trim(1)).toBe(2);
+            expect(pool.activeCount).toBe(2);
+            expect(pool.idleCount).toBe(0);
+            expect(playing.every((copy) => !copy.isDisposed() && copy.isEnabled())).toBe(true);
+            renderer.update(STEP);
+            expect(playing.every((copy) => systemsOf(copy).some((s) => s.particleNum > 0))).toBe(true);
+
+            // Played out, the copies come back idle; the pool holds 2 until trimmed again.
+            for (let i = 0; i < 40; i++) renderer.update(STEP);
+            expect(pool.activeCount).toBe(0);
+            expect(pool.idleCount).toBe(2);
+            expect(pool.trim(1)).toBe(1);
+            expect(pool.trim(0)).toBe(0);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('makes new copies from the template after a trim to 0, and leaves the template alone', () => {
+            const {pool, renderer, template} = makePool({prewarm: 2});
+            expect(pool.trim(0)).toBe(0);
+            expect(template.isDisposed()).toBe(false);
+            expect(systemsOf(template).every((s) => !s.emitter.isDisposed())).toBe(true);
+            expect(pool.reserve(1)).toBe(1);
+            const copy = pool.acquire()!;
+            expect(copy).not.toBeNull();
+            renderer.update(STEP);
+            expect(systemsOf(copy).some((s) => s.particleNum > 0)).toBe(true);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('does nothing once the pool is disposed', () => {
+            const {pool, renderer} = makePool({prewarm: 2});
+            pool.dispose();
+            expect(pool.reserve(5)).toBe(0);
+            expect(pool.trim(0)).toBe(0);
+            expect(pool.idleCount).toBe(0);
+            expect(renderer.systemToBatchIndex.size).toBe(0);
+            renderer.dispose();
+        });
+
+        it('trim lets go of the shared textures and materials, and the template keeps its hold', () => {
+            const {pool, renderer, template} = makePool({prewarm: 2});
+            const texture = new Texture(null, scene);
+            const material = new StandardMaterial('fx-material', scene);
+            // As QuarksLoader records it for a loaded effect; copies made after share the hold.
+            retainEffectResources(template, [texture], [material]);
+            expect(pool.trim(0)).toBe(0);
+            expect(pool.reserve(2)).toBe(2);
+            expect(pool.trim(0)).toBe(0);
+            expect(scene.materials).toContain(material);
+            expect(scene.textures).toContain(texture);
+            disposeEffect(template);
+            expect(scene.materials).not.toContain(material);
+            expect(scene.textures).not.toContain(texture);
+            pool.dispose();
+            renderer.dispose();
+        });
+
+        it('prewarm goes through reserve: rounded down and capped by maxSize', () => {
+            for (const [options, expected] of [
+                [{prewarm: 3}, 3],
+                [{prewarm: 2.5}, 2],
+                [{prewarm: 5, maxSize: 2}, 2],
+                [{prewarm: -1}, 0],
+            ] as const) {
+                const {pool, renderer} = makePool(options);
+                expect(pool.idleCount).toBe(expected);
+                pool.dispose();
+                renderer.dispose();
+            }
+        });
     });
 });

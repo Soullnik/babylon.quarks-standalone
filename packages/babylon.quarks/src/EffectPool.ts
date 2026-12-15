@@ -10,9 +10,15 @@ import {QuarksUtil} from './QuarksUtil';
 export interface EffectPoolOptions {
     /** The renderer every copy the pool makes is added to. */
     renderer: BatchedRenderer;
-    /** Copies made up front, so the first plays do not pay for cloning. Default 0. */
+    /**
+     * Copies made up front, so the first plays do not pay for cloning: the constructor calls
+     * {@link EffectPool.reserve} with it. Default 0.
+     */
     prewarm?: number;
-    /** Most copies the pool will ever hold; {@link EffectPool.acquire} returns null past it. Default unlimited. */
+    /**
+     * Most copies the pool will ever hold; {@link EffectPool.acquire} returns null past it and
+     * {@link EffectPool.reserve} stops at it. Rounded down; default (or NaN) unlimited.
+     */
     maxSize?: number;
 }
 
@@ -31,6 +37,11 @@ export interface EffectPlacement {
     scaling?: Vector3;
     /** The node the copy is parented to; none (world space) by default. */
     parent?: Node | null;
+}
+
+/** A count of copies: rounded down, and 0 for a negative or NaN one. */
+function toCount(count: number): number {
+    return count > 0 ? Math.floor(count) : 0;
 }
 
 /** The local transform a copy is put back to on every acquire. */
@@ -55,6 +66,11 @@ interface RestTransform {
  * Idle copies are parked disabled, which costs the renderer nothing, and keep
  * their place in its batches, so acquiring one allocates nothing.
  *
+ * The pool grows by itself as more copies play at once. To have the copies ready
+ * before they are needed, make them up front with {@link EffectPoolOptions.prewarm}
+ * or, at any time later, {@link reserve}; to give back the ones a busy moment left
+ * idle, {@link trim} the pool. Both work while copies are playing.
+ *
  * A copy disposed from outside (by its own `dispose()`, or with a parent it
  * was acquired under) leaves the pool on its own, and the pool makes a new
  * one when it needs it.
@@ -68,18 +84,16 @@ export class EffectPool {
     private readonly systemsOf = new Map<TransformNode, ParticleSystem[]>();
     private readonly restOf = new Map<TransformNode, RestTransform>();
     private disposed = false;
+    /** {@link EffectPoolOptions.maxSize}, rounded down; unset or NaN is unlimited. */
+    private readonly maxSize: number;
 
     constructor(
         private readonly template: TransformNode,
         private readonly options: EffectPoolOptions
     ) {
-        for (let i = 0; i < (options.prewarm ?? 0); i++) {
-            const copy = this.makeCopy();
-            if (copy === null) {
-                break;
-            }
-            this.idle.push(copy);
-        }
+        const maxSize = options.maxSize;
+        this.maxSize = maxSize === undefined || Number.isNaN(maxSize) ? Infinity : toCount(maxSize);
+        this.reserve(options.prewarm ?? 0);
     }
 
     /** Copies currently playing. */
@@ -90,6 +104,75 @@ export class EffectPool {
     /** Copies parked and ready. */
     get idleCount(): number {
         return this.idle.length;
+    }
+
+    /**
+     * Makes idle copies until the pool holds `count` (playing and idle together), but no more
+     * than {@link EffectPoolOptions.maxSize}, so the plays to come do not pay for cloning: call
+     * it behind a loading screen, before a fight or a level that plays the effect many times at
+     * once. Never removes a copy; {@link trim} does. Like Niagara's `PrimePool` (a pool's Prime
+     * Size), but counting the playing copies too; {@link EffectPoolOptions.prewarm} is this call
+     * made by the constructor. The copies are made at once, in this call.
+     *
+     * Can be called at any time, while copies are playing too. Does nothing once the pool is
+     * disposed.
+     *
+     * @param count - How many copies the pool should hold. Rounded down; a negative or NaN count
+     *   makes nothing. `Infinity` fills the pool up to its `maxSize`.
+     * @returns How many copies the pool holds now, playing and idle.
+     * @throws RangeError when `count` is `Infinity` and the pool has no `maxSize`.
+     */
+    reserve(count: number): number {
+        if (!this.disposed) {
+            const target = Math.min(toCount(count), this.maxSize);
+            if (target === Infinity) {
+                throw new RangeError('EffectPool.reserve: an infinite count needs a maxSize');
+            }
+            while (this.size < target) {
+                const copy = this.makeCopy();
+                if (copy === null) {
+                    break;
+                }
+                this.idle.push(copy);
+            }
+        }
+        return this.size;
+    }
+
+    /**
+     * Disposes idle copies until the pool holds no more than `count`, playing and idle together,
+     * to give back what an earlier {@link reserve} or a busy moment made once the effect plays
+     * less often. Playing copies are never touched: while more than `count` play, the pool keeps
+     * them and still holds more, and they come back idle when they finish, so trim again later
+     * to go down to `count`. The copies parked longest go first.
+     *
+     * A trimmed copy goes the way of {@link dispose}: its systems leave the renderer and are
+     * disposed, and its hold on the textures and materials it shares with the template is let
+     * go. The template is left alone, and the pool makes new copies from it when it needs them.
+     * Can be called at any time, while copies are playing too, but not from inside the renderer's
+     * update (a `finished` listener, say): like {@link dispose}, it takes systems out of the list
+     * the renderer is going through. Does nothing once the pool is disposed.
+     *
+     * @param count - How many copies the pool may keep. Rounded down; a negative or NaN count
+     *   keeps none (but the playing ones). `Infinity` keeps them all.
+     * @returns How many copies the pool holds now, playing and idle.
+     */
+    trim(count: number): number {
+        if (!this.disposed) {
+            const excess = Math.min(this.idle.length, this.size - toCount(count));
+            if (excess > 0) {
+                // Taken from the front: acquire reuses from the back, the copies parked last.
+                for (const copy of this.idle.splice(0, excess)) {
+                    this.disposeCopy(copy);
+                }
+            }
+        }
+        return this.size;
+    }
+
+    /** Copies the pool holds, playing and idle. */
+    private get size(): number {
+        return this.idle.length + this.playing.size;
     }
 
     /**
@@ -161,8 +244,7 @@ export class EffectPool {
     }
 
     private makeCopy(): TransformNode | null {
-        const made = this.idle.length + this.playing.size;
-        if (made >= (this.options.maxSize ?? Infinity)) {
+        if (this.size >= this.maxSize) {
             return null;
         }
         const copy = QuarksUtil.instantiate(this.template);
