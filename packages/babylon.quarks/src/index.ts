@@ -285,6 +285,7 @@ export type {
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
+    EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
     RingBufferMode,

@@ -1054,6 +1054,16 @@ export interface EmissionState {
 }
 
 // @public
+export interface EmitParams {
+    applyShapeToPosition?: boolean;
+    position?: Vector3Like;
+    startColor?: Color4Like;
+    startLifetime?: number;
+    startSize?: number;
+    velocity?: Vector3Like;
+}
+
+// @public
 export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[]);
@@ -2143,6 +2153,7 @@ export class ParticleSystem implements IParticleSystem {
     emissionOverTime: ValueGenerator | FunctionValueGenerator;
     readonly emissionState: EmissionState;
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void;
+    emitParticles(count: number, params?: EmitParams): void;
     emitter: ParticleEmitter;
     emitterShape: EmitterShape;
     emitterVelocity: Vector3;

@@ -16,9 +16,41 @@ import {
     TrailSettings,
     Vector3,
     Vector3Generator,
+    Vector4,
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+
+/**
+ * Start values that replace what the system's generators roll, for every particle of one
+ * `ParticleSystem.emitParticles` call.
+ * @internal
+ */
+export interface SpawnOverrides {
+    /**
+     * Where the particle starts in the emitter's axes, before a world-space system carries it into
+     * the world; with {@link addShapePosition}, how far from where the shape puts it.
+     */
+    position: Vector3 | undefined;
+    /** Whether a position is added to the shape's position rather than replacing it. */
+    addShapePosition: boolean;
+    /** The start velocity in the emitter's axes, at its full speed. */
+    velocity: Vector3 | undefined;
+    /**
+     * For a world-space system, the world position written (or with {@link addShapePosition} added)
+     * once the particle is in the world, so that it lands exactly there whatever the emitter's
+     * matrix, a singular one included.
+     */
+    worldPosition: Vector3 | undefined;
+    /** For a world-space system, the world velocity written once the particle is in the world. */
+    worldVelocity: Vector3 | undefined;
+    /** The particle's lifetime in seconds. */
+    life: number | undefined;
+    /** The particle's start size on every axis. */
+    size: number | undefined;
+    /** The particle's start colour. */
+    color: Vector4 | undefined;
+}
 
 /** Particle backed by a `ParticleStore` row, as a system always creates. */
 type StoreBackedParticle = Particle & {storeIndex: number; setStoreIndex(index: number): void};
@@ -126,9 +158,10 @@ export class ParticleSpawner {
     /**
      * Spawns `count` particles at `matrix` (the emitter's, or a parent particle's for a sub
      * emission), each rolled on the system's start generators at `emissionState`'s normalised
-     * time. A full system (see `maxParticles`) spawns only what it has room for.
+     * time, then given what `overrides` sets in their place. A full system (see `maxParticles`)
+     * spawns only what it has room for.
      */
-    spawn(count: number, emissionState: EmissionState, matrix: Matrix4): void {
+    spawn(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
         const system = this.system;
         const translation = tempV;
         const scale = tempV2;
@@ -207,11 +240,19 @@ export class ParticleSpawner {
             system.finishedEventFired = false;
             system.startColor.startGen(particle.memory);
             system.startColor.genColor(particle.memory, particle.startColor, timeRatio);
+            // Every generator is still rolled under an override, so the particle's memory holds the
+            // same slots as any other's.
+            if (overrides?.color !== undefined) {
+                particle.startColor.copy(overrides.color);
+            }
             particle.color.copy(particle.startColor);
             system.startSpeed.startGen(particle.memory);
             particle.startSpeed = system.startSpeed.genValue(particle.memory, timeRatio);
             system.startLife.startGen(particle.memory);
             particle.life = system.startLife.genValue(particle.memory, timeRatio);
+            if (overrides?.life !== undefined) {
+                particle.life = overrides.life;
+            }
             particle.age = 0;
             startSize.startGen(particle.memory);
             if (startSizeIsVector3) {
@@ -219,6 +260,9 @@ export class ParticleSpawner {
             } else {
                 const size = (startSize as FunctionValueGenerator).genValue(particle.memory, timeRatio);
                 particle.startSize.set(size, size, size);
+            }
+            if (overrides?.size !== undefined) {
+                particle.startSize.set(overrides.size, overrides.size, overrides.size);
             }
             system.startTileIndex.startGen(particle.memory);
             particle.uvTile = system.startTileIndex.genValue(particle.memory);
@@ -285,13 +329,19 @@ export class ParticleSpawner {
                 particle.position.multiply(shapeScale);
                 scaleDirection(particle.velocity, shapeScale);
             }
+            const velocityOverride = overrides?.velocity;
+            if (overrides !== undefined) {
+                placeAsOverridden(particle, overrides);
+            }
             if (axisFromEmission) {
                 const sprite = particle as SpriteParticle;
                 const axis = (sprite.rotationAxis ??= new Vector3());
                 emissionAxis(particle.velocity, particle.position, axis);
                 (sprite.rotation as Quaternion).setFromAxisAngle(axis, startAngle);
-                particle.startSpeed = startSpeed;
-                particle.velocity.multiplyScalar(startSpeed);
+                if (velocityOverride === undefined) {
+                    particle.startSpeed = startSpeed;
+                    particle.velocity.multiplyScalar(startSpeed);
+                }
             }
 
             if (system.alignToDirection && isSpriteMode) {
@@ -325,6 +375,9 @@ export class ParticleSpawner {
                 if (bakesEmitterTurn && particle.rotation && particle.rotation instanceof Quaternion) {
                     particle.rotation.multiplyQuaternions(tempQ, particle.rotation);
                 }
+                if (overrides !== undefined) {
+                    placeInWorldAsOverridden(particle, overrides);
+                }
             } else {
                 if (system.onlyUsedByOther) {
                     particle.parentMatrix = matrix;
@@ -345,6 +398,42 @@ export class ParticleSpawner {
             // behavior passes a column copy of the samples.
             system.store.recordMemory((particle as StoreBackedParticle).storeIndex, particle.memory);
         }
+    }
+}
+
+/**
+ * Puts a newborn where `overrides` says and sends it the way it says, in the emitter's axes, after
+ * the shape has had its turn. An overridden velocity is the start speed too, which the speed
+ * behaviors scale.
+ */
+function placeAsOverridden(particle: Particle, overrides: SpawnOverrides): void {
+    const position = overrides.position;
+    if (position !== undefined) {
+        if (overrides.addShapePosition) {
+            particle.position.add(position);
+        } else {
+            particle.position.copy(position);
+        }
+    }
+    const velocity = overrides.velocity;
+    if (velocity !== undefined) {
+        particle.velocity.copy(velocity);
+        particle.startSpeed = velocity.length();
+    }
+}
+
+/** Writes what `overrides` sets in world space on a newborn already carried into the world. */
+function placeInWorldAsOverridden(particle: Particle, overrides: SpawnOverrides): void {
+    const position = overrides.worldPosition;
+    if (position !== undefined) {
+        if (overrides.addShapePosition) {
+            particle.position.add(position);
+        } else {
+            particle.position.copy(position);
+        }
+    }
+    if (overrides.worldVelocity !== undefined) {
+        particle.velocity.copy(overrides.worldVelocity);
     }
 }
 

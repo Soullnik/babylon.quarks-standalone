@@ -6,6 +6,20 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`ParticleSystem.emitParticles(count, params?)`: emission from code**, Unity's
+  `ParticleSystem.Emit(EmitParams, count)`. Spawns `count` particles at once from where the
+  emitter stands, on the system's start settings and shape, with what `EmitParams` sets in their
+  place: `position` (a world point for a world-space system, the emitter's own axes for a local
+  one; `applyShapeToPosition` adds it to where the shape puts each particle), `velocity` (replaces
+  the shape's direction times the start speed; `alignToDirection` and the `'emission'` rotation
+  axis follow it), `startLifetime`, `startSize` and `startColor`. A value that is not a finite
+  number, a lifetime not above 0 or a size below 0 counts as left out. The particles are like any
+  other: behaviors run on them, their sub emitters fire, they count toward `maxParticles` and keep
+  the system alive. The system's own emission is untouched, and neither the quality factor nor
+  `emissionMultiplier` scales the count. Nothing is allocated per call. New type `EmitParams`.
+
 ## [1.2.0] — 2026-12-04
 
 ### Added

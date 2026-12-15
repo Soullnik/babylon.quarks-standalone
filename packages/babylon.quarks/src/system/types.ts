@@ -183,6 +183,38 @@ export type ScalingMode = 'local' | 'hierarchy' | 'shape';
 export type RotationAxis = 'z' | 'emission';
 
 /**
+ * Start values for the particles of one {@link ParticleSystem.emitParticles} call, as Unity's
+ * `ParticleSystem.EmitParams`: each one set replaces what the system's start settings would roll
+ * for it, and each one left out is rolled as for any other particle. A value that is not a finite
+ * number, or a lifetime that is not above 0, or a size below 0, counts as left out.
+ */
+export interface EmitParams {
+    /**
+     * Where the particles start, in the space the system simulates in: the world for a
+     * {@link ParticleSystem.worldSpace} system, the emitter's own axes for a local one. Left out,
+     * the shape places them.
+     */
+    position?: Vector3Like;
+    /**
+     * Adds {@link position} to where the shape places each particle instead of replacing it, as
+     * Unity's `applyShapeToPosition`. Default false.
+     */
+    applyShapeToPosition?: boolean;
+    /**
+     * The start velocity in units per second, in the same space as {@link position}; it replaces
+     * the shape's direction times the start speed, and is the start speed the speed behaviors
+     * scale. A particle that {@link ParticleSystem.alignToDirection} turns faces this way.
+     */
+    velocity?: Vector3Like;
+    /** The lifetime in seconds, in place of `startLife`. */
+    startLifetime?: number;
+    /** The start size on every axis, in place of `startSize`; the emitter's scale still applies. */
+    startSize?: number;
+    /** The start colour, in place of `startColor`. */
+    startColor?: Color4Like;
+}
+
+/**
  * Where a {@link RenderMode.Beam} system's quads end: a point in world space,
  * or anything with a world position, such as a Babylon `TransformNode`, read
  * every frame.

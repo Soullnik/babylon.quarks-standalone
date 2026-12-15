@@ -17,6 +17,7 @@ import {
     FunctionColorGenerator,
     FunctionValueGenerator,
     IParticleSystem,
+    Matrix3,
     Matrix4,
     Particle,
     ParticleStore,
@@ -90,7 +91,7 @@ import {
     validTileCount,
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
-import {ParticleSpawner} from './system/ParticleSpawner';
+import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -131,6 +132,7 @@ import type {
     BeamEnd,
     BurstParameters,
     CullingMode,
+    EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
     RingBufferMode,
@@ -145,6 +147,7 @@ export type {
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
+    EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
     RingBufferMode,
@@ -1688,6 +1691,128 @@ export class ParticleSystem implements IParticleSystem {
         this.events.fire({type: 'emitEnd', particleSystem: this});
     }
 
+    /**
+     * Emits `count` particles now, as Unity's `ParticleSystem.Emit(EmitParams, count)`: from the
+     * emitter where it stands at the call, on the system's start settings and shape, with what
+     * `params` sets in their place (see {@link EmitParams}). They are particles like any other:
+     * behaviors run on them, their sub emitters fire, they count toward {@link maxParticles} (a full
+     * system emits only what it has room for) and keep the system alive until they die. Nothing of
+     * the system's own emission changes, and neither the quality factor nor
+     * {@link emissionMultiplier} scales `count`, which is rounded down; one that is not a finite
+     * number of at least 1 emits nothing. A paused system holds them
+     * where they start until it plays; a disposed one emits nothing.
+     *
+     * For particles placed from code: one where each hit lands, or a driver system whose
+     * particles start sub emitters at chosen points and times.
+     */
+    emitParticles(count: number, params?: EmitParams): void {
+        if (this.destroyed || !Number.isFinite(count) || count < 1) {
+            return;
+        }
+        this.emitter.computeWorldMatrix(true);
+        const matrix = this.emitter.matrixWorld;
+        const state = this.manualEmissionState;
+        state.time = this.emissionState.time;
+        state.burstParticleIndex = 0;
+        state.burstParticleCount = 0;
+        const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
+        this.spawner.spawn(Math.floor(count), state, matrix, overrides);
+    }
+
+    /** What {@link emitParticles} hands the spawner, in the emitter's axes. */
+    private overridesFor(params: EmitParams, matrix: Matrix4): SpawnOverrides {
+        const scratch = (this.emitScratch ??= {
+            overrides: {
+                position: undefined,
+                addShapePosition: false,
+                velocity: undefined,
+                worldPosition: undefined,
+                worldVelocity: undefined,
+                life: undefined,
+                size: undefined,
+                color: undefined,
+            },
+            position: new Vector3(),
+            velocity: new Vector3(),
+            worldPosition: new Vector3(),
+            worldVelocity: new Vector3(),
+            color: new Vector4(),
+            inverse: new Matrix4(),
+            inverseLinear: new Matrix3(),
+        });
+        const overrides = scratch.overrides;
+        const add = params.applyShapeToPosition === true;
+        overrides.addShapePosition = add;
+        overrides.position = undefined;
+        overrides.velocity = undefined;
+        overrides.worldPosition = undefined;
+        overrides.worldVelocity = undefined;
+        const position = finiteVector(params.position)
+            ? scratch.position.set(params.position.x, params.position.y, params.position.z)
+            : undefined;
+        const velocity = finiteVector(params.velocity)
+            ? scratch.velocity.set(params.velocity.x, params.velocity.y, params.velocity.z)
+            : undefined;
+        if (!this.worldSpace) {
+            overrides.position = position;
+            overrides.velocity = velocity;
+        } else {
+            // The spawner writes the world values once the particle is in the world. The ones in the
+            // emitter's axes are what the shape's own steps read before: the rotation axis, the turn
+            // to the direction, a trail's local origin.
+            if (position !== undefined) {
+                overrides.worldPosition = scratch.worldPosition.copy(position);
+                if (!add) {
+                    overrides.position = position.applyMatrix4(scratch.inverse.copy(matrix).invert());
+                }
+            }
+            if (velocity !== undefined) {
+                overrides.worldVelocity = scratch.worldVelocity.copy(velocity);
+                overrides.velocity = velocity.applyMatrix3(scratch.inverseLinear.setFromMatrix4(matrix).invert());
+            }
+        }
+        const life = params.startLifetime;
+        overrides.life = life !== undefined && Number.isFinite(life) && life > 0 ? life : undefined;
+        const size = params.startSize;
+        overrides.size = size !== undefined && Number.isFinite(size) && size >= 0 ? size : undefined;
+        const color = params.startColor;
+        overrides.color =
+            color !== undefined &&
+            Number.isFinite(color.r) &&
+            Number.isFinite(color.g) &&
+            Number.isFinite(color.b) &&
+            Number.isFinite(color.a)
+                ? scratch.color.set(color.r, color.g, color.b, color.a)
+                : undefined;
+        return overrides;
+    }
+
+    /** Scratch {@link emitParticles} reuses, made on its first call. */
+    private emitScratch:
+        | {
+              overrides: SpawnOverrides;
+              position: Vector3;
+              velocity: Vector3;
+              worldPosition: Vector3;
+              worldVelocity: Vector3;
+              color: Vector4;
+              inverse: Matrix4;
+              inverseLinear: Matrix3;
+          }
+        | undefined;
+
+    /** The emission {@link emitParticles} spawns on: no parent, at the system's own time. */
+    private readonly manualEmissionState: EmissionState = {
+        isBursting: false,
+        burstParticleIndex: 0,
+        burstParticleCount: 0,
+        burstIndex: 0,
+        burstWaveIndex: 0,
+        time: 0,
+        waitEmiting: 0,
+        travelDistance: 0,
+    };
+
     /** Whether {@link dispose} has run. A disposed system emits nothing and cannot be restarted. */
     get isDisposed(): boolean {
         return this.destroyed;
@@ -2461,4 +2586,9 @@ function indicesFit(indices: Uint32Array | Uint16Array, vertexCount: number): bo
         }
     }
     return true;
+}
+
+/** Whether `v` is set and its three components are finite numbers. */
+function finiteVector(v: Vector3Like | undefined): v is Vector3Like {
+    return v !== undefined && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }
