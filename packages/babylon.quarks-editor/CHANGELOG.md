@@ -7,6 +7,21 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-15
+
+Released with babylon.quarks 1.3.0.
+
+### Added
+
+- The Renderer module has a switch on its header, for `ParticleSystem.rendererEnabled`: untick it
+  to keep a system simulating while it draws nothing, a driver whose particles only start sub
+  emitters.
+
+### Changed
+
+- The peer dependency on babylon.quarks is `~1.3.0`. A narrower peer is a minor, so a project
+  that depends on the editor with `^0.35.0` stays on 0.35 with babylon.quarks 1.2.
+
 ## [0.35.0] — 2026-12-04
 
 Released with babylon.quarks 1.2.0. No editor behaviour changes; the texture mask and Custom Data

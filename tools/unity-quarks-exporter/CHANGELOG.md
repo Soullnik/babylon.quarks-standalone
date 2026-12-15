@@ -4,6 +4,14 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-15
+
+### Changed
+
+- The exporter's version follows babylon.quarks 1.3.0.
+- A system Unity draws nothing of, kept for the sub-emitters its particles start, is written with
+  `rendererEnabled: false`: it simulates and draws nothing, where it was exported drawing.
+
 ## [1.2.0] — 2026-12-04
 
 ### Changed

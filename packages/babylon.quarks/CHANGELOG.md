@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-15
+
 ### Added
 
 - **`ParticleSystem.emitParticles(count, params?)`: emission from code**, Unity's
