@@ -233,6 +233,7 @@ describe('BatchedRenderer', () => {
         expect(renderer.liveParticleCount).toBe(0);
         for (let i = 0; i < 30; i++) renderer.update(1 / 60);
         expect(a.particleNum).toBeGreaterThan(0);
+        expect(b.particleNum).toBeGreaterThan(0);
         expect(renderer.liveParticleCount).toBe(a.particleNum + b.particleNum);
         a.pause();
         renderer.update(1 / 60);
