@@ -59,7 +59,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - 🔴 collision triggers, arbitrary collider shapes (plane only), lights
 
 ## Sub Emitters
-- ✅ death/birth/frame triggers (a Birth emission lasts as long as its parent, looping target included), probability, velocity basis, target edited via hierarchy, inherit properties (`inherit`: color / size / rotation / lifetime)
+- ✅ death/birth/frame triggers (a Birth emission lasts as long as its parent, looping target included), probability, velocity basis, target edited via hierarchy, inherit properties (`inherit`: color / size / rotation / lifetime); beyond Unity, a local-space target's particles ride in their parent particle's frame, at its scale, and can die with it (`dieWithParent`)
 - 🔴 collision/trigger/manual triggers
 
 ## Texture Sheet Animation

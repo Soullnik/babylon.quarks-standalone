@@ -69,6 +69,14 @@ export function SubEmittersModule(props: {binding: EffectBinding; rootBinding: E
                             onChange={(v) => binding.apply(() => (behavior.useVelocityAsBasis = v))}
                         />
                     </Row>
+                    {target && !target.worldSpace && behavior.mode !== SubParticleEmitMode.Death && (
+                        <Row label="Die with parent">
+                            <CheckboxField
+                                value={behavior.dieWithParent}
+                                onChange={(v) => binding.apply(() => (behavior.dieWithParent = v))}
+                            />
+                        </Row>
+                    )}
                     {(['color', 'size', 'rotation', 'lifetime'] as const).map((property) => (
                         <Row key={property} label={`Inherit ${property}`}>
                             <CheckboxField

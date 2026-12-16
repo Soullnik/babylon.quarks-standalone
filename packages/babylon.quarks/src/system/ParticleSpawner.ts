@@ -361,6 +361,8 @@ export class ParticleSpawner {
                 trail.localPosition.copy(trail.position);
             }
 
+            // A reused particle object still holds the frame of the one before it.
+            particle.parentMatrix = !worldSpace && system.onlyUsedByOther ? matrix : undefined;
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);
                 particle.startSize.multiply(scale).abs();
@@ -376,10 +378,6 @@ export class ParticleSpawner {
                 }
                 if (overrides !== undefined) {
                     placeInWorldAsOverridden(particle, overrides);
-                }
-            } else {
-                if (system.onlyUsedByOther) {
-                    particle.parentMatrix = matrix;
                 }
             }
 

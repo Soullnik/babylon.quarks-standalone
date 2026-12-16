@@ -887,6 +887,21 @@ export class SpriteBatch extends VFXBatch {
     private clearedInstanceUploaded = false;
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
     private readonly stretch_ = new Float64Array(9);
+    /**
+     * What was last read of a sub emitted particle's parent frame, each with the matrix it was
+     * read from: neighbours in the batch often share one, and a mesh or an aligned quad reads its
+     * turn where a billboard reads only its scale. Reset per system, as the stretch depends on
+     * its alignment.
+     */
+    private frameScaleOf_: Matrix4 | null = null;
+    /** The frame's scale along its own axes, unsigned. */
+    private readonly frameScale_ = new Vector3();
+    private frameTurnOf_: Matrix4 | null = null;
+    private readonly frameTurn_ = new Quaternion();
+    private readonly frameTranslation_ = new Vector3();
+    private readonly frameDecomposedScale_ = new Vector3();
+    private frameStretchOf_: Matrix4 | null = null;
+    private readonly frameStretch_ = new Float64Array(9);
 
     /** @internal */
     update(): void {
@@ -920,6 +935,9 @@ export class SpriteBatch extends VFXBatch {
                 continue;
             }
             const particles = system.particles;
+            this.frameScaleOf_ = null;
+            this.frameTurnOf_ = null;
+            this.frameStretchOf_ = null;
             const rotation = this.quaternion2_;
             const translation = this.vector2_;
             const scale = this.vector3_;
@@ -1184,7 +1202,7 @@ export class SpriteBatch extends VFXBatch {
                         } else {
                             let parentQ: Quaternion;
                             if (particle.parentMatrix) {
-                                parentQ = this.quaternion3_.setFromRotationMatrix(particle.parentMatrix);
+                                parentQ = this.frameTurn(particle.parentMatrix);
                             } else {
                                 parentQ = rotation;
                             }
@@ -1202,9 +1220,7 @@ export class SpriteBatch extends VFXBatch {
                         if (alignsQuads) {
                             let frame: Quaternion | null = null;
                             if (quadsTurnWithEmitter) {
-                                frame = particle.parentMatrix
-                                    ? this.quaternion3_.setFromRotationMatrix(particle.parentMatrix)
-                                    : rotation;
+                                frame = particle.parentMatrix ? this.frameTurn(particle.parentMatrix) : rotation;
                             }
                             SpriteBatch.writeQuadTurn(this.rotationBuffer, index * 4, angle, frame);
                         } else {
@@ -1237,13 +1253,18 @@ export class SpriteBatch extends VFXBatch {
 
                         const size = particle.size;
                         const si = index * 3;
-                        // Particle size is already in world units when the system is in world
-                        // space or the particle carries its own parent transform, and a mesh
-                        // takes the emitter's scale as its stretch.
-                        if (systemWorldSpace || particle.parentMatrix || isMeshRender) {
+                        // A world-space particle took its scale into its size at birth, and a mesh
+                        // takes it as its stretch. A local one born in a parent particle's frame
+                        // takes that frame's, as the world-space one takes it at birth.
+                        if (systemWorldSpace || isMeshRender) {
                             this.sizeBuffer[si] = size.x;
                             this.sizeBuffer[si + 1] = size.y;
                             this.sizeBuffer[si + 2] = size.z;
+                        } else if (particle.parentMatrix) {
+                            const frameScale = this.frameScale(particle.parentMatrix);
+                            this.sizeBuffer[si] = size.x * frameScale.x;
+                            this.sizeBuffer[si + 1] = size.y * frameScale.y;
+                            this.sizeBuffer[si + 2] = size.z * frameScale.z;
                         } else {
                             this.sizeBuffer[si] = size.x * absScaleX;
                             this.sizeBuffer[si + 1] = size.y * absScaleY;
@@ -1301,7 +1322,12 @@ export class SpriteBatch extends VFXBatch {
             }
 
             if (isMeshRender) {
-                this.writeMeshStretch(firstIndex, index, sharedTransform ? null : particles);
+                this.writeMeshStretch(
+                    firstIndex,
+                    index,
+                    sharedTransform || systemWorldSpace ? null : particles,
+                    turnsWithEmitter
+                );
             }
             const tint = (system as ParticleSystem).tint;
             if (tint !== undefined && index > firstIndex) {
@@ -1647,18 +1673,56 @@ export class SpriteBatch extends VFXBatch {
 
     /**
      * Writes the stretch {@link meshStretch} left in {@link stretch_} to the instances from `first`
-     * to `end`; one whose particle carries its own parent transform, whose size is in world units,
-     * takes none. `particles` is null when none of them can.
+     * to `end`; one whose particle carries its own parent frame takes that frame's instead.
+     * `particles` is null when none of them can.
      */
-    private writeMeshStretch(first: number, end: number, particles: ReadonlyArray<IParticle> | null): void {
-        const m = this.stretch_;
+    private writeMeshStretch(
+        first: number,
+        end: number,
+        particles: ReadonlyArray<IParticle> | null,
+        turnsWithEmitter: boolean
+    ): void {
         const target = this.stretchBuffer!;
         for (let i = first, o = first * 9; i < end; i++, o += 9) {
-            const own = particles !== null && !!(particles[i - first] as SpriteParticle).parentMatrix;
+            const frame = particles !== null ? (particles[i - first] as SpriteParticle).parentMatrix : undefined;
+            const m = frame !== undefined ? this.frameStretch(frame, turnsWithEmitter) : this.stretch_;
             for (let k = 0; k < 9; k++) {
-                target[o + k] = own ? (k % 4 === 0 ? 1 : 0) : m[k];
+                target[o + k] = m[k];
             }
         }
+    }
+
+    /** The unsigned lengths of a parent frame's axes, as an emitter's scale is read. */
+    private frameScale(frame: Matrix4): Vector3 {
+        if (this.frameScaleOf_ !== frame) {
+            this.frameScaleOf_ = frame;
+            const e = frame.elements;
+            this.frameScale_.set(
+                Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]),
+                Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]),
+                Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10])
+            );
+        }
+        return this.frameScale_;
+    }
+
+    /** A parent frame's turn, of length 1 whatever its scale, as an emitter's is read. */
+    private frameTurn(frame: Matrix4): Quaternion {
+        if (this.frameTurnOf_ !== frame) {
+            this.frameTurnOf_ = frame;
+            frame.decompose(this.frameTranslation_, this.frameTurn_, this.frameDecomposedScale_);
+            this.frameTurn_.normalize();
+        }
+        return this.frameTurn_;
+    }
+
+    /** A mesh's stretch in a parent frame, as {@link meshStretch} gives an emitter's. */
+    private frameStretch(frame: Matrix4, turnsWithEmitter: boolean): Float64Array {
+        if (this.frameStretchOf_ !== frame) {
+            this.frameStretchOf_ = frame;
+            SpriteBatch.meshStretch(frame, turnsWithEmitter ? this.frameTurn(frame) : null, null, this.frameStretch_);
+        }
+        return this.frameStretch_;
     }
 
     private static writeQuaternions(

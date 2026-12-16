@@ -352,6 +352,7 @@ export const BehaviorTypes: {[key: string]: BehaviorPlugin} = {
             ['mode', ['number']],
             ['emitProbability', ['number']],
             ['inherit', ['subEmitterInherit']],
+            ['dieWithParent', ['boolean']],
         ],
         loadJSON: EmitSubParticleSystem.fromJSON,
     },
