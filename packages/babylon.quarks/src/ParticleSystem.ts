@@ -348,7 +348,10 @@ export class ParticleSystem implements IParticleSystem {
     readonly store: ParticleStore = new ParticleStore(64);
     /** Where particles are born and which way they start (Unity's Shape module). Default a `SphereEmitter`. */
     emitterShape: EmitterShape;
-    /** The node the system lives at; move, parent or disable it to place or hide the effect. */
+    /**
+     * The node the system lives at; move, parent or disable it to place or hide the effect. After
+     * putting another node here, add the system to its renderer again.
+     */
     emitter: ParticleEmitter;
     /** What the renderer batches on; read it with {@link getRendererSettings}. @internal */
     rendererSettings: VFXBatchSettings;

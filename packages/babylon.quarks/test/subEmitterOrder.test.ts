@@ -134,7 +134,7 @@ describe('sub emitter update order', () => {
         const renderer = new BatchedRenderer('sub-order-2', scene);
         renderer.addSystem(child);
         renderer.addSystem(parent);
-        const order = (renderer as unknown as {orderSystems(): unknown[]}).orderSystems();
+        const order = renderer['orderSystems']().map((slot) => slot.system);
         expect(order.indexOf(parent)).toBeLessThan(order.indexOf(child));
     });
 

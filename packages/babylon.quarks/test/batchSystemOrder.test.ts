@@ -137,6 +137,29 @@ describe('the order of the systems', () => {
         renderer.dispose();
     });
 
+    it('stops every draw of a batch emptied, warmed up and joined by a disabled system between two frames', () => {
+        const renderer = new BatchedRenderer('order', scene);
+        const drawn = [
+            system(0, RenderMode.BillBoard),
+            system(5, RenderMode.BillBoard),
+            system(2.5, RenderMode.BillBoard, {blendMode: 2}),
+        ];
+        for (const each of drawn) renderer.addSystem(each);
+        step(renderer);
+        const batch = renderer.batches[0];
+        expect(drawnZ()).toEqual([5, 2.5, 0]);
+        for (const each of drawn) each.dispose();
+        const next = system(0, RenderMode.BillBoard);
+        next.emitter.setEnabled(false);
+        renderer.warmUp([next]).catch(() => {});
+        renderer.addSystem(next);
+        step(renderer, 40);
+        expect(batch.systems.has(next)).toBe(true);
+        expect(batch.drawnInstances()).toBe(0);
+        expect(drawnZ()).toEqual([]);
+        renderer.dispose();
+    });
+
     it('keeps the batches of systems that are not transparent whole', () => {
         const renderer = new BatchedRenderer('order', scene);
         renderer.addSystem(system(0, RenderMode.BillBoard, {transparent: false}));

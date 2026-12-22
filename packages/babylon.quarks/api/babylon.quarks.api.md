@@ -269,6 +269,8 @@ export class BatchedRenderer extends TransformNode {
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
     releasePrograms(): void;
+    // @internal
+    _rewatchEmitter(system: IParticleSystem): void;
     setDepthTexture(depth: BaseTexture | DepthRenderer | null, options?: DepthTextureOptions): void;
     setMeshLighting(lighting: Partial<MeshLightingSettings>): void;
     simulationBudgetMs: number;
@@ -4195,6 +4197,10 @@ export abstract class VFXBatch {
     protected drawsSoft(): boolean;
     // @internal
     protected drawsWhile(filled: boolean): void;
+    // @internal
+    enabledChanged(): void;
+    // @internal
+    enabledSystems(): readonly IParticleSystem[];
     // @internal (undocumented)
     endWarmUp(request: ProgramRequest): void;
     // @internal (undocumented)
@@ -4210,6 +4216,8 @@ export abstract class VFXBatch {
     protected imageProcessing(): ShaderImageProcessing | null;
     // @internal
     protected abstract readonly initialCapacity: number;
+    // @internal
+    isSettled(): boolean;
     // @internal (undocumented)
     isWarmingUp(): boolean;
     // @internal (undocumented)
@@ -4230,6 +4238,8 @@ export abstract class VFXBatch {
     removeSystem(system: IParticleSystem): void;
     // @internal
     protected abstract resizeBuffers(): void;
+    // @internal
+    rest(): void;
     // @internal
     restoreBuffers(): void;
     // @internal

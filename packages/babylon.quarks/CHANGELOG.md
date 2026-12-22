@@ -6,6 +6,19 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.4.1] — 2026-12-22
+
+### Changed
+
+- **A system whose emitter is disabled costs a frame next to nothing.** `BatchedRenderer.update`
+  used to ask every system whether its emitter is enabled, several times a frame, and refill every
+  batch, so a game that parks hundreds of pooled effects (`EffectPool`) paid for all of them while
+  a handful played. The renderer now follows the emitters' enabled state, their parents' included,
+  and its batches walk the enabled systems only; a batch with none is not filled again once its
+  mesh is out of the frame and its buffers are back at the size they started with. What is drawn
+  does not change: an enabled effect still shows in the frame it is enabled, and a disabled one
+  still holds its particles where they were.
+
 ## [1.4.0] — 2026-12-16
 
 ### Added

@@ -40,6 +40,9 @@ export abstract class VFXBatch {
     private parentNode: Node | null = null;
     /** The systems drawn by this batch. */
     systems: Set<IParticleSystem>;
+    /** Those of {@link systems} whose emitters are enabled, in the same order; see {@link enabledSystems}. */
+    private readonly enabled: IParticleSystem[] = [];
+    private enabledStale = false;
     /** The settings every system in the batch shares, with what the render mode ignores at its default. */
     settings: StoredBatchSettings;
     /** @internal */
@@ -476,11 +479,35 @@ export abstract class VFXBatch {
     /** @internal */
     addSystem(system: IParticleSystem): void {
         this.systems.add(system);
+        this.enabledChanged();
     }
 
     /** @internal */
     removeSystem(system: IParticleSystem): void {
         this.systems.delete(system);
+        this.enabledChanged();
+    }
+
+    /** Called when an emitter of the batch's systems is enabled or disabled. @internal */
+    enabledChanged(): void {
+        this.enabled.length = 0;
+        this.enabledStale = true;
+    }
+
+    /**
+     * The systems whose emitters are enabled: walked each frame in place of all of them, most of
+     * which are parked when effects are pooled. @internal
+     */
+    enabledSystems(): readonly IParticleSystem[] {
+        if (this.enabledStale) {
+            this.enabledStale = false;
+            for (const system of this.systems) {
+                if (system.emitter.visible) {
+                    this.enabled.push(system);
+                }
+            }
+        }
+        return this.enabled;
     }
 
     /**
@@ -491,15 +518,29 @@ export abstract class VFXBatch {
     getVisibleSystems(): IParticleSystem[] {
         const visibleSystems = this.visibleSystems;
         let count = 0;
-        for (const system of this.systems) {
+        for (const system of this.enabledSystems()) {
             // A culled system's particles are off every camera's screen; filling
             // them in would only cost the copy and widen the batch's bounds.
-            if (system.emitter.visible && (system as ParticleSystem).culled !== true) {
+            if ((system as ParticleSystem).culled !== true) {
                 visibleSystems[count++] = system;
             }
         }
         visibleSystems.length = count;
         return visibleSystems;
+    }
+
+    /**
+     * Whether another fill with no emitter enabled would change nothing: fills have taken the mesh
+     * out of the frame, and the buffers are back at the size they started with.
+     * @internal
+     */
+    isSettled(): boolean {
+        return this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING && this.maxParticles <= this.initialCapacity;
+    }
+
+    /** Stands in for the fill of a settled batch: lets go of the systems the last one drew. @internal */
+    rest(): void {
+        this.visibleSystems.length = 0;
     }
 
     /**

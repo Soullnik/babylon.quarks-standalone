@@ -4,6 +4,7 @@ import type {Node} from '@babylonjs/core/node';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Matrix4, Vector3} from 'quarks.core';
 import {quarksNodeId} from './nodeId';
+import type {ParticleSystem} from './ParticleSystem';
 import type {BabylonMetaData, ScalingMode} from './system/types';
 
 const axisLengths = [0, 0, 0];
@@ -427,6 +428,7 @@ export class ParticleEmitter extends TransformNode {
         }
         super.dispose(doNotRecurse, disposeMaterialAndTextures);
         if (systemDisposeDepth > 0) {
+            (this.system as ParticleSystem)._renderer?._rewatchEmitter(this.system);
             return;
         }
         // IParticleSystem (quarks.core) has no dispose(); ParticleSystem does.
