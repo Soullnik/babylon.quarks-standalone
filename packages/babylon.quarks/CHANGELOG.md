@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.4.1] — 2026-12-22
+
 ### Changed
 
 - **A system whose emitter is disabled costs a frame next to nothing.** `BatchedRenderer.update`
