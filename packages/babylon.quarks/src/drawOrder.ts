@@ -49,7 +49,7 @@ export class DrawOrder {
         let count = 0;
         for (let b = 0; b < batches.length; b++) {
             const batch = batches[b];
-            if (batch.systems.size === 0 || !batch.settings.materialTransparent) {
+            if (batch.enabledSystems().length === 0 || !batch.settings.materialTransparent) {
                 continue;
             }
             const systems = batch.getVisibleSystems();
