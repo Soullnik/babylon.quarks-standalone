@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.4.2] — 2026-12-27
+
 ### Changed
 
 - **Parked systems no longer weigh on the playing ones.** Each system added to a `BatchedRenderer` or
