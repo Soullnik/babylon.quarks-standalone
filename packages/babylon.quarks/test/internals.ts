@@ -6,8 +6,9 @@ import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import type {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import type {DataArray} from '@babylonjs/core/types';
+import type {BatchedRenderer} from '../src/BatchedRenderer';
 import type {MaterialTextureRef} from '../src/effectDocumentJSON';
-import type {BabylonMetaData} from '../src/ParticleSystem';
+import type {BabylonMetaData, ParticleSystem} from '../src/ParticleSystem';
 
 // Typed ways for tests to reach what the library keeps internal, instead of casting to `any`.
 
@@ -69,4 +70,18 @@ export function restoreContext(engine: AbstractEngine): Map<DataBuffer, DataArra
     const made = new Map(created.mock.results.map((result, i) => [result.value, created.mock.calls[i][0]]));
     created.mockRestore();
     return made;
+}
+
+/** The systems the renderer's next update steps, in turn. */
+export function stepOrder(renderer: BatchedRenderer): ParticleSystem[] {
+    const order = renderer['updateOrder'];
+    order.settle();
+    const systems: ParticleSystem[] = [];
+    for (let slot = order.first(); slot; slot = order.after(slot)) {
+        systems.push(slot.system as ParticleSystem);
+    }
+    if (order['awake'].items.length !== systems.length) {
+        throw new Error(`the order holds ${order['awake'].items.length} systems and steps ${systems.length}`);
+    }
+    return systems;
 }

@@ -149,9 +149,8 @@ export class EffectPool {
      * A trimmed copy goes the way of {@link dispose}: its systems leave the renderer and are
      * disposed, and its hold on the textures and materials it shares with the template is let
      * go. The template is left alone, and the pool makes new copies from it when it needs them.
-     * Can be called at any time, while copies are playing too, but not from inside the renderer's
-     * update (a `finished` listener, say): like {@link dispose}, it takes systems out of the list
-     * the renderer is going through. Does nothing once the pool is disposed.
+     * Can be called at any time, while copies are playing too. Does nothing once the pool is
+     * disposed.
      *
      * @param count - How many copies the pool may keep. Rounded down; a negative or NaN count
      *   keeps none (but the playing ones). `Infinity` keeps them all.

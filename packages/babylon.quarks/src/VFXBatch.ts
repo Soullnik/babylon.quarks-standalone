@@ -15,6 +15,7 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
+import {OrderedSubset} from './orderedSubset';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
 import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
 import {DepthBinding, softDepthParams} from './softDepth';
@@ -41,8 +42,12 @@ export abstract class VFXBatch {
     /** The systems drawn by this batch. */
     systems: Set<IParticleSystem>;
     /** Those of {@link systems} whose emitters are enabled, in the same order; see {@link enabledSystems}. */
-    private readonly enabled: IParticleSystem[] = [];
-    private enabledStale = false;
+    private readonly enabled = new OrderedSubset<IParticleSystem>(
+        (a, b) => this.placeOf.get(a)! - this.placeOf.get(b)!
+    );
+    /** Each system's place in the order of {@link systems}. */
+    private readonly placeOf = new Map<IParticleSystem, number>();
+    private nextPlace = 0;
     /** The settings every system in the batch shares, with what the render mode ignores at its default. */
     settings: StoredBatchSettings;
     /** @internal */
@@ -478,20 +483,26 @@ export abstract class VFXBatch {
 
     /** @internal */
     addSystem(system: IParticleSystem): void {
-        this.systems.add(system);
-        this.enabledChanged();
+        if (!this.systems.has(system)) {
+            this.systems.add(system);
+            this.placeOf.set(system, this.nextPlace++);
+        }
+        this.setSystemEnabled(system, system.emitter.visible);
     }
 
     /** @internal */
     removeSystem(system: IParticleSystem): void {
+        if (!this.systems.has(system)) {
+            return;
+        }
+        this.setSystemEnabled(system, false);
         this.systems.delete(system);
-        this.enabledChanged();
+        this.placeOf.delete(system);
     }
 
-    /** Called when an emitter of the batch's systems is enabled or disabled. @internal */
-    enabledChanged(): void {
-        this.enabled.length = 0;
-        this.enabledStale = true;
+    /** Called when the emitter of one of the batch's systems is enabled or disabled. @internal */
+    setSystemEnabled(system: IParticleSystem, enabled: boolean): void {
+        this.enabled.set(system, enabled);
     }
 
     /**
@@ -499,15 +510,7 @@ export abstract class VFXBatch {
      * which are parked when effects are pooled. @internal
      */
     enabledSystems(): readonly IParticleSystem[] {
-        if (this.enabledStale) {
-            this.enabledStale = false;
-            for (const system of this.systems) {
-                if (system.emitter.visible) {
-                    this.enabled.push(system);
-                }
-            }
-        }
-        return this.enabled;
+        return this.enabled.items;
     }
 
     /**

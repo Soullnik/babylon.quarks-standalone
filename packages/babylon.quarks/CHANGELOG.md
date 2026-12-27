@@ -6,6 +6,25 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Parked systems no longer weigh on the playing ones.** Each system added to a `BatchedRenderer` or
+  removed from it had the update order of all of them worked out again, and each emitter enabled or
+  disabled had its batch walk every system in it, so in a scene holding thousands of pooled copies
+  (`EffectPool`) one of them cost milliseconds. The renderer now places again only the systems linked
+  to the one that changed, steps those whose emitters are enabled without passing the rest over, and
+  looks a batch up by key rather than comparing with every other. Systems step in the order they did,
+  and what is drawn, and in which order, does not change.
+- **A system takes memory for its particles with the first one it emits,** 16 rows and doubling from
+  there, instead of 64 rows when it is made: about 10 KB less for each system that has not played.
+- `EffectPool.trim` may be called from inside the renderer's update too, a `finished` listener say.
+
+### Fixed
+
+- A step that removed two or more systems already stepped in that frame cost another its step.
+- A sub emitter whose `subParticleSystem` is null, as an effect file can hold it, threw on every update
+  of the renderer. It emits into nothing, like one that is not set.
+
 ## [1.4.1] — 2026-12-22
 
 ### Changed

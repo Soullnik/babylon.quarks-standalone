@@ -17,6 +17,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
+import {stepOrder} from './internals';
 
 /**
  * A sub emitter's particles are created by its parent's behaviors, part way
@@ -134,7 +135,7 @@ describe('sub emitter update order', () => {
         const renderer = new BatchedRenderer('sub-order-2', scene);
         renderer.addSystem(child);
         renderer.addSystem(parent);
-        const order = renderer['orderSystems']().map((slot) => slot.system);
+        const order = stepOrder(renderer);
         expect(order.indexOf(parent)).toBeLessThan(order.indexOf(child));
     });
 
