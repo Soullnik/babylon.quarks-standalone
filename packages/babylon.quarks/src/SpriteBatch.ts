@@ -1874,7 +1874,8 @@ export class SpriteBatch extends VFXBatch {
     }
 
     /**
-     * Continues the sizes by `fraction` of the step they just took, never past zero.
+     * Continues the sizes by `fraction` of the step they just took, never past zero. A frame that
+     * falls before the end of that step has a negative one, and a size on the way there.
      *
      * Size fades to nothing at the end of a life, so the last step before death can point past
      * zero, and a size on the other side of it turns a sprite inside out. One that is below zero
@@ -1888,6 +1889,7 @@ export class SpriteBatch extends VFXBatch {
         fraction: number
     ): void {
         const {size: current, previousSize: previous} = store;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 3) {
             const x = current[o];
             const y = current[o + 1];
@@ -1895,9 +1897,9 @@ export class SpriteBatch extends VFXBatch {
             const nextX = x + (x - previous[o]) * fraction;
             const nextY = y + (y - previous[o + 1]) * fraction;
             const nextZ = z + (z - previous[o + 2]) * fraction;
-            target[base + o] = nextX * x > 0 ? nextX : 0;
-            target[base + o + 1] = nextY * y > 0 ? nextY : 0;
-            target[base + o + 2] = nextZ * z > 0 ? nextZ : 0;
+            target[base + o] = between || nextX * x > 0 ? nextX : 0;
+            target[base + o + 1] = between || nextY * y > 0 ? nextY : 0;
+            target[base + o + 2] = between || nextZ * z > 0 ? nextZ : 0;
         }
     }
 
@@ -1941,6 +1943,7 @@ export class SpriteBatch extends VFXBatch {
     ): void {
         const current = store.color;
         const previous = store.previousColor;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 4) {
             const r = current[o];
             const g = current[o + 1];
@@ -1950,10 +1953,10 @@ export class SpriteBatch extends VFXBatch {
             const nextG = g + (g - previous[o + 1]) * fraction;
             const nextB = b + (b - previous[o + 2]) * fraction;
             const nextA = a + (a - previous[o + 3]) * fraction;
-            target[base + o] = nextR * r > 0 ? nextR : 0;
-            target[base + o + 1] = nextG * g > 0 ? nextG : 0;
-            target[base + o + 2] = nextB * b > 0 ? nextB : 0;
-            target[base + o + 3] = nextA * a > 0 ? nextA : 0;
+            target[base + o] = between || nextR * r > 0 ? nextR : 0;
+            target[base + o + 1] = between || nextG * g > 0 ? nextG : 0;
+            target[base + o + 2] = between || nextB * b > 0 ? nextB : 0;
+            target[base + o + 3] = between || nextA * a > 0 ? nextA : 0;
         }
     }
 

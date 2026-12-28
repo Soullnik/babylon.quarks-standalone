@@ -75,12 +75,12 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A size or colour curve that dips below 0 is 0 there.** `SizeOverLife`, `SizeBySpeed`,
   `ColorOverLife` and `ColorBySpeed` wrote what the curve said. A size on the other side of 0 than the
   start size turned the sprite inside out, or swapped the edges of a swept trail, and a colour below 0
-  darkened an HDR target; for a sprite only on a frame that ended exactly on a simulation step, as it
-  was cut at 0 between two.
+  darkened an HDR target. A sprite showed it only on a frame that ended exactly on a simulation step,
+  as it was cut at 0 between two, but for the size of a sub emitter's particles in local space.
 
 - **A size below 0 that is meant is drawn between two simulation steps too.** A particle mirrored by a
   negative start size, or by a behavior of your own, was only drawn on frames that ended exactly on a
-  step, once any behavior set its size.
+  step, once any behavior set its size. In a sub emitter in local space it always was.
 
 - **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
   particles went on hitting the last ones and a physics resolver was never asked.

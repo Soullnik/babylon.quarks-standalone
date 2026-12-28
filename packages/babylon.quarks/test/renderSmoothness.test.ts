@@ -352,6 +352,39 @@ describe('render-time smoothness', () => {
         });
     });
 
+    it.each(PATHS.slice(0, 2))('draws %s on its way to 0 on a frame just before a step', (_name, worldSpace, sub) => {
+        const system = makeSystem(worldSpace);
+        system.startLife = new ConstantValue(1);
+        const shutter: Behavior = {
+            type: 'Shutter',
+            initialize: () => {},
+            update: (particle) => {
+                const open = particle.age < 0.5 ? 1 : 0;
+                particle.size.set(open, open, open);
+                particle.color.x = open;
+            },
+            frameUpdate: () => {},
+            reset: () => {},
+            clone: () => shutter,
+            toJSON: () => ({type: 'Shutter'}),
+        };
+        system.behaviors.push(shutter);
+        const closing: number[][] = [];
+        drawnOverLife(system, sub, (at, drawn) => {
+            expect([at(0.4), at(0.6)]).toEqual([
+                [1, 1, 1, 1],
+                [0, 0, 0, 0],
+            ]);
+            closing.push(...drawn.filter(([x]) => x > 0 && x < 1));
+        });
+        // Half closed at the least, since the step before is drawn until then.
+        expect(closing.length).toBeGreaterThan(0);
+        for (const drawn of closing) {
+            expect(drawn).toEqual([drawn[0], drawn[0], drawn[0], drawn[0]]);
+            expect(drawn[0]).toBeLessThanOrEqual(0.5);
+        }
+    });
+
     it('does not flash startSize for newborns when residual is negative', () => {
         // SizeOverLife at t=0 is 0 (Smoke-style). Spawn still writes startSize,
         // and previousSize used to snapshot that before behaviors — so a negative
