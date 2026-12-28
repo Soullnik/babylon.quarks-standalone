@@ -16,10 +16,11 @@ and the package's version moves in lockstep with `quarks.core`.
   of the effect with systems of its own to step, sort and fill; here the effect's own systems emit
   for every play, so nine plays cost as many systems as one. Every play runs its own prewarm, start
   delay, bursts, rates, seed, sub emitters and `maxParticles`, and is drawn as a copy placed there
-  would be, turned, scaled or mirrored. What the plays share is what is set on a system: its tint,
-  playback speed and pause; the systems are not culled. Unity places one system anew for each `Emit`;
-  Niagara spawns from a Data Channel. The Burning Field demo sets 25 tiles on fire with the four
-  systems of one.
+  would be, turned, scaled or mirrored. Its way counts from its placement, so a projectile trails
+  from the muzzle, where a copy leaves out what it flew before its first update. What the plays share
+  is what is set on a system: its tint, playback speed and pause; the systems are not culled. Unity
+  places one system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo
+  sets 25 tiles on fire with the four systems of one.
 - **`ParticleSystem.cameraOffset`: draws each particle nearer to the camera** along its line of sight,
   or farther when negative, as Niagara's Camera Offset does: a glow that stays behind a character
   whichever way the camera turns. In the emitter's units, so it scales with the effect. It works in

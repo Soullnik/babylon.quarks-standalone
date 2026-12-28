@@ -138,9 +138,13 @@ export class SharedEffect {
      * Starts the effect at `placement`, from its beginning, with the renderer's next update. Parts
      * left out are the effect root's own, as they were when the `SharedEffect` was made.
      *
+     * A move of the play's root from there is motion from the first: it trails emission over
+     * distance and inherits velocity. With no `placement` the play starts wherever the update finds
+     * its root, so place that right after.
+     *
      * @throws Error when the `SharedEffect`, or its effect, is disposed.
      */
-    play(placement: EffectPlacement = {}): EffectPlay {
+    play(placement?: EffectPlacement): EffectPlay {
         if (this.disposed) {
             throw new Error('SharedEffect.play: the effect has been disposed');
         }
@@ -151,10 +155,13 @@ export class SharedEffect {
             }
         }
         const stand = this.spare.pop() ?? new PlayStand(this.effect, this.systems);
-        placeEffect(stand.root, placement, this.rest);
+        placeEffect(stand.root, placement ?? {}, this.rest);
         const play = new SharedPlay(stand, this.systems, this.clearPlay);
         for (const {system, emission} of stand.layers) {
             system._rollPlay(emission, play);
+        }
+        if (placement !== undefined) {
+            stand.startHere();
         }
         this.starting.push(play);
         return play;

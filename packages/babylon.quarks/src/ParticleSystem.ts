@@ -2392,6 +2392,7 @@ export class ParticleSystem implements IParticleSystem {
                 continue;
             }
             emission.cold = false;
+            emission.previousWorldPos = undefined;
             // The others' clocks are at now, which the steps have to end at rather than go past.
             const steps = Math.round(this.prewarmSeconds() / SIMULATION_STEP);
             const past = this.particleNum > 0 ? steps * SIMULATION_STEP : 0;

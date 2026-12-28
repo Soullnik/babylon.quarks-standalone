@@ -453,6 +453,62 @@ describe('SharedEffect', () => {
         return particles.sort();
     }
 
+    it.each([
+        ['from where it was placed', true, 0, [1, 2, 3, 4]],
+        ['from where the first update finds it, with no placement', false, 0, []],
+        ['from the end of its start delay', true, 0.05, []],
+    ])('trails emission over distance %s', (_name, placed, delay, trail) => {
+        const system = makeSystem(stage.scene, {
+            worldSpace: true,
+            startDelay: new ConstantValue(delay),
+            startSpeed: new ConstantValue(0),
+            startLife: new ConstantValue(5),
+            emissionBursts: [],
+            emissionOverDistance: new ConstantValue(1),
+        });
+        const root = new TransformNode('trail', stage.scene);
+        system.emitter.parent = root;
+        QuarksUtil.addToBatchRenderer(root, stage.renderer);
+        const shared = new SharedEffect(root);
+        const play = placed ? shared.play({position: new Vector3(0, 0, 0)}) : shared.play();
+        play.root.position.x = 4;
+        stage.run(1, 2 * FRAME);
+        const xs = (): number[] => places(stage).map(([x]) => x);
+        expect(xs()).toEqual(trail);
+        stage.run(8);
+        play.root.position.x = 6;
+        stage.run(1);
+        expect(xs()).toEqual([...trail, 5, 6]);
+    });
+
+    it('counts the way from where the node it is placed on was put in the same frame', () => {
+        const system = spark({worldSpace: true, emissionBursts: [], emissionOverDistance: new ConstantValue(1)});
+        const shared = share(system);
+        const world = new TransformNode('world', stage.scene);
+        const muzzle = new TransformNode('muzzle', stage.scene);
+        muzzle.parent = world;
+        stage.run(2);
+        muzzle.computeWorldMatrix(true);
+        world.position.x = 50;
+        const play = shared.play({parent: muzzle});
+        stage.run(1);
+        expect(aliveIn(play)).toEqual([]);
+        world.position.x = 53;
+        stage.run(1);
+        expect(aliveIn(play)).toHaveLength(3);
+    });
+
+    it('gives what is born in the first frame the velocity it was moved with', () => {
+        const system = spark({worldSpace: true, startSpeed: new ConstantValue(0)});
+        system.addBehavior(new InheritVelocity(new ConstantValue(1), 'initial'));
+        const play = share(system).play(at(0));
+        play.root.position.x += 1;
+        stage.run(1);
+        play.forEachParticle(({velocity}) => expect(velocity.x).toBeCloseTo(1 / FRAME, 3));
+        expect(play.root.position.x).toBe(1);
+        expect(system.particleNum).toBe(1);
+    });
+
     const loop: Settings = {...course, looping: true, prewarm: true, startDelay: new ConstantValue(0.2)};
 
     it.each(looks)('prewarms a play of %s as a copy of its own is, frame by frame', (_name, settings) => {
@@ -536,7 +592,7 @@ describe('SharedEffect', () => {
         expect(aliveIn(first)).toEqual([]);
     });
 
-    it('starts a play where its node is by its first step, as a copy does', () => {
+    it('starts a play given no placement where its node is by its first step, as a copy does', () => {
         const trails = [true, false].map((asCopy) => {
             const at = makeStage();
             const effect = makeEffect(
@@ -549,11 +605,11 @@ describe('SharedEffect', () => {
                     emissionOverDistance: new ConstantValue(10),
                 })
             );
-            const place: EffectPlacement = {position: new Vector3(4, 0, 0)};
             const root = asCopy
-                ? new EffectPool(effect, {renderer: at.renderer}).acquire(place)!
-                : new SharedEffect(effect).play(place).root;
+                ? new EffectPool(effect, {renderer: at.renderer}).acquire()!
+                : new SharedEffect(effect).play().root;
             effect.setEnabled(false);
+            root.position.x = 4;
             for (let i = 0; i < 4; i++) {
                 root.position.x += 0.5;
                 // The first step comes in the frame it is placed in, before a render.
@@ -855,12 +911,13 @@ describe('SharedEffect', () => {
                 const roots: TransformNode[] = [];
                 const frames: number[][][] = [];
                 for (let i = 0; i < 24; i++) {
+                    // Those placed in an earlier frame: a copy takes no notice of a move before its first update.
+                    roots.forEach((root, r) => (root.position.x += 0.02 * (r + 1)));
                     // One after another, so that their particles are of different ages.
                     if (i % 4 === 0 && roots.length < placements.length) {
                         const place = placements[roots.length];
                         roots.push(shared?.play(place).root ?? pool.acquire(place)!);
                     }
-                    roots.forEach((root, r) => (root.position.x += 0.02 * (r + 1)));
                     at.run(1);
                     frames.push(drawn(at));
                 }

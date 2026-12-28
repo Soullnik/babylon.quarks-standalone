@@ -73,6 +73,16 @@ export class PlayEmission implements EmissionState {
         this.frame.copy(this.placed.refresh(mode));
     }
 
+    /** Counts the way to where the first frame finds the play as moved, from where it is now. */
+    startHere(mode: ScalingMode): void {
+        this.follow(mode);
+        const e = this.frame.elements;
+        this.position.set(e[12], e[13], e[14]);
+        this.stood = true;
+        this.motion.startAt(this.frame);
+        (this.previousWorldPos ??= new Vector3()).copy(this.position);
+    }
+
     /** Before the steps of a frame `seconds` long. */
     beginFrame(seconds: number, steps: number): void {
         const matrix = this.placed.matrix;
@@ -100,6 +110,8 @@ export class PlayEmission implements EmissionState {
         }
         if (this.delayLeft > delta / 2) {
             this.delayLeft -= delta;
+            // The way it goes meanwhile is owed no particles.
+            this.previousWorldPos = undefined;
             return false;
         }
         return true;

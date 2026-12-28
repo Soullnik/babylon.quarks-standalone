@@ -38,6 +38,14 @@ export class PlayStand {
         this.follow();
     }
 
+    /** Has the emissions count the way they go from where the root is now. */
+    startHere(): void {
+        this.start();
+        for (const {system, emission} of this.layers) {
+            emission.startHere(system.scalingMode);
+        }
+    }
+
     /** Brings the emissions along when the root has moved. */
     follow(): void {
         const flag = this.root.getWorldMatrix().updateFlag;
