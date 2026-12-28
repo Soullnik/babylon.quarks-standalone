@@ -1806,6 +1806,37 @@ describe('with a device', () => {
             }
         });
 
+        it('are no larger for an answer that comes late than for one that comes at once', async () => {
+            gpu.newborn = ({velocity, size}) => {
+                velocity[0] = 3;
+                size.fill(0.5);
+            };
+            const reach = async (late: boolean) => {
+                const simulation = simulate({startSpeed: new ConstantValue(3), startSize: new ConstantValue(0.5)});
+                spawn(simulation, 4);
+                step(simulation);
+                draw(simulation);
+                if (!late) {
+                    await gpu.settleReads();
+                }
+                for (let i = 0; i < 12; i++) {
+                    step(simulation);
+                }
+                draw(simulation);
+                if (late) {
+                    await gpu.settleReads();
+                }
+                const {bounds} = simulation['system'];
+                expect(bounds.valid).toBe(true);
+                return [...box(simulation['system']), bounds.maxSize, bounds.padding];
+            };
+            const prompt = await reach(false);
+            expect(await reach(true)).toEqual(prompt.map((value) => expect.closeTo(value, 5)));
+            // As far as they fly in 13 steps, their size, and some margin.
+            expect(prompt[7]).toBeGreaterThan((3 * 13) / 60);
+            expect(prompt[7]).toBeLessThan(3);
+        });
+
         it('take particles that speed up as far the second time a system fills as the first', async () => {
             // Sent off at no speed, and found at 30 when they are measured.
             gpu.newborn = ({velocity}) => (velocity[0] = 30);

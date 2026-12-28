@@ -269,8 +269,8 @@ describe('render-time smoothness', () => {
 
     /**
      * Plays a system of one particle that lives 1 s, on frames that end on a step and on frames that
-     * end between two, and has `check` look at the size and the red drawn after so many seconds, or
-     * on every frame.
+     * end between two, and has `check` look at the size and the colour drawn after so many seconds,
+     * or on every frame.
      */
     function drawnOverLife(
         system: ParticleSystem,
@@ -287,7 +287,7 @@ describe('render-time smoothness', () => {
             const drawn: number[][] = [];
             for (let time = 0; time < 1; time += delta) {
                 renderer.update(delta);
-                drawn.push([...batch.sizeBuffer.subarray(0, 3), batch.colorBuffer[0]]);
+                drawn.push([...batch.sizeBuffer.subarray(0, 3), ...batch.colorBuffer.subarray(0, 4)]);
                 if (system.particleNum > 0) {
                     // Written particle by particle from the next frame on.
                     system.onlyUsedByOther = sub;
@@ -308,20 +308,26 @@ describe('render-time smoothness', () => {
             const colour = new Gradient(
                 [
                     [new QVector3(1, 1, 1), 0],
-                    [new QVector3(-1, 1, 1), 1],
+                    [new QVector3(-1, -1, -1), 1],
                 ],
-                [[1, 0]]
+                [
+                    [1, 0],
+                    [-1, 1],
+                ]
             );
+            const mirrored = worldSpace ? 1 : -1;
             system.behaviors.push(
                 new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, -1, 0), 0]])),
                 new ColorOverLife(colour)
             );
             drawnOverLife(system, sub, (at, drawn) => {
                 // Not on the frame either on which the last step points past 0.
-                expect(Math.min(...drawn.map(([, y, , red]) => Math.min(y, red)))).toBe(0);
-                expect(at(0.2)[1]).toBeGreaterThan(0.5);
-                expect(at(0.2)[0]).toBeCloseTo(at(0.2)[1] * (worldSpace ? 1 : -1), 5);
-                expect(at(0.75)).toEqual([0, 0, 0, 0]);
+                expect(Math.min(...drawn.flatMap(([x, ...others]) => [x * mirrored, ...others])) + 0).toBe(0);
+                const [x, y, z, ...rgba] = at(0.2);
+                expect(y).toBeGreaterThan(0.5);
+                expect([x, z]).toEqual([y * mirrored, y]);
+                rgba.forEach((channel) => expect(channel).toBeCloseTo(0.6, 1));
+                expect(at(0.75)).toEqual([0, 0, 0, 0, 0, 0, 0]);
             });
         }
     );
@@ -363,7 +369,7 @@ describe('render-time smoothness', () => {
                 update: (particle) => {
                     const open = particle.age < 0.5 ? 1 : 0;
                     particle.size.set(open, open || -0.2, open);
-                    particle.color.x = open;
+                    particle.color.set(open, open, open, open);
                 },
                 frameUpdate: () => {},
                 reset: () => {},
@@ -373,15 +379,15 @@ describe('render-time smoothness', () => {
             system.behaviors.push(shutter);
             const closing: number[][] = [];
             drawnOverLife(system, sub, (at, drawn) => {
-                expect(at(0.4)).toEqual([1, 1, 1, 1]);
-                expect(at(0.6)).toEqual([0, Math.fround(-0.2), 0, 0]);
+                expect(at(0.4)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+                expect(at(0.6)).toEqual([0, Math.fround(-0.2), 0, 0, 0, 0, 0]);
                 closing.push(...drawn.filter(([x]) => x > 0 && x < 1));
             });
             // Half closed at the least, since the step before is drawn until then.
             expect(closing.length).toBeGreaterThan(0);
             for (const drawn of closing) {
-                const [x, y, z, red] = drawn;
-                expect([z, red]).toEqual([x, x]);
+                const [x, y, ...others] = drawn;
+                expect(others).toEqual([x, x, x, x, x]);
                 expect(y).toBeCloseTo(1.2 * x - 0.2, 5);
                 expect(x).toBeLessThanOrEqual(0.5);
             }

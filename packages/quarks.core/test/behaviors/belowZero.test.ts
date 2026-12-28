@@ -24,6 +24,7 @@ import {
 } from '../../src';
 
 const system = {worldSpace: false, emitter: {matrixWorld: new Matrix4()}} as unknown as IParticleSystem;
+type Rgba = [number, number, number, number];
 const COUNT = 8;
 const DELTA = 1 / 60;
 
@@ -56,9 +57,10 @@ const gradient = () =>
             [-1, 1],
         ]
     );
-/** Between a colour and its opposite, by a roll that is the same for every particle here. */
-const range = () =>
-    new ColorRange(new Vector4(1, 1, 1, 1), new Vector4(-1, 1, -1, 1)) as unknown as FunctionColorGenerator;
+/** Between white and another colour, by a roll that is the same for every particle here. */
+const range = (...rgba: Rgba) =>
+    new ColorRange(new Vector4(1, 1, 1, 1), new Vector4(...rgba)) as unknown as FunctionColorGenerator;
+const constantColor = (...rgba: Rgba) => new ConstantColor(new Vector4(...rgba)) as unknown as FunctionColorGenerator;
 
 const RUNS: Array<[string, (behaviors: Behavior[], particles: SpriteParticle[]) => void]> = [
     ['one by one', (behaviors, particles) => behaviors.forEach((b) => particles.forEach((p) => b.update(p, DELTA)))],
@@ -133,11 +135,33 @@ describe.each(RUNS)('curves below 0, %s', (_run, run) => {
         particles.forEach(({color}) => expect(color.z).toBeCloseTo(1, 6));
     });
 
+    it('leave a colour none of its channels, if all of them are below 0', () => {
+        const fading = new Gradient(
+            [
+                [new Vector3(1, 1, 1), 0],
+                [new Vector3(-1, -1, -1), 1],
+            ],
+            [
+                [1, 0],
+                [-1, 1],
+            ]
+        );
+        const particles = play([new ColorOverLife(fading), new SizeOverLife(falling())]);
+        const rgba = particles.map(({color}) => [color.x, color.y, color.z, color.w]);
+        rgba[1].forEach((channel) => expect(channel).toBeGreaterThan(0.3));
+        expect(rgba[COUNT - 1]).toEqual([0, 0, 0, 0]);
+    });
+
     it.each([
         ['a range', range],
-        ['a constant', () => new ConstantColor(new Vector4(-1, 1, -1, 1)) as unknown as FunctionColorGenerator],
+        ['a constant', constantColor],
     ])('leave a colour from %s without that channel', (_name, make) => {
-        const [{color}] = play([new ColorOverLife(make()), new SizeOverLife(falling())]);
-        expect([color.x, color.y, color.z, color.w]).toEqual([0, 0.5, 0, 1]);
+        const drawn = (...rgba: Rgba) => {
+            const [{color}] = play([new ColorOverLife(make(...rgba)), new SizeOverLife(falling())]);
+            return [color.x, color.y, color.z, color.w];
+        };
+        expect(drawn(-1, 1, -1, 1)).toEqual([0, 0.5, 0, 1]);
+        const [x, y, z, w] = drawn(1, -1, 1, -1);
+        expect([x, y, z, w]).toEqual([1, 0, 2, 0]);
     });
 });

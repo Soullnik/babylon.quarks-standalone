@@ -30,8 +30,6 @@ const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader'];
 const SOFTWARE_SLACK = 0.05;
 /** Longest a single case may take before the run is given up on. */
 const STALL = 90 * 1000;
-/** The dev server has no icon for the page. */
-const NOISE = /favicon/;
 /** Warnings that count: Babylon's of an error on the GPU, and the library's. Browsers have others of their own. */
 const COUNTS = /uncaptured error|\[babylon\.quarks\]/;
 const started = Date.now();
@@ -66,7 +64,7 @@ const problems = new Set();
 /** The case the page said it was at last, which may be stuck in it. */
 let running = 'none of them';
 const note = (problem) => {
-    if (!NOISE.test(problem)) problems.add(problem.slice(0, 2000));
+    problems.add(problem.slice(0, 2000));
 };
 page.on('pageerror', (e) => note(`pageerror: ${e.message}`));
 page.on('console', (m) => {
