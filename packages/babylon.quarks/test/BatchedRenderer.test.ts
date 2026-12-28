@@ -41,7 +41,7 @@ describe('BatchedRenderer', () => {
         const renderer = new BatchedRenderer('batcher-scene', scene);
         const system = new ParticleSystem({scene: other, shape: new PointEmitter()});
         expect(() => renderer.addSystem(system)).toThrow('the system belongs to another scene');
-        expect(renderer['systems']).toHaveLength(0);
+        expect(renderer['slotOf'].size).toBe(0);
         system.dispose();
         renderer.dispose();
         other.dispose();
@@ -78,6 +78,59 @@ describe('BatchedRenderer', () => {
         renderer.updateSystem(a);
 
         expect(renderer.batches.length).toBe(2);
+    });
+
+    it('draws the last of a batch to take its settings last', () => {
+        const renderer = new BatchedRenderer('batcher-last', scene);
+        const three = [createSystem(), createSystem(), createSystem()];
+        for (const each of three) renderer.addSystem(each);
+        const batch = renderer.batches[0];
+        // Each takes them in its first step, and the last added steps first.
+        renderer.update(1 / 60);
+        expect(batch.enabledSystems()).toEqual([three[2], three[1], three[0]]);
+
+        three[1].materialColorScale = 1;
+        renderer.update(1 / 60);
+        expect(batch.enabledSystems()).toEqual([three[2], three[0], three[1]]);
+        expect([...batch.systems]).toEqual(batch.enabledSystems());
+    });
+
+    it('finds a batch by the live parameters it has now, not those it was made with', () => {
+        const renderer = new BatchedRenderer('batcher-live', scene);
+        const changed = createSystem();
+        renderer.addSystem(changed);
+        const batch = renderer.batches[0];
+        changed.materialColorScale = 3;
+        renderer.updateSystem(changed);
+        expect(renderer.batches).toEqual([batch]);
+
+        const bright = createSystem();
+        bright.materialColorScale = 3;
+        const plain = createSystem();
+        renderer.addSystem(bright);
+        renderer.addSystem(plain);
+        expect([...batch.systems]).toEqual([changed, bright]);
+        expect(renderer.batches).toHaveLength(2);
+    });
+
+    it('makes a batch anew after the one with its settings was reclaimed, beside another alike', () => {
+        const renderer = new BatchedRenderer('batcher-again', scene);
+        const stays = createSystem();
+        const leaves = createSystem();
+        leaves.materialColorScale = 3;
+        renderer.addSystem(stays);
+        renderer.addSystem(leaves);
+        const [kept, reclaimed] = renderer.batches;
+        renderer.deleteSystem(leaves);
+        for (let i = 0; i < 200; i++) renderer.update(1 / 60);
+        expect(renderer.batches).toEqual([kept]);
+
+        renderer.addSystem(leaves);
+        expect(renderer.batches).toHaveLength(2);
+        expect(renderer.batches[1]).not.toBe(reclaimed);
+        const joins = createSystem();
+        renderer.addSystem(joins);
+        expect(kept.systems.has(joins)).toBe(true);
     });
 
     it('adapts quality factor when frame budget is exceeded', () => {

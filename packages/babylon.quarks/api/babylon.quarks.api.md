@@ -264,7 +264,7 @@ export class BatchedRenderer extends TransformNode {
     }>;
     getMeshLighting(): MeshLightingSettings;
     // @internal
-    _invalidateUpdateOrder(): void;
+    _invalidateUpdateOrder(system: IParticleSystem): void;
     get liveParticleCount(): number;
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
@@ -4198,8 +4198,6 @@ export abstract class VFXBatch {
     // @internal
     protected drawsWhile(filled: boolean): void;
     // @internal
-    enabledChanged(): void;
-    // @internal
     enabledSystems(): readonly IParticleSystem[];
     // @internal (undocumented)
     endWarmUp(request: ProgramRequest): void;
@@ -4252,6 +4250,8 @@ export abstract class VFXBatch {
     protected readonly runSequences: number[];
     // @internal (undocumented)
     protected scene: Scene;
+    // @internal
+    setSystemEnabled(system: IParticleSystem, enabled: boolean): void;
     settings: StoredBatchSettings;
     // @internal
     settleLoads(): void;

@@ -15,7 +15,10 @@
  * here would add an indirection rather than remove one.
  */
 export class ParticleStore {
+    /** Stands for a column that is not kept; a kept one of a store without rows is another empty array. */
     private static readonly EMPTY = new Float32Array(0);
+    /** Rows a store made without any takes with its first particle. */
+    private static readonly FIRST_ROWS = 16;
 
     /** Number of particle rows the arrays can hold. */
     capacity: number;
@@ -154,8 +157,9 @@ export class ParticleStore {
     /** Values per row in {@link customData}: two `vec4` streams. */
     static readonly CUSTOM_DATA_STRIDE = 8;
 
+    /** @param capacity - Rows to start with; 0 takes no memory until the first particle. */
     constructor(capacity = 64) {
-        this.capacity = Math.max(1, capacity);
+        this.capacity = Math.max(0, capacity);
         this.position = new Float32Array(this.capacity * 3);
         this.previousPosition = new Float32Array(this.capacity * 3);
         this.previousSize = new Float32Array(this.capacity * 3);
@@ -184,7 +188,7 @@ export class ParticleStore {
         if (count <= this.capacity) {
             return false;
         }
-        let capacity = this.capacity;
+        let capacity = this.capacity || ParticleStore.FIRST_ROWS;
         while (capacity < count) {
             capacity *= 2;
         }
@@ -195,14 +199,14 @@ export class ParticleStore {
         if (!sizeAliased) {
             this.previousSize = ParticleStore.grow(this.previousSize, capacity * 3);
         }
-        if (this.previousVelocity.length > 0) {
+        if (this.previousVelocity !== ParticleStore.EMPTY) {
             this.previousVelocity = ParticleStore.grow(this.previousVelocity, capacity * 3);
         }
-        if (this.animatedVelocity.length > 0) {
+        if (this.animatedVelocity !== ParticleStore.EMPTY) {
             this.animatedVelocity = ParticleStore.grow(this.animatedVelocity, capacity * 3);
             this.previousAnimatedVelocity = ParticleStore.grow(this.previousAnimatedVelocity, capacity * 3);
         }
-        if (this.rotationQuaternion.length > 0) {
+        if (this.rotationQuaternion !== ParticleStore.EMPTY) {
             const previousLength = this.rotationQuaternion.length;
             this.rotationQuaternion = ParticleStore.grow(this.rotationQuaternion, capacity * 4);
             this.angularVelocityQuaternion = ParticleStore.grow(this.angularVelocityQuaternion, capacity * 4);
@@ -214,7 +218,7 @@ export class ParticleStore {
         if (!colorAliased) {
             this.previousColor = ParticleStore.grow(this.previousColor, capacity * 4);
         }
-        if (this.customData.length > 0) {
+        if (this.customData !== ParticleStore.EMPTY) {
             const length = capacity * ParticleStore.CUSTOM_DATA_STRIDE;
             this.customData = ParticleStore.grow(this.customData, length);
             this.previousCustomData = ParticleStore.grow(this.previousCustomData, length);
@@ -254,7 +258,7 @@ export class ParticleStore {
      * leaves every particle's view of it pointing at the old one.
      */
     keepPreviousVelocity(): boolean {
-        if (this.previousVelocity.length >= this.capacity * 3) {
+        if (this.previousVelocity !== ParticleStore.EMPTY) {
             return false;
         }
         this.previousVelocity = new Float32Array(this.capacity * 3);
@@ -267,7 +271,7 @@ export class ParticleStore {
      * its view of it until rebound.
      */
     keepAnimatedVelocity(): boolean {
-        if (this.animatedVelocity.length >= this.capacity * 3) {
+        if (this.animatedVelocity !== ParticleStore.EMPTY) {
             return false;
         }
         this.animatedVelocity = new Float32Array(this.capacity * 3);
@@ -281,10 +285,10 @@ export class ParticleStore {
      * its view of them until rebound.
      */
     keepCustomData(): boolean {
-        const length = this.capacity * ParticleStore.CUSTOM_DATA_STRIDE;
-        if (this.customData.length >= length) {
+        if (this.customData !== ParticleStore.EMPTY) {
             return false;
         }
+        const length = this.capacity * ParticleStore.CUSTOM_DATA_STRIDE;
         this.customData = new Float32Array(length);
         this.previousCustomData = new Float32Array(length);
         return true;
@@ -353,7 +357,7 @@ export class ParticleStore {
      * which means views already bound to the store need re-binding.
      */
     ensureQuaternionColumns(): boolean {
-        if (this.rotationQuaternion.length >= this.capacity * 4) {
+        if (this.rotationQuaternion !== ParticleStore.EMPTY) {
             return false;
         }
         this.rotationQuaternion = new Float32Array(this.capacity * 4);

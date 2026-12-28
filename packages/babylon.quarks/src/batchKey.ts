@@ -223,6 +223,15 @@ export function batchSettingsEqual(a: StoredBatchSettings, b: StoredBatchSetting
     return shaderKeyEqual(a, b) && liveParamsEqual(a, b);
 }
 
+/**
+ * A key to look batches up by. Settings one batch draws have one key; others may share it. It holds
+ * parts of the shader key alone, so a batch keeps its key when its live parameters change.
+ */
+export function batchLookupKey(settings: StoredBatchSettings): string {
+    const {renderMode, renderOrder, renderingGroupId, materialBlendMode, texture, instancingGeometry} = settings;
+    return `${renderMode} ${renderOrder} ${renderingGroupId} ${materialBlendMode} ${texture?.uniqueId} ${instancingGeometry.length}`;
+}
+
 /** True when both pivots put the quad in the same place; a missing pivot is zero. */
 function pivotEqual(a: Vector3Like | undefined, b: Vector3Like | undefined): boolean {
     return (a?.x ?? 0) === (b?.x ?? 0) && (a?.y ?? 0) === (b?.y ?? 0) && (a?.z ?? 0) === (b?.z ?? 0);

@@ -3,13 +3,24 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantColor, ConstantValue, PointEmitter, Vector4} from 'quarks.core';
+import {
+    ColorOverLife,
+    ConstantColor,
+    ConstantValue,
+    Vector3 as CoreVector3,
+    EmitSubParticleSystem,
+    Gradient,
+    PointEmitter,
+    SubParticleEmitMode,
+    Vector4,
+} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {EffectPool} from '../src/EffectPool';
 import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode, VFXBatch} from '../src/VFXBatch';
+import {stepOrder} from './internals';
 
 const FRAME = 1 / 60;
 const SETTLED = VFXBatch.IDLE_FRAMES_BEFORE_HIDING + 2;
@@ -191,23 +202,182 @@ describe('systems whose emitters are disabled', () => {
         expect(batch['maxParticles']).toBe(batch['initialCapacity']);
     });
 
-    it('enabled by a system stepped before them, are stepped in the same frame', () => {
-        const first = system();
-        const second = system();
-        renderer.addSystem(first);
-        renderer.addSystem(second);
-        // The renderer steps the later of two unrelated systems first.
-        const [leads, follows] = [second, first];
-        follows.emitter.setEnabled(false);
-        run(1);
-        const step = jest.spyOn(follows, 'update');
-        const lead = leads.update.bind(leads);
-        jest.spyOn(leads, 'update').mockImplementation((...args) => {
-            lead(...args);
-            follows.emitter.setEnabled(true);
+    /** Runs `during` at the end of every step of `stepped`. */
+    function inEachStepOf(stepped: ParticleSystem, during: () => void): void {
+        const step = stepped.update.bind(stepped);
+        jest.spyOn(stepped, 'update').mockImplementation((...args) => {
+            step(...args);
+            during();
         });
+    }
+
+    it('enabled from inside a step, are stepped in the same frame when their turn is still to come', () => {
+        const three = [system(), system(), system()];
+        for (const each of three) renderer.addSystem(each);
+        const [waking, wakes, woken] = stepOrder(renderer);
+        for (const each of [waking, woken]) each.emitter.setEnabled(false);
+        run(1);
+        const steps = [waking, woken].map((each) => jest.spyOn(each, 'update'));
+        inEachStepOf(wakes, () => [waking, woken].forEach((each) => each.emitter.setEnabled(true)));
+        run(1);
+        expect(steps.map((step) => step.mock.calls.length)).toEqual([0, 1]);
+        run(1);
+        expect(steps.map((step) => step.mock.calls.length)).toEqual([1, 2]);
+    });
+
+    it('disabled and enabled again after their step, are not stepped twice in a frame', () => {
+        const toggled = system();
+        renderer.addSystem(toggled);
+        let steps = 0;
+        inEachStepOf(toggled, () => {
+            steps++;
+            toggled.emitter.setEnabled(false);
+            toggled.emitter.setEnabled(true);
+        });
+        run(3);
+        expect(steps).toBe(3);
+    });
+
+    describe.each([
+        ['target, parent, waker', [0, 1, 2]],
+        ['target, waker, parent', [0, 2, 1]],
+        ['parent, target, waker', [1, 0, 2]],
+        ['parent, waker, target', [1, 2, 0]],
+        ['waker, target, parent', [2, 0, 1]],
+        ['waker, parent, target', [2, 1, 0]],
+    ])('enabled from inside a step while the target of their sub emitter plays, added as %s', (_name, order) => {
+        let target: ParticleSystem;
+        let middle: ParticleSystem;
+        let parent: ParticleSystem;
+
+        /** `parent` emits into `middle`, and that into `target`; the two are off until the third step of a fourth. */
+        beforeEach(() => {
+            const blue = new Gradient([[new CoreVector3(0, 0, 1), 0]], [[1, 0]]);
+            target = system();
+            middle = system();
+            parent = system();
+            for (const fed of [target, middle]) {
+                fed.onlyUsedByOther = true;
+                fed.addBehavior(new ColorOverLife(blue));
+            }
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, middle.emitter, SubParticleEmitMode.Birth));
+            middle.addBehavior(new EmitSubParticleSystem(middle, false, target.emitter, SubParticleEmitMode.Birth));
+            const waker = system();
+            let steps = 0;
+            inEachStepOf(waker, () => {
+                if (++steps === 3) {
+                    parent.emitter.setEnabled(true);
+                    middle.emitter.setEnabled(true);
+                }
+            });
+            const trio = [[target], [parent, middle], [waker]];
+            for (const index of order) for (const each of trio[index]) renderer.addSystem(each);
+        });
+
+        it.each([1, 2])('never leave a particle drawn as it was born, %i steps a frame', (steps) => {
+            for (const each of [parent, middle]) each.emitter.setEnabled(false);
+            let born = 0;
+            for (let frame = 0; frame < 20; frame++) {
+                renderer.update(FRAME * steps);
+                for (const fed of [target, middle]) {
+                    const colors = fed.particles.slice(0, fed.particleNum).map((particle) => particle.color.x);
+                    expect(colors).toEqual(colors.map(() => 0));
+                    born += colors.length;
+                }
+            }
+            expect(born).toBeGreaterThan(0);
+        });
+
+        it('step by the next frame', () => {
+            run(2);
+            for (const each of [parent, middle]) each.emitter.setEnabled(false);
+            const step = jest.spyOn(parent, 'update');
+            run(2);
+            expect(step).toHaveBeenCalled();
+        });
+    });
+
+    it('that emit into each other, take turns every frame once enabled from inside a step', () => {
+        const [first, second, wakes] = [system(), system(), system()];
+        first.addBehavior(new EmitSubParticleSystem(first, false, second.emitter, SubParticleEmitMode.Birth));
+        second.addBehavior(new EmitSubParticleSystem(second, false, first.emitter, SubParticleEmitMode.Birth));
+        for (const each of [first, second, wakes]) renderer.addSystem(each);
+        first.emitter.setEnabled(false);
+        inEachStepOf(wakes, () => first.emitter.setEnabled(true));
+        run(2);
+        const steps = [first, second].map((each) => jest.spyOn(each, 'update'));
+        run(3);
+        for (const step of steps) expect(step).toHaveBeenCalledTimes(3);
+    });
+
+    it('added from inside a step, start with the next frame', () => {
+        const adds = system();
+        const added = system();
+        renderer.addSystem(adds);
+        const step = jest.spyOn(added, 'update');
+        inEachStepOf(adds, () => renderer.addSystem(added));
+        run(1);
+        expect(step).not.toHaveBeenCalled();
         run(1);
         expect(step).toHaveBeenCalledTimes(1);
+    });
+
+    it('removed from inside a step before their own, are not stepped', () => {
+        const [first, second] = [system(), system()];
+        for (const each of [first, second]) renderer.addSystem(each);
+        const order = stepOrder(renderer);
+        const step = jest.spyOn(order[1], 'update');
+        inEachStepOf(order[0], () => renderer.deleteSystem(order[1]));
+        run(1);
+        expect(step).not.toHaveBeenCalled();
+        expect(stepOrder(renderer)).toHaveLength(1);
+    });
+
+    it('removed several at once from inside a step, cost no other its turn', () => {
+        const five = Array.from({length: 5}, () => system());
+        for (const each of five) renderer.addSystem(each);
+        const order = stepOrder(renderer);
+        const steps = order.slice(3).map((each) => jest.spyOn(each, 'update'));
+        inEachStepOf(order[2], () => order.slice(0, 2).forEach((each) => renderer.deleteSystem(each)));
+        run(1);
+        for (const step of steps) expect(step).toHaveBeenCalledTimes(1);
+    });
+
+    it('join, wake and leave without the playing ones being placed again', () => {
+        const plays = system();
+        renderer.addSystem(plays);
+        run(1);
+        const slot = renderer['slotOf'].get(plays)!;
+        const place = slot.place;
+        const parked = system();
+        parked.emitter.setEnabled(false);
+        renderer.addSystem(parked);
+        run(1);
+        parked.emitter.setEnabled(true);
+        run(1);
+        renderer.deleteSystem(parked);
+        run(1);
+        expect(slot.place).toBe(place);
+        expect(stepOrder(renderer)).toEqual([plays]);
+    });
+
+    it('hold no rows of particles until they emit one', () => {
+        const parked = system();
+        expect(parked.store.capacity).toBe(0);
+        renderer.addSystem(parked);
+        run(2);
+        expect(parked.store.capacity).toBeGreaterThan(0);
+    });
+
+    it('are drawn in the order they joined their batch, whichever was enabled last', () => {
+        const three = [system(), system(), system()];
+        for (const each of three) renderer.addSystem(each);
+        const batch = renderer.batches[0];
+        for (const each of three) each.emitter.setEnabled(false);
+        for (const index of [2, 0, 1]) three[index].emitter.setEnabled(true);
+        expect(batch.enabledSystems()).toEqual(three);
+        three[1].emitter.setEnabled(false);
+        expect(batch.enabledSystems()).toEqual([three[0], three[2]]);
     });
 
     it('set back by an observer told first, stay as the emitter is', () => {
@@ -286,13 +456,15 @@ describe('systems whose emitters are disabled', () => {
         // This observable speaks before the one the renderer listens to.
         flickers.emitter.onEnabledStateChangedObservable.add((enabled) => {
             if (!enabled) return;
-            batch.enabledChanged();
-            expect(batch.enabledSystems()).toContain(flickers);
+            flickers.renderOrder = 3;
+            renderer.updateSystem(flickers);
+            expect(renderer.batches[1].enabledSystems()).toEqual([flickers]);
             flickers.emitter.setEnabled(false);
         });
         flickers.emitter.setEnabled(true);
         expect(flickers.emitter.isEnabled()).toBe(false);
         expect(batch.enabledSystems()).toEqual([stays]);
+        expect(renderer.batches[1].enabledSystems()).toEqual([]);
     });
 
     it('may be disposed while their batch is being filled', () => {
