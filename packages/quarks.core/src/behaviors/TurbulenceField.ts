@@ -239,13 +239,18 @@ export class TurbulenceField implements Behavior {
 
     /** Sets its clock back, for steps that lead up to now. @internal */
     _rewind(seconds: number): void {
-        this.frameUpdate(-seconds);
+        // Not through frameUpdate, which is for steps, where a subclass is told the system.
+        this.advance(-seconds);
     }
 
     frameUpdate(delta: number): void {
-        this.timeOffset.x += delta * this.timeScale.x;
-        this.timeOffset.y += delta * this.timeScale.y;
-        this.timeOffset.z += delta * this.timeScale.z;
+        this.advance(delta);
+    }
+
+    private advance(seconds: number): void {
+        this.timeOffset.x += seconds * this.timeScale.x;
+        this.timeOffset.y += seconds * this.timeScale.y;
+        this.timeOffset.z += seconds * this.timeScale.z;
     }
 
     /**

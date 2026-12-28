@@ -10,9 +10,11 @@ import {
     ConstantValue,
     ForceOverLife,
     InheritVelocity,
+    IParticleSystem,
     LimitSpeedOverLife,
     OrbitOverLife,
     SphereEmitter,
+    TurbulenceField,
     Vector3,
     Vector3Function,
     Vector4,
@@ -188,4 +190,27 @@ test('a local-space force that joins the system of a SharedEffect pushes each pl
         expect(BVector3.Distance(turned[i], expected)).toBeCloseTo(0, 5);
         expect(BVector3.Distance(turned[i], upright[i])).toBeGreaterThan(0.01);
     }
+});
+
+test('a behavior is told the system by every frameUpdate, those of a play that is prewarmed too', () => {
+    const told: Array<[number, unknown]> = [];
+    class Following extends TurbulenceField {
+        override frameUpdate(delta: number, system?: IParticleSystem): void {
+            super.frameUpdate(delta);
+            told.push([delta, system]);
+        }
+    }
+    const one = new Vector3(1, 1, 1);
+    const {system, step} = playing(true);
+    system.looping = system.prewarm = true;
+    system.behaviors = [new Following(one, 1, one, one)];
+    const root = new TransformNode('effect', scene);
+    system.emitter.parent = root;
+    const shared = new SharedEffect(root);
+    shared.play({position: new BVector3(0, 0, 0)});
+    step(2);
+    shared.play({position: new BVector3(9, 0, 0)});
+    step(2);
+    expect(told.length).toBeGreaterThan(60);
+    expect(told.filter(([delta, by]) => by !== system || !(delta > 0))).toEqual([]);
 });
