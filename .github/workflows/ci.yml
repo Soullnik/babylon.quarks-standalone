@@ -205,8 +205,9 @@ jobs:
 
             # Effects simulated in compute shaders and on the CPU, compared; the server of the step
             # before is still up. Every case it plays holds there, but its sin and cos are good to some
-            # 5e-4 only and change with the browser, so up to 5% of the cases may differ, and are
-            # listed. The strict comparison is in the Jest tests, which run the kernels in JavaScript.
+            # 5e-4 only and change with the browser, so up to 5% of the cases may be a little further
+            # off than allowed, and are listed. The strict comparison is in the Jest tests, which run
+            # the kernels in JavaScript.
             - name: Compare the GPU simulation with the CPU's
               timeout-minutes: 25
               run: npm run validate:gpu -- --software

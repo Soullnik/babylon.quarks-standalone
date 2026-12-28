@@ -11,8 +11,12 @@
  *   --all         prints the cases that pass too
  *   --software    runs on Chromium's SwiftShader, which needs no GPU, as CI does; without it, on the
  *                 adapter the browser picks. SwiftShader's sin and cos are good to some 5e-4 only and
- *                 change with the browser, so a few cases may fail there without failing the run; the
- *                 kernels' numbers are held to the CPU's by the Jest tests, which run them in JavaScript
+ *                 change with the browser, so a few cases may be a little further off there without
+ *                 failing the run; the kernels' numbers are held to the CPU's by the Jest tests, which
+ *                 run them in JavaScript
+ *
+ * An error on the page, one that WebGPU reports, or a warning of the library's fails the run too,
+ * whatever the effects look like.
  */
 import {chromium} from 'playwright';
 import {examplesBase} from './examplesBase.mjs';
@@ -22,10 +26,14 @@ const all = process.argv.includes('--all');
 const software = process.argv.includes('--software');
 /** Has Chromium leave the GPU alone, as `validate-shaders.mjs` does. */
 const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader'];
-/** The share of the cases that may fail on SwiftShader. */
+/** The share of the cases whose numbers may be a little further off than allowed on SwiftShader. */
 const SOFTWARE_SLACK = 0.05;
 /** Longest a single case may take before the run is given up on. */
 const STALL = 90 * 1000;
+/** The dev server has no icon for the page. */
+const NOISE = /favicon/;
+/** Warnings that count: Babylon's of an error on the GPU, and the library's. Browsers have others of their own. */
+const COUNTS = /uncaptured error|\[babylon\.quarks\]/;
 const started = Date.now();
 const base = await examplesBase(process.env.EXAMPLES_PORT ?? '3010');
 const browser = await chromium.launch({
@@ -54,11 +62,22 @@ if (adapter === null) {
     process.exit(1);
 }
 console.log(`adapter: ${adapter}`);
-const problems = [];
-page.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 2000)}`));
+const problems = new Set();
+/** The case the page said it was at last, which may be stuck in it. */
+let running = 'none of them';
+const note = (problem) => {
+    if (!NOISE.test(problem)) problems.add(problem.slice(0, 2000));
+};
+page.on('pageerror', (e) => note(`pageerror: ${e.message}`));
 page.on('console', (m) => {
-    if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text().slice(0, 2000)}`);
+    if (m.type() === 'error' || (m.type() === 'warning' && COUNTS.test(m.text()))) {
+        note(`${m.type()}: ${m.text()}`);
+    } else if (m.text().startsWith('case: ')) {
+        running = m.text().slice('case: '.length);
+    }
 });
+// A dev server that has just bundled a new dependency reloads the page, which then starts over.
+page.on('framenavigated', () => problems.clear());
 await page.goto(`${base}gpu-parity.html?only=${encodeURIComponent(arg('only') ?? '')}${software ? '&software' : ''}`, {
     waitUntil: 'commit',
 });
@@ -67,9 +86,17 @@ let printed = 0;
 let last = Date.now();
 let state;
 for (;;) {
-    // A dev server that has just bundled a new dependency reloads the page, which then starts over.
-    state = await page.evaluate(() => window.__parity).catch(() => undefined);
-    if ((state?.cases.length ?? 0) < printed) {
+    // A page that is stuck in a loop does not answer.
+    const answer = await Promise.race([
+        page.evaluate(() => window.__parity).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, STALL, 'no answer')),
+    ]);
+    if (answer === 'no answer') {
+        break;
+    }
+    // None from a page that is just loading, or that has crashed: what it said last stays.
+    state = answer ?? state;
+    if (state?.cases.length < printed) {
         printed = 0;
         console.log('the page was loaded again, and starts over');
     }
@@ -87,20 +114,26 @@ for (;;) {
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
 }
-for (const problem of new Set(problems.slice(0, 20))) console.log(problem);
-await browser.close();
+for (const problem of [...problems].slice(0, 20)) console.log(problem);
+// A page that is stuck does not close either.
+await Promise.race([browser.close(), new Promise((resolve) => setTimeout(resolve, 10 * 1000))]);
 if (!state?.done) {
-    console.log(`the page stopped after ${printed} of ${state?.total ?? '?'} cases`);
+    console.log(`the page stopped after ${printed} of ${state?.total ?? '?'} cases, at: ${running}`);
 }
-const passed = state?.cases.filter((c) => c.ok).length ?? 0;
+const failed = state?.cases.filter((c) => !c.ok) ?? [];
 const total = state?.total ?? 0;
+const passed = (state?.cases.length ?? 0) - failed.length;
 console.log(`gpu parity: ${passed}/${total} effects look the same on the CPU and the GPU`);
 if (state?.skipped > 0) {
     console.log(`${state.skipped} that need a finer sine than a software adapter has were left out`);
 }
 console.log(`done in ${Date.now() - started}ms`);
 const allowed = software ? Math.floor(total * SOFTWARE_SLACK) : 0;
-if (state?.done && passed < total && total - passed <= allowed) {
-    console.log(`${total - passed} that do not are within the ${allowed} allowed on a software adapter`);
+const forgiven = failed.length <= allowed && failed.every((c) => c.close);
+if (state?.done && failed.length > 0 && forgiven) {
+    console.log(`${failed.length} that do not are close, and within the ${allowed} allowed on a software adapter`);
 }
-process.exit(state?.done && total > 0 && total - passed <= allowed ? 0 : 1);
+if (problems.size > 0) {
+    console.log(`the page logged ${problems.size} errors or warnings, see above`);
+}
+process.exit(state?.done && total > 0 && forgiven && problems.size === 0 ? 0 : 1);

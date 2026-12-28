@@ -36,6 +36,7 @@ import {
     Gradient,
     GravityForce,
     GridEmitter,
+    GridSampling,
     HemisphereEmitter,
     InheritVelocity,
     IntervalValue,
@@ -47,6 +48,7 @@ import {
     type ParticleSystemParameters,
     PiecewiseBezier,
     PointEmitter,
+    RandomBetweenCurves,
     RandomColor,
     RandomColorBetweenGradient,
     RandomizeDirection,
@@ -56,6 +58,7 @@ import {
     Rotation3DOverLife,
     RotationBySpeed,
     RotationOverLife,
+    ShapeTransform,
     SizeBySpeed,
     SizeOverLife,
     SpeedOverLife,
@@ -69,7 +72,7 @@ import {
 
 export type ParityCase = {
     name: string;
-    /** `'each'` compares particle by particle, `'spread'` the distribution of every attribute. */
+    /** `'each'` compares particle by particle, `'spread'` how the attributes are distributed. */
     compare: 'each' | 'spread';
     parameters: (scene: Scene) => Partial<ParticleSystemParameters>;
     /** Run on both systems before every frame, `time` seconds in. */
@@ -82,6 +85,8 @@ export type ParityCase = {
     at?: number[];
     /** Largest difference allowed, as a share of each attribute's size. */
     tolerance?: number;
+    /** The instance attribute it is about, which neither of the two may leave out. */
+    attribute?: string;
     /** Needs a finer sine than WGSL asks of an adapter; not run on a software one, whose is off by 2e-4. */
     precise?: boolean;
 };
@@ -95,11 +100,11 @@ const twoPieces = () =>
 const v = (x: number, y: number, z: number) => ({x, y, z});
 const rgba = (r: number, g: number, b: number, a: number) => ({r, g, b, a});
 const constant = (value: number) => new ConstantValue(value);
-const ramp = () =>
+const ramp = (last = 0) =>
     new Gradient(
         [
             [{r: 1, g: 0.2, b: 0}, 0],
-            [{r: 0, g: 0.5, b: 1}, 1],
+            [{r: last, g: 0.5, b: 1}, 1],
         ],
         [
             [1, 0],
@@ -222,14 +227,14 @@ const behaviors: Record<string, () => Behavior[]> = {
         new ApplyForce(v(0, 1, 0), constant(2)),
         new RotationBySpeed(curve(0, 2, 4, 8), new IntervalValue(1, 4)),
     ],
-    'Rotation3DOverLife euler': () => [
-        new Rotation3DOverLife(new EulerGenerator(constant(1), curve(0, 1, 2, 3), constant(-2))),
-    ],
-    'Rotation3DOverLife axis': () => [new Rotation3DOverLife(new AxisAngleGenerator(v(1, 2, 0), curve(0, 1, 2, 3)))],
     ColorOverLife: () => [new ColorOverLife(ramp())],
     ColorBySpeed: () => [new ApplyForce(v(0, 1, 0), constant(2)), new ColorBySpeed(ramp(), new IntervalValue(1, 4))],
     SizeOverLife: () => [new SizeOverLife(twoPieces())],
     'SizeOverLife axes': () => [new SizeOverLife(new Vector3Function(twoPieces(), constant(1), curve(1, 2, 3, 4)))],
+    'a size and a colour that dip below 0': () => [
+        new SizeOverLife(new Vector3Function(curve(1, 1, -1, 0), constant(1), curve(1, -2, -2, 1))),
+        new ColorOverLife(ramp(-1)),
+    ],
     SizeBySpeed: () => [
         new ApplyForce(v(0, 1, 0), constant(2)),
         new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(1, 4)),
@@ -271,6 +276,21 @@ for (const [name, make] of Object.entries(behaviors)) {
             // A particle that all but grazes a plane hits it a step sooner on one than on the other.
             tolerance: name.endsWith('lifetimeLoss') ? 0.004 : name.endsWith('planes') ? 0.02 : undefined,
         });
+    }
+}
+
+// Those that turn a mesh about any axis, and leave a billboard as it is.
+const turns = {
+    'Rotation3DOverLife euler': () => new EulerGenerator(constant(1), curve(0, 1, 2, 3), constant(-2)),
+    'Rotation3DOverLife axis': () => new AxisAngleGenerator(v(1, 2, 0), curve(0, 1, 2, 3)),
+};
+for (const [name, make] of Object.entries(turns)) {
+    for (const worldSpace of [false, true]) {
+        each(
+            `Mesh, ${name} (${worldSpace ? 'world' : 'local'} space)`,
+            (scene) => ({...boxGeometry(scene), behaviors: [new Rotation3DOverLife(make())], worldSpace}),
+            {drive: tilted}
+        );
     }
 }
 
@@ -416,10 +436,15 @@ const flipbooks: Record<string, () => FrameOverLife> = {
 for (const [name, make] of Object.entries(flipbooks)) {
     each(`FrameOverLife ${name}`, () => ({uTileCount: 4, vTileCount: 4, behaviors: [make()]}));
 }
-each('CustomData', () => ({
-    behaviors: [new CustomData({custom1: {x: curve(0, 1, 2, 3), w: constant(5)}, custom2: {y: twoPieces()}})],
-    mask: {texture: null, offset: {x: {customData: 'custom1.x'}}} as never,
-}));
+each(
+    'CustomData',
+    () => ({
+        behaviors: [new CustomData({custom1: {x: curve(0, 1, 2, 3), w: constant(5)}, custom2: {y: twoPieces()}})],
+        // Has the instances carry the custom data.
+        erosion: {bind: {level: 'custom1.x'}},
+    }),
+    {attribute: 'customData'}
+);
 
 // Emission: by rate and by distance, from an emitter on the move, and as an emitter that is not.
 for (const worldSpace of [false, true]) {
@@ -475,6 +500,21 @@ for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as cons
         {at: [10, 40, 70, 120], tolerance: 0.05}
     );
 }
+each(
+    'ringBufferMode on meshes',
+    (scene) => ({
+        ...boxGeometry(scene),
+        looping: true,
+        emissionBursts: [],
+        emissionOverTime: constant(75),
+        startLife: constant(0.5),
+        maxParticles: 60,
+        ringBufferMode: 'pauseUntilReplaced',
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+        behaviors: turning(),
+    }),
+    {at: [10, 40, 70, 120]}
+);
 each(
     'ringBufferMode, maxParticles lowered',
     () => ({
@@ -625,6 +665,14 @@ each(
     {at: [10, 40, 90]}
 );
 
+// By a rate, so that each spawn goes on where the one before it stopped, in the middle of a row.
+each('Grid, cell by cell', () => ({
+    looping: true,
+    emissionBursts: [],
+    emissionOverTime: constant(75),
+    shape: new GridEmitter({width: 4, height: 2, column: 8, row: 5, sampling: GridSampling.Sequential}),
+}));
+
 // Shapes and generators that roll.
 const {Random} = EmitterMode;
 const shapes: Record<string, Make> = {
@@ -650,6 +698,11 @@ const shapes: Record<string, Make> = {
     }),
     'Box edge': () => ({shape: new BoxEmitter({width: 1, height: 2, depth: 3, emitFrom: BoxEmitFrom.Edge})}),
     Grid: () => ({shape: new GridEmitter({width: 4, height: 2, column: 8, row: 5})}),
+    'Cone, moved, turned and scaled': () => {
+        const shape = new ConeEmitter({radius: 1, angle: 0.6, thickness: 0.7});
+        shape.transform = new ShapeTransform(v(3, -1, 2), {x: 0.5, y: 0.5, z: -0.5, w: 0.5}, v(1, 2, -0.5));
+        return {shape};
+    },
     MeshSurface: (scene) => {
         const mesh = CreateBox('surface', {width: 1, height: 2, depth: 3}, scene);
         mesh.isVisible = false;
@@ -696,6 +749,9 @@ const rolled: Record<string, Make> = {
             new ColorOverLife(new RandomColorBetweenGradient(ramp(), other())),
         ],
     }),
+    'a size between curves': () => ({
+        behaviors: [new SizeOverLife(new RandomBetweenCurves(twoPieces(), curve(2, 1, 1, 2)))],
+    }),
     'one generator in several places': () => {
         const shared = new IntervalValue(-3, 3);
         return {
@@ -740,6 +796,12 @@ const rolled: Record<string, Make> = {
         shape: new ConeEmitter({radius: 0, angle: 0}),
     }),
     'random turns': (scene) => ({...boxGeometry(scene), startRotation: new RandomQuatGenerator()}),
+    'random turns over life': (scene) => ({
+        ...boxGeometry(scene),
+        behaviors: [
+            new Rotation3DOverLife(new EulerGenerator(new IntervalValue(0, 2), constant(1), new IntervalValue(-3, 0))),
+        ],
+    }),
     'random flipbook': () => ({
         uTileCount: 4,
         vTileCount: 4,

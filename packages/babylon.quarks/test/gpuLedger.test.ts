@@ -224,6 +224,22 @@ describe('SlotAllocator', () => {
         expect(slots.available).toBe(0);
     });
 
+    it('gives up slots at the end, as long as none of them is taken', () => {
+        const slots = new SlotAllocator(10);
+        slots.take(3, 1);
+        slots.take(3, 9);
+        expect([slots.shrink(5), slots.size, slots.available]).toEqual([false, 10, 4]);
+        expect([slots.shrink(8), slots.size, slots.end, slots.available]).toEqual([true, 8, 6, 2]);
+        expect([slots.shrink(6), slots.size, slots.end, slots.available]).toEqual([true, 6, 6, 0]);
+        expect([slots.shrink(6), slots.shrink(7), slots.size]).toEqual([true, true, 6]);
+        slots.expire(1);
+        expect([slots.take(5, 9), slots.taken, slots.available]).toEqual([0, 3, 0]);
+        slots.grow(8);
+        expect([slots.take(5, 9), slots.taken]).toEqual([6, 2]);
+        slots.clear();
+        expect([slots.shrink(0), slots.size, slots.end, slots.available]).toEqual([true, 0, 0, 0]);
+    });
+
     it('can start out with no slots at all', () => {
         const slots = new SlotAllocator(0);
         expect([slots.size, slots.end, slots.available]).toEqual([0, 0, 0]);

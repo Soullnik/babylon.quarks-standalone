@@ -42,7 +42,8 @@ import type {ParticleSystem} from '../src/ParticleSystem';
  *
  * The kernels of the simulation are played by TypeScript that reads the same records: a newborn gets
  * its seed, its birth and its life as the shader gives them, and the update ages it, moves it and
- * ends it. The behaviors' own code is not run: that is what the parity page on a real GPU is for.
+ * ends it. The behaviors' own code is not run, unless a test has {@link FakeGpu.interpret} run the
+ * kernels' source instead.
  */
 export class FakeComputeEngine extends NullEngine {
     readonly gpu: FakeGpu;
@@ -148,7 +149,11 @@ export interface FakeLimits {
     maxComputeWorkgroupsPerDimension: number;
 }
 
-/** `Constants.BUFFER_CREATIONFLAG_VERTEX`. */
+/** `Constants.BUFFER_CREATIONFLAG_READ`: it can be copied out of. */
+const READ = 1;
+/** `Constants.BUFFER_CREATIONFLAG_WRITE`: it can be written from the CPU. */
+const WRITE = 2;
+/** `Constants.BUFFER_CREATIONFLAG_VERTEX`: it can be drawn from. */
 const VERTEX = 8;
 
 /** A buffer on the {@link FakeGpu}: its contents as of the last submission, and the writes since. */
@@ -163,8 +168,8 @@ export class FakeBuffer extends DataBuffer {
 
     constructor(
         bytes: number,
-        /** Whether it can be drawn from. */
-        readonly vertex: boolean,
+        /** The `Constants.BUFFER_CREATIONFLAG_*` it was made with. */
+        private readonly flags: number,
         readonly label: string
     ) {
         super();
@@ -173,6 +178,19 @@ export class FakeBuffer extends DataBuffer {
         this.u32 = new Uint32Array(Math.ceil(bytes / 4));
         this.i32 = new Int32Array(this.u32.buffer);
         this.f32 = new Float32Array(this.u32.buffer);
+    }
+
+    get readable(): boolean {
+        return (this.flags & READ) !== 0;
+    }
+
+    get writable(): boolean {
+        return (this.flags & WRITE) !== 0;
+    }
+
+    /** Whether it can be drawn from. */
+    get vertex(): boolean {
+        return (this.flags & VERTEX) !== 0;
     }
 }
 
@@ -319,9 +337,13 @@ export class FakeGpu {
     newborn: (particle: FakeNewborn) => void = () => {};
     /** Runs a kernel of a test's own, one {@link FakeKernelKind} calls `'other'`. */
     runOther: (dispatch: FakeDispatch) => void = () => {};
+    /** Runs every kernel in place of the TypeScript here, when set: `runSource` of gpuTestUtils does. */
+    interpret?: (dispatch: FakeDispatch) => void;
 
     private readonly effects = new Map<string, FakeEffect>();
     private recorded: Array<() => void> = [];
+    /** Whether something recorded since the last submission has ended the render pass Babylon keeps open. */
+    private outsidePass = false;
     private reads: PendingRead[] = [];
     /** Serial numbers by the seed the emit kernel made of them. */
     private readonly serials = new Map<number, number>();
@@ -408,7 +430,7 @@ export class FakeGpu {
         if (!(bytes > 0 && bytes <= maxBufferSize && bytes % 4 === 0)) {
             this.problems.push(`${label}: a buffer of ${bytes} bytes`);
         }
-        const buffer = new FakeBuffer(Math.max(4, bytes), (flags & VERTEX) !== 0, label);
+        const buffer = new FakeBuffer(Math.max(4, bytes), flags, label);
         this.buffers.push(buffer);
         return buffer;
     }
@@ -419,16 +441,30 @@ export class FakeGpu {
             this.problems.push(`${buffer.label}: a write of ${bytes} bytes at ${at} of ${buffer.capacity}`);
             return;
         }
+        if (!buffer.writable) {
+            this.problems.push(`${buffer.label}: written, and not made for it`);
+        }
         new Uint8Array(buffer.u32.buffer).set(new Uint8Array(data.buffer, data.byteOffset, bytes), at);
     }
 
     /** @internal */
     clear(buffer: FakeBuffer, at: number, bytes: number): void {
+        if (!buffer.writable) {
+            this.problems.push(`${buffer.label}: cleared, and not made for it`);
+        }
+        this.outsidePass = true;
         this.record([buffer], () => buffer.u32.fill(0, at / 4, (at + bytes) / 4));
     }
 
     /** @internal */
     read(buffer: FakeBuffer, at: number, bytes: number): Promise<ArrayBufferView> {
+        if (!buffer.readable) {
+            this.problems.push(`${buffer.label}: read, and not made for it`);
+        }
+        if (!this.outsidePass) {
+            // Babylon copies without ending the pass, and the whole frame is refused.
+            this.problems.push(`${buffer.label}: read within a render pass`);
+        }
         return new Promise((resolve, reject) => {
             const read: PendingRead = {bytes: new Uint8Array(bytes), submitted: false, resolve, reject};
             this.reads.push(read);
@@ -473,6 +509,7 @@ export class FakeGpu {
             }
             buffers[name] = buffer;
         }
+        this.outsidePass = true;
         this.record(Object.values(buffers), () => {
             const upload = kind === 'emit' || kind === 'update' ? buffers.frame.u32.slice() : new Uint32Array(0);
             const dispatch = {kernel, workgroups, buffers, upload};
@@ -500,6 +537,7 @@ export class FakeGpu {
     /** @internal */
     submit(): void {
         this.submissions++;
+        this.outsidePass = false;
         const commands = this.recorded;
         this.recorded = [];
         for (const command of commands) {
@@ -538,6 +576,10 @@ export class FakeGpu {
     // The kernels.
 
     private run(dispatch: FakeDispatch): void {
+        if (this.interpret !== undefined) {
+            this.interpret(dispatch);
+            return;
+        }
         switch (dispatch.kernel.kind) {
             case 'emit':
                 this.runEmit(dispatch);

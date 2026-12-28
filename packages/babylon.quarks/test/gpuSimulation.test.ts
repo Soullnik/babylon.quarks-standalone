@@ -385,6 +385,8 @@ describe('with a device', () => {
             spawn(simulation, 1, {life: 0.03});
             step(simulation, 6);
             expect(simulation.live).toBe(0);
+            // Nor are the bounds asked for: a copy alone would land in the render pass Babylon has open.
+            expect([simulation.commit(0), gpu.pendingCommands]).toEqual([0, 0]);
             expect(draw(simulation)).toBe(0);
             expect(gpu.executed).toEqual([]);
             spawn(simulation, 1, {life: 0.5});
@@ -843,6 +845,25 @@ describe('with a device', () => {
             }
         });
 
+        it('leave a frame that is recorded as it was, with births between it and the change', () => {
+            const simulation = simulate();
+            spawn(simulation, 3);
+            step(simulation, 4);
+            simulation.commit(0);
+            spawn(simulation, 2);
+            change(simulation, new RotationOverLife(new ConstantValue(1)));
+            engine.endFrame();
+            step(simulation);
+            expect(draw(simulation)).toBe(5);
+            expect(ages(simulation)).toEqual([
+                [0, 5],
+                [1, 5],
+                [2, 5],
+                [3, 1],
+                [4, 1],
+            ]);
+        });
+
         it('start the queued newborns on the shape there is now when its tables are others', () => {
             gpu.holdsCompiles = true;
             const surface = (size: number, faces: number) =>
@@ -1185,7 +1206,7 @@ describe('with a device', () => {
             expect(most).toBeLessThan(1000);
             expect(serials(simulation)).toEqual(Array.from({length: most}, (_, i) => i));
             expect(warnings()).toEqual([
-                expect.stringContaining(`has ${most} particles, as many as this GPU's buffers`),
+                expect.stringContaining(`takes all ${most} places that this GPU's buffers have`),
             ]);
             spawn(simulation, 5);
             step(simulation);
@@ -1199,6 +1220,81 @@ describe('with a device', () => {
             step(simulation);
             draw(simulation);
             expect(particlesOf(simulation)).toHaveLength(20);
+        });
+
+        const noise = () => new Noise(new ConstantValue(1), new ConstantValue(1), new ConstantValue(1));
+
+        it.each([false, true])('move into what an edit leaves room for, a ring buffer: %s', async (ringed) => {
+            // 350 particles of 24 words, or 300 of 28.
+            await reopen({maxStorageBufferBindingSize: 300 * 28 * 4});
+            const edited = (count: number, startLife = new ConstantValue(100)) => {
+                const simulation = simulate({
+                    startLife,
+                    shape: new SphereEmitter({radius: 1}),
+                    ...(ringed ? {ringBufferMode: 'pauseUntilReplaced', maxParticles: 5000} : {}),
+                });
+                start(simulation, 200);
+                spawn(simulation, count - 200);
+                step(simulation);
+                draw(simulation);
+                expect([particlesOf(simulation).length, simulation['slots'].size]).toEqual([count, 350]);
+                simulation['system'].behaviors.push(noise());
+                expect(simulation.refresh()).toBe(true);
+                step(simulation);
+                draw(simulation);
+                return simulation;
+            };
+            for (const count of [260, 300]) {
+                const simulation = edited(count);
+                expect(serials(simulation)).toEqual(Array.from({length: count}, (_, i) => i));
+                expect([simulation.live, simulation['slots'].size]).toEqual([count, 300]);
+            }
+            expect(warnings()).toEqual(ringed ? [expect.stringContaining('takes all 300 places')] : []);
+            warn.mockClear();
+            // Not all of them any more: a ring gives up its oldest, others have no order to go by.
+            const over = edited(310);
+            const kept = ringed ? 300 : 0;
+            expect(serials(over)).toEqual(Array.from({length: kept}, (_, i) => i + 10));
+            expect([over.live, over['system'].particleNum]).toEqual([kept, kept]);
+            expect(warnings()).toEqual([
+                expect.stringContaining(
+                    ringed ? 'takes all 300 places' : '300 places, and its 310 particles are spread over more'
+                ),
+            ]);
+            spawn(over, 20);
+            step(over);
+            draw(over);
+            expect(particlesOf(over)).toHaveLength(Math.min(kept + 20, 300));
+        });
+
+        it('are not held to how many there once were by an edit', async () => {
+            await reopen({maxStorageBufferBindingSize: 300 * 28 * 4});
+            /** 20 that last and 320 that do not, one after the other, and an edit in the frame after those died. */
+            const edited = (lives: number[]) => {
+                const simulation = simulate();
+                for (const life of lives) {
+                    spawn(simulation, life === LASTING ? 20 : 320, {life});
+                }
+                step(simulation);
+                draw(simulation);
+                expect(simulation['slots'].size).toBeGreaterThan(300);
+                step(simulation, 10);
+                draw(simulation);
+                expect(simulation.live).toBe(20);
+                simulation['system'].behaviors.push(noise());
+                expect(simulation.refresh()).toBe(true);
+                step(simulation);
+                draw(simulation);
+                return simulation;
+            };
+            const LASTING = 100;
+            const first = edited([LASTING, 0.1]);
+            expect([first.live, serials(first)]).toEqual([20, Array.from({length: 20}, (_, i) => i)]);
+            expect(warnings()).toEqual([]);
+            // In places the smaller buffers do not have, they are lost, however few: nothing moves them.
+            const last = edited([0.1, LASTING]);
+            expect([last.live, serials(last)]).toEqual([0, []]);
+            expect(warnings()).toEqual([expect.stringContaining('300 places, and its 20 particles are spread over')]);
         });
 
         it('hold no more than one dispatch can visit', async () => {
@@ -1460,8 +1556,26 @@ describe('with a device', () => {
             expect(simulation['system'].particleNum).toBe(simulation.live);
             expect(simulation.live).toBeLessThan(100);
             expect(warnings()).toEqual([
-                expect.stringContaining('buffers hold; the oldest are replaced sooner than maxParticles says.'),
+                expect.stringContaining('for its particles; the oldest are replaced sooner than maxParticles says.'),
             ]);
+        });
+
+        it('has no more than that from before the device was known, with maxParticles lowered since', async () => {
+            close();
+            open({maxStorageBufferBindingSize: 50 * 32 * 4});
+            const simulation = ring(5000);
+            spawn(simulation, 1000);
+            await loadCompute(engine);
+            simulation['system'].maxParticles = 20;
+            // Drawn before the step that has the count follow.
+            draw(simulation);
+            const most = simulation['mostSlots'](simulation['resources']!.device);
+            expect(most).toBeGreaterThan(20);
+            expect([simulation.live, simulation['system'].particleNum]).toEqual([most, most]);
+            expect(serials(simulation)).toHaveLength(most);
+            step(simulation);
+            draw(simulation);
+            expect([simulation.live, particlesOf(simulation).length]).toEqual([20, 20]);
         });
 
         it('takes the room its particles need, not all that maxParticles allows', () => {

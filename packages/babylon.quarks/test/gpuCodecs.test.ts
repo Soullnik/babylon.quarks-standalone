@@ -87,10 +87,12 @@ import {
     curve,
     expectNear,
     expectSameAsCpu as expectSameKernels,
+    expectSameSpread,
     KernelRun,
     Play,
     programOf,
     spawnSource,
+    spread,
     tilt,
     v,
     WgslModule,
@@ -203,6 +205,10 @@ const BEHAVIORS: Record<string, () => Behavior[]> = {
     'SizeOverLife axes': () => [
         new SizeOverLife(new Vector3Function(curve(0, 1, 0.5, 2), constant(1), curve(1, 2, 3, 4))),
     ],
+    'a size and a colour that dip below 0': () => [
+        new SizeOverLife(new Vector3Function(curve(1, 1, -1, 0), constant(1), curve(1, -2, -2, 1))),
+        new ColorOverLife(ramp(-1)),
+    ],
     SizeBySpeed: () => [
         new ApplyForce(v(0, 1, 0), constant(9)),
         new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(1, 4)),
@@ -220,6 +226,11 @@ const BEHAVIORS: Record<string, () => Behavior[]> = {
             dampen: 0.1,
             radiusScale: 0.8,
         }),
+    ],
+    'ApplyCollision with a size that dips below 0': () => [
+        new ApplyForce(v(0, -25, 0), constant(1)),
+        new SizeOverLife(curve(1, -3, -3, -3)),
+        new ApplyCollision(undefined, 0.6, {planes: [{position: v(0, -1, 0), normal: v(0, 1, 0)}]}),
     ],
     'ApplyCollision that costs lifetime': () => [
         new ApplyForce(v(0, -25, 0), constant(1)),
@@ -389,30 +400,30 @@ describe('behaviors in the kernels', () => {
     });
 
     it('are drawn between the steps as the CPU draws them', () => {
-        for (const name of ['several together', 'ColorBySpeed', 'SizeBySpeed', 'FrameOverLife at a rate']) {
+        for (const name of [
+            'several together',
+            'ColorBySpeed',
+            'SizeBySpeed',
+            'FrameOverLife at a rate',
+            'a size and a colour that dip below 0',
+        ]) {
             expectSameAsCpu({behaviors: BEHAVIORS[name]()}, {frames: 20, delta: 1 / 80});
             expectSameAsCpu({behaviors: BEHAVIORS[name](), ...stretched}, {frames: 20, delta: 1 / 80});
         }
     });
+
+    it('draw nothing where a size dips below 0, and a particle mirrored by its start size as one', () => {
+        const drawn = (startSize: Vector3Function, frames: number) => {
+            const ps = system({startSize, startLife: constant(1), behaviors: [new SizeOverLife(curve(1, 1, -1, 0))]});
+            return new KernelRun(ps).newborns(1).step(frames).dispatch().instance(0).size;
+        };
+        const early = drawn(axes(-2, 1, 1), 12);
+        expect([early[0] < -0.5, early[1] > 0.25]).toEqual([true, true]);
+        expect(drawn(axes(-2, 1, 1), 48).map(Math.abs)).toEqual([0, 0, 0]);
+    });
 });
 
-/** What is told of `count` numbers: their mean and how far they lie from it. */
-function spread(values: readonly number[]): [mean: number, deviation: number] {
-    const mean = values.reduce((sum, x) => sum + x, 0) / values.length;
-    return [mean, Math.sqrt(values.reduce((sum, x) => sum + (x - mean) ** 2, 0) / values.length)];
-}
-
 const SAMPLES = 1000;
-
-/** Expects two samples of vectors to have the same mean and deviation, up to what chance makes of them. */
-function expectSameSpread(actual: readonly number[][], expected: readonly number[][]): void {
-    for (let i = 0; i < expected[0].length; i++) {
-        const [mean, deviation] = spread(expected.map((row) => row[i]));
-        const [sampledMean, sampledDeviation] = spread(actual.map((row) => row[i]));
-        expect(Math.abs(sampledMean - mean)).toBeLessThan(0.15 * deviation + 1e-6);
-        expect(Math.abs(sampledDeviation - deviation)).toBeLessThan(0.1 * deviation + 1e-6);
-    }
-}
 
 /** A repeatable random source for what the CPU rolls. */
 function generatorOf(seed: number): () => number {
@@ -496,6 +507,45 @@ describe('shapes in the kernels', () => {
         expect(reach).toBeLessThanOrEqual(name === 'grid without cells' ? 2.24 : 1.8 * farthest);
     });
 
+    it('send particles the way that goes with where they start', () => {
+        const length = (p: readonly number[]) => Math.hypot(...p);
+        /** The way out from the nearest point of a ring around Z, or from the centre. */
+        const outwards =
+            (ring = 0) =>
+            ([x, y, z]: number[]) => {
+                const share = ring / Math.max(Math.hypot(x, y), 1e-9);
+                const out = [x - x * share, y - y * share, z];
+                return out.map((part) => part / length(out));
+            };
+        /** The way along the side of a cone of radius 1 through the point: steeper, the nearer its axis. */
+        const alongCone = ([x, y, z]: number[]) => {
+            const slope = Math.tan(0.6);
+            const widened = 1 + slope * z;
+            const way = [(slope * x) / widened, (slope * y) / widened, 1];
+            return way.map((part) => part / length(way));
+        };
+        const ways: Record<string, (place: number[]) => number[]> = {
+            sphere: outwards(),
+            hemisphere: outwards(),
+            circle: outwards(),
+            'circle in steps': outwards(),
+            donut: outwards(3),
+            cone: alongCone,
+            'cone volume': alongCone,
+        };
+        for (const [name, wayAt] of Object.entries(ways)) {
+            const shape = SHAPES[name]();
+            const onCpu = withRandom(() => startedOnCpu(shape, 100));
+            for (const row of [...onCpu, ...startedOnGpu(shape, 100, {burstCount: 0})]) {
+                const place = row.slice(0, 3);
+                // Too close to where every way is out, 32-bit floats tell none.
+                if (name.startsWith('cone') || length(place) > 0.02) {
+                    expectNear(row.slice(3), wayAt(place), 2e-3);
+                }
+            }
+        }
+    });
+
     it('are moved, turned and scaled by their transform', () => {
         const transform = new ShapeTransform(v(3, -1, 2), new Quaternion(0.5, 0.5, -0.5, 0.5), v(1, 2, -0.5));
         for (const name of ['cone', 'point', 'box', 'mesh_surface', 'mesh_surface without a mesh']) {
@@ -514,11 +564,24 @@ describe('shapes in the kernels', () => {
     it.each([
         ['circle', () => new CircleEmitter({radius: 2, thickness: 0, mode: Burst})],
         ['circle in steps', () => new CircleEmitter({radius: 2, thickness: 0, mode: Burst, spread: 0.25})],
-        ['donut', () => new EdgeEmitter({radius: 2, mode: Burst})],
+        ['edge', () => new EdgeEmitter({radius: 2, mode: Burst})],
+        ['cone', () => new ConeEmitter({radius: 2, angle: 0.4, thickness: 0, mode: Burst})],
         ['rectangle', () => new RectangleEmitter({width: 4, height: 2, thickness: 0, mode: Burst})],
     ])('spread a burst evenly along the arc, as the CPU does: %s', (_name, make) => {
         const expected = startedOnCpu(make(), 12, true);
         startedOnGpu(make(), 12).forEach((row, i) => expectNear(row, expected[i], 1e-5));
+    });
+
+    it.each([
+        ['donut', () => new DonutEmitter({radius: 2, donutRadius: 0.5, mode: Burst})],
+        ['cone volume', () => new ConeEmitter({radius: 2, angle: 0.4, emitFrom: ConeEmitFrom.Volume, mode: Burst})],
+        ['sphere', () => new SphereEmitter({radius: 2, mode: Burst})],
+        ['hemisphere', () => new HemisphereEmitter({radius: 2, mode: Burst})],
+    ])('spread a burst evenly around the axis, whatever else is rolled: %s', (_name, make) => {
+        const around = (rows: number[][]) => rows.map(([x, y]) => [x / Math.hypot(x, y), y / Math.hypot(x, y)]);
+        const expected = around(startedOnCpu(make(), 12, true));
+        expect(new Set(expected.map((row) => row.map((x) => x.toFixed(3)).join())).size).toBe(12);
+        around(startedOnGpu(make(), 12)).forEach((row, i) => expectNear(row, expected[i], 1e-4));
     });
 
     it('start particles that are not a burst’s anywhere, on a shape that spreads bursts', () => {
@@ -586,6 +649,12 @@ describe('shapes in the kernels', () => {
             const cone = new ConeEmitter({radius: 2, angle: 0.3, length, emitFrom: ConeEmitFrom.Volume});
             expect(shapeReach(cone)).toBeCloseTo(shapeReach(new ConeEmitter({radius: 2, angle: 0.3})), 5);
         }
+        // The shape holds its angle within a quarter turn: one given in degrees is as wide as it gets.
+        const opened = (angle: number) => new ConeEmitter({radius: 1, angle, length: 5, emitFrom: ConeEmitFrom.Volume});
+        for (const angle of [6, 30, 45]) {
+            expect(shapeReach(opened(angle))).toBeCloseTo(shapeReach(opened(Math.PI / 2)), 5);
+        }
+        expect(shapeReach(opened(-1))).toBeCloseTo(6, 5);
     });
 
     it('start particles at the base of a cone whose length is not a number, as the CPU does', () => {
@@ -691,6 +760,51 @@ describe('start values in the kernels', () => {
             actual = actual.map((row) => row.map(Math.abs));
         }
         expectSameSpread(actual, spawned(read, parameters));
+    });
+
+    it('are each rolled for themselves', () => {
+        const parameters: Parameters = {
+            startLife: new IntervalValue(1, 3),
+            startSpeed: new IntervalValue(1, 5),
+            startSize: new IntervalValue(0.2, 1),
+            startColor: new ColorRange(new Vector4(1, 0, 0, 1), new Vector4(0, 1, 0.5, 0.2)),
+            startRotation: new IntervalValue(-1, 2),
+            startTileIndex: new IntervalValue(0, 8),
+            // All one way, so that the velocity tells the speed.
+            shape: new ConeEmitter({radius: 0, angle: 0}),
+        };
+        const kernels = new KernelRun(system(parameters), SAMPLES);
+        const actual = kernels
+            .newborns(SAMPLES)
+            .dispatch()
+            .all()
+            .map(({life, velocity, startSize, startColor, rotation, tile}) =>
+                [life[0] / 60, velocity, startSize, startColor, rotation, tile].flat()
+            );
+        const expected = spawned(
+            (p) => [
+                p.life,
+                ...vector3(p.velocity),
+                ...vector3(p.startSize),
+                ...vector4(p.startColor),
+                (p as SpriteParticle).rotation as number,
+                p.uvTile,
+            ],
+            parameters
+        );
+        expectSameSpread(actual, expected);
+    });
+
+    it('mirror a particle along each axis by a roll of its own', () => {
+        const kernels = new KernelRun(system({flip: {x: 0.5, y: 0.5}, startSize: constant(1)}), SAMPLES);
+        kernels.newborns(SAMPLES).dispatch();
+        const kinds = new Map<string, number>();
+        const drawn = kernels.all().map((_, slot) => kernels.instance(slot).size);
+        drawn.forEach(([x, y]) => kinds.set(`${x},${y}`, (kinds.get(`${x},${y}`) ?? 0) + 1));
+        expect([...kinds.keys()].sort()).toEqual(['-1,-1', '-1,1', '1,-1', '1,1']);
+        for (const count of kinds.values()) {
+            expect(count / SAMPLES).toBeCloseTo(0.25, 1);
+        }
     });
 
     it('are read where the emission is in its cycle', () => {
@@ -1205,6 +1319,19 @@ describe('what the kernels were written for', () => {
             false
         );
         expect(survives(colors, (b) => (b.color = ramp()))).toBe(false);
+        expect(survives(between, (b) => ((b.angularVelocity as RandomBetweenCurves).curve1 = curve(1, 1, 1, 1)))).toBe(
+            false
+        );
+        expect(survives(colors, (b) => ((b.color as unknown as RandomColorBetweenGradient).gradient2 = ramp()))).toBe(
+            false
+        );
+        const turn = () => new Rotation3DOverLife(new AxisAngleGenerator(v(1, 0, 0), constant(1)));
+        expect(survives(turn, (b) => (b.angularVelocity = new AxisAngleGenerator(v(0, 1, 0), constant(2))), mesh)).toBe(
+            false
+        );
+        const speeds = () => new EulerGenerator(constant(1), constant(1), constant(1));
+        const added = () => new Rotation3DOverLife(speeds(), {integration: 'angles'});
+        expect(survives(added, (b) => (b.angularVelocity = speeds()), mesh)).toBe(false);
         const size = () => new SizeOverLife(axes(1, 1, 1));
         expect(survives(size, (b) => (b.size = axes(1, 1, 1)))).toBe(false);
         expect(survives(size, (b) => ((b.size as Vector3Function).y = constant(1)))).toBe(false);

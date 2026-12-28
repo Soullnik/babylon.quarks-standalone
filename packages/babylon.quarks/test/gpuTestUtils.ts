@@ -20,11 +20,13 @@ import {BINDINGS, buildSimulationProgram, SimulationProgram, SpawnSource} from '
 import {WordWriter} from '../src/gpu/wordWriter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {instanceLayoutOf} from '../src/SpriteBatch';
+import type {FakeDispatch} from './fakeCompute';
 
 // Runs the simulation's kernels without a GPU, so that a test can ask what a kernel does instead of
 // what its source looks like. `compileWgsl` interprets the part of WGSL the kernels are written in:
 // a name that is not declared, a mix of types, or a read past the end of a buffer throws, where a
-// GPU would refuse the kernel or read something else. `KernelRun` feeds them as `GpuSimulation` does.
+// GPU would refuse the kernel or read something else. `KernelRun` feeds them as `GpuSimulation` does,
+// and `runSource` runs them on what `GpuSimulation` itself hands the fake device.
 
 // Taken out of the globals once: Jest looks a global up through its sandbox, which takes longer
 // than the rest of an operation.
@@ -1065,6 +1067,21 @@ function constructorOf(name: string): (...args: Value[]) => Value {
     };
 }
 
+const kernels = new Map<string, WgslModule>();
+
+/** Runs the source of a kernel over the buffers of its dispatch; for `FakeGpu.interpret`. */
+export function runSource({kernel, workgroups, buffers}: FakeDispatch): void {
+    let module = kernels.get(kernel.source);
+    if (module === undefined) {
+        module = new WgslModule(kernel.source);
+        kernels.set(kernel.source, module);
+    }
+    for (const [name, binding] of Object.entries(kernel.bindings)) {
+        module.bind(binding, buffers[name].u32);
+    }
+    module.run(workgroups * WORKGROUP_SIZE);
+}
+
 /** An unsigned integer to call a function with. */
 export const u = (value: number): Vec => new Vec('u32', [value >>> 0]);
 
@@ -1307,7 +1324,7 @@ export function tilt({emitter}: ParticleSystem): void {
 }
 
 /** What each instance `drawing` draws reads, its attributes one after another as `layout` has them. */
-function drawnInstances(drawing: Mesh, layout: SimulationProgram['layout']): number[][] {
+export function drawnInstances(drawing: Mesh, layout: SimulationProgram['layout']): number[][] {
     const rows: number[][] = Array.from({length: drawing.forcedInstanceCount}, () => []);
     for (const [kind, , views] of layout) {
         for (const name of views ? views.map(([view]) => view) : [kind]) {
@@ -1329,6 +1346,61 @@ export function expectNear(actual: readonly number[], expected: readonly number[
     if (far >= 0) {
         throw new Error(`component ${far}: ${actual[far]} instead of ${expected[far]}\n${actual}\n${expected}`);
     }
+}
+
+/** What is told of `count` numbers: their mean and how far they lie from it. */
+export function spread(values: readonly number[]): [mean: number, deviation: number] {
+    const mean = values.reduce((sum, x) => sum + x, 0) / values.length;
+    return [mean, Math.sqrt(values.reduce((sum, x) => sum + (x - mean) ** 2, 0) / values.length)];
+}
+
+/** The middle one of the distances from each row to the row nearest to it. */
+function apart(rows: readonly number[][]): number {
+    const distances = rows.map((row) => {
+        let nearest = Infinity;
+        for (const other of rows) {
+            if (other !== row) {
+                let square = 0;
+                for (let i = 0; i < row.length && square < nearest; i++) {
+                    square += (row[i] - other[i]) ** 2;
+                }
+                nearest = min(nearest, square);
+            }
+        }
+        return sqrt(nearest);
+    });
+    return distances.sort((a, b) => a - b)[rows.length >> 1];
+}
+
+/**
+ * Expects two samples of vectors to be spread the same, up to what chance makes of some hundreds:
+ * the mean and the deviation of each component, how each two go together, and how close the vectors
+ * lie to one another, which tells a surface from a line that winds over it.
+ */
+export function expectSameSpread(actual: readonly number[][], expected: readonly number[][]): void {
+    const width = expected[0].length;
+    const column = (rows: readonly number[][], i: number) => rows.map((row) => row[i]);
+    const deviations: number[] = [];
+    for (let i = 0; i < width; i++) {
+        const [mean, deviation] = spread(column(expected, i));
+        const [sampledMean, sampledDeviation] = spread(column(actual, i));
+        expect(Math.abs(sampledMean - mean)).toBeLessThan(0.15 * deviation + 1e-6);
+        expect(Math.abs(sampledDeviation - deviation)).toBeLessThan(0.1 * deviation + 1e-6);
+        // One that is the same for all but for rounding goes together with nothing.
+        deviations.push(deviation > 1e-4 ? deviation : Infinity);
+    }
+    const even = (rows: readonly number[][]) => rows.map((row) => row.map((x, i) => x / deviations[i]));
+    const [a, b] = [even(actual), even(expected)];
+    for (let i = 0; i < width; i++) {
+        for (let j = 0; j < i; j++) {
+            for (const sign of [1, -1]) {
+                const together = (rows: readonly number[][]) => spread(rows.map((row) => row[i] + sign * row[j]))[1];
+                expect(Math.abs(together(a) - together(b))).toBeLessThan(0.15);
+            }
+        }
+    }
+    const distance = apart(b);
+    expect(Math.abs(apart(a) - distance)).toBeLessThan(0.2 * distance + 1e-3);
 }
 
 /** How {@link expectSameAsCpu} plays a system. */

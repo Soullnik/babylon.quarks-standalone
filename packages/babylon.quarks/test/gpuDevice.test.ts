@@ -147,6 +147,10 @@ describe('a compute buffer', () => {
         expect([a.label, a.capacity, a.vertex, [...a.u32]]).toEqual(['plain', 20, false, [0, 0, 0, 0, 0]]);
         expect(drawn.data).toBe(b);
         expect([b.label, b.vertex]).toEqual(['drawn', true]);
+        expect([a, b].map(({readable, writable}) => [readable, writable])).toEqual([
+            [true, true],
+            [true, true],
+        ]);
         expect(plain.words).toBe(5);
     });
 
@@ -190,7 +194,9 @@ describe('a compute buffer', () => {
     });
 
     it('fails to be read once the device is gone', async () => {
-        const reading = device.createBuffer(3, 'lost').read();
+        const buffer = device.createBuffer(3, 'lost');
+        buffer.clear();
+        const reading = buffer.read();
         engine.endFrame();
         restoreContext(engine);
         await expect(reading).rejects.toThrow('lost');

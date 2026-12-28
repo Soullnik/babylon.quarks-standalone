@@ -15,7 +15,16 @@ import {Scene} from '@babylonjs/core/scene';
 import {BatchedRenderer, ParticleSystem} from 'babylon.quarks';
 import {PARITY_CASES, type ParityCase} from './gpuParityCases';
 
-type CaseReport = {name: string; ok: boolean; particles: number; worst: string; bounds: number; error?: string};
+type CaseReport = {
+    name: string;
+    ok: boolean;
+    particles: number;
+    worst: string;
+    bounds: number;
+    error?: string;
+    /** What is wrong is only a number a little further off than allowed, as a coarse sine leaves one. */
+    close?: boolean;
+};
 type ParityReport = {done: boolean; total: number; skipped: number; cases: CaseReport[]};
 
 const report: ParityReport = {done: false, total: 0, skipped: 0, cases: []};
@@ -31,6 +40,7 @@ type SystemInside = {
         simulation?: {
             poll(): string;
             live: number;
+            measuring: boolean;
             layout: Layout;
             resources?: {instances: {read(): Promise<ArrayBufferView>}};
         };
@@ -159,40 +169,174 @@ function compareEach(cpu: Instances, gpu: Instances, betweenSteps: boolean): Dif
     return worst;
 }
 
-/** The largest gap between the distributions of any word of the instances (Kolmogorov and Smirnov's). */
-function compareSpread(cpu: Instances, gpu: Instances): Difference {
-    let worst: Difference = {kind: 'nothing', size: 0};
-    let at = 0;
-    for (const [kind, size] of cpu.layout) {
+/** One word of every instance. */
+type Column = Float64Array;
+
+/** The words of the instances, a column each, as the CPU or the GPU has them. */
+function columnsOf({layout, count, stride, words}: Instances): Column[] {
+    const columns: Column[] = [];
+    for (const [kind, size] of layout) {
+        const at = columns.length;
         for (let k = 0; k < size; k++) {
-            const column = ({count, stride, words}: Instances) => {
-                const values = new Float64Array(count);
-                for (let i = 0; i < count; i++) {
-                    const quaternion = kind === 'rotation' && size === 4;
-                    const sign = quaternion && words[i * stride + at + 3] < 0 ? -1 : 1;
-                    values[i] = words[i * stride + at + k] * sign;
-                }
-                return values.sort();
-            };
-            const a = column(cpu);
-            const b = column(gpu);
-            // Numbers that differ by rounding alone count as the same one.
-            const same = 1e-4 * Math.max(0.1, Math.abs(a[0]), Math.abs(a[a.length - 1]));
-            let gap = 0;
-            let i = 0;
-            let j = 0;
-            while (i < a.length && j < b.length) {
-                const x = Math.min(a[i], b[j]) + same;
-                while (i < a.length && a[i] <= x) i++;
-                while (j < b.length && b[j] <= x) j++;
-                gap = Math.max(gap, Math.abs(i / a.length - j / b.length));
+            columns.push(
+                Float64Array.from({length: count}, (_, i) => {
+                    // A quaternion and its negative are the same turn.
+                    const flipped = kind === 'rotation' && size === 4 && words[i * stride + at + 3] < 0;
+                    return flipped ? -words[i * stride + at + k] : words[i * stride + at + k];
+                })
+            );
+        }
+    }
+    return columns;
+}
+
+/**
+ * The largest gap between the distributions of two samples (Kolmogorov and Smirnov's). Numbers no
+ * more than `same` apart count as one: by default, those that differ by rounding alone.
+ */
+function gapBetween(first: Column, second: Column, same?: number): number {
+    const a = first.slice().sort();
+    const b = second.slice().sort();
+    same ??= 1e-4 * Math.max(0.1, Math.abs(a[0]), Math.abs(a[a.length - 1]));
+    let gap = 0;
+    let i = 0;
+    let j = 0;
+    while (i < a.length && j < b.length) {
+        const x = Math.min(a[i], b[j]) + same;
+        while (i < a.length && a[i] <= x) i++;
+        while (j < b.length && b[j] <= x) j++;
+        gap = Math.max(gap, Math.abs(i / a.length - j / b.length));
+    }
+    return gap;
+}
+
+/**
+ * How far apart, in deviations, what two words add up to still counts as the same: of two that go
+ * together, as the red and the alpha of a colour on a line do, little more than rounding is left.
+ * Between two steps the CPU carries colours on in a straight line, which leaves more.
+ */
+const SAME_TOGETHER = 0.02;
+const SAME_BETWEEN_STEPS = 0.2;
+
+/** Particles enough for a gap between two samples of them to be told from chance at the allowed size. */
+const MANY = 6000;
+
+/** How many particles have their nearest one looked for: each is compared with all of them. */
+const NEIGHBOURS = 1000;
+
+/** How far each of some particles is from the one most like it, by `columns`. */
+function distancesApart(columns: Column[]): Column {
+    const total = columns[0].length;
+    const count = Math.min(total, NEIGHBOURS);
+    const rows = columns.map((column) =>
+        Float64Array.from({length: count}, (_, i) => column[Math.floor((i * total) / count)])
+    );
+    return Float64Array.from({length: count}, (_, i) => {
+        let nearest = Infinity;
+        for (let j = 0; j < count; j++) {
+            let distance = 0;
+            for (let k = 0; k < rows.length && distance < nearest; k++) {
+                distance += (rows[k][i] - rows[k][j]) ** 2;
             }
-            if (gap > worst.size) {
-                worst = {kind: `${kind}[${k}]`, size: gap};
+            if (j !== i && distance < nearest) {
+                nearest = distance;
             }
         }
-        at += size;
+        return Math.sqrt(nearest);
+    });
+}
+
+/** How far each instance is from the middle of them all: the first three words are its place. */
+function distanceFrom(middles: number[], columns: Column[]): Column {
+    return columns[0].map((_, i) => Math.hypot(...[0, 1, 2].map((axis) => columns[axis][i] - middles[axis])));
+}
+
+/** How two columns go together, from -1 to 1; 0 for one that does not vary. */
+function correlation(x: Column, y: Column): number {
+    const mean = (column: Column) => column.reduce((sum, value) => sum + value, 0) / column.length;
+    const [meanX, meanY] = [mean(x), mean(y)];
+    let [xx, yy, xy] = [0, 0, 0];
+    for (let i = 0; i < x.length; i++) {
+        const [dx, dy] = [x[i] - meanX, y[i] - meanY];
+        xx += dx * dx;
+        yy += dy * dy;
+        xy += dx * dy;
     }
+    return Math.min(xx, yy) > 1e-6 * x.length ? xy / Math.sqrt(xx * yy) : 0;
+}
+
+/**
+ * The largest gap between the distributions of the instances: of every word by itself, of every two
+ * of an attribute together, and of how close the particles come to one another; and how differently
+ * the words of two attributes, or how far a particle has got, go together. A roll used twice leaves
+ * each number as it should be and puts the particles on lines.
+ */
+function compareSpread(cpu: Instances, gpu: Instances, betweenSteps: boolean): Difference {
+    const same = betweenSteps ? SAME_BETWEEN_STEPS : SAME_TOGETHER;
+    const [a, b] = [columnsOf(cpu), columnsOf(gpu)];
+    const names = cpu.layout.flatMap(([kind, size]) => Array.from({length: size}, (_, k) => `${kind}[${k}]`));
+    const broken = names.findIndex((_, n) => ![a[n], b[n]].every((column) => column.every(Number.isFinite)));
+    if (broken >= 0) {
+        // Nothing can be told of where such a number lies.
+        return {kind: names[broken], size: Infinity};
+    }
+    let worst: Difference = {kind: 'nothing', size: 0};
+    const compare = (kind: string, gap: number, particles = Math.min(a[0].length, b[0].length)) => {
+        // Chance makes the more of a gap, the fewer there are.
+        const size = gap * Math.sqrt(Math.min(1, particles / MANY));
+        if (size > worst.size) {
+            worst = {kind, size};
+        }
+    };
+    names.forEach((name, n) => compare(name, gapBetween(a[n], b[n])));
+
+    // In units of how far they spread, whatever they are, and without the ones all particles share.
+    const middles = a.map((column) => column.reduce((sum, x) => sum + x, 0) / column.length);
+    const spreads = a.map((column, n) =>
+        Math.sqrt(column.reduce((sum, x) => sum + (x - middles[n]) ** 2, 0) / column.length)
+    );
+    const varies = spreads.map((spread, n) => spread > 1e-3 * Math.max(0.1, Math.abs(middles[n])));
+    const [x, y] = [a, b].map((columns) =>
+        columns.map((column, n) => column.map((value) => (varies[n] ? (value - middles[n]) / spreads[n] : 0)))
+    );
+    const together = (name: string, columns: number[]) => {
+        if (columns.length > 1) {
+            const gap = gapBetween(distancesApart(columns.map((n) => x[n])), distancesApart(columns.map((n) => y[n])));
+            // Two that are each other's nearest tell as much as one.
+            compare(`${name} next to one another`, gap, Math.min(a[0].length, b[0].length, NEIGHBOURS) / 2);
+        }
+    };
+    let at = 0;
+    for (const [kind, size] of cpu.layout) {
+        const columns = names.map((_, n) => n).filter((n) => n >= at && n < at + size && varies[n]);
+        at += size;
+        columns.forEach((n, i) => {
+            for (const m of columns.slice(i + 1)) {
+                const pair = (of: Column[], join: (p: number, q: number) => number) =>
+                    of[n].map((p, row) => join(p, of[m][row]));
+                const joins = [(p: number, q: number) => p + q, (p: number, q: number) => p - q];
+                for (const join of [...joins, (p: number, q: number) => p * q]) {
+                    compare(`${names[n]} with ${names[m]}`, gapBetween(pair(x, join), pair(y, join), same));
+                }
+            }
+        });
+        together(kind, columns);
+    }
+    together(
+        'all attributes',
+        names.map((_, n) => n).filter((n) => varies[n])
+    );
+    const [p, q] = [
+        [a, x],
+        [b, y],
+    ].map(([raw, even]) => [...even, distanceFrom(middles, raw)]);
+    const labels = [...names, 'the way from the middle'];
+    labels.forEach((label, n) => {
+        for (let m = 0; m < n; m++) {
+            // Chance makes more of it than of a gap, and a roll used twice much more than chance.
+            compare(`${labels[m]} by ${label}`, Math.abs(correlation(p[m], p[n]) - correlation(q[m], q[n])) / 3);
+        }
+    });
     return worst;
 }
 
@@ -202,15 +346,15 @@ const high = new BVector3();
 /**
  * How far outside the bounds a renderer culls by the farthest particle is, as a share of their size, and
  * how many times larger than the CPU's they are. They may be a few frames old, and are padded for it.
+ * Undefined while there are none: the system is drawn then, whatever the camera sees.
  */
 function compareBounds(
     cpu: ParticleSystem,
     gpu: ParticleSystem,
     instances: Instances
-): {outside: number; ratio: number} {
+): {outside: number; ratio: number} | undefined {
     if (!gpu.getWorldBounds(low, high)) {
-        // None yet: drawn whatever the camera sees.
-        return {outside: 0, ratio: 1};
+        return undefined;
     }
     const size = BVector3.Distance(low, high);
     let outside = 0;
@@ -227,10 +371,22 @@ const text = (instances: Instances, i: number) =>
         ' '
     );
 
-/** Whole steps, after which both show the same moment, then frames that mostly end between two. */
+/** The largest bounds a case may have, as a multiple of the CPU's. */
+const LOOSEST = 10;
+/**
+ * How many times the difference allowed still counts as {@link CaseReport.close}: a coarser sine puts
+ * a particle further off, and leaves a thousand of them spread as they were.
+ */
+const CLOSE = {each: 5, spread: 1.5};
+
+/**
+ * Whole steps, after which both show the same moment, then frames that mostly end between two. The
+ * bounds are padded for the time the GPU takes to tell where the particles are: with `prompt` a frame
+ * waits for that, which makes their size the same on every adapter; without, it comes when it comes.
+ */
 const PACES = [
-    {name: 'whole steps', deltas: [1 / 60, 1 / 60, 1 / 30]},
-    {name: 'odd frames', deltas: [1 / 60, 1 / 47, 1 / 90, 1 / 30, 1 / 144]},
+    {name: 'whole steps', deltas: [1 / 60, 1 / 60, 1 / 30], prompt: true},
+    {name: 'odd frames', deltas: [1 / 60, 1 / 47, 1 / 90, 1 / 30, 1 / 144], prompt: false},
 ];
 
 async function run(test: ParityCase): Promise<CaseReport> {
@@ -240,7 +396,7 @@ async function run(test: ParityCase): Promise<CaseReport> {
         (simulationTarget) => new ParticleSystem({...test.parameters(scene), scene, simulationTarget})
     );
     const undo: Array<(() => void) | undefined> = [];
-    const fail = (error: string): CaseReport => ({...result, error});
+    const fail = (error: string, close = false): CaseReport => ({...result, error, close});
     try {
         // Kernels first, so that both start on the same frame.
         if (!test.cold) {
@@ -260,10 +416,17 @@ async function run(test: ParityCase): Promise<CaseReport> {
         if (!test.cold && !(await ready())) {
             return fail(`the kernels are ${inside.simulation.poll()}: ${errors.splice(0).join('\n')}`);
         }
+        const {attribute} = test;
+        const layouts = [cpuInstances(systems[0], renderers[0]).layout, inside.simulation.layout];
+        if (attribute !== undefined && !layouts.every((layout) => layout.some(([kind]) => kind === attribute))) {
+            return fail(`the instances have no ${attribute}`);
+        }
         systems.forEach((system, i) => undo.push(test.start?.(system, renderers[i])));
         const at = test.at ?? [1, 2, 13, 45, 90];
         let worst: Difference = {kind: 'nothing', size: 0};
-        for (const {name: pace, deltas} of PACES) {
+        let bounded = false;
+        let near: CaseReport | undefined;
+        for (const {name: pace, deltas, prompt} of PACES) {
             // From the start again, on kernels that have run before.
             systems.forEach((system) => system.restart());
             let time = 0;
@@ -278,6 +441,9 @@ async function run(test: ParityCase): Promise<CaseReport> {
                 const delta = deltas[n % deltas.length];
                 time += delta;
                 frame(renderers, delta);
+                while (prompt && inside.simulation?.measuring) {
+                    await nextTask();
+                }
                 if (!at.includes(n)) {
                     if (n % 8 === 0) {
                         await nextTask();
@@ -303,29 +469,55 @@ async function run(test: ParityCase): Promise<CaseReport> {
                     continue;
                 }
                 result.particles = Math.max(result.particles, cpu.count);
-                const found = spread ? compareSpread(cpu, gpu) : compareEach(cpu, gpu, pace === 'odd frames');
+                const betweenSteps = pace === 'odd frames';
+                const found = (spread ? compareSpread : compareEach)(cpu, gpu, betweenSteps);
                 const allowed = test.tolerance ?? (spread ? 0.05 : 0.002);
                 if (!(found.size <= allowed)) {
-                    return fail(
+                    const failure = fail(
                         `${pace}, frame ${n}: ${found.kind} differs by ${found.size.toFixed(4)} (${numbers})\n` +
-                            `cpu ${text(cpu, found.cpu ?? 0)}\n     gpu ${text(gpu, found.gpu ?? 0)}`
+                            `cpu ${text(cpu, found.cpu ?? 0)}\n     gpu ${text(gpu, found.gpu ?? 0)}`,
+                        found.size <= allowed * CLOSE[spread ? 'spread' : 'each']
                     );
+                    if (!failure.close) {
+                        return failure;
+                    }
+                    // A motion that is wrong starts out close as well: the frames to come tell.
+                    near ??= failure;
                 }
                 if (found.size > worst.size) {
                     worst = found;
                 }
-                const {outside, ratio} = compareBounds(systems[0], systems[1], gpu);
-                result.bounds = Math.max(result.bounds, ratio);
+                const bounds = compareBounds(systems[0], systems[1], gpu);
+                if (bounds === undefined) {
+                    continue;
+                }
+                bounded = true;
+                const {outside, ratio} = bounds;
                 if (outside > 0) {
                     return fail(
                         `${pace}, frame ${n}: a particle is ${outside.toFixed(3)} of their size out of the bounds`
                     );
                 }
+                if (prompt) {
+                    result.bounds = Math.max(result.bounds, ratio);
+                    if (ratio > LOOSEST) {
+                        return fail(`${pace}, frame ${n}: the bounds are ${ratio.toFixed(1)} times the CPU's`);
+                    }
+                }
             }
         }
         result.worst = `${worst.kind} ${worst.size.toExponential(1)}`;
-        result.ok = result.particles > 0;
-        return result.ok ? result : fail('no particles to compare');
+        if (result.particles === 0) {
+            return fail('no particles to compare');
+        }
+        if (!bounded) {
+            return fail('its bounds were never measured');
+        }
+        if (near !== undefined) {
+            return near;
+        }
+        result.ok = true;
+        return result;
     } catch (e) {
         return fail(e instanceof Error ? (e.stack ?? e.message) : String(e));
     } finally {
@@ -342,6 +534,8 @@ const chosen = named.filter(({precise}) => !(precise && query.has('software')));
 report.total = chosen.length;
 report.skipped = named.length - chosen.length;
 for (const test of chosen) {
+    // For the runner to name the case a page that does not answer any more is stuck in.
+    console.debug(`case: ${test.name}`);
     report.cases.push(await run(test));
     await nextTask();
 }

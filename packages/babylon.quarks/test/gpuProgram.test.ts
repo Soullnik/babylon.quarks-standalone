@@ -1300,6 +1300,17 @@ describe('buildSimulationProgram', () => {
             mesh,
             (ps) => (ps.startRotation = new AxisAngleGenerator(v(0, 0, 1), constant(1)) as never),
         ],
+        ...(['axis', 'angles'] as const).map((kind): [string, Parameters, (ps: ParticleSystem) => void] => {
+            const turn = () =>
+                (kind === 'axis'
+                    ? new AxisAngleGenerator(v(1, 0, 0), constant(1))
+                    : new EulerGenerator(constant(1), constant(1), constant(1))) as never;
+            return [
+                `a start rotation by ${kind}, another of the same kind`,
+                {...mesh, startRotation: turn()},
+                (ps) => (ps.startRotation = turn()),
+            ];
+        }),
         ['another shape', {}, (ps) => (ps.emitterShape = new CircleEmitter())],
         ['another list of behaviors', {}, (ps) => (ps.behaviors = [])],
         ['one more behavior', {}, (ps) => ps.behaviors.push(new RotationOverLife(constant(1)))],

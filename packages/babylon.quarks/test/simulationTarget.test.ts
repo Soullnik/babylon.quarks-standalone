@@ -901,6 +901,39 @@ describe('a GPU that fails', () => {
         expect([ps.activeSimulationTarget, ps.particleNum, ps.isEmitEnded]).toEqual(['cpu', 5, true]);
     });
 
+    it('has a system that had begun, with nothing to see yet, emit what was due meanwhile', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const later = {
+            looping: false,
+            duration: 3,
+            startLife: seconds(9),
+            emissionOverTime: new ConstantValue(0),
+            stopAction: 'destroy' as const,
+        };
+        const jumped = system({...later, simulationTarget: 'gpu', emissionBursts: [burst(7, 2.1)]});
+        jumped.time = 2;
+        play(jumped);
+        const sorted = play(onGpu({...later, emissionBursts: [burst(7, 0.3)]}));
+        sorted.sortMode = 'distance';
+        frames(6);
+        expect(sorted.activeSimulationTarget).toBe('cpu');
+        sorted.sortMode = 'none';
+        frames(20);
+        expect([jumped, sorted].map((ps) => [ps.activeSimulationTarget, ps.particleNum])).toEqual([
+            ['gpu', 7],
+            ['gpu', 7],
+        ]);
+        engine.gpu.finishCompiles();
+        frames(20);
+        for (const ps of [jumped, sorted]) {
+            expect([ps.activeSimulationTarget, ps.particleNum, ps.isDisposed]).toEqual(['cpu', 7, false]);
+        }
+        // From where they were when they came to the GPU, not from their beginning.
+        expect(jumped.time).toBeCloseTo(2 + 20 * STEP, 6);
+        expect(sorted.time).toBeCloseTo(26 * STEP, 6);
+    });
+
     it('has a one-shot that ran out meanwhile start over', () => {
         engine.gpu.failing = ({kind}) => kind === 'update';
         engine.gpu.holdsCompiles = true;
@@ -2014,10 +2047,18 @@ describe('MeshSurfaceEmitter as the kernels read it', () => {
         }
     });
 
-    it('starts particles on the GPU, whose bounds take in the whole mesh from the first frame', () => {
+    it('starts particles on the GPU, whose bounds take in the whole mesh once there are any', async () => {
         const ps = play(onGpu({shape: new MeshSurfaceEmitter(MeshBuilder.CreateBox('big', {size: 20}, scene))}));
         frames(1);
         expect(ps.activeSimulationTarget).toBe('gpu');
         expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        const [min, max] = [new Vector3(), new Vector3()];
+        // Drawn wherever it is until the GPU has told where the first are.
+        expect(ps.getWorldBounds(min, max)).toBe(false);
+        await engine.gpu.settleReads();
+        frames(1);
+        expect(ps.getWorldBounds(min, max)).toBe(true);
+        expect(Math.max(min.x, min.y, min.z)).toBeLessThanOrEqual(-10);
+        expect(Math.min(max.x, max.y, max.z)).toBeGreaterThanOrEqual(10);
     });
 });

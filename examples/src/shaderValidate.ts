@@ -391,7 +391,7 @@ function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settin
                                 rotationAxis: 'emission',
                                 flip: {x: 0.5, y: 0.5} as never,
                                 // Has the instances carry the custom data.
-                                mask: {texture: null, offset: {x: {customData: 'custom1.x'}}} as never,
+                                erosion: {bind: {level: 'custom1.x'}},
                                 behaviors: drawnBehaviors(),
                             },
                         ];
