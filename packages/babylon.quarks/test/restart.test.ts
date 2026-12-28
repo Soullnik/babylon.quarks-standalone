@@ -178,14 +178,14 @@ describe('disposing the emitter node', () => {
         const renderer = new BatchedRenderer('dispose-emitter', scene);
         const ps = system({emissionOverTime: new ConstantValue(10)});
         renderer.addSystem(ps);
-        expect(renderer['systems']).toContain(ps);
+        expect(renderer['slotOf'].has(ps)).toBe(true);
 
         ps.emitter.dispose();
-        expect(renderer['systems']).not.toContain(ps);
+        expect(renderer['slotOf'].has(ps)).toBe(false);
         // Disposing again, from either side, is harmless.
         ps.emitter.dispose();
         ps.dispose();
-        expect(renderer['systems']).not.toContain(ps);
+        expect(renderer['slotOf'].has(ps)).toBe(false);
         renderer.dispose();
     });
 
@@ -198,7 +198,7 @@ describe('disposing the emitter node', () => {
         renderer.addSystem(child);
 
         parent.emitter.dispose();
-        expect(renderer['systems']).toHaveLength(0);
+        expect(renderer['slotOf'].size).toBe(0);
         expect(child.emitter.isDisposed()).toBe(true);
         renderer.dispose();
     });
@@ -224,7 +224,7 @@ describe('disposing the emitter node', () => {
         let childFramesAfterParent = 0;
         for (let i = 0; i < 120; i++) {
             renderer.update(STEP);
-            if (parent.emitter.isDisposed() && renderer['systems'].includes(child) && child.particleNum > 0) {
+            if (parent.emitter.isDisposed() && renderer['slotOf'].has(child) && child.particleNum > 0) {
                 childFramesAfterParent++;
             }
         }

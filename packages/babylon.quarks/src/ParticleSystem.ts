@@ -350,7 +350,7 @@ export class ParticleSystem implements IParticleSystem {
      *
      * @internal The simulation's columns. A behavior uses {@link Particle}.
      */
-    readonly store: ParticleStore = new ParticleStore(64);
+    readonly store: ParticleStore = new ParticleStore(0);
     /** Where particles are born and which way they start (Unity's Shape module). Default a `SphereEmitter`. */
     emitterShape: EmitterShape;
     /**
@@ -2726,7 +2726,7 @@ export class ParticleSystem implements IParticleSystem {
     addBehavior(behavior: Behavior): void {
         this.behaviors.push(behavior);
         // A sub emitter added here changes which system has to update first.
-        this._renderer?._invalidateUpdateOrder();
+        this._renderer?._invalidateUpdateOrder(this);
     }
 
     /**

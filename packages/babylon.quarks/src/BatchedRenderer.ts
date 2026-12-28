@@ -10,8 +10,9 @@ import type {Observable, Observer} from '@babylonjs/core/Misc/observable';
 import type {DepthRenderer} from '@babylonjs/core/Rendering/depthRenderer';
 import {Scene} from '@babylonjs/core/scene';
 import type {Vector3Like} from 'quarks.core';
-import {EmitSubParticleSystem, IParticleSystem, Vector3} from 'quarks.core';
-import {batchSettingsEqual, shaderKeyEqual, storedBatchSettings} from './batchKey';
+import {IParticleSystem, Vector3} from 'quarks.core';
+import {batchLookupKey, batchSettingsEqual, shaderKeyEqual, storedBatchSettings} from './batchKey';
+import type {StoredBatchSettings} from './batchSettings';
 import {DrawOrder} from './drawOrder';
 import {envAtlasPending} from './envAtlas';
 import type {GpuSimulation} from './gpu/GpuSimulation';
@@ -23,6 +24,7 @@ import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from
 import {SpriteBatch} from './SpriteBatch';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
+import {UpdateOrder, type UpdateSlot} from './updateOrder';
 import {
     defaultMeshLighting,
     MeshLighting,
@@ -223,10 +225,7 @@ export interface AdaptivePerformanceState extends AdaptivePerformanceOptions {
 }
 
 /** A system the renderer steps. */
-interface SystemSlot {
-    readonly system: IParticleSystem;
-    /** Whether its emitter is enabled, its parents included; the frame passes a sleeping one over. */
-    awake: boolean;
+interface SystemSlot extends UpdateSlot {
     /** The emitter {@link awake} is kept for. */
     emitter: IParticleSystem['emitter'] | null;
     /** Stops keeping {@link awake}. */
@@ -268,22 +267,12 @@ export class BatchedRenderer extends TransformNode {
     /** Seconds this renderer has been updated for; the clock UV and erosion scrolling run on. */
     private elapsed = 0;
     private depth: DepthBinding | null = null;
-    /** Systems in insertion order. */
-    private systems: Array<IParticleSystem> = [];
+    /** The batches by {@link batchLookupKey}, each key's in the order they were made. */
+    private readonly batchesByKey = new Map<string, VFXBatch[]>();
+    /** The systems, in the order they were added. */
     private readonly slotOf = new Map<IParticleSystem, SystemSlot>();
-    /**
-     * The same systems, ordered so that one emitting into another comes first.
-     *
-     * A sub emitter's particles are created by its parent's behaviors, part way
-     * through the parent's step. A sub system updated before its parent has
-     * already fixed the list of particles it will run behaviors over, so those
-     * new particles are drawn that frame with nothing but their start values —
-     * white where a colour curve would have coloured them, at their start size,
-     * sitting at the point they were born. Rebuilt only when the set of systems
-     * or their behaviors changes, not per frame.
-     */
-    private orderedSystems: Array<SystemSlot> = [];
-    private orderedSystemsStale = true;
+    private systemsAdded = 0;
+    private readonly updateOrder = new UpdateOrder(this.slotOf);
     /** Consecutive frames each batch has held no system, parallel to `batches`. */
     private batchEmptyFrames: Array<number> = [];
     /**
@@ -459,10 +448,17 @@ export class BatchedRenderer extends TransformNode {
         this.removeFromBatch(system);
         let slot = this.slotOf.get(system);
         if (!slot) {
-            slot = {system, awake: false, emitter: null, unwatch: () => {}};
+            slot = {
+                system,
+                awake: false,
+                emitter: null,
+                unwatch: () => {},
+                added: this.systemsAdded++,
+                targets: [],
+                place: null,
+            };
             this.slotOf.set(system, slot);
-            this.systems.push(system);
-            this.orderedSystemsStale = true;
+            this.updateOrder.relink(slot);
         }
         if (slot.emitter !== system.emitter) {
             this.watchEmitter(slot);
@@ -481,18 +477,25 @@ export class BatchedRenderer extends TransformNode {
         const changed = emitter.onEffectiveEnabledStateChangedObservable;
         // Asked, not told: when another observer sets it back, the calls come in reverse order.
         const sync = (): void => {
-            slot.awake = emitter.isEnabled();
-            // Even when that is no news: the batch may have asked in between, before the calls came.
-            const batchIndex = this.batchIndexOf.get(slot.system);
-            if (batchIndex !== undefined) {
-                this.batchList[batchIndex].enabledChanged();
-            }
+            this.setAwake(slot, emitter.isEnabled());
         };
         // Last, never first: an observer that adds the system would be moved along by it, and called without end.
         const watch = changed.add(sync);
         // Not `watch.remove()`, which leaves the observable counting one observer too many.
         slot.unwatch = () => changed.remove(watch);
         sync();
+    }
+
+    private setAwake(slot: SystemSlot, awake: boolean): void {
+        if (slot.awake !== awake) {
+            slot.awake = awake;
+            this.updateOrder.wokenOrAsleep(slot);
+        }
+        // Even when that is no news: the system may have joined its batch in between, before the calls came.
+        const batchIndex = this.batchIndexOf.get(slot.system);
+        if (batchIndex !== undefined) {
+            this.batchList[batchIndex].setSystemEnabled(slot.system, awake);
+        }
     }
 
     /**
@@ -525,14 +528,9 @@ export class BatchedRenderer extends TransformNode {
     /** The index of the batch that draws `settings`, created when none does. */
     private batchIndexFor(settings: VFXBatchSettings, onGpu: boolean): number {
         const stored = storedBatchSettings(settings);
-        for (let i = 0; i < this.batchList.length; i++) {
-            const batch = this.batchList[i];
-            if (
-                batchSettingsEqual(batch.settings, stored) &&
-                (batch instanceof GpuSpriteBatch ? onGpu && batch.vacant : !onGpu)
-            ) {
-                return i;
-            }
+        const existing = this.findBatch(stored, onGpu);
+        if (existing) {
+            return this.batchList.indexOf(existing);
         }
         let batch: VFXBatch;
         const scene = this.getScene();
@@ -556,7 +554,25 @@ export class BatchedRenderer extends TransformNode {
         batch.applyMeshLighting(this.meshLighting);
         this.batchList.push(batch);
         this.batchEmptyFrames.push(0);
+        const key = batchLookupKey(stored);
+        const alike = this.batchesByKey.get(key);
+        if (alike) {
+            alike.push(batch);
+        } else {
+            this.batchesByKey.set(key, [batch]);
+        }
         return this.batchList.length - 1;
+    }
+
+    /** The batch that can take another system of `stored`, or undefined when there is none yet. */
+    private findBatch(stored: StoredBatchSettings, onGpu: boolean): VFXBatch | undefined {
+        return this.batchesByKey
+            .get(batchLookupKey(stored))
+            ?.find(
+                (batch) =>
+                    (batch instanceof GpuSpriteBatch ? onGpu && batch.vacant : !onGpu) &&
+                    batchSettingsEqual(batch.settings, stored)
+            );
     }
 
     /**
@@ -756,15 +772,7 @@ export class BatchedRenderer extends TransformNode {
         }
         slot.unwatch();
         this.slotOf.delete(system);
-        this.systems.splice(this.systems.indexOf(system), 1);
-        this.orderedSystemsStale = true;
-        // Also out of the ordered copy, which update() may be iterating right
-        // now: a system that disposes itself from inside its own update leaves
-        // the loop expecting the slot it vacated to hold the next one.
-        const ordered = this.orderedSystems.indexOf(slot);
-        if (ordered !== -1) {
-            this.orderedSystems.splice(ordered, 1);
-        }
+        this.updateOrder.remove(slot);
         return removed;
     }
 
@@ -805,7 +813,7 @@ export class BatchedRenderer extends TransformNode {
      * renderer does not hold is left alone.
      */
     updateSystem(system: IParticleSystem) {
-        if (this.systems.indexOf(system) === -1) {
+        if (!this.slotOf.has(system)) {
             // Removed (or never added): it stays out until addSystem brings it back.
             return;
         }
@@ -818,17 +826,19 @@ export class BatchedRenderer extends TransformNode {
             const batch = this.batchList[batchIndex];
             const settings = storedBatchSettings((system as ParticleSystem).getRendererSettings());
             const onGpu = (system as ParticleSystem)._simulation.simulation !== undefined;
+            // Among others it moves even to its own batch: the last to take its settings is drawn last.
             if (
                 batch.systems.size === 1 &&
                 shaderKeyEqual(batch.settings, settings) &&
-                batch instanceof GpuSpriteBatch === onGpu &&
+                batch instanceof GpuSpriteBatch === onGpu
+            ) {
                 // A batch that already draws with these values takes the system instead, so two
                 // batches never hold the same settings. One drawn from the GPU has its batch alone.
-                (onGpu ||
-                    !this.batchList.some((other) => other !== batch && batchSettingsEqual(other.settings, settings)))
-            ) {
-                batch.applyLiveSettings(settings);
-                return;
+                const matching = onGpu ? undefined : this.findBatch(settings, false);
+                if (matching === undefined || matching === batch) {
+                    batch.applyLiveSettings(settings);
+                    return;
+                }
             }
         }
         this.removeFromBatch(system);
@@ -945,70 +955,18 @@ export class BatchedRenderer extends TransformNode {
         if (quality === this.lastAppliedQuality) {
             return;
         }
-        for (let i = 0; i < this.systems.length; i++) {
-            (this.systems[i] as ParticleSystem).setQualityFactor(quality);
+        for (const system of this.slotOf.keys()) {
+            (system as ParticleSystem).setQualityFactor(quality);
         }
         this.lastAppliedQuality = quality;
     }
 
     /** @internal Called when a system's behaviors change, which can add a sub emitter. */
-    _invalidateUpdateOrder(): void {
-        this.orderedSystemsStale = true;
-    }
-
-    /**
-     * Orders the systems so a system emitting into another runs first.
-     *
-     * Depth first over "emits into" edges, recording each system once all the
-     * systems it feeds have been recorded, then reversed — a system therefore
-     * lands ahead of everything it emits into, however deep the chain. A cycle
-     * cannot be satisfied by any order; it is left as found rather than dropped.
-     */
-    private orderSystems(): Array<SystemSlot> {
-        if (!this.orderedSystemsStale) {
-            return this.orderedSystems;
+    _invalidateUpdateOrder(system: IParticleSystem): void {
+        const slot = this.slotOf.get(system);
+        if (slot) {
+            this.updateOrder.relink(slot);
         }
-        const ordered: Array<SystemSlot> = [];
-        const visiting = new Set<IParticleSystem>();
-        const done = new Set<IParticleSystem>();
-        const known = new Set<IParticleSystem>(this.systems);
-
-        const subTargetsOf = (system: IParticleSystem): Array<IParticleSystem> => {
-            const targets: Array<IParticleSystem> = [];
-            for (const behavior of (system as ParticleSystem).behaviors ?? []) {
-                if (!(behavior instanceof EmitSubParticleSystem)) {
-                    continue;
-                }
-                // A uuid string is a link the loader could not resolve: no target.
-                const sub = behavior.subParticleSystem;
-                const target = typeof sub === 'object' ? sub.system : undefined;
-                if (target !== undefined && known.has(target)) {
-                    targets.push(target);
-                }
-            }
-            return targets;
-        };
-
-        const visit = (system: IParticleSystem): void => {
-            if (done.has(system) || visiting.has(system)) {
-                return;
-            }
-            visiting.add(system);
-            for (const target of subTargetsOf(system)) {
-                visit(target);
-            }
-            visiting.delete(system);
-            done.add(system);
-            ordered.push(this.slotOf.get(system)!);
-        };
-
-        for (const system of this.systems) {
-            visit(system);
-        }
-        ordered.reverse();
-        this.orderedSystems = ordered;
-        this.orderedSystemsStale = false;
-        return ordered;
     }
 
     /**
@@ -1023,35 +981,27 @@ export class BatchedRenderer extends TransformNode {
         if (adaptiveState.enabled) {
             this.applyAdaptiveQuality();
         }
-        const slots = this.orderSystems();
+        this.updateOrder.settle();
         const cameraCount = this.cullingEnabled ? this.collectCameras() : 0;
         const budgetStart =
             this.simulationBudgetMs !== Infinity || this.catchUpBudgetMs !== Infinity ? performance.now() : 0;
         const stepDeadline = this.simulationBudgetMs === Infinity ? Infinity : budgetStart + this.simulationBudgetMs;
         const catchUpDeadline = this.catchUpBudgetMs === Infinity ? Infinity : budgetStart + this.catchUpBudgetMs;
-        for (let i = 0; i < slots.length; i++) {
-            const slot = slots[i];
-            // A disabled emitter holds its particles frozen instead of simulating
-            // them unseen, matching how Unity treats a disabled ParticleSystem.
-            // Pooled effects parked with setEnabled(false) then cost nothing.
-            if (slot.awake) {
-                const system = slot.system as ParticleSystem;
-                // A system no camera sees pauses, by its own choice. One that
-                // only serves as a sub emitter target follows its parent; one that
-                // draws nothing has nothing to be seen.
-                system.culled =
-                    cameraCount > 0 &&
-                    system.cullingMode !== 'always' &&
-                    system.onlyUsedByOther !== true &&
-                    system.rendererEnabled &&
-                    !this.isSystemInView(system);
-                system.update(delta, stepDeadline, catchUpDeadline);
-            }
-            // A system whose stop action is destroy disposes itself from inside update and drops
-            // out of the list; stay on the slot it vacated.
-            if (slots[i] !== slot) {
-                i--;
-            }
+        // A disabled emitter holds its particles frozen instead of simulating
+        // them unseen, matching how Unity treats a disabled ParticleSystem.
+        // Pooled effects parked with setEnabled(false) then cost nothing.
+        for (let slot = this.updateOrder.first(); slot; slot = this.updateOrder.after(slot)) {
+            const system = slot.system as ParticleSystem;
+            // A system no camera sees pauses, by its own choice. One that
+            // only serves as a sub emitter target follows its parent; one that
+            // draws nothing has nothing to be seen.
+            system.culled =
+                cameraCount > 0 &&
+                system.cullingMode !== 'always' &&
+                system.onlyUsedByOther !== true &&
+                system.rendererEnabled &&
+                !this.isSystemInView(system);
+            system.update(delta, stepDeadline, catchUpDeadline);
         }
         this.refreshBatches();
         if (!adaptiveState.enabled) {
@@ -1123,9 +1073,17 @@ export class BatchedRenderer extends TransformNode {
 
     /** Disposes the batch at `index` and repairs the system→batch mapping. */
     private removeBatch(index: number): void {
-        this.batchList[index].dispose();
+        const batch = this.batchList[index];
+        batch.dispose();
         this.batchList.splice(index, 1);
         this.batchEmptyFrames.splice(index, 1);
+        const key = batchLookupKey(batch.settings);
+        const alike = this.batchesByKey.get(key)!;
+        if (alike.length === 1) {
+            this.batchesByKey.delete(key);
+        } else {
+            alike.splice(alike.indexOf(batch), 1);
+        }
         for (const [system, batchIndex] of this.batchIndexOf) {
             if (batchIndex > index) {
                 this.batchIndexOf.set(system, batchIndex - 1);
@@ -1141,7 +1099,7 @@ export class BatchedRenderer extends TransformNode {
      */
     get liveParticleCount(): number {
         let count = 0;
-        for (const system of this.systems) {
+        for (const system of this.slotOf.keys()) {
             count += system.particleNum;
         }
         return count;
@@ -1188,18 +1146,15 @@ export class BatchedRenderer extends TransformNode {
         }
         this.batchList.length = 0;
         this.batchEmptyFrames.length = 0;
-        for (const system of this.systems) {
+        this.batchesByKey.clear();
+        for (const [system, slot] of this.slotOf) {
             if ((system as ParticleSystem)._renderer === this) {
                 (system as ParticleSystem)._renderer = undefined;
             }
-        }
-        for (const slot of this.slotOf.values()) {
             slot.unwatch();
         }
         this.slotOf.clear();
-        this.systems.length = 0;
-        this.orderedSystems = [];
-        this.orderedSystemsStale = true;
+        this.updateOrder.clear();
         this.batchIndexOf.clear();
         this.contextRestored.remove();
         this.programs.dispose();
