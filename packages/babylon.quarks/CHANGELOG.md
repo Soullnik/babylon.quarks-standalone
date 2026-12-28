@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-28
+
 ### Added
 
 - **`SharedEffect`: one effect playing in many places at once.** Fire on each of nine tiles, a torch
