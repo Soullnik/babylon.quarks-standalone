@@ -160,12 +160,13 @@ jobs:
                   npm run check:demos -- --shard=${{ matrix.shard }}/2
 
     # Every shader variant the library can emit (`shaderVariants()`), compiled in GLSL on a WebGL2
-    # engine and in WGSL by Chromium's own WGSL compiler, both on its software (SwiftShader) adapter;
-    # no GPU needed. A variant that fails to compile fails the job.
+    # engine and in WGSL by Chromium's own WGSL compiler, and the compute kernels that simulate
+    # particles, all on its software (SwiftShader) adapter; no GPU needed. A program that fails to
+    # compile fails the job.
     shaders:
         name: Shader compile (GLSL + WGSL)
         runs-on: ubuntu-latest
-        timeout-minutes: 25
+        timeout-minutes: 40
         steps:
             - name: Checkout
               uses: actions/checkout@v7
@@ -201,6 +202,15 @@ jobs:
                   npm run preview -w examples -- --host 127.0.0.1 --port 3010 --strictPort &
                   for i in $(seq 1 60); do curl -sf http://127.0.0.1:3010/ >/dev/null && break; sleep 1; done
                   npm run validate:shaders
+
+            # Effects simulated in compute shaders and on the CPU, compared; the server of the step
+            # before is still up. Every case it plays holds there, but its sin and cos are good to some
+            # 5e-4 only and change with the browser, so up to 5% of the cases may be a little further
+            # off than allowed, and are listed. The strict comparison is in the Jest tests, which run
+            # the kernels in JavaScript.
+            - name: Compare the GPU simulation with the CPU's
+              timeout-minutes: 25
+              run: npm run validate:gpu -- --software
 
     # The library built, typechecked, tested and every shader variant compiled against the lowest
     # Babylon.js release its peer range admits and against the newest one, so the range in

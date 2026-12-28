@@ -19,6 +19,11 @@ export abstract class ArcShape {
 
     private currentValue = 0;
 
+    /** How far the sweep has come, in arcs, for a renderer that places particles itself. @internal */
+    get _sweep(): number {
+        return this.currentValue;
+    }
+
     /** Starts the sweep over. */
     reset(): void {
         this.currentValue = 0;

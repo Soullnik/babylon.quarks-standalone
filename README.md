@@ -15,6 +15,7 @@ This monorepo holds the `babylon.quarks` npm package, an in-house visual effect 
 ## Features
 
 - **GPU-batched rendering** — one draw call across many systems for high particle counts, with adaptive performance scaling
+- **GPU simulation** — on WebGPU, run a system in compute shaders with one setting (`simulationTarget`): hundreds of thousands of particles, the same behaviors, shapes and render modes, and the CPU for what a GPU cannot do
 - **Full behavior stack** — color / size / rotation over life, noise, turbulence, forces, collision, velocity, by-speed modifiers, and sub-emitters
 - **Trails, beams, stretched billboards & mesh particles** — plus emission from mesh surfaces, and smoothed trails with curve tension
 - **Texture effects** — per-texture UV layout (channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, soft particles, rim lighting on meshes
@@ -113,11 +114,11 @@ Full API reference, WebGPU setup and more: [package README](packages/babylon.qua
 
 <!-- demos:table -->
 
-**Showcase**: Magic · Buffs and auras
+**Showcase**: Magic · Buffs and auras · Performance
 
-|                                                                                                                                                                                                                                                    |                                                                                                                                                                                                                                                                   |                                                                                                                                                                                                                                          |     |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
-| [![Black Hole](examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo)<br>[Black Hole](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo)<br>[Electric Ball](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo)<br>[Level-Up](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) |     |
+|                                                                                                                                                                                                                                                    |                                                                                                                                                                                                                                                                   |                                                                                                                                                                                                                                          |                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Black Hole](examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo)<br>[Black Hole](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo)<br>[Electric Ball](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo)<br>[Level-Up](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo)<br>[GPU Simulation](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo) |
 
 **Features**: Emission and shapes · Motion and forces · Rendering · Textures and materials · Trails · Sub-emitters · Playback and pooling · Effect files · Extending · Performance
 
@@ -153,9 +154,11 @@ GitHub-Actions-class VM):
 
 The [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html) runs
 the same scenario in your browser, GPU included, against both the CPU and the GPU built-in
-systems. Systems no camera sees can pause themselves (`cullingMode`), `EffectPool` keeps copies of
-a one-shot effect ready so playing one allocates nothing, and `SharedEffect` plays one effect in
-many places with the systems of one.
+systems, and with `?engine=webgpu` the library's own
+[GPU simulation](packages/babylon.quarks/README.md#gpu-simulation), whose JavaScript took 0.3 to
+0.4 ms a frame from 10,000 particles to 1,000,000 on a desktop. Systems no camera sees can pause
+themselves (`cullingMode`), `EffectPool` keeps copies of a one-shot effect ready so playing one
+allocates nothing, and `SharedEffect` plays one effect in many places with the systems of one.
 
 ## Stability
 
@@ -165,8 +168,8 @@ From 1.0 on, the API, the effect files and the look of an effect follow semver: 
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for what is next (WebGPU on real hardware, the editor's remaining
-items, GPU simulation) and how the library is positioned.
+See [ROADMAP.md](ROADMAP.md) for what is next (the editor's remaining items, what is left of the
+Shuriken modules and of the GPU simulation) and how the library is positioned.
 
 ## Workspace structure
 

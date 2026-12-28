@@ -10,9 +10,9 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 
 <!-- demos:table -->
 
-|                                                                                                                                                                                                                         |                                                                                                                                                                                                                                  |                                                                                                                                                                                                                   |     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- |
-| [![Black Hole](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) |     |
+|                                                                                                                                                                                                                         |                                                                                                                                                                                                                                  |                                                                                                                                                                                                                   |                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Black Hole](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo) |
 
 <!-- /demos:table -->
 
@@ -26,8 +26,9 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, a camera offset, an `EffectPool` that plays one-shot effects without allocating, and a `SharedEffect` that plays one effect in many places with the systems of one.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
+- **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 130 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 165 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -156,7 +157,149 @@ await engine.initAsync();
 // Scene + BatchedRenderer setup is identical to WebGL.
 ```
 
-Every render mode (billboard, stretched billboard, mesh, trail, beam) and every shader variant (`shaderVariants()`) compiles under a real GLSL and a real WGSL compiler with zero errors (`npm run validate:shaders` in the monorepo, run in CI). The [live demos](https://soullnik.github.io/babylon.quarks-standalone/) and the [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html) accept `?engine=webgpu` in the URL to switch engines.
+Every render mode (billboard, stretched billboard, mesh, trail, beam) and every shader variant (`shaderVariants()`) compiles under a real GLSL and a real WGSL compiler with zero errors, and so does every compute kernel of the [GPU simulation](#gpu-simulation) (`npm run validate:shaders` in the monorepo, run in CI). The [live demos](https://soullnik.github.io/babylon.quarks-standalone/) and the [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html) accept `?engine=webgpu` in the URL to switch engines.
+
+## GPU simulation
+
+On a WebGPU engine a system can be simulated in compute shaders instead of on the CPU, as with
+Niagara's Sim Target. It is worth it for many particles in one system: tens of thousands and up,
+where the CPU's time per particle starts to show. The effect is built the same way and looks the
+same.
+
+```ts
+// Every system of the renderer:
+batchRenderer.simulationTarget = 'auto';
+
+// Or one system, whatever the renderer says:
+const galaxy = new ParticleSystem({
+    scene,
+    simulationTarget: 'gpu',
+    startLife: new ConstantValue(6),
+    emissionOverTime: new ConstantValue(50000), // 300,000 alive
+    // ...
+});
+batchRenderer.addSystem(galaxy);
+console.log(galaxy.activeSimulationTarget, galaxy.simulationFallbackReasons);
+```
+
+- `'cpu'` is the renderer's default. A system that leaves `simulationTarget` unset takes the
+  renderer's.
+- `'gpu'` runs a system on the GPU if it can run there.
+- `'auto'` does so when the system's own rate and bursts give it about 1,000 particles or more at a
+  time. It decides when the system starts and again at each `restart()`. Particles that come by
+  distance, from `emitParticles()` or from a parent system count as none: tell a system that lives on
+  those `'gpu'`.
+
+The target is a choice of the application, not a part of the effect: it is not saved in the effect
+JSON, `clone()` copies it, and it can change at any time, which drops the particles alive. The compute
+shaders compile when a system first runs, and its particles show once they have, as far along as if
+they had been there from the start. If that takes longer than about a second, the system stands still
+until they have, and a prewarmed one does from the start: its clock and bursts wait, and what
+`emitParticles()` or a parent system would give it meanwhile is not emitted. `warmUp()` compiles them
+ahead with the other shaders and avoids both. Should they not compile at all, the system plays on the
+CPU, from its start if nothing of it had been seen. One that `endEmit()`, `clear()` or a set `time`
+changed meanwhile goes on from there instead, without the particles of its own emission; what
+`emitParticles()` had given it since the last `clear()` is emitted again.
+
+Everything about the system can be edited while it plays, and the particles alive go on with it, with
+three exceptions that drop them: a ring buffer that starts or ends (`ringBufferMode` turned on or off,
+or `maxParticles` set or cleared with one on), an edit that brings something from the table below,
+which moves the system to the CPU, and one that has each particle take more memory when the system is
+too large for the device then ([a limit from the device](#what-differs)).
+
+Numbers and curves edited in place cost nothing. A behavior, shape or generator put in the place of
+another has the shaders written again, and a kind that was not there before has them compiled, which
+takes a few frames: the particles stand still for that long, or are out of sight if a render setting
+changed what is drawn of each. So do numbers that switch something on: a speed of `VelocityOverLife`,
+an amount of `Noise` (`positionAmount`, `rotationAmount`) or a `cameraOffset` that leaves 0, and
+`fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, or its `cycles` to or from 1.
+Start one you animate from a tiny value instead of 0 to have its shaders from the start.
+
+Babylon's compute classes are imported on demand, so an application on WebGL that is built with code
+splitting does not load them. One bundled into a single file has them in it, and with them parts of
+Babylon's WebGPU engine, about 60 kB gzipped.
+
+Measured on a desktop with an NVIDIA GPU, one system of small additive billboards with a colour
+gradient and as many alive in each, the frames run back to back without waiting for the display
+(JavaScript time per frame / the whole frame):
+
+| Particles |              CPU |             GPU | Babylon `GPUParticleSystem` |
+| --------: | ---------------: | --------------: | --------------------------: |
+|    10,000 |  1.4 ms / 2.5 ms | 0.3 ms / 1.8 ms |             0.2 ms / 1.8 ms |
+|   100,000 | 9.8 ms / 11.6 ms | 0.4 ms / 1.8 ms |             0.3 ms / 1.9 ms |
+|   300,000 |                — | 0.3 ms / 1.9 ms |             0.2 ms / 1.9 ms |
+| 1,000,000 |                — | 0.4 ms / 3.8 ms |             0.2 ms / 3.3 ms |
+
+Babylon's own system is a little ahead at a million: it keeps less for each particle, as it has a
+fixed set of effects to run.
+
+### What stays on the CPU
+
+The library's own behaviors, emitter shapes and value generators run on the GPU, in every render
+mode but Trail. A system with something in the table below is simulated on the CPU, whatever its
+target. `activeSimulationTarget` tells where a system runs (`'cpu'` or `'gpu'`) and
+`simulationFallbackReasons` why it is not on the GPU, one phrase for each reason; both are known by
+the system's first update. A system whose own `simulationTarget` is `'gpu'` says it in the console
+too, once, except where the engine has no compute shaders; one that takes the renderer's `'gpu'` does
+not.
+
+| On the CPU                                                           | Because                                                          |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| every system on a WebGL engine                                       | WebGL has no compute shaders                                     |
+| the Trail render mode                                                | a trail's history is kept on the CPU                             |
+| a `sortMode`                                                         | sorting reads every particle's position                          |
+| a `particleDied` listener                                            | it is handed the particle                                        |
+| behaviors, shapes and generators of your own (not the emission's)    | they are JavaScript                                              |
+| `ApplyCollision` with a physics resolver (its planes run on the GPU) | the resolver is your code                                        |
+| a system that starts sub emitters (`EmitSubParticleSystem`)          | they are started from its particles                              |
+| a sub emitter simulated in local space                               | its particles follow their parents (world space runs on the GPU) |
+| `ApplySequences`                                                     | its sequencers are JavaScript that places the particles          |
+| an effect a `SharedEffect` holds, and the systems it emits into      | its plays track their particles, save in ring buffers outside it |
+
+### What differs
+
+- **`system.particles` is empty.** The particles are never read back. `particleNum` counts them all
+  the same, and exactly, except that a particle a collision's `lifetimeLoss` ends early counts until
+  its full life is over.
+- **A draw call for each system.** Systems on the CPU share batches; one on the GPU draws alone. A
+  scene of many small systems is better left on the CPU, or on `'auto'`, which does that.
+- **Another draw order within the system.** Particles are drawn in the order of the slots they took in
+  the buffer, neither oldest first nor as on the CPU. Additive blending does not show it;
+  alpha-blended particles overlap differently.
+- **Other random numbers.** The particles are spread alike but not the same ones; a `seed` replays
+  the same play on the GPU each time, though not the one it gives on the CPU. A generator that
+  several behaviors share makes one choice for them all on either, but a `ForceOverLife` that is
+  `randomized` rolls it anew each step for itself alone, where on the CPU the others follow. A sub
+  emitter on the GPU does not roll on its parent's generator: give it a `seed` of its own and restart
+  it together with the parent.
+- **Edits reach the particles alive.** On the CPU some things are settled at a particle's birth: a
+  `Noise` added while the system plays leaves those alive out, an `'angles'` rotation added then turns
+  them about their own axes, as `'turn'` does, a changed `flip`, or a `rotationAxis` taken from
+  `'emission'` to `'z'`, leaves them as they are, and a look or a speed factor whose behavior is
+  removed stays as it was last. On the GPU all of this applies to them at once. Particles born since
+  look the same on either.
+- **A collision listed before a size behavior.** An `ApplyCollision` that stands before a
+  `SizeOverLife` or `SizeBySpeed` takes the radius from the size the particle is drawn at, where the
+  CPU takes the size of the step before and, on a newborn's first step, its start size. One born nearer
+  to a plane than its start radius then bounces at once on the CPU and later on the GPU. List the
+  size behavior first to have both agree.
+- **Bounds a few frames old.** `getWorldBounds()` and culling read what the GPU measured, padded for
+  the way the particles can have gone since.
+- **Meshes built far off their pivot sort by the pivot.** Between systems, transparent meshes are
+  drawn from the farthest to the nearest; on the CPU the middle of the drawn geometry counts, on the
+  GPU the middle of the particles' positions. Set `renderOrder` where two such systems overlap.
+- **A ring buffer's particle that a collision ends** (`ringBufferMode` with `lifetimeLoss`) is held as
+  it looks at the end of its life, where the CPU holds it as it looked just before the hit.
+- **A limit from the device.** A system holds as many particles as fit in one of the device's
+  buffers: about a million with the default limits, more or fewer by how much its behaviors keep for
+  each. Particles born together keep their places until the last of them has died, so with lives of
+  different lengths fewer are alive than that. A full system logs a warning and spawns no more or, with
+  a ring buffer, replaces its oldest particles sooner than `maxParticles` says. A behavior added to one
+  that is, or shortly before was, nearly full can leave fewer places than its particles are spread
+  over: a ring buffer keeps its newest, any other system starts over empty, with a warning.
+  `new WebGPUEngine(canvas, {setMaximumLimits: true})` asks for all the adapter has.
+
+The [GPU Simulation demo](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html?engine=webgpu#GpuSimulationDemo) is a galaxy of 300,000 stars; the [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html?engine=webgpu) compares both targets with Babylon's own particle systems.
 
 ## Unity-style emitter options
 
@@ -260,7 +403,7 @@ QuarksUtil.play(effect);
 
 Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
 
-See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->33<!-- /demos:count --> interactive demos and usage patterns.
+See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->34<!-- /demos:count --> interactive demos and usage patterns.
 
 ## Custom behaviors and shapes
 

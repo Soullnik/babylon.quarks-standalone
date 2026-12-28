@@ -1,7 +1,15 @@
 import type {Vector2Like, Vector3Like} from 'quarks.core';
 import {ConstantValue, FunctionValueGenerator, ValueGenerator} from 'quarks.core';
 import type {MeshLighting, RenderAlignment, RenderFace, SortMode} from '../batchSettings';
-import type {BurstParameters, CullingMode, RingBufferMode, RotationAxis, ScalingMode, StopAction} from './types';
+import type {
+    BurstParameters,
+    CullingMode,
+    RingBufferMode,
+    RotationAxis,
+    ScalingMode,
+    SimulationTarget,
+    StopAction,
+} from './types';
 
 // Normalisers shared by the ParticleSystem constructor, its setters and its JSON reader, so a
 // value read from a file and one set in code end up the same.
@@ -61,6 +69,11 @@ export function validScalingMode(mode: unknown): ScalingMode {
 /** `axis` if it is `'emission'`, else `'z'`. */
 export function validRotationAxis(axis: unknown): RotationAxis {
     return axis === 'emission' ? axis : 'z';
+}
+
+/** `target` if it is one of the simulation targets, else undefined, which takes the renderer's. */
+export function validSimulationTarget(target: unknown): SimulationTarget | undefined {
+    return target === 'cpu' || target === 'gpu' || target === 'auto' ? target : undefined;
 }
 
 /** `count` as a whole number of particles, or undefined (no limit) when it is unset, NaN or negative. */

@@ -1,6 +1,19 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantColor, ConstantValue, PointEmitter, TrailParticle, TrailSettings, Vector3, Vector4} from 'quarks.core';
+import {
+    Bezier,
+    ColorOverLife,
+    ConstantColor,
+    ConstantValue,
+    Gradient,
+    PiecewiseBezier,
+    PointEmitter,
+    SizeOverLife,
+    TrailParticle,
+    TrailSettings,
+    Vector3,
+    Vector4,
+} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {TrailBatch} from '../src/TrailBatch';
@@ -140,6 +153,38 @@ describe('swept trail', () => {
         const {positions} = buffers(renderer);
         // Size 2, scale 3: 6 across, 3 to either side.
         expect(positions[0] - positions[3]).toBeCloseTo(6, 4);
+    });
+
+    it('has no width and no colour where their curves are below 0, rather than its edges swapped', () => {
+        const renderer = new BatchedRenderer('swept', scene);
+        const system = blade();
+        system.startLife = new ConstantValue(0.5);
+        const colour = new Gradient(
+            [
+                [new Vector3(1, 1, 1), 0],
+                [new Vector3(-1, 1, 1), 1],
+            ],
+            [[1, 0]]
+        );
+        system.behaviors.push(
+            new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, -1, 0), 0]])),
+            new ColorOverLife(colour)
+        );
+        renderer.addSystem(system);
+        for (let i = 0; i < 24; i++) {
+            system.emitter.position.z = i;
+            system.emitter.computeWorldMatrix(true);
+            renderer.update(1 / 60);
+        }
+        const {positions} = buffers(renderer);
+        const colours = (renderer.batches[0] as TrailBatch)['colorBuffer'];
+        const pairs = (system.particles[0] as TrailParticle).historyCount;
+        const widths = Array.from({length: pairs}, (_, i) => positions[i * 6] - positions[i * 6 + 3]);
+        const reds = Array.from({length: pairs * 2}, (_, v) => colours[v * 4]);
+        expect(Math.max(...widths)).toBeGreaterThan(0.5);
+        expect(Math.min(...widths)).toBe(0);
+        expect(Math.max(...reds)).toBeGreaterThan(0.5);
+        expect(Math.min(...reds)).toBe(0);
     });
 
     it('leaves a trail without an axis camera-facing', () => {

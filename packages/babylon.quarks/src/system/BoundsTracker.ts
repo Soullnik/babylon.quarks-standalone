@@ -236,6 +236,15 @@ export class BoundsTracker {
         return true;
     }
 
+    /**
+     * Pads the bounds for `steps` more steps of `step` seconds since the particles were where
+     * {@link store} was told: a measurement read back from the GPU comes frames late.
+     */
+    age(steps: number, step: number): void {
+        this.stepsSince += steps;
+        this.padding += Math.sqrt(this.maxSpeedSq) * step * steps;
+    }
+
     /** Distance of the farthest vertex of the mesh particles' geometry from its origin. */
     private meshGeometryRadius(geometry: Float32Array): number {
         if (geometry !== this.geometryRadiusFor) {

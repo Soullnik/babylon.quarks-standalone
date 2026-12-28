@@ -52,6 +52,10 @@ function getGenerator(index: number): SimplexNoise {
  * and so the object shape stays monomorphic.
  */
 interface NoiseState {
+    /** The behavior that keeps it. */
+    owner: Noise;
+    /** The state of another of the system's Noise behaviors, when it has several. */
+    next: NoiseState | undefined;
     /**
      * The offset applied last step, x, y and z. Kept in arrays, as numbers written to a vector's
      * fields, at a site that has also seen a vector view, are boxed.
@@ -142,6 +146,115 @@ export class Noise implements Behavior {
 
     /** Noise time the field has scrolled by so far. */
     private scrollOffset = 0;
+
+    /**
+     * How far the noise has scrolled, for a renderer that samples it itself.
+     * @internal
+     */
+    get _scroll(): number {
+        return this.scrollOffset;
+    }
+
+    /** How many noise fields a particle's generators are picked from. @internal */
+    static readonly _GENERATORS = GENERATOR_COUNT;
+
+    /** The permutation of the noise field numbered `index`. @internal */
+    static _permutation(index: number): Uint8Array {
+        return getGenerator(index)._permutation;
+    }
+
+    /**
+     * Which Noise behaviors of `after`, the list a system has now, go on where one of `before`,
+     * the list it had, left off, as pairs of the older and the newer: a new one that stands where
+     * one that is gone did, counted among the Noise behaviors alone. Each is in one pair at most: one
+     * that was listed twice goes on in the first of the two that take its places.
+     * @internal
+     */
+    static _heirs(before: ReadonlyArray<Behavior>, after: ReadonlyArray<Behavior>): Array<[Noise, Noise]> {
+        const isNoise = (behavior: Behavior): behavior is Noise => behavior instanceof Noise;
+        const older = before.filter(isNoise);
+        const newer = after.filter(isNoise);
+        const pairs: Array<[Noise, Noise]> = [];
+        for (let i = 0; i < older.length && i < newer.length; i++) {
+            const paired = pairs.some(([gone, heir]) => gone === older[i] || heir === newer[i]);
+            if (!paired && !newer.includes(older[i]) && !older.includes(newer[i])) {
+                pairs.push([older[i], newer[i]]);
+            }
+        }
+        return pairs;
+    }
+
+    /**
+     * Has the particles of a system whose behaviors were `before` and are `after` go on with the
+     * offsets the Noise behaviors no longer there had added to them, see {@link Noise._heirs}: a
+     * behavior replaced by its copy goes on without a jump. The first `count` are alive; what the
+     * others keep goes at their next birth, see {@link Noise._forget}.
+     * @internal
+     */
+    static _handOver(
+        before: ReadonlyArray<Behavior>,
+        after: ReadonlyArray<Behavior>,
+        particles: ReadonlyArray<Particle>,
+        count: number
+    ): void {
+        if (!before.some((behavior) => behavior instanceof Noise && !after.includes(behavior))) {
+            return;
+        }
+        const heirs = Noise._heirs(before, after);
+        for (let i = 0; i < count; i++) {
+            const particle = particles[i];
+            for (const [older, newer] of heirs) {
+                const state = older.stateOf(particle);
+                // One born since the change has the newer's already; the older's is of a life before.
+                if (state !== undefined && newer.stateOf(particle) === undefined) {
+                    state.owner = newer;
+                }
+            }
+        }
+    }
+
+    /**
+     * Has `particle`, which is being born again under `behaviors`, drop what it kept in its last life
+     * for a Noise that is not one of them: one put back later must not take that out of this life.
+     * The others make theirs anew in {@link initialize}.
+     * @internal
+     */
+    static _forget(particle: Particle, behaviors: ReadonlyArray<Behavior>): void {
+        const noisy = particle as NoisyParticle;
+        let last: NoiseState | undefined;
+        for (let state = noisy._noiseState; state !== undefined; state = state.next) {
+            if (behaviors.includes(state.owner)) {
+                last = state;
+            } else if (last === undefined) {
+                noisy._noiseState = state.next;
+            } else {
+                last.next = state.next;
+            }
+        }
+    }
+
+    /** What this behavior keeps on `particle`, or undefined for one it has not initialized. */
+    private stateOf(particle: Particle): NoiseState | undefined {
+        let state = (particle as NoisyParticle)._noiseState;
+        while (state !== undefined && state.owner !== this) {
+            state = state.next;
+        }
+        return state;
+    }
+
+    /** Puts a new state after those of the other behaviors. */
+    private static attach(particle: NoisyParticle, state: NoiseState): void {
+        let last = particle._noiseState;
+        if (last === undefined) {
+            particle._noiseState = state;
+            return;
+        }
+        while (last.next !== undefined) {
+            last = last.next;
+        }
+        last.next = state;
+    }
+
     private readonly scrollMemory: number[] = [];
     /** The table of a {@link remap} curve, set by {@link frameUpdate}; null to call the remap. */
     private remapTable: Float32Array | null = null;
@@ -211,9 +324,11 @@ export class Noise implements Behavior {
         // Only a particle with a quaternion turns by a quaternion; one with an angle, or with no
         // rotation at all as a trail's, takes the angle path, which writes nothing it lacks.
         const turnsByAngle = !(particle.rotation instanceof Quaternion);
-        let state = (particle as NoisyParticle)._noiseState;
+        const state = this.stateOf(particle);
         if (state === undefined) {
-            state = {
+            Noise.attach(particle, {
+                owner: this,
+                next: undefined,
                 lastPos: new Float64Array(3),
                 lastRot: 0,
                 lastRotQ: turnsByAngle ? null : Noise.identityTurn(),
@@ -221,8 +336,7 @@ export class Noise implements Behavior {
                 generatorY: getGenerator(randomInt(0, GENERATOR_COUNT)),
                 generatorZ: getGenerator(randomInt(0, GENERATOR_COUNT)),
                 generatorW: getGenerator(randomInt(0, GENERATOR_COUNT)),
-            };
-            (particle as NoisyParticle)._noiseState = state;
+            });
             return;
         }
         // Recycled particle: reset the accumulated offsets and re-roll generators.
@@ -327,7 +441,7 @@ export class Noise implements Behavior {
     }
 
     update(particle: Particle, delta: number): void {
-        const state = (particle as NoisyParticle)._noiseState;
+        const state = this.stateOf(particle);
         if (state === undefined) {
             return;
         }
@@ -404,8 +518,8 @@ export class Noise implements Behavior {
             if (age >= life) {
                 continue;
             }
-            const particle = particles[i] as NoisyParticle;
-            const state = particle._noiseState;
+            const particle = particles[i];
+            const state = this.stateOf(particle);
             if (state === undefined) {
                 continue;
             }

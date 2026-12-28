@@ -49,6 +49,13 @@ export class Gradient implements FunctionColorGenerator {
     private tableSignature: Float64Array | null = null;
 
     /**
+     * Counts the times {@link sampledTable} has changed, so a copy of it kept elsewhere, such as on
+     * the GPU, is only renewed when it must be.
+     * @internal
+     */
+    _tableRevision = 0;
+
+    /**
      * Rebuilds the sampled table when the gradient changed, otherwise does
      * nothing. See PiecewiseBezier.refreshTable — same reasoning, and the same
      * signature check so a gradient edited in an editor is picked up.
@@ -109,6 +116,7 @@ export class Gradient implements FunctionColorGenerator {
             table[offset + 3] = sample.w;
         }
         this.table = table;
+        this._tableRevision++;
     }
 
     /**

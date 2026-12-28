@@ -60,6 +60,7 @@ export default defineConfig({
                 benchmark: resolve(__dirname, 'benchmark.html'),
                 editor: resolve(__dirname, 'editor.html'),
                 shaders: resolve(__dirname, 'shader-validate.html'),
+                parity: resolve(__dirname, 'gpu-parity.html'),
             },
             output: {
                 // React gets a chunk of its own, so the editor page caches it apart from Babylon.

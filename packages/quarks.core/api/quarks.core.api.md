@@ -150,6 +150,8 @@ export abstract class ArcShape {
     reset(): void;
     abstract speed: ValueGenerator | FunctionValueGenerator;
     abstract spread: number;
+    // @internal
+    get _sweep(): number;
     update(system: IParticleSystem, delta: number): void;
 }
 
@@ -811,6 +813,8 @@ export class EmitSubParticleSystem implements Behavior {
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
+    // @internal
+    _leavePlay(play: ParticlePlay): void;
     // (undocumented)
     mode: SubParticleEmitMode;
     // @internal
@@ -1170,6 +1174,8 @@ export class Gradient implements FunctionColorGenerator {
     // (undocumented)
     startGen(memory: GeneratorMemory): void;
     static readonly TABLE_SIZE = 257;
+    // @internal
+    _tableRevision: number;
     // (undocumented)
     toJSON(): GradientJSON;
     // (undocumented)
@@ -1236,6 +1242,8 @@ export class GridEmitter implements EmitterShape {
     reset(): void;
     row: number;
     sampling: GridSampling;
+    // @internal
+    _takeCells(count: number, cells: number): number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
@@ -1638,13 +1646,23 @@ export class Noise implements Behavior {
     clone(): Behavior;
     // @internal
     duration: number;
+    // @internal
+    static _forget(particle: Particle, behaviors: ReadonlyArray<Behavior>): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     // (undocumented)
     frequency: FunctionValueGenerator | ValueGenerator;
     static fromJSON(json: NoiseJSON): Behavior;
+    // @internal
+    static readonly _GENERATORS = 100;
+    // @internal
+    static _handOver(before: ReadonlyArray<Behavior>, after: ReadonlyArray<Behavior>, particles: ReadonlyArray<Particle>, count: number): void;
+    // @internal
+    static _heirs(before: ReadonlyArray<Behavior>, after: ReadonlyArray<Behavior>): Array<[Noise, Noise]>;
     // (undocumented)
     initialize(particle: Particle): void;
+    // @internal
+    static _permutation(index: number): Uint8Array;
     // (undocumented)
     positionAmount: FunctionValueGenerator | ValueGenerator;
     // (undocumented)
@@ -1656,6 +1674,8 @@ export class Noise implements Behavior {
     _rewind(seconds: number): void;
     // (undocumented)
     rotationAmount: FunctionValueGenerator | ValueGenerator;
+    // @internal
+    get _scroll(): number;
     scrollSpeed: FunctionValueGenerator | ValueGenerator;
     // (undocumented)
     toJSON(): NoiseJSON;
@@ -1837,6 +1857,8 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     sampledTable(): Float32Array | null;
     startGen(memory: GeneratorMemory): void;
     static readonly TABLE_SIZE = 257;
+    // @internal
+    _tableRevision: number;
     toJSON(): PiecewiseBezierJSON;
     toSVG(length: number, segments: number): string;
     type: 'function';

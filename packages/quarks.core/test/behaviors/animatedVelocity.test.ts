@@ -134,4 +134,17 @@ describe('animatedVelocity', () => {
             expect(p.animatedVelocity!.length()).toBeCloseTo(radius * 3, 2);
         }
     });
+
+    it('OrbitOverLife adds the same on the fused path, next to another behavior', () => {
+        const build = (): Behavior[] => [new OrbitOverLife(new ConstantValue(3)), velocityOverLife()];
+        expect(planBehaviorFusion(build())[0].run).toBeDefined();
+        const separate = pool(true);
+        const fused = pool(true);
+        step(build(), separate, false);
+        step(build(), fused, true);
+        for (let i = 0; i < COUNT; i++) {
+            expect(fused[i].position.distanceTo(separate[i].position)).toBeLessThan(1e-5);
+            expect(fused[i].animatedVelocity!.distanceTo(separate[i].animatedVelocity!)).toBeLessThan(1e-3);
+        }
+    });
 });

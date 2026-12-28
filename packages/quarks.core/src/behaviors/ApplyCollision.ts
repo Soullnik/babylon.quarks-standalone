@@ -244,6 +244,7 @@ export class ApplyCollision implements Behavior {
 
     followEmitter(): boolean {
         if (this.planes.length === 0) {
+            this._simPlanes.length = 0;
             return false;
         }
         const inWorld = this.ps !== undefined && this.ps.worldSpace;

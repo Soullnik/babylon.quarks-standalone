@@ -3,6 +3,7 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import {SceneInstrumentation} from '@babylonjs/core/Instrumentation/sceneInstrumentation';
 import {Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
+import '@babylonjs/core/Particles/computeShaderParticleSystem';
 import {GPUParticleSystem} from '@babylonjs/core/Particles/gpuParticleSystem';
 import {ParticleSystem as NativeParticleSystem} from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/webgl2ParticleSystem';
@@ -23,7 +24,7 @@ const LIFETIME = 2;
 const EMITTER_RING_RADIUS = 3;
 const CONE_RADIUS = 0.2;
 const CONE_ANGLE = 0.5;
-const PARTICLE_COUNT_OPTIONS = [2000, 5000, 10000, 20000, 50000, 100000, 200000, 300000];
+const PARTICLE_COUNT_OPTIONS = [2000, 5000, 10000, 20000, 50000, 100000, 200000, 300000, 500000, 1000000];
 const DEFAULT_SWEEP_COUNTS = [2000, 10000, 30000];
 
 const query = new URLSearchParams(window.location.search);
@@ -36,6 +37,8 @@ const numberList = (raw: string | null, fallback: number[]): number[] => {
 };
 
 const WARMUP_FRAMES = numberList(query.get('warmup'), [90])[0];
+/** Frames the warm-up may take longer than that for the particles to be there. */
+const FILL_FRAMES = 1200;
 const MEASURE_FRAMES = numberList(query.get('frames'), [240])[0];
 const SWEEP_COUNTS = numberList(query.get('counts'), DEFAULT_SWEEP_COUNTS);
 
@@ -84,15 +87,16 @@ function perEmitterRate(config: BenchConfig): number {
     return config.totalParticles / config.emitterCount / LIFETIME;
 }
 
-const quarksBackend: () => Backend = () => {
+const quarksBackend = (simulationTarget: 'cpu' | 'gpu') => (): Backend => {
     let renderer: BatchedRenderer | null = null;
     let systems: ParticleSystem[] = [];
     return {
-        id: 'quarks',
-        label: 'babylon.quarks (batched)',
-        isSupported: () => true,
+        id: simulationTarget === 'gpu' ? 'quarks-gpu' : 'quarks',
+        label: backendLabels[simulationTarget === 'gpu' ? 'quarks-gpu' : 'quarks'],
+        isSupported: () => simulationTarget === 'cpu' || engine.isWebGPU,
         start(scene, config) {
             renderer = new BatchedRenderer('bench-quarks', scene);
+            renderer.simulationTarget = simulationTarget;
             systems = [];
             const texture = createSharedTexture(scene, SHARED_ASSETS.defaultParticle);
             const rate = perEmitterRate(config);
@@ -187,7 +191,6 @@ const nativeCpuBackend: () => Backend = () => {
 
 const nativeGpuBackend: () => Backend = () => {
     let systems: GPUParticleSystem[] = [];
-    let capacityPerSystem = 0;
     return {
         id: 'native-gpu',
         label: 'Babylon GPUParticleSystem',
@@ -195,13 +198,10 @@ const nativeGpuBackend: () => Backend = () => {
         start(scene, config) {
             systems = [];
             const rate = perEmitterRate(config);
-            capacityPerSystem = Math.ceil((config.totalParticles / config.emitterCount) * 1.25);
+            // It starts a particle again the moment it dies, so it ends up with its capacity alive.
+            const capacity = Math.ceil(config.totalParticles / config.emitterCount);
             for (const position of emitterPositions(config.emitterCount)) {
-                const system = new GPUParticleSystem(
-                    `bench-gpu-${systems.length}`,
-                    {capacity: capacityPerSystem},
-                    scene
-                );
+                const system = new GPUParticleSystem(`bench-gpu-${systems.length}`, {capacity}, scene);
                 system.particleTexture = createSharedTexture(scene, SHARED_ASSETS.defaultParticle);
                 configureNativeSystem(system, position, rate);
                 systems.push(system);
@@ -209,20 +209,25 @@ const nativeGpuBackend: () => Backend = () => {
         },
         update() {},
         getActiveCount() {
-            // GPU simulation state is not CPU-readable; report the steady-state target.
-            return systems.length > 0 ? Math.round(capacityPerSystem / 1.25) * systems.length : 0;
+            // How many it has started so far, which it tells nobody.
+            return systems.reduce(
+                (sum, system) => sum + (system as unknown as {_currentActiveCount: number})._currentActiveCount,
+                0
+            );
         },
     };
 };
 
 const backendFactories: {[id: string]: () => Backend} = {
-    quarks: quarksBackend,
+    quarks: quarksBackend('cpu'),
+    'quarks-gpu': quarksBackend('gpu'),
     'native-cpu': nativeCpuBackend,
     'native-gpu': nativeGpuBackend,
 };
 
 const backendLabels: {[id: string]: string} = {
     quarks: 'babylon.quarks (batched)',
+    'quarks-gpu': 'babylon.quarks (GPU simulation)',
     'native-cpu': 'Babylon ParticleSystem (CPU)',
     'native-gpu': 'Babylon GPUParticleSystem',
 };
@@ -247,6 +252,9 @@ let cpuMsWindow: number[] = [];
 let sampler: {
     framesLeft: number;
     warmupLeft: number;
+    /** Frames it may still wait for the backend to have `full` particles alive. */
+    fillLeft: number;
+    full: number;
     cpuMsSum: number;
     fpsSum: number;
     samples: number;
@@ -326,8 +334,10 @@ engine.runRenderLoop(() => {
     }
 
     if (sampler) {
-        if (sampler.warmupLeft > 0) {
+        const filling = sampler.fillLeft > 0 && backend.getActiveCount() < sampler.full;
+        if (sampler.warmupLeft > 0 || filling) {
             sampler.warmupLeft--;
+            sampler.fillLeft--;
         } else {
             sampler.cpuMsSum += cpuMs;
             sampler.fpsSum += engine.getFps();
@@ -349,11 +359,15 @@ engine.runRenderLoop(() => {
     renderLiveStats();
 });
 
-function measureCurrentRun(): Promise<{avgCpuMs: number; avgFps: number; drawCalls: number; activeParticles: number}> {
+function measureCurrentRun(
+    totalParticles: number
+): Promise<{avgCpuMs: number; avgFps: number; drawCalls: number; activeParticles: number}> {
     return new Promise((resolve) => {
         sampler = {
             framesLeft: MEASURE_FRAMES,
             warmupLeft: WARMUP_FRAMES,
+            fillLeft: FILL_FRAMES,
+            full: totalParticles * 0.95,
             cpuMsSum: 0,
             fpsSum: 0,
             samples: 0,
@@ -408,7 +422,7 @@ async function runSweep() {
             runIndex++;
             progressEl.textContent = `Running ${runIndex}/${totalRuns}: ${backendLabels[backendId]}, ${totalParticles} particles...`;
             startRun(backendId, {totalParticles, emitterCount});
-            const measured = await measureCurrentRun();
+            const measured = await measureCurrentRun(totalParticles);
             sweepResults.push({
                 backend: backendLabels[backendId],
                 totalParticles,
@@ -444,6 +458,11 @@ function applySelection() {
 
 fillSelect(backendSelect, [
     {value: 'quarks', label: backendLabels['quarks']},
+    {
+        value: 'quarks-gpu',
+        label: backendLabels['quarks-gpu'] + (engine.isWebGPU ? '' : ' (needs ?engine=webgpu)'),
+        disabled: !engine.isWebGPU,
+    },
     {value: 'native-cpu', label: backendLabels['native-cpu']},
     {
         value: 'native-gpu',

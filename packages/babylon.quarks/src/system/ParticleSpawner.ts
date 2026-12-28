@@ -5,6 +5,7 @@ import {
     GeneratorMemory,
     Matrix3,
     Matrix4,
+    Noise,
     Particle,
     ParticlePlay,
     ParticleStore,
@@ -21,6 +22,7 @@ import {
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+import {stopTurning} from './integrate';
 import {leavePlay, PlayEmission} from './PlayEmission';
 
 /**
@@ -136,7 +138,9 @@ export class ParticleSpawner {
     /** Removes the live particles from row `count` on, with no death. */
     dropAfter(count: number): void {
         const {particles, liveCount} = this.system;
-        for (let i = count; i < liveCount; i++) {
+        // Those on the GPU are not held here.
+        const held = Math.min(liveCount, particles.length);
+        for (let i = count; i < held; i++) {
             leavePlay(particles[i]);
         }
         this.system.liveCount = Math.min(count, liveCount);
@@ -256,6 +260,11 @@ export class ParticleSpawner {
      */
     spawn(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
         const system = this.system;
+        const gpu = system._simulation.current();
+        if (gpu !== undefined) {
+            gpu.spawn(count, emissionState, matrix, overrides);
+            return;
+        }
         const translation = tempV;
         const scale = tempV2;
         // decompose writes tempQ, so no separate setFromRotationMatrix is needed.
@@ -300,6 +309,8 @@ export class ParticleSpawner {
         const maxParticles = system.maxParticles;
         // A ring buffer replaces the oldest particles of a full system (see `ringBufferMode`).
         const ring = maxParticles !== undefined && system.ringBufferMode !== 'disabled' && !isTrailMode;
+        // One in a ring buffer outside the effect has no end the play could wait for.
+        const countingPlay = ring && system._partIn(emissionState.play) === undefined ? undefined : emissionState.play;
         if (maxParticles !== undefined) {
             // Like Unity, a full system skips the particles it has no room for rather than
             // queueing them; a ring buffer replaces at most every particle once.
@@ -375,12 +386,10 @@ export class ParticleSpawner {
                         // store's quaternion column; the value is overwritten below.
                         sprite.rotation = IDENTITY_QUATERNION;
                     }
-                    // A recycled particle can still carry the turn of whatever
+                    // A recycled particle's row can still carry the turn of whatever
                     // it was last time; the renderer would draw a fraction of it
                     // before any behavior has had a chance to say otherwise.
-                    if (sprite.angularVelocity instanceof Quaternion) {
-                        sprite.angularVelocity.set(0, 0, 0, 1);
-                    }
+                    stopTurning(system.store, (particle as StoreBackedParticle).storeIndex);
                     if (startRotationIsRotation) {
                         (startRotation as RotationGenerator).genValue(
                             particle.memory,
@@ -462,9 +471,9 @@ export class ParticleSpawner {
 
             // A reused particle object still holds the frame of the one before it.
             particle.parentMatrix = frame;
-            if (emissionState.play !== undefined) {
-                particle.play = emissionState.play;
-                particle.play.alive++;
+            if (countingPlay !== undefined) {
+                particle.play = countingPlay;
+                countingPlay.alive++;
             }
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);
@@ -491,6 +500,7 @@ export class ParticleSpawner {
                 const row = (particle as StoreBackedParticle).storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
                 customData.fill(0, row, row + ParticleStore.CUSTOM_DATA_STRIDE);
             }
+            Noise._forget(particle, behaviors);
             for (let j = 0; j < behaviorCount; j++) {
                 behaviors[j].initialize(particle, system);
             }

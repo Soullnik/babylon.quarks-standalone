@@ -40,6 +40,18 @@ export class LineOfSight {
         return true;
     }
 
+    /**
+     * Writes the camera into `out` at `at` as a homogeneous point: where it is, with a 1 behind, or
+     * the way back to an orthographic one, with a 0.
+     */
+    write(out: Float32Array, at: number): void {
+        const {x, y, z} = this.parallel ? this.back : this.eye;
+        out[at] = x;
+        out[at + 1] = y;
+        out[at + 2] = z;
+        out[at + 3] = this.parallel ? 0 : 1;
+    }
+
     /** {@link meanScale}, read once for all that share a frame. */
     scaleOf(frame: Matrix4): number {
         let scale = this.scales.get(frame);

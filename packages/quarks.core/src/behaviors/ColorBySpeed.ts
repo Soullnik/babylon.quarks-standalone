@@ -1,6 +1,7 @@
 import {ColorGeneratorFromJSON, FunctionColorGenerator, IntervalValue} from '../functions';
 import type {ColorGeneratorJSON, IntervalValueJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {tintByStartColor} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {speedFraction} from './speedFraction';
 
@@ -35,10 +36,7 @@ export class ColorBySpeed implements Behavior {
     update(particle: Particle, delta: number): void {
         const t = speedFraction(particle, this.speedRange);
         (this.color as FunctionColorGenerator).genColor(particle.memory, particle.color, t);
-        particle.color.x *= particle.startColor.x;
-        particle.color.y *= particle.startColor.y;
-        particle.color.z *= particle.startColor.z;
-        particle.color.w *= particle.startColor.w;
+        tintByStartColor(particle);
     }
 
     updateAll(particles: Array<Particle>, count: number, delta: number): void {
@@ -51,13 +49,8 @@ export class ColorBySpeed implements Behavior {
             if (particle.age >= particle.life) {
                 continue;
             }
-            const color = particle.color;
-            const startColor = particle.startColor;
-            generator.genColor(particle.memory, color, speedFraction(particle, range));
-            color.x *= startColor.x;
-            color.y *= startColor.y;
-            color.z *= startColor.z;
-            color.w *= startColor.w;
+            generator.genColor(particle.memory, particle.color, speedFraction(particle, range));
+            tintByStartColor(particle);
         }
     }
 

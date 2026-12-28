@@ -28,7 +28,9 @@ import {
     OrbitOverLife,
     type Particle,
     PiecewiseBezier,
+    RotationOverLife,
     setRandomSource,
+    type SpriteParticle,
     SubParticleEmitMode,
     TurbulenceField,
     Vector3Function,
@@ -585,6 +587,63 @@ describe('SharedEffect', () => {
         const alone = filmOf(false);
         expect(alone[0].length).toBeGreaterThan(5);
         expect(filmOf(true)).toEqual(alone);
+    });
+
+    describe('the behaviors changed as a play is prewarmed', () => {
+        /** Has one play run, changes the behaviors and starts another at once, or none. */
+        const change = (make: () => Behavior[], edit: (system: ParticleSystem) => void, another: boolean) => {
+            stage = makeStage();
+            const system = spark({
+                looping: true,
+                prewarm: true,
+                seed: 3,
+                startSpeed: new ConstantValue(0),
+                startLife: new ConstantValue(100),
+            });
+            for (const behavior of make()) system.addBehavior(behavior);
+            const shared = share(system);
+            const first = shared.play(at(0));
+            stage.run(10);
+            edit(system);
+            if (another) shared.play(at(5));
+            stage.run(10);
+            return system.particles.slice(0, system.particleNum).filter(({play}) => (play as unknown) === first);
+        };
+        const one = new ConstantValue(1);
+        const noise = () => [new Noise(one, new ConstantValue(2), one, one)];
+        const copies = (system: ParticleSystem) => (system.behaviors = system.behaviors.map((each) => each.clone()));
+        const place = ({position}: Particle) => [position.x, position.y, position.z];
+
+        it('go on moving the particles of the others where they were', () => {
+            const alone = change(noise, copies, false).map(place);
+            expect(alone.length).toBeGreaterThan(0);
+            expect(alone).not.toEqual(change(noise, (system) => (system.behaviors = []), false).map(place));
+            expect(change(noise, copies, true).map(place)).toEqual(alone);
+        });
+
+        it('also by a listener while it is', () => {
+            const alone = change(noise, copies, false).map(place);
+            let edits = 0;
+            const listening = change(
+                noise,
+                (system) => {
+                    // A short one of the new play's dies in the middle of its warm-up.
+                    system.startLife = new ConstantValue(0.1);
+                    system.addEventListener('particleDied', () => {
+                        if (edits++ === 0) copies(system);
+                    });
+                },
+                true
+            );
+            expect(edits).toBeGreaterThan(0);
+            expect(listening.map(place)).toEqual(alone);
+        });
+
+        it.each([false, true])('leave no turn to the particles once none turns them, another play: %s', (another) => {
+            const turning = () => [new RotationOverLife(new ConstantValue(5))];
+            const [particle] = change(turning, (system) => (system.behaviors = []), another);
+            expect((particle as SpriteParticle).angularVelocity).toBe(0);
+        });
     });
 
     it('drops a system disposed while it prewarms a play, with the particles of all of them', () => {

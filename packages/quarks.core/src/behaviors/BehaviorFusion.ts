@@ -208,7 +208,8 @@ function colorSetup(n: string, expr: string): string {
  * Statements writing the generator's colour at `t`, times the start colour,
  * into row `o4` of the colour column. Each channel is rounded to float32
  * before the multiply, as it is when the generator writes into the particle's
- * colour view first, so both paths produce the same bits.
+ * colour view first, so both paths produce the same bits. A channel below 0 is
+ * 0, see `tintByStartColor`.
  */
 function colorWrite(n: string, t: string): string {
     return `if (${n}_tbl !== null) {
@@ -231,24 +232,37 @@ function colorWrite(n: string, t: string): string {
                 b = tbl[o + 2] + (tbl[nx + 2] - tbl[o + 2]) * fr;
                 a = tbl[o + 3] + (tbl[nx + 3] - tbl[o + 3]) * fr;
             }
-            color[o4] = Math.fround(r) * startColor[o4];
-            color[o4 + 1] = Math.fround(g) * startColor[o4 + 1];
-            color[o4 + 2] = Math.fround(b) * startColor[o4 + 2];
-            color[o4 + 3] = Math.fround(a) * startColor[o4 + 3];
+            color[o4] = Math.max(Math.fround(r) * startColor[o4], 0);
+            color[o4 + 1] = Math.max(Math.fround(g) * startColor[o4 + 1], 0);
+            color[o4 + 2] = Math.max(Math.fround(b) * startColor[o4 + 2], 0);
+            color[o4 + 3] = Math.max(Math.fround(a) * startColor[o4 + 3], 0);
         } else if (${n}_cr) {
             let r = ${n}_col ? mem[row * ms + ${n}_slot] : NaN;
             if (r !== r) r = p.memory[${n}_slot];
-            color[o4] = Math.fround(${n}_ax + (${n}_bx - ${n}_ax) * r) * startColor[o4];
-            color[o4 + 1] = Math.fround(${n}_ay + (${n}_by - ${n}_ay) * r) * startColor[o4 + 1];
-            color[o4 + 2] = Math.fround(${n}_az + (${n}_bz - ${n}_az) * r) * startColor[o4 + 2];
-            color[o4 + 3] = Math.fround(${n}_aw + (${n}_bw - ${n}_aw) * r) * startColor[o4 + 3];
+            color[o4] = Math.max(Math.fround(${n}_ax + (${n}_bx - ${n}_ax) * r) * startColor[o4], 0);
+            color[o4 + 1] = Math.max(Math.fround(${n}_ay + (${n}_by - ${n}_ay) * r) * startColor[o4 + 1], 0);
+            color[o4 + 2] = Math.max(Math.fround(${n}_az + (${n}_bz - ${n}_az) * r) * startColor[o4 + 2], 0);
+            color[o4 + 3] = Math.max(Math.fround(${n}_aw + (${n}_bw - ${n}_aw) * r) * startColor[o4 + 3], 0);
         } else {
             ${n}.genColor(p.memory, tmpColor, ${t});
-            color[o4] = tmpColor.x * startColor[o4];
-            color[o4 + 1] = tmpColor.y * startColor[o4 + 1];
-            color[o4 + 2] = tmpColor.z * startColor[o4 + 2];
-            color[o4 + 3] = tmpColor.w * startColor[o4 + 3];
+            color[o4] = Math.max(tmpColor.x * startColor[o4], 0);
+            color[o4 + 1] = Math.max(tmpColor.y * startColor[o4 + 1], 0);
+            color[o4 + 2] = Math.max(tmpColor.z * startColor[o4 + 2], 0);
+            color[o4 + 3] = Math.max(tmpColor.w * startColor[o4 + 3], 0);
         }`;
+}
+
+/** Statements scaling the start size in row `o3` by `x`, `y` and `z`, as `scaleStartSize` does. */
+function scaleSize(x: string, y: string, z: string): string {
+    return `size[o3] = startSize[o3] * Math.max(${x}, 0);
+            size[o3 + 1] = startSize[o3 + 1] * Math.max(${y}, 0);
+            size[o3 + 2] = startSize[o3 + 2] * Math.max(${z}, 0);`;
+}
+
+/** The same by what the generator `g` gives for each axis at `t`. */
+function scaleFrom(g: string, t: string): string {
+    return `${g}.genValue(p.memory, p.size, ${t});
+            ${scaleSize('size[o3]', 'size[o3 + 1]', 'size[o3 + 2]')}`;
 }
 
 /** Statements turning the quaternion components into a rotation applied to `(x, y, z)` in place. */
@@ -342,12 +356,10 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     const vec3_${k} = g${k} instanceof deps.Vector3Function;
                     ${scalarSetup(`sg${k}`, `g${k}`)}`,
                 body: `if (vec3_${k}) {
-                        g${k}.genValue(p.memory, p.size, t).multiply(p.startSize);
+                        ${scaleFrom(`g${k}`, 't')}
                     } else {
                         ${scalarValue(`sg${k}`, 'v', 't')}
-                        size[o3] = startSize[o3] * v;
-                        size[o3 + 1] = startSize[o3 + 1] * v;
-                        size[o3 + 2] = startSize[o3 + 2] * v;
+                        ${scaleSize('v', 'v', 'v')}
                     }`,
             };
         case 'ApplyForce':
@@ -518,12 +530,10 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     ${scalarSetup(`sg${k}`, `g${k}`)}`,
                 body: `{${speedFractionOf(k)}
                     if (vec3_${k}) {
-                        g${k}.genValue(p.memory, p.size, ts).multiply(p.startSize);
+                        ${scaleFrom(`g${k}`, 'ts')}
                     } else {
                         ${scalarValue(`sg${k}`, 'v', 'ts')}
-                        size[o3] = startSize[o3] * v;
-                        size[o3 + 1] = startSize[o3 + 1] * v;
-                        size[o3 + 2] = startSize[o3 + 2] * v;
+                        ${scaleSize('v', 'v', 'v')}
                     }}`,
             };
         case 'RotationBySpeed':
@@ -552,6 +562,9 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     ${vectorSetup(`c${k}`, `b${k}._center`)}
                     const alen${k} = ax${k}x * ax${k}x + ax${k}y * ax${k}y + ax${k}z * ax${k}z;
                     const orbit${k} = alen${k} !== 0;
+                    // The velocity of the turn, for a renderer drawing along it (animatedVelocity).
+                    const av${k} = store.animatedVelocity;
+                    const keepAv${k} = av${k}.length > 0 && delta > 0;
                     const chalf${k} = (g${k}_cv * delta) / 2;
                     const csn${k} = Math.sin(chalf${k});
                     const cqx${k} = ax${k}x * csn${k}, cqy${k} = ax${k}y * csn${k}, cqz${k} = ax${k}z * csn${k};
@@ -573,9 +586,13 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     px = Math.fround(px - tx); py = Math.fround(py - ty); pz = Math.fround(pz - tz);
                     ${rotateInPlace('px', 'py', 'pz', 'qx', 'qy', 'qz', 'qw')}
                     px = Math.fround(Math.fround(px) + tx); py = Math.fround(Math.fround(py) + ty); pz = Math.fround(Math.fround(pz) + tz);
-                    pos[o3] = px + c${k}x;
-                    pos[o3 + 1] = py + c${k}y;
-                    pos[o3 + 2] = pz + c${k}z;}`,
+                    px = Math.fround(px + c${k}x); py = Math.fround(py + c${k}y); pz = Math.fround(pz + c${k}z);
+                    if (keepAv${k}) {
+                        av${k}[o3] += (px - pos[o3]) / delta;
+                        av${k}[o3 + 1] += (py - pos[o3 + 1]) / delta;
+                        av${k}[o3 + 2] += (pz - pos[o3 + 2]) / delta;
+                    }
+                    pos[o3] = px; pos[o3 + 1] = py; pos[o3 + 2] = pz;}`,
             };
         case 'Rotation3DOverLife':
             return {

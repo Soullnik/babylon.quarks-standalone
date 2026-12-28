@@ -368,7 +368,9 @@ export class EmitSubParticleSystem implements Behavior {
         const target = this.target;
         if (target !== undefined && !target.ringBufferActive) {
             const particles = target.particles;
-            for (let i = 0; i < target.particleNum; i++) {
+            // A target simulated on the GPU has none here, and none that live in their parent's frame.
+            const count = Math.min(target.particleNum, particles.length);
+            for (let i = 0; i < count; i++) {
                 const particle = particles[i] as Particle;
                 if (particle.parentMatrix !== undefined && frames.has(particle.parentMatrix)) {
                     particle.life = Math.min(particle.life, particle.age + DYING_LIFE);
@@ -438,6 +440,16 @@ export class EmitSubParticleSystem implements Behavior {
         for (let i = this.subEmissions.length - 1; i >= 0; i--) {
             if (play === undefined || this.subEmissions[i].play === play) {
                 this.finishEmission(i);
+            }
+        }
+    }
+
+    /** Has the emissions running for `play` go on without it, as those of a system in no play. @internal */
+    _leavePlay(play: ParticlePlay): void {
+        for (const state of this.subEmissions) {
+            if (state.play === play) {
+                this.countInPlay(state, false);
+                state.play = undefined;
             }
         }
     }

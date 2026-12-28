@@ -1,4 +1,5 @@
 import {
+    createSeededRandom,
     EmissionState,
     FunctionValueGenerator,
     GeneratorMemory,
@@ -8,7 +9,9 @@ import {
     RandomBetweenCurves,
     ValueGenerator,
     Vector3,
+    withRandomSource,
 } from 'quarks.core';
+import {hasEnds, ScalarGenerator, writeEnds} from '../gpu/codecs/generators';
 import type {ParticleSystem} from '../ParticleSystem';
 import type {ParticleSpawner} from './ParticleSpawner';
 import {PlayEmission} from './PlayEmission';
@@ -25,6 +28,33 @@ export function burstWaveCount(burst: BurstParameters): number {
 /** Seconds between a burst's waves; a missing or negative interval fires them all at once. */
 export function burstInterval(burst: BurstParameters): number {
     return burst.interval > 0 ? burst.interval : 0;
+}
+
+const ends = new Float64Array(2);
+
+/**
+ * What `generator` gives over time: half way between its two ends, so that the answer is the same
+ * each time, or what one start of a copy gives for a generator of its own kind.
+ */
+function meanOverTime(generator: ScalarGenerator): (t: number) => number {
+    if (hasEnds(generator)) {
+        return (t) => {
+            writeEnds(generator, t, ends, 0);
+            return (ends[0] + ends[1]) / 2;
+        };
+    }
+    const memory: GeneratorMemory = [];
+    const copy = generator.clone() as ScalarGenerator;
+    copy.startGen(memory);
+    return (t) => copy.genValue(memory, t);
+}
+
+/**
+ * Runs `ask` on random numbers of its own, the same each time. A seeded system plays the same
+ * effect whether it was asked or not.
+ */
+function aside<T>(ask: () => T): T {
+    return withRandomSource(createSeededRandom(1), ask);
 }
 
 /**
@@ -71,6 +101,64 @@ export class EmissionController {
         const delay = system.startDelay.genValue(memory, 0);
         system.emissionOverTime.startGen(memory);
         return delay;
+    }
+
+    /**
+     * Roughly how many particles are alive at once at the height of the system's emission: what the
+     * rate gives over a lifetime, with the bursts of that long. Particles that never die, a ring
+     * buffer's among them, pile up to all that is ever emitted: `maxParticles` in a system that
+     * loops or, without that, taken to be what one cycle emits. Always a finite number. It goes by
+     * the middle of what is rolled, and rolls nothing of the system's.
+     */
+    expectedParticles(): number {
+        return aside(() => this.countExpected());
+    }
+
+    private countExpected(): number {
+        const system = this.system;
+        if (system.onlyUsedByOther) {
+            // Up to the systems that emit into it.
+            return 0;
+        }
+        const {duration, looping} = system;
+        const most = system.maxParticles ?? Number.MAX_SAFE_INTEGER;
+        const lifeAt = meanOverTime(system.startLife);
+        const rateAt = meanOverTime(system.emissionOverTime);
+        let life = system.ringBufferActive ? Infinity : 0;
+        let rate = 0;
+        for (let i = 0; i <= RATE_LOOKAHEAD_SAMPLES; i++) {
+            const t = i / RATE_LOOKAHEAD_SAMPLES;
+            life = Math.max(life, lifeAt(t));
+            rate = Math.max(rate, rateAt(t));
+        }
+        const endless = life === Infinity;
+        let count = rate > 0 ? rate * (looping && !endless ? life : Math.min(life, duration)) : 0;
+        for (const burst of system.emissionBursts) {
+            const interval = burstInterval(burst);
+            const waves = interval > 0 ? Math.min(burstWaveCount(burst), 1 + life / interval) : burstWaveCount(burst);
+            const cycles = looping && !endless && duration > 0 ? Math.max(1, life / duration) : 1;
+            count += meanOverTime(burst.count)(0) * waves * cycles;
+        }
+        count *= system.emissionFactor();
+        if (!(count > 0)) {
+            return 0;
+        }
+        return endless && looping && system.maxParticles !== undefined ? most : Math.min(count, most);
+    }
+
+    /**
+     * Whether the system goes on emitting at a rate, so that others follow particles it loses.
+     * Asked of a copy of the rate, which rolls nothing of the system's.
+     */
+    refills(): boolean {
+        const system = this.system;
+        return (
+            system.looping &&
+            !system.isEmitEnded &&
+            !system.onlyUsedByOther &&
+            system.emissionFactor() > 0 &&
+            aside(() => this.emitsFrom(system.emissionOverTime.clone(), 0, []))
+        );
     }
 
     /**
@@ -379,6 +467,12 @@ export class EmissionController {
         spacing: number,
         length: number
     ): void {
+        const gpu = this.system._simulation.current();
+        if (gpu !== undefined) {
+            const step = spacing / length;
+            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, step - carried / length, step);
+            return;
+        }
         this.pathMatrix.copy(emitterMatrix);
         for (let k = 1; k <= count; k++) {
             const travelled = k * spacing - carried;
@@ -401,9 +495,15 @@ export class EmissionController {
         waitBefore: number,
         waitAfter: number
     ): void {
-        this.pathMatrix.copy(emitterMatrix);
         const owed = waitAfter - waitBefore;
         const first = Math.floor(waitBefore) + 1;
+        const gpu = this.system._simulation.current();
+        if (gpu !== undefined) {
+            const start = owed > 0 ? (first - waitBefore) / owed : 1;
+            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, start, owed > 0 ? 1 / owed : 0);
+            return;
+        }
+        this.pathMatrix.copy(emitterMatrix);
         for (let k = 0; k < count; k++) {
             const f = owed > 0 ? Math.min(1, Math.max(0, (first + k - waitBefore) / owed)) : 1;
             this.spawnOnPath(f, emissionState, emitterMatrix, from);

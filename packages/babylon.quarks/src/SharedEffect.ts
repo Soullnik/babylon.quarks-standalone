@@ -1,11 +1,12 @@
 import type {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Observable} from '@babylonjs/core/Misc/observable';
 import type {Node} from '@babylonjs/core/node';
-import type {Particle, ParticlePlay} from 'quarks.core';
+import {EmitSubParticleSystem, type Particle} from 'quarks.core';
 import type {BatchedRenderer, FramePart} from './BatchedRenderer';
 import {type EffectPlacement, type RestTransform, restTransformOf} from './effectPlacement';
-import type {ParticleSystem} from './ParticleSystem';
+import {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
+import {type HostedPlay, leavePlay} from './system/PlayEmission';
 import {PlayStand} from './system/PlayStand';
 
 /** One play of a {@link SharedEffect}, from {@link SharedEffect.play}. */
@@ -32,7 +33,8 @@ export interface EffectPlay {
     stop(): void;
     /**
      * Removes the play's particles at once and nothing else, as `ParticleSystem.clear`: what it
-     * still has to emit goes on. After {@link stop} the play is over with it. Called while the
+     * still has to emit goes on. Those in systems outside the effect go too, save in a ring buffer.
+     * After {@link stop} the play is over with it. Called while the
      * renderer updates, from a `particleDied` listener say, it waits for the end of the update.
      *
      * @param filter - Only the particles of the systems it is true for; all by default.
@@ -77,8 +79,8 @@ export interface EffectPlay {
  *   plays share one ring. A ring never lets go of its particles, {@link EffectPlay.stop} and
  *   {@link EffectPlay.clear} its play, and it is not prewarmed.
  * - A system is never culled (`cullingMode`), as it may be in many places.
- * - A system that stands still, paused or under a disabled node of the effect, keeps the plays from
- *   finishing, as it does a copy.
+ * - A system that stands still, paused or under a disabled node, keeps the plays with particles in
+ *   it from finishing, as it does a copy.
  * - What a system draws for all its plays is sorted among the scene's transparent objects as one.
  * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
  *   built-in ones do, and a custom shape that changes with time `EmitterShape.advance`; else they
@@ -88,6 +90,10 @@ export interface EffectPlay {
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles
  *   live, sub emissions among it, all the plays draw from one sequence, which starts over with a
  *   play that starts while no other runs.
+ * - Its systems are simulated on the CPU, whatever their `simulationTarget`, and so are systems
+ *   outside the effect that they emit into, whose particles are a play's too. What the plays emit
+ *   into a ring buffer outside the effect, such as decals that stay, is that system's own: no play
+ *   waits for it or clears it, and the system runs where it did.
  * - The effect's own node places nothing meanwhile, those under it each play as it starts, and
  *   meshes in the effect are not shown for each play.
  *
@@ -96,6 +102,10 @@ export interface EffectPlay {
 export class SharedEffect {
     private readonly renderer: BatchedRenderer;
     private readonly systems = new Set<ParticleSystem>();
+    /** The systems outside the effect that its own emit into, directly or through others. */
+    private readonly outside = new Set<ParticleSystem>();
+    /** Those a play can have particles in. */
+    private readonly reached: ReadonlyArray<ReadonlySet<ParticleSystem>> = [this.systems, this.outside];
     private readonly rest: RestTransform;
     private readonly wasEnabled: boolean;
     private readonly formerParent: Node | null;
@@ -137,6 +147,7 @@ export class SharedEffect {
         for (const system of this.systems) {
             system._share();
         }
+        this.findOutside();
         effect.onDisposeObservable.addOnce(this.onEffectDisposed);
     }
 
@@ -169,7 +180,7 @@ export class SharedEffect {
         }
         const stand = this.takeStand();
         stand.place(placement ?? {}, this.rest);
-        const play = new SharedPlay(stand, this.systems, this.clearPlay, this.settle);
+        const play = new SharedPlay(stand, this.reached, this.clearPlay, this.settle, this.takeIn);
         for (const {system, emission} of stand.layers) {
             system._rollPlay(emission, play);
         }
@@ -197,6 +208,67 @@ export class SharedEffect {
         }
     }
 
+    /**
+     * Looks for the {@link outside} systems before every update, as nothing tells when a behavior is
+     * added or aimed elsewhere; one aimed between the steps of an update is found by what it emits.
+     * Each is kept to the end: its particles would not move with it.
+     */
+    private findOutside(): void {
+        for (const system of this.systems) {
+            this.followSubEmitters(system);
+        }
+        // Those found on the way are visited too.
+        for (const system of this.outside) {
+            this.followSubEmitters(system);
+        }
+        this.leaveRings();
+    }
+
+    /**
+     * Has the outside systems that were made ring buffers since keep what the plays have in them, and
+     * what that emits: it has no end to wait for now.
+     */
+    private leaveRings(): void {
+        for (const system of this.outside) {
+            if (!system.ringBufferActive) {
+                continue;
+            }
+            const {particles, particleNum, behaviors} = system;
+            for (let i = 0; i < particleNum; i++) {
+                const {play} = particles[i];
+                if (play !== undefined && this.playing.includes(play as SharedPlay)) {
+                    leavePlay(particles[i]);
+                }
+            }
+            for (const behavior of behaviors) {
+                if (behavior instanceof EmitSubParticleSystem) {
+                    for (const play of this.playing) {
+                        behavior._leavePlay(play);
+                    }
+                }
+            }
+        }
+    }
+
+    private followSubEmitters(system: ParticleSystem): void {
+        const {behaviors} = system;
+        for (let i = 0; i < behaviors.length; i++) {
+            const behavior = behaviors[i];
+            const target = behavior instanceof EmitSubParticleSystem ? behavior.targetSystem : undefined;
+            // A host may have a sink of its own there.
+            if (target instanceof ParticleSystem) {
+                this.takeIn(target);
+            }
+        }
+    }
+
+    private readonly takeIn = (system: ParticleSystem): void => {
+        if (!this.systems.has(system) && !this.outside.has(system) && !system.ringBufferActive) {
+            this.outside.add(system);
+            system._takePlaysOf(1);
+        }
+    };
+
     /** A stand left by an earlier play, unless its node was disposed since, or a new one. */
     private takeStand(): PlayStand {
         let stand = this.spare.pop();
@@ -207,6 +279,7 @@ export class SharedEffect {
     }
 
     private giveBack(): void {
+        this.leaveRings();
         const plays = [...this.starting.splice(0), ...this.playing.splice(0)];
         for (const play of plays) {
             play.end();
@@ -218,6 +291,12 @@ export class SharedEffect {
         this.renderer._removeFramePart(this.framePart);
         for (const system of this.systems) {
             system._unshare();
+        }
+        for (const system of this.outside) {
+            for (const play of plays) {
+                system._clearPlay(play);
+            }
+            system._takePlaysOf(-1);
         }
         this.effect.onDisposeObservable.removeCallback(this.onEffectDisposed);
         if (!this.effect.isDisposed()) {
@@ -231,6 +310,7 @@ export class SharedEffect {
 
     private readonly framePart: FramePart = {
         beforeSteps: () => {
+            this.findOutside();
             this.updating = true;
             for (const play of this.starting) {
                 play.stand.start();
@@ -298,9 +378,12 @@ export class SharedEffect {
             this.deferred.push(() => play.clear(filter));
             return;
         }
-        for (const system of this.systems) {
-            if (filter === undefined || filter(system)) {
-                system._clearPlay(play);
+        this.leaveRings();
+        for (const systems of this.reached) {
+            for (const system of systems) {
+                if (filter === undefined || filter(system)) {
+                    system._clearPlay(play);
+                }
             }
         }
         this.settle(play);
@@ -325,7 +408,7 @@ function runAll(acts: ReadonlyArray<() => void>): void {
     }
 }
 
-class SharedPlay implements EffectPlay, ParticlePlay {
+class SharedPlay implements EffectPlay, HostedPlay {
     readonly root: TransformNode;
     readonly onFinishedObservable = new Observable<EffectPlay>();
     isFinished = false;
@@ -333,9 +416,10 @@ class SharedPlay implements EffectPlay, ParticlePlay {
 
     constructor(
         readonly stand: PlayStand,
-        private readonly systems: Iterable<ParticleSystem>,
+        private readonly reached: ReadonlyArray<ReadonlySet<ParticleSystem>>,
         private readonly clearPlay: (play: SharedPlay, filter?: (system: ParticleSystem) => boolean) => void,
-        private readonly settle: (play: SharedPlay) => void
+        private readonly settle: (play: SharedPlay) => void,
+        readonly reaches: (system: ParticleSystem) => void
     ) {
         this.root = stand.root;
         this.root.onDisposeObservable.addOnce(this.onRootDisposed);
@@ -355,11 +439,17 @@ class SharedPlay implements EffectPlay, ParticlePlay {
     }
 
     forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void {
-        for (const system of this.systems) {
-            const {particles, particleNum} = system;
-            for (let i = 0; i < particleNum; i++) {
-                if (particles[i].play === this) {
-                    visit(particles[i], system);
+        if (this.isFinished) {
+            // Its systems may be on the GPU again, which holds their particles.
+            return;
+        }
+        for (const systems of this.reached) {
+            for (const system of systems) {
+                const {particles, particleNum} = system;
+                for (let i = 0; i < particleNum; i++) {
+                    if (particles[i].play === this) {
+                        visit(particles[i], system);
+                    }
                 }
             }
         }

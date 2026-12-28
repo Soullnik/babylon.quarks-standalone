@@ -32,6 +32,13 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     private tableSignature: Float64Array | null = null;
 
     /**
+     * Counts the times {@link sampledTable} has changed, so a copy of it kept elsewhere, such as on
+     * the GPU, is only renewed when it must be.
+     * @internal
+     */
+    _tableRevision = 0;
+
+    /**
      * Rebuilds the sampled table when the curve changed, otherwise does nothing.
      *
      * Evaluating this curve means a piece lookup plus a cubic; a particle system
@@ -49,6 +56,7 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
         const functions = this.functions;
         const count = functions.length;
         if (count === 0) {
+            this._tableRevision += this.table === null ? 0 : 1;
             this.table = null;
             this.tableSignature = null;
             return;
@@ -92,6 +100,7 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
             table[i] = this.genValueExact(i * step);
         }
         this.table = table;
+        this._tableRevision++;
     }
 
     /**

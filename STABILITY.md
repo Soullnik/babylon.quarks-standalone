@@ -99,10 +99,17 @@ shapes, curves, blending, colours and timing.
   it under **Fixed** and says what changes on screen.
 - **Not pixel-exact:** results differ slightly between GPUs, drivers, WebGL and WebGPU, and
   between Babylon.js releases.
-- **Seeded randomness** (`ParticleSystem.seed`) plays the same within a minor, patches included.
-  A minor may draw random values in a different order, which plays a seeded effect differently
-  with the same distribution, and says so in its changelog. Replays and lock-step peers should run
-  the same minor.
+- **The simulation target is not part of an effect.** `simulationTarget` is a setting of the running
+  application, on a system or on the renderer; files never carry it, and the default stays
+  `'cpu'`. An effect looks and moves the same on either target, but not particle by particle: the
+  GPU takes other random numbers, draws the particles in another order and rounds differently.
+  Which effects run on the GPU and which fall back to the CPU, the threshold of `'auto'`, the
+  wording of `simulationFallbackReasons` and the compute shaders may change in a minor.
+- **Seeded randomness** (`ParticleSystem.seed`) plays the same within a minor, patches included, on
+  one simulation target: a seed plays differently on the CPU and on the GPU, and on the GPU
+  rounding differs between devices. A minor may draw random values in a different order, which
+  plays a seeded effect differently with the same distribution, and says so in its changelog.
+  Replays and lock-step peers should run the same minor, on the CPU.
 
 ### Recorded differences
 

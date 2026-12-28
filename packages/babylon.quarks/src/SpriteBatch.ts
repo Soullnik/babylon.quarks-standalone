@@ -33,8 +33,37 @@ import {surfaceReadsCustomData} from './surface/shader';
 import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
-/** The speed factor a stretched billboard with a speed factor of 0 is drawn with, see `update`. */
-const STRETCH_DIRECTION_ONLY = 1e-4;
+/** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
+type InstanceSettings = Parameters<typeof alignsBillboards>[0] & Parameters<typeof surfaceReadsCustomData>[0];
+
+/** Whether each instance turns by a quaternion rather than an angle; see `SpriteBatch.turnsByQuaternion`. */
+function turnsByQuaternion(settings: InstanceSettings): boolean {
+    return settings.renderMode === RenderMode.Mesh || alignsBillboards(settings);
+}
+
+/** What an instance of a batch with `settings` holds, in order: a mesh draws along no velocity. @internal */
+export function instanceLayoutOf(settings: InstanceSettings): readonly InstanceAttribute[] {
+    const layout: InstanceAttribute[] = [
+        ['offset', 3],
+        ['size', 3],
+        ['color', 4],
+        ['uvTile', 1],
+        ['rotation', turnsByQuaternion(settings) ? 4 : 1],
+    ];
+    if (drawsAlongVelocity(settings.renderMode)) {
+        layout.push(['velocity', 4]);
+    }
+    if (settings.renderMode === RenderMode.Mesh) {
+        layout.push(STRETCH_ATTRIBUTE);
+    }
+    if (surfaceReadsCustomData(settings)) {
+        layout.push(CUSTOM_DATA_ATTRIBUTE);
+    }
+    return layout;
+}
+
+/** The speed factor a stretched billboard with a speed factor of 0 is drawn with, see `update`. @internal */
+export const STRETCH_DIRECTION_ONLY = 1e-4;
 
 /** How far toward its geometry a mesh system's sorting centre moves, see `sortCentre`. */
 const SORT_NUDGE = 1e-3;
@@ -94,7 +123,7 @@ export class SpriteBatch extends VFXBatch {
     private readonly geometryLayout: Array<[kind: string, offset: number, size: number]> = [];
     private vertexCount = 0;
     /** The instance attributes, in the order of {@link instanceSources}. */
-    private instanceLayout: InstanceAttribute[] = [];
+    protected instanceLayout: readonly InstanceAttribute[] = [];
     /** The instance arrays in the order of {@link instanceLayout}, gathered each frame a batch draws. */
     private readonly instanceSources: Array<Float32Array | undefined> = [];
     /** The meshes of the runs after the first (see `runCount`), kept while the geometry is. */
@@ -122,7 +151,7 @@ export class SpriteBatch extends VFXBatch {
      * laid along the world's or the emitter's axes (see `RenderAlignment`).
      */
     private turnsByQuaternion(): boolean {
-        return this.settings.renderMode === RenderMode.Mesh || alignsBillboards(this.settings);
+        return turnsByQuaternion(this.settings);
     }
 
     /** Sets {@link meshCenter} from the mesh's vertices. */
@@ -412,7 +441,8 @@ export class SpriteBatch extends VFXBatch {
         this.customDataBuffer = undefined;
     }
 
-    private buildExpandableBuffers(): void {
+    /** Makes the arrays the batch fills, for {@link maxParticles} instances. @internal */
+    protected allocateArrays(): void {
         this.offsetBuffer = new Float32Array(this.maxParticles * 3);
         this.colorBuffer = new Float32Array(this.maxParticles * 4);
         this.sizeBuffer = new Float32Array(this.maxParticles * 3);
@@ -425,26 +455,14 @@ export class SpriteBatch extends VFXBatch {
             this.stretchBuffer = new Float32Array(this.maxParticles * 9);
         }
 
-        const layout: InstanceAttribute[] = [
-            ['offset', 3],
-            ['size', 3],
-            ['color', 4],
-            ['uvTile', 1],
-            ['rotation', this.turnsByQuaternion() ? 4 : 1],
-        ];
-        // A mesh draws along no velocity, so a batch has one or the other, in the next slot.
-        if (this.velocityBuffer) {
-            layout.push(['velocity', 4]);
-        }
         if (surfaceReadsCustomData(this.settings)) {
             this.customDataBuffer = new Float32Array(this.maxParticles * ParticleStore.CUSTOM_DATA_STRIDE);
         }
-        if (this.stretchBuffer) {
-            layout.push(STRETCH_ATTRIBUTE);
-        }
-        if (this.customDataBuffer) {
-            layout.push(CUSTOM_DATA_ATTRIBUTE);
-        }
+    }
+
+    private buildExpandableBuffers(): void {
+        this.allocateArrays();
+        const layout = instanceLayoutOf(this.settings);
         // A layout that changed lays the packs out anew; one as before keeps them as they are.
         if (!sameLayout(layout, this.instanceLayout)) {
             this.instanceLayout = layout;
@@ -1055,14 +1073,7 @@ export class SpriteBatch extends VFXBatch {
                     copyPrefix(this.offsetBuffer, index * 3, store.position, particleNum * 3);
                 }
                 if (stepFraction !== 0 && particleNum > 0 && store.previousSize !== store.size) {
-                    SpriteBatch.continueVector3(
-                        this.sizeBuffer,
-                        index * 3,
-                        store.size,
-                        store.previousSize,
-                        particleNum,
-                        stepFraction
-                    );
+                    SpriteBatch.continueSize(this.sizeBuffer, index * 3, store, particleNum, stepFraction);
                 } else {
                     copyPrefix(this.sizeBuffer, index * 3, store.size, particleNum * 3);
                 }
@@ -1104,14 +1115,7 @@ export class SpriteBatch extends VFXBatch {
                 }
                 const sizes = this.sizeBuffer;
                 if (stepFraction !== 0 && store!.previousSize !== store!.size) {
-                    SpriteBatch.continueVector3(
-                        sizes,
-                        base,
-                        store!.size,
-                        store!.previousSize,
-                        particleNum,
-                        stepFraction
-                    );
+                    SpriteBatch.continueSize(sizes, base, store!, particleNum, stepFraction);
                 } else {
                     copyPrefix(sizes, base, store!.size, particleNum * 3);
                 }
@@ -1437,16 +1441,25 @@ export class SpriteBatch extends VFXBatch {
                 this.syncDrawMesh(mesh);
                 mesh.isVisible = true;
             }
-            this.refreshBoundingInfo(mesh, runFrom, toSystem);
-            const key = this.runKeys[r];
-            if (Number.isNaN(key)) {
-                clearDrawOrder(mesh.subMeshes[0]);
-            } else {
-                setDrawOrder(mesh.subMeshes[0], key, this.runSequences[r]);
-            }
+            this.placeDraw(mesh, r, runFrom, toSystem);
             draws++;
         }
         this.hideRunsFrom(Math.max(0, draws - 1));
+    }
+
+    /**
+     * Gives `mesh`, which draws run `run` with the visible systems from `from` to `to`, their
+     * bounds and its place in the renderer's order.
+     * @internal
+     */
+    protected placeDraw(mesh: Mesh, run: number, from: number, to: number): void {
+        this.refreshBoundingInfo(mesh, from, to);
+        const key = this.runKeys[run];
+        if (Number.isNaN(key)) {
+            clearDrawOrder(mesh.subMeshes[0]);
+        } else {
+            setDrawOrder(mesh.subMeshes[0], key, this.runSequences[run]);
+        }
     }
 
     /** Stops drawing the run meshes from `index` on. */
@@ -1940,27 +1953,32 @@ export class SpriteBatch extends VFXBatch {
     }
 
     /**
-     * Continues a three-component column by `fraction` of the step it just took,
-     * never below zero.
+     * Continues the sizes by `fraction` of the step they just took, never past zero. A frame that
+     * falls before the end of that step has a negative one, and a size on the way there.
      *
-     * Size fades to nothing at the end of a life, so the last step before death
-     * can point past zero; a negative size turns a sprite inside out.
+     * Size fades to nothing at the end of a life, so the last step before death can point past
+     * zero, and a size on the other side of it turns a sprite inside out. One that is below zero
+     * already was put there on purpose, by a start size or a custom behavior, and stays there.
      */
-    private static continueVector3(
+    private static continueSize(
         target: Float32Array,
         base: number,
-        current: Float32Array,
-        previous: Float32Array,
+        store: ParticleStore,
         count: number,
         fraction: number
     ): void {
+        const {size: current, previousSize: previous} = store;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 3) {
-            const x = current[o] + (current[o] - previous[o]) * fraction;
-            const y = current[o + 1] + (current[o + 1] - previous[o + 1]) * fraction;
-            const z = current[o + 2] + (current[o + 2] - previous[o + 2]) * fraction;
-            target[base + o] = x > 0 ? x : 0;
-            target[base + o + 1] = y > 0 ? y : 0;
-            target[base + o + 2] = z > 0 ? z : 0;
+            const x = current[o];
+            const y = current[o + 1];
+            const z = current[o + 2];
+            const nextX = x + (x - previous[o]) * fraction;
+            const nextY = y + (y - previous[o + 1]) * fraction;
+            const nextZ = z + (z - previous[o + 2]) * fraction;
+            target[base + o] = between || nextX * x > 0 ? nextX : 0;
+            target[base + o + 1] = between || nextY * y > 0 ? nextY : 0;
+            target[base + o + 2] = between || nextZ * z > 0 ? nextZ : 0;
         }
     }
 
@@ -2004,15 +2022,20 @@ export class SpriteBatch extends VFXBatch {
     ): void {
         const current = store.color;
         const previous = store.previousColor;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 4) {
-            const r = current[o] + (current[o] - previous[o]) * fraction;
-            const g = current[o + 1] + (current[o + 1] - previous[o + 1]) * fraction;
-            const b = current[o + 2] + (current[o + 2] - previous[o + 2]) * fraction;
-            const a = current[o + 3] + (current[o + 3] - previous[o + 3]) * fraction;
-            target[base + o] = r > 0 ? r : 0;
-            target[base + o + 1] = g > 0 ? g : 0;
-            target[base + o + 2] = b > 0 ? b : 0;
-            target[base + o + 3] = a > 0 ? a : 0;
+            const r = current[o];
+            const g = current[o + 1];
+            const b = current[o + 2];
+            const a = current[o + 3];
+            const nextR = r + (r - previous[o]) * fraction;
+            const nextG = g + (g - previous[o + 1]) * fraction;
+            const nextB = b + (b - previous[o + 2]) * fraction;
+            const nextA = a + (a - previous[o + 3]) * fraction;
+            target[base + o] = between || nextR * r > 0 ? nextR : 0;
+            target[base + o + 1] = between || nextG * g > 0 ? nextG : 0;
+            target[base + o + 2] = between || nextB * b > 0 ? nextB : 0;
+            target[base + o + 3] = between || nextA * a > 0 ? nextA : 0;
         }
     }
 

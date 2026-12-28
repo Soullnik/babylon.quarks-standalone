@@ -61,8 +61,8 @@ type Parameter<K extends keyof ParticleSystemParameters> = (() => ParticleSystem
 
 /**
  * A non-default value for every constructor parameter. `'not-a-setting'` marks the parameters that
- * are not part of an effect: the scene it is created in, and parameters that only shape another
- * one (covered there).
+ * are not part of an effect: the scene it is created in, where it is simulated, and parameters
+ * that only shape another one (covered there).
  */
 const PARAMETERS: {[K in keyof Required<ParticleSystemParameters>]: Parameter<K>} = {
     stopAction: () => 'disable',
@@ -141,6 +141,7 @@ const PARAMETERS: {[K in keyof Required<ParticleSystemParameters>]: Parameter<K>
     scalingMode: () => 'hierarchy',
     rotationAxis: () => 'emission',
     seed: () => 42,
+    simulationTarget: 'not-a-setting',
     sortMode: () => 'distance',
     alignToDirection: () => true,
     minParticleSize: () => 0.01,
@@ -346,7 +347,8 @@ describe('ParticleSystem serialisation contract', () => {
         const unset = Object.entries(PARAMETERS)
             .filter(
                 ([key, make]) =>
-                    make === 'not-a-setting' && !['scene', 'material', 'speedFactor', 'autoDestroy'].includes(key)
+                    make === 'not-a-setting' &&
+                    !['scene', 'simulationTarget', 'material', 'speedFactor', 'autoDestroy'].includes(key)
             )
             .map(([key]) => key)
             .filter((key) => !VARIANTS.some(([, overrides]) => key in overrides));
