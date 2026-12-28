@@ -16,6 +16,7 @@ import {
     EmitterShape,
     FunctionColorGenerator,
     FunctionValueGenerator,
+    FusionStep,
     GeneratorMemory,
     IParticleSystem,
     Matrix3,
@@ -101,7 +102,7 @@ import {
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
-import {gatherParticles, type PlayEmission} from './system/PlayEmission';
+import {gatherParticles, type HostedPlay, type PlayEmission} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -420,8 +421,8 @@ export class ParticleSystem implements IParticleSystem {
      * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
      * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
      * points (`ApplySequences`), a sub emitter simulated in local space, and the systems of an
-     * effect while a `SharedEffect` plays it, which are given back to the GPU with the effect. A
-     * world-space sub emitter does run on the GPU, and its parent on the CPU. A system told `'gpu'`
+     * effect a `SharedEffect` holds, or that such an effect emits into unless they are ring
+     * buffers, until it is disposed. A world-space sub emitter does run on the GPU, and its parent on the CPU. A system told `'gpu'`
      * here, not by its renderer, that stays on the CPU for any other reason than the engine says so
      * in the console, once. It moves to the GPU when what kept it on the CPU is gone and no
      * particles are lost for good by that: at once if it loops and emits at a rate, or else once
@@ -2062,6 +2063,32 @@ export class ParticleSystem implements IParticleSystem {
         return this.plays !== null;
     }
 
+    /**
+     * Its place among systems at one distance: the number of the batch it was put in and its place
+     * there. It keeps them when it goes from the CPU to the GPU or back, which takes it to another
+     * batch and is not to change what covers what. @internal
+     */
+    _drawRank = 0;
+    /** See {@link _drawRank}. @internal */
+    _drawPlace = 0;
+
+    /** How many `SharedEffect`s have a system that emits into this one without it being in the effect. */
+    private playSources = 0;
+
+    /** Counts a `SharedEffect` whose sub emissions the system takes in, or with -1 one that is gone. @internal */
+    _takePlaysOf(sources: 1 | -1): void {
+        this.playSources += sources;
+        if (sources > 0) {
+            // As in _share: a play knows its particles here, and waits for the last of them.
+            this._simulation.current();
+        }
+    }
+
+    /** Whether the system takes sub emissions of plays though no `SharedEffect` drives it. @internal */
+    get _takesPlays(): boolean {
+        return this.playSources > 0;
+    }
+
     /** Rolls `emission` for a play about to start; {@link _addPlay} starts it. @internal */
     _rollPlay(emission: PlayEmission, play: ParticlePlay): void {
         emission.random = this.seedValue === undefined ? undefined : createSeededRandom(this.seedValue);
@@ -2494,6 +2521,12 @@ export class ParticleSystem implements IParticleSystem {
         return Math.min(this.duration, wanted, Math.max(0, ParticleSystem.maxPrewarmSeconds));
     }
 
+    /** How the behaviors there are now run, once a change of the list is seen to on the particles. */
+    private planSteps(): FusionStep[] {
+        const isMesh = this.rendererSettings.renderMode === RenderMode.Mesh;
+        return this.behaviorPlan.steps(this.behaviors, isMesh, this.store, this.particles, this.particleNum);
+    }
+
     /** Runs the {@link runPrewarm} of each play that has just started, as if it was alone in the system. */
     private prewarmPlays(plays: PlayEmission[]): void {
         for (let p = 0; p < plays.length; p++) {
@@ -2514,11 +2547,16 @@ export class ParticleSystem implements IParticleSystem {
                     behavior._rewind(past);
                 }
             }
+            // A step sees to a change of the list on the particles it finds, and in there it finds the play's own.
+            this.planSteps();
+            const {behaviors} = this.behaviorPlan;
             this.plays = [emission];
             try {
                 this.spawner.runApart(() => this.runPrewarm(emission));
             } finally {
                 this.plays = plays;
+                // A listener may have changed it meanwhile.
+                this.behaviorPlan.seeTo(behaviors, this.store, this.particles, this.particleNum);
                 this.bounds.valid = false;
                 for (const behavior of this.behaviors) {
                     if (behavior instanceof EmitSubParticleSystem) {
@@ -2798,8 +2836,7 @@ export class ParticleSystem implements IParticleSystem {
         // Taken after emission on purpose: a particle born this step then starts from where it
         // was born rather than from whatever the row held before, and so is drawn at the emitter
         // instead of jumping.
-        const isMesh = renderMode === RenderMode.Mesh;
-        const steps = this.behaviorPlan.steps(behaviors, isMesh, store, particles, particleCount);
+        const steps = this.planSteps();
         const snapshotSize = this.behaviorPlan.changesSize;
         const snapshotColor = this.behaviorPlan.changesColor;
         snapshotPreviousState(
@@ -2990,8 +3027,10 @@ export class ParticleSystem implements IParticleSystem {
      * `EmitSubParticleSystem` on a sub emitter target with the parent particle's state and matrix.
      */
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void {
-        const part = this._partIn(emissionState.play);
+        const {play} = emissionState;
+        const part = this._partIn(play);
         if (part === undefined) {
+            (play as Partial<HostedPlay> | undefined)?.reaches?.(this);
             this.emission.emit(delta, emissionState, emitterMatrix);
             return;
         }

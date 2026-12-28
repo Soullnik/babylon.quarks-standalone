@@ -1,18 +1,20 @@
 import type {Vector3} from '@babylonjs/core/Maths/math.vector';
 import type {IParticleSystem} from 'quarks.core';
+import type {ParticleSystem} from './ParticleSystem';
 import type {VFXBatch} from './VFXBatch';
 
 /** A visible system of a transparent batch, with what it is ordered by. */
 interface DrawEntry {
     system: IParticleSystem | null;
     batch: VFXBatch | null;
-    batchIndex: number;
+    rank: number;
+    place: number;
     group: number;
     alphaIndex: number;
     key: number;
 }
 
-/** Whether `a` is drawn after `b`: by rendering group, alpha index, key (back to front), batch. */
+/** Whether `a` is drawn after `b`: by rendering group, alpha index, key (back to front), place in the batches. */
 function after(a: DrawEntry, b: DrawEntry): boolean {
     if (a.group !== b.group) {
         return a.group > b.group;
@@ -23,7 +25,10 @@ function after(a: DrawEntry, b: DrawEntry): boolean {
     if (a.key !== b.key) {
         return a.key < b.key;
     }
-    return a.batchIndex > b.batchIndex;
+    if (a.rank !== b.rank) {
+        return a.rank > b.rank;
+    }
+    return a.place > b.place;
 }
 
 /**
@@ -32,7 +37,8 @@ function after(a: DrawEntry, b: DrawEntry): boolean {
  * the centre of each system's bounds plus its sorting fudge, within each rendering group and
  * alpha index. Each batch is then filled in that order and split into the runs of its systems
  * that come one after another, one draw each (see `VFXBatch.runCount`). Two systems at one key
- * go by the order the batches were made in, which keeps a batch's systems together.
+ * go by the order the batches were made in, which keeps a batch's systems together; those that went
+ * from the CPU to the GPU or back stay where they were in it (see `ParticleSystem._drawRank`).
  * @internal
  */
 export class DrawOrder {
@@ -62,7 +68,8 @@ export class DrawOrder {
                 const entry = this.entryAt(count++);
                 entry.system = system;
                 entry.batch = batch;
-                entry.batchIndex = b;
+                entry.rank = (system as ParticleSystem)._drawRank;
+                entry.place = (system as ParticleSystem)._drawPlace;
                 entry.group = batch.settings.renderingGroupId;
                 entry.alphaIndex = batch.settings.renderOrder;
                 entry.key = batch.drawKey(system, eye);
@@ -94,7 +101,7 @@ export class DrawOrder {
     private entryAt(index: number): DrawEntry {
         let entry = this.entries[index];
         if (entry === undefined) {
-            entry = {system: null, batch: null, batchIndex: 0, group: 0, alphaIndex: 0, key: 0};
+            entry = {system: null, batch: null, rank: 0, place: 0, group: 0, alphaIndex: 0, key: 0};
             this.entries[index] = entry;
             this.spare[index] = entry;
         }

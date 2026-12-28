@@ -136,9 +136,14 @@ export class ComputeDevice {
         engine.onEndFrameObservable.add(() => {
             this.submission++;
         });
-        engine.onContextRestoredObservable.add(() => {
-            this.generation++;
-        });
+        // First of all: the renderers, most of them made before the device was asked for, draw anew at that.
+        engine.onContextRestoredObservable.add(
+            () => {
+                this.generation++;
+            },
+            undefined,
+            true
+        );
     }
 
     createBuffer(words: number, label: string, vertex = false): ComputeBuffer {

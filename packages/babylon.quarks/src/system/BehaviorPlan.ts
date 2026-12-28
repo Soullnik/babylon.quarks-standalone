@@ -51,6 +51,13 @@ export class BehaviorPlan {
      * `animatedVelocity`: a VelocityOverLife or an OrbitOverLife, or a custom behavior, which may.
      */
     animatesVelocity = true;
+    /** Whether any behavior in the plan turns the particles, or may. */
+    private turns = true;
+
+    /** The behaviors the plan was made for: another array once a step has found the list changed. */
+    get behaviors(): ReadonlyArray<Behavior> | undefined {
+        return this.plan;
+    }
 
     /**
      * Execution plan for this system's behaviors, rebuilt when the list changes.
@@ -61,10 +68,7 @@ export class BehaviorPlan {
      * change the generated code's indices.
      *
      * With the system's `particles`, the first `count` of them alive, and their `store`, a change
-     * of the list is seen to on them: a Noise that takes another's place goes on with what that
-     * one kept (see `Noise._handOver`), and once no behavior turns the particles, meshes if
-     * `isMesh`, any more, the last turn the ones before gave is dropped, as the renderer would go on
-     * carrying every particle along it. A custom behavior may be turning them, so with one it stays.
+     * of the list is seen to on them, see {@link seeTo}. `isMesh` says what turns them.
      */
     steps(
         behaviors: Array<Behavior>,
@@ -85,9 +89,6 @@ export class BehaviorPlan {
             if (same) {
                 return this.fusionSteps;
             }
-        }
-        if (cached !== undefined && particles !== undefined) {
-            Noise._handOver(cached, behaviors, particles, count);
         }
         this.plan = behaviors.slice();
         this.fusionSteps = planBehaviorFusion(behaviors);
@@ -121,11 +122,34 @@ export class BehaviorPlan {
         this.changesSize = changesSize;
         this.changesColor = changesColor;
         this.animatesVelocity = animatesVelocity;
-        if (!turns && cached !== undefined && store !== undefined) {
+        this.turns = turns;
+        if (store !== undefined && particles !== undefined) {
+            this.seeTo(cached, store, particles, count);
+        }
+        return this.fusionSteps;
+    }
+
+    /**
+     * Has the particles of a system whose behaviors were `before` go on under those of the plan: a
+     * Noise that takes another's place goes on with what that one kept (see `Noise._handOver`), and
+     * once no behavior turns the particles any more, the last turn the ones before gave is dropped,
+     * as the renderer would go on carrying every particle along it. A custom behavior may be turning
+     * them, so with one it stays.
+     */
+    seeTo(
+        before: ReadonlyArray<Behavior> | undefined,
+        store: ParticleStore,
+        particles: ReadonlyArray<Particle>,
+        count: number
+    ): void {
+        if (before === undefined || this.plan === undefined || before === this.plan) {
+            return;
+        }
+        Noise._handOver(before, this.plan, particles, count);
+        if (!this.turns) {
             for (let i = 0; i < store.capacity; i++) {
                 stopTurning(store, i);
             }
         }
-        return this.fusionSteps;
     }
 }

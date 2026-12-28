@@ -254,7 +254,7 @@ not.
 | a system that starts sub emitters (`EmitSubParticleSystem`)          | they are started from its particles                              |
 | a sub emitter simulated in local space                               | its particles follow their parents (world space runs on the GPU) |
 | `ApplySequences`                                                     | its sequencers are JavaScript that places the particles          |
-| the systems of an effect while a `SharedEffect` plays it             | each of its plays keeps track of its own particles               |
+| an effect a `SharedEffect` holds, and the systems it emits into      | its plays track their particles, save in ring buffers outside it |
 
 ### What differs
 

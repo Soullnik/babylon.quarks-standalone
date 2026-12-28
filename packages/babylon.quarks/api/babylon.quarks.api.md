@@ -1117,6 +1117,8 @@ export class EmitSubParticleSystem implements Behavior {
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
+    // @internal
+    _leavePlay(play: ParticlePlay): void;
     // (undocumented)
     mode: SubParticleEmitMode;
     // @internal
@@ -2241,6 +2243,10 @@ export class ParticleSystem implements IParticleSystem {
     get depthWrite(): boolean;
     set depthWrite(depthWrite: boolean);
     dispose(): void;
+    // @internal
+    _drawPlace: number;
+    // @internal
+    _drawRank: number;
     get duration(): number;
     set duration(seconds: number);
     emissionBursts: Array<BurstParameters>;
@@ -2425,6 +2431,10 @@ export class ParticleSystem implements IParticleSystem {
     stopAction: StopAction;
     // @internal
     readonly store: ParticleStore;
+    // @internal
+    _takePlaysOf(sources: 1 | -1): void;
+    // @internal
+    get _takesPlays(): boolean;
     get texture(): Texture | null;
     set texture(texture: Texture | null);
     set time(time: number);
@@ -4432,6 +4442,8 @@ export abstract class VFXBatch {
     systems: Set<IParticleSystem>;
     // @internal
     protected systemsToFill(): IParticleSystem[];
+    // @internal
+    _takePlace(): number;
     time: number;
     // @internal (undocumented)
     protected unwatchLoads(): void;

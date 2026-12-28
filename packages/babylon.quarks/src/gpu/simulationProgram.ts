@@ -836,6 +836,10 @@ export function buildSimulationProgram(
     if (shared) {
         builder.reject('a SharedEffect, whose plays each keep track of their own particles');
     }
+    const takesPlays = system._takesPlays;
+    if (takesPlays) {
+        builder.reject('the sub emissions of a SharedEffect, whose plays each keep track of their own particles');
+    }
     const reportsDeaths = system._reportsDeaths;
     if (reportsDeaths) {
         builder.reject('a particleDied listener');
@@ -844,6 +848,7 @@ export function buildSimulationProgram(
         () =>
             system.sortMode === sortMode &&
             system._isShared === shared &&
+            system._takesPlays === takesPlays &&
             system._reportsDeaths === reportsDeaths &&
             followsParents() === follows
     );

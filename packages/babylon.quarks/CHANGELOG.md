@@ -23,7 +23,8 @@ and the package's version moves in lockstep with `quarks.core`.
   - What a GPU cannot do is simulated on the CPU, whatever the target: any system on WebGL, the
     Trail render mode, a `sortMode`, a `particleDied` listener, custom behaviors, shapes and
     generators, `ApplyCollision` with a physics resolver, a system that starts sub emitters, a
-    local-space sub emitter, `ApplySequences`, and an effect while a `SharedEffect` plays it.
+    local-space sub emitter, `ApplySequences`, and an effect a `SharedEffect` holds, with the
+    systems outside of it that it emits into, save ring buffers.
     `ParticleSystem.activeSimulationTarget` tells where a system runs and
     `simulationFallbackReasons` why it is not on the GPU; a system whose own target is `'gpu'` also
     says it in the console, once, unless the engine has no compute shaders.

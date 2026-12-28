@@ -1,5 +1,6 @@
 import type {EmissionState, GeneratorMemory, Particle, ParticlePlay, RandomSource, ShapeProgress} from 'quarks.core';
 import {Matrix4, Vector3} from 'quarks.core';
+import type {ParticleSystem} from '../ParticleSystem';
 import type {EmitterMatrix} from './emitterMatrix';
 import {EmitterMotion} from './EmitterMotion';
 import type {ScalingMode} from './types';
@@ -135,6 +136,12 @@ export function gatherParticles(plays: readonly PlayEmission[], particles: reado
         of.particles.push(particle);
     }
     return plays.length;
+}
+
+/** A play as the systems it is emitted into know it. @internal */
+export interface HostedPlay extends ParticlePlay {
+    /** Called before particles of the play are emitted into `system`, which no `SharedEffect` has emit for it. */
+    reaches(system: ParticleSystem): void;
 }
 
 /** Counts a particle that dies or is dropped out of the play it was emitted for. */

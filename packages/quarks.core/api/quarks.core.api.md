@@ -813,6 +813,8 @@ export class EmitSubParticleSystem implements Behavior {
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
+    // @internal
+    _leavePlay(play: ParticlePlay): void;
     // (undocumented)
     mode: SubParticleEmitMode;
     // @internal

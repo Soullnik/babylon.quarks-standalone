@@ -309,6 +309,8 @@ export class ParticleSpawner {
         const maxParticles = system.maxParticles;
         // A ring buffer replaces the oldest particles of a full system (see `ringBufferMode`).
         const ring = maxParticles !== undefined && system.ringBufferMode !== 'disabled' && !isTrailMode;
+        // One in a ring buffer outside the effect has no end the play could wait for.
+        const countingPlay = ring && system._partIn(emissionState.play) === undefined ? undefined : emissionState.play;
         if (maxParticles !== undefined) {
             // Like Unity, a full system skips the particles it has no room for rather than
             // queueing them; a ring buffer replaces at most every particle once.
@@ -469,9 +471,9 @@ export class ParticleSpawner {
 
             // A reused particle object still holds the frame of the one before it.
             particle.parentMatrix = frame;
-            if (emissionState.play !== undefined) {
-                particle.play = emissionState.play;
-                particle.play.alive++;
+            if (countingPlay !== undefined) {
+                particle.play = countingPlay;
+                countingPlay.alive++;
             }
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);

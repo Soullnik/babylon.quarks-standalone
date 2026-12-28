@@ -488,10 +488,18 @@ export abstract class VFXBatch {
     /** @internal */
     addSystem(system: IParticleSystem): void {
         if (!this.systems.has(system)) {
+            const place = this._takePlace();
             this.systems.add(system);
-            this.placeOf.set(system, this.nextPlace++);
+            this.placeOf.set(system, place);
+            (system as ParticleSystem)._drawRank = this._made;
+            (system as ParticleSystem)._drawPlace = place;
         }
         this.setSystemEnabled(system, system.emitter.visible);
+    }
+
+    /** The place in the order of {@link systems} after all others. @internal */
+    _takePlace(): number {
+        return this.nextPlace++;
     }
 
     /** @internal */

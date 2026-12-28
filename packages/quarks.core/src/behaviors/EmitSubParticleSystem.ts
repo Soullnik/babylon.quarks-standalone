@@ -444,6 +444,16 @@ export class EmitSubParticleSystem implements Behavior {
         }
     }
 
+    /** Has the emissions running for `play` go on without it, as those of a system in no play. @internal */
+    _leavePlay(play: ParticlePlay): void {
+        for (const state of this.subEmissions) {
+            if (state.play === play) {
+                this.countInPlay(state, false);
+                state.play = undefined;
+            }
+        }
+    }
+
     /** Copies what a sub emission reads from its parent: where it is, how it moves and what it inherits. */
     private static copyInto(ghost: SpriteParticle, particle: Particle): SpriteParticle {
         ghost.position.copy(particle.position);

@@ -672,15 +672,15 @@ export class BatchedRenderer extends TransformNode {
                 // One in no renderer yet is warmed up for where it will run in this one.
                 system._simulation.warmsUp(this);
             }
+            if (system.neededToUpdateRender) {
+                // The next update takes them up; kernels that write other instances have to compile too.
+                system._simulation.renderSettingsChanged();
+            }
             const simulation = system._simulation.current();
             if (simulation !== undefined) {
                 simulating.push(simulation);
             }
-            // One that draws alone has its batch already; the others share one of their settings.
-            const index =
-                (simulation && this.batchIndexOf.get(system)) ??
-                this.batchIndexFor(system.getRendererSettings(), simulation !== undefined);
-            const batch = this.batchList[index];
+            const batch = this.nextBatchOf(system, simulation !== undefined);
             if (batch.systems.size === 0) {
                 batch.hide();
             }
@@ -747,6 +747,20 @@ export class BatchedRenderer extends TransformNode {
         }
         report.cached = Math.max(0, effects.size - report.compiled);
         return report;
+    }
+
+    /**
+     * The batch `system` draws from once its render settings of now are taken up, see
+     * {@link updateSystem}: one drawn from the GPU has its batch alone, and keeps it for as long as
+     * its shader is the same.
+     */
+    private nextBatchOf(system: ParticleSystem, onGpu: boolean): VFXBatch {
+        const settings = system.getRendererSettings();
+        const index = onGpu ? this.batchIndexOf.get(system) : undefined;
+        if (index !== undefined && shaderKeyEqual(this.batchList[index].settings, storedBatchSettings(settings))) {
+            return this.batchList[index];
+        }
+        return this.batchList[this.batchIndexFor(settings, onGpu)];
     }
 
     private awaitsEnvAtlas(system: ParticleSystem): boolean {
@@ -819,13 +833,17 @@ export class BatchedRenderer extends TransformNode {
     /**
      * Has a system that moved between the CPU and the GPU drawn by a batch for where it is now. At
      * once, as a paused system goes through no update that would. One in no batch gets the right
-     * one when it is put in one.
+     * one when it is put in one. Among systems at one distance it keeps its place.
      * @internal
      */
     _simulationMoved(system: ParticleSystem): void {
-        if (this.batchIndexOf.has(system)) {
-            this.updateSystem(system);
+        if (!this.batchIndexOf.has(system)) {
+            return;
         }
+        const {_drawRank, _drawPlace} = system;
+        this.updateSystem(system);
+        system._drawRank = _drawRank;
+        system._drawPlace = _drawPlace;
     }
 
     /**
@@ -861,12 +879,37 @@ export class BatchedRenderer extends TransformNode {
                 const matching = onGpu ? undefined : this.findBatch(settings, false);
                 if (matching === undefined || matching === batch) {
                     batch.applyLiveSettings(settings);
+                    this.placeLast(system as ParticleSystem, batch);
                     return;
                 }
+            }
+            if (
+                batch._made !== (system as ParticleSystem)._drawRank &&
+                batch instanceof GpuSpriteBatch === onGpu &&
+                batchSettingsEqual(batch.settings, settings)
+            ) {
+                // It came here from the GPU or the CPU: added again, it would lose the place it has kept.
+                return;
             }
         }
         this.removeFromBatch(system);
         this.addSystem(system);
+    }
+
+    /**
+     * Places `system`, which has taken its settings in `batch`, after the others of the batch its
+     * place is in: there too, the last to take its settings is drawn last, wherever each of them
+     * runs. One whose settings are others now keeps the place it has.
+     */
+    private placeLast(system: ParticleSystem, batch: VFXBatch): void {
+        const rank = system._drawRank;
+        const home = batch._made === rank ? batch : this.batchList.find(({_made}) => _made === rank);
+        if (home === undefined || home instanceof GpuSpriteBatch) {
+            return;
+        }
+        if (home === batch || batchSettingsEqual(home.settings, batch.settings)) {
+            system._drawPlace = home._takePlace();
+        }
     }
 
     /**

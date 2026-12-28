@@ -1,9 +1,13 @@
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {RawTexture} from '@babylonjs/core/Materials/Textures/rawTexture';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
+import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyCollision,
@@ -16,10 +20,12 @@ import {
     ConstantColor,
     ConstantValue,
     createSeededRandom,
+    CustomData,
     EmitSubParticleSystem,
     Gradient,
     InheritVelocity,
     IntervalValue,
+    Matrix4,
     PiecewiseBezier,
     PointEmitter,
     RandomBetweenCurves,
@@ -43,11 +49,11 @@ import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {QuarksLoader} from '../src/QuarksLoader';
 import {serializeEffect} from '../src/QuarksSerializer';
-import {SharedEffect} from '../src/SharedEffect';
+import {type EffectPlay, SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
-import {RenderMode} from '../src/VFXBatch';
+import {RenderMode, VFXBatch} from '../src/VFXBatch';
 import {computeModules, FakeComputeEngine, loadCompute, particlesOf} from './fakeCompute';
-import {emptyMeta} from './internals';
+import {emptyMeta, restoreContext} from './internals';
 
 /**
  * Where a system is simulated, as its user sees it: what `simulationTarget` asks for, what the
@@ -740,29 +746,470 @@ describe('an effect a SharedEffect plays', () => {
         expect(ps.activeSimulationTarget).toBe('gpu');
     });
 
-    it('is over though a sub emitter from outside of it goes to the GPU with particles of a play', () => {
-        const child = play(
-            system({
+    /** A system of its own that others emit into: three particles for each, of a second. */
+    const sparks = (parameters: Partial<ParticleSystemParameters> = {}) =>
+        play(
+            onGpu({
                 worldSpace: true,
-                startLife: new ConstantValue(Infinity),
+                startLife: seconds(1),
                 emissionOverTime: new ConstantValue(0),
                 emissionBursts: [burst(3)],
+                ...parameters,
             })
         );
-        const parent = play(
-            system({looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: [burst(2)]})
-        );
+    /** Those of the plays, beside what it had emitted for itself until then. */
+    const ofPlays = ({particles, particleNum}: ParticleSystem) =>
+        particles.slice(0, particleNum).filter(({play}) => play !== undefined).length;
+    const emitInto = (parent: ParticleSystem, child: ParticleSystem) =>
         parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+    /** Bursts two particles of a fifth of a second. */
+    const hit = (into?: ParticleSystem) => {
+        const parent = play(
+            system({
+                looping: false,
+                startLife: seconds(0.2),
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [burst(2)],
+            })
+        );
+        if (into !== undefined) emitInto(parent, into);
+        return parent;
+    };
+
+    it.each(['cpu', 'gpu'] as const)('waits for what it emits into a system outside of it, told "%s"', (target) => {
+        // Three of each parent for each play at most: the first one's.
+        const child = sparks({simulationTarget: target, maxParticles: 3});
+        frames(2);
+        expect(child.activeSimulationTarget).toBe(target);
+        const shared = new SharedEffect(hit(child).emitter);
+        expect(child.activeSimulationTarget).toBe('cpu');
+        const plays = [shared.play(), shared.play()];
+        frames(30);
+        expect(ofPlays(child)).toBe(6);
+        expect(plays.map((one) => one.isFinished)).toEqual([false, false]);
+        frames(40);
+        expect(child.particleNum).toBe(0);
+        expect(plays.map((one) => one.isFinished)).toEqual([true, true]);
+        if (target === 'gpu') {
+            expect(child.simulationFallbackReasons).toEqual([
+                'the sub emissions of a SharedEffect, whose plays each keep track of their own particles',
+            ]);
+            expect(warnings()).toHaveLength(1);
+        }
+        shared.dispose();
+        frames(2);
+        expect(child.activeSimulationTarget).toBe(target);
+    });
+
+    it('keeps a system several effects emit into on the CPU until the last of them is given back', () => {
+        const child = sparks();
+        const [one, other] = [new SharedEffect(hit(child).emitter), new SharedEffect(hit(child).emitter)];
+        one.dispose();
+        frames(2);
+        expect(child.activeSimulationTarget).toBe('cpu');
+        other.dispose();
+        // Once what the given back effects emit into it there is gone.
+        frames(90);
+        expect(child.activeSimulationTarget).toBe('gpu');
+    });
+
+    it('takes in a sub emitter added or aimed elsewhere later, and those that one emits into', () => {
+        const [first, second, third] = [sparks(), sparks(), sparks()];
+        const where = () => [first, second, third].map((ps) => ps.activeSimulationTarget);
+        emitInto(second, third);
+        const parent = hit();
         const shared = new SharedEffect(parent.emitter);
         const one = shared.play();
-        frames(40);
-        expect(parent.particleNum).toBe(0);
-        expect(child.particleNum).toBe(6);
-        expect(one.isFinished).toBe(false);
-        child.simulationTarget = 'gpu';
-        frames(2);
-        expect(child.activeSimulationTarget).toBe('gpu');
+        frames(1);
+        // One that emits into another is on the CPU for that already.
+        expect(where()).toEqual(['gpu', 'cpu', 'gpu']);
+        emitInto(parent, first);
+        frames(1);
+        expect(where()).toEqual(['cpu', 'cpu', 'gpu']);
+        (parent.behaviors[0] as EmitSubParticleSystem).subParticleSystem = second.emitter as never;
+        shared.play();
+        frames(1);
+        expect(where()).toEqual(['cpu', 'cpu', 'cpu']);
+        frames(30);
+        expect([ofPlays(second), ofPlays(third)]).toEqual([6, 18]);
+        expect([one.isFinished, shared.activeCount]).toEqual([true, 1]);
+        frames(60);
+        expect(shared.activeCount).toBe(0);
+        shared.dispose();
+        // It goes on by itself, into the third.
+        second.endEmit();
+        frames(90);
+        expect(where()).toEqual(['gpu', 'cpu', 'gpu']);
+    });
+
+    it.each(['cpu', 'gpu'] as const)(
+        'leaves what it emits into a ring buffer outside of it there, on the "%s"',
+        (target) => {
+            const decals = sparks({simulationTarget: target, maxParticles: 50, ringBufferMode: 'pauseUntilReplaced'});
+            decals.endEmit();
+            const shared = new SharedEffect(hit(decals).emitter);
+            const plays = [shared.play(), shared.play()];
+            frames(60);
+            expect(plays.map((one) => one.isFinished)).toEqual([true, true]);
+            expect([decals.activeSimulationTarget, decals.particleNum]).toEqual([target, 12]);
+            const third = shared.play();
+            frames(5);
+            third.stop();
+            third.clear();
+            expect(third.isFinished).toBe(true);
+            shared.dispose();
+            expect(decals.particleNum).toBe(18);
+        }
+    );
+
+    it('leaves what it emits into a ring buffer of another SharedEffect there', () => {
+        const root = new TransformNode('other', scene);
+        const decals = sparks({maxParticles: 50, ringBufferMode: 'pauseUntilReplaced'});
+        decals.emitter.parent = root;
+        const other = new SharedEffect(root);
+        const shared = new SharedEffect(hit(decals).emitter);
+        const one = shared.play();
+        frames(60);
+        expect([one.isFinished, ofPlays(decals), decals.particleNum]).toEqual([true, 0, 6]);
+        other.dispose();
+        shared.dispose();
+    });
+
+    it.each([
+        [
+            'ringBufferMode',
+            {maxParticles: 50},
+            (ps: ParticleSystem): unknown => (ps.ringBufferMode = 'pauseUntilReplaced'),
+        ],
+        [
+            'maxParticles',
+            {ringBufferMode: 'pauseUntilReplaced'},
+            (ps: ParticleSystem): unknown => (ps.maxParticles = 50),
+        ],
+    ] as const)(
+        'leaves what it emitted into a system that is made a ring buffer then, by its %s',
+        (_name, look, make) => {
+            const decals = sparks(look);
+            decals.endEmit();
+            const shared = new SharedEffect(hit(decals).emitter);
+            const one = shared.play();
+            frames(20);
+            expect([one.isFinished, decals.particleNum]).toEqual([false, 6]);
+            make(decals);
+            frames(2);
+            expect(one.isFinished).toBe(true);
+            const next = shared.play();
+            frames(100);
+            expect([next.isFinished, decals.particleNum]).toEqual([true, 12]);
+            shared.dispose();
+            expect(decals.particleNum).toBe(12);
+        }
+    );
+
+    it.each([
+        ['play.clear()', (one: EffectPlay) => one.clear()],
+        ['disposing its root', (one: EffectPlay) => one.root.dispose()],
+        ['disposing the SharedEffect', (_one: EffectPlay, shared: SharedEffect) => shared.dispose()],
+    ])('leaves it there too when %s comes right after that', (_name, end) => {
+        const decals = sparks({maxParticles: 50, startLife: seconds(5)});
+        decals.endEmit();
+        const shared = new SharedEffect(hit(decals).emitter);
+        const one = shared.play();
+        frames(20);
+        decals.ringBufferMode = 'pauseUntilReplaced';
+        end(one, shared);
+        expect([one.isFinished, decals.particleNum]).toEqual([true, 6]);
+        shared.dispose();
+        expect(decals.particleNum).toBe(6);
+    });
+
+    it('leaves what such a ring buffer goes on emitting to it', () => {
+        const smoke = play(
+            system({startLife: seconds(0.3), emissionOverTime: new ConstantValue(20), worldSpace: true})
+        );
+        const decals = sparks({maxParticles: 50, startLife: seconds(5)});
+        decals.endEmit();
+        emitInto(decals, smoke);
+        const shared = new SharedEffect(hit(decals).emitter);
+        const one = shared.play();
+        frames(20);
+        expect(ofPlays(smoke)).toBeGreaterThan(0);
+        decals.ringBufferMode = 'pauseUntilReplaced';
+        frames(60);
         expect(one.isFinished).toBe(true);
+        one.clear();
+        frames(60);
+        // Six decals, twenty a second each, for a third of one.
+        expect([decals.particleNum, ofPlays(smoke)]).toEqual([6, 0]);
+        expect(smoke.particleNum).toBeGreaterThan(30);
+        shared.dispose();
+    });
+
+    it('has no particle to visit once it is finished, wherever its systems are then', () => {
+        const smoke = sparks();
+        const parent = hit(smoke);
+        const shared = new SharedEffect(parent.emitter);
+        const one = shared.play();
+        frames(20);
+        shared.dispose();
+        parent.endEmit();
+        frames(100);
+        smoke.emitParticles(4);
+        frames(1);
+        expect([smoke.activeSimulationTarget, smoke.particleNum]).toEqual(['gpu', 4]);
+        const visit = jest.fn();
+        one.forEachParticle(visit);
+        expect(visit).not.toHaveBeenCalled();
+    });
+
+    it('may be any count of a host, which emits into a system itself', () => {
+        const ps = play(system({worldSpace: true, emissionOverTime: new ConstantValue(0), emissionBursts: [burst(3)]}));
+        const counted = {alive: 0};
+        const state = {
+            burstIndex: 0,
+            burstWaveIndex: 0,
+            burstParticleIndex: 0,
+            burstParticleCount: 0,
+            isBursting: false,
+            time: 0,
+            waitEmiting: 0,
+            travelDistance: 0,
+            play: counted,
+        };
+        ps.emit(STEP, state, new Matrix4());
+        expect([ps.particleNum, counted.alive]).toEqual([3, 3]);
+    });
+
+    it('is over once stopped and cleared, or its root disposed, with what it emitted into a system outside of it', () => {
+        const smoke = sparks({startLife: seconds(5)});
+        smoke.endEmit();
+        const shared = new SharedEffect(hit(smoke).emitter);
+        const [cleared, dropped, kept, last] = [shared.play(), shared.play(), shared.play(), shared.play()];
+        const seen = (one: EffectPlay) => {
+            const systems: ParticleSystem[] = [];
+            one.forEachParticle((_particle, of) => systems.push(of));
+            return systems.filter((of) => of === smoke).length;
+        };
+        frames(30);
+        expect([seen(cleared), smoke.particleNum]).toEqual([6, 24]);
+        cleared.stop();
+        cleared.clear((of) => of !== smoke);
+        expect([cleared.isFinished, seen(cleared)]).toEqual([false, 6]);
+        cleared.clear();
+        expect([cleared.isFinished, smoke.particleNum]).toEqual([true, 18]);
+        dropped.root.dispose();
+        expect([dropped.isFinished, smoke.particleNum, shared.activeCount]).toEqual([true, 12, 2]);
+        expect([seen(kept), seen(last)]).toEqual([6, 6]);
+        shared.dispose();
+        expect([kept.isFinished, last.isFinished, smoke.particleNum]).toEqual([true, true, 0]);
+    });
+
+    it.each([1, 2, 3])('takes in a system it is aimed at between the steps of a frame, of %s steps', (steps) => {
+        // The death of the first of two particles has the sparks of both go elsewhere from the next step
+        // on: in the same frame or the one after, by when it is.
+        for (let life = 6; life < 9; life++) {
+            const [first, second] = [sparks(), sparks()];
+            first.endEmit();
+            second.endEmit();
+            const parent = play(
+                system({
+                    looping: false,
+                    startLife: seconds((life + 0.5) * STEP),
+                    emissionOverTime: new ConstantValue(0),
+                    emissionBursts: [burst(1), burst(1, 1.5 * STEP)],
+                })
+            );
+            const emitting = new EmitSubParticleSystem(parent, false, first.emitter, SubParticleEmitMode.Death);
+            parent.addBehavior(emitting);
+            parent.addEventListener('particleDied', () => (emitting.subParticleSystem = second.emitter as never));
+            const shared = new SharedEffect(parent.emitter);
+            const one = shared.play();
+            let most = 0;
+            for (let i = 0; i < 200 && !one.isFinished; i++) {
+                renderer.update(steps * STEP);
+                engine.endFrame();
+                most = Math.max(most, second.particleNum);
+            }
+            expect({life, over: one.isFinished, most, left: second.particleNum}).toEqual({
+                life,
+                over: true,
+                most: 6,
+                left: 0,
+            });
+            expect(second.activeSimulationTarget).toBe('cpu');
+            shared.dispose();
+            frames(2);
+            expect(second.activeSimulationTarget).toBe('gpu');
+        }
+    });
+
+    it('emits into a sink that is not a ParticleSystem', () => {
+        const emit = jest.fn();
+        const sink = {emit, duration: 1, looping: false, isDisposed: false, hasPendingEmission: () => false};
+        const parent = hit();
+        parent.addBehavior(
+            new EmitSubParticleSystem(parent, false, {system: sink} as never, SubParticleEmitMode.Birth)
+        );
+        const shared = new SharedEffect(parent.emitter);
+        const one = shared.play();
+        frames(30);
+        expect(emit).toHaveBeenCalled();
+        expect(one.isFinished).toBe(true);
+        shared.dispose();
+    });
+});
+
+describe('what covers what among systems at one distance', () => {
+    const still = {startSpeed: seconds(0)};
+    const smoke = {...still, blendMode: Constants.ALPHA_COMBINE};
+    const flash = {...still, blendMode: Constants.ALPHA_ADD};
+    let added: jest.SpyInstance;
+
+    beforeEach(() => {
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        added = jest.spyOn(VFXBatch.prototype, 'addToRun');
+    });
+
+    afterEach(() => added.mockRestore());
+
+    /** The names of the systems in the order the next frame draws them, those far from the origin left out. */
+    const drawn = (names: Record<string, ParticleSystem>): string => {
+        frames(5);
+        added.mockClear();
+        frames(1);
+        return added.mock.calls.map(([system]) => Object.keys(names).find((name) => names[name] === system)).join(' ');
+    };
+
+    it.each([
+        ['materials of their own', {blendMode: Constants.ALPHA_MULTIPLY}],
+        ['the first and the last one material', {}],
+    ])('stays as it was while a SharedEffect holds them, and after: %s', (_name, look) => {
+        renderer.simulationTarget = 'gpu';
+        const layers = {
+            back: play(system(smoke)),
+            // One it cannot run.
+            middle: play(system({...flash, sortMode: 'distance'})),
+            front: play(system({...smoke, ...look})),
+        };
+        const root = new TransformNode('effect', scene);
+        for (const {emitter} of Object.values(layers)) emitter.parent = root;
+        const where = () => Object.values(layers).map((layer) => layer.activeSimulationTarget);
+        expect(drawn(layers)).toBe('back middle front');
+        expect(where()).toEqual(['gpu', 'cpu', 'gpu']);
+        const shared = new SharedEffect(root);
+        shared.play();
+        expect(drawn(layers)).toBe('back middle front');
+        expect(where()).toEqual(['cpu', 'cpu', 'cpu']);
+        // The batches they came from are gone by the end of it.
+        frames(200);
+        expect(drawn(layers)).toBe('back middle front');
+        shared.dispose();
+        expect(drawn(layers)).toBe('back middle front');
+        expect(where()).toEqual(['gpu', 'cpu', 'gpu']);
+    });
+
+    it.each([0, 1, 6])('is that of the layers for a SharedEffect made after %s frames', (before) => {
+        renderer.simulationTarget = 'gpu';
+        const effect = (...layers: ParticleSystem[]) => {
+            const root = new TransformNode('effect', scene);
+            for (const layer of layers) play(layer).emitter.parent = root;
+            return root;
+        };
+        const layers = {
+            smoke: system(smoke),
+            flash: system(flash),
+            rim: system(smoke),
+            otherSmoke: system(smoke),
+            otherGlow: system({...still, blendMode: Constants.ALPHA_MULTIPLY}),
+        };
+        const roots = [effect(layers.smoke, layers.flash, layers.rim), effect(layers.otherSmoke, layers.otherGlow)];
+        frames(before);
+        const all = 'smoke flash rim otherSmoke otherGlow';
+        const shared = roots.map((root) => new SharedEffect(root));
+        const plays = shared.map((one) => one.play());
+        expect(drawn(layers)).toBe(all);
+        // What sets nothing new changes nothing.
+        for (const layer of Object.values(layers)) {
+            const {
+                renderOrder,
+                layers: {mask},
+            } = layer;
+            layer.renderOrder = renderOrder;
+            layer.layers.mask = mask;
+        }
+        expect(drawn(layers)).toBe(all);
+        for (const one of plays) {
+            one.stop();
+            one.clear();
+        }
+        shared.forEach((one) => one.play());
+        expect(drawn(layers)).toBe(all);
+        shared.forEach((one) => one.dispose());
+        expect(drawn(layers)).toBe(all);
+    });
+
+    it('stays as it was when one of a batch goes to the GPU and comes back', () => {
+        const layers: Record<string, ParticleSystem> = {one: play(system(smoke)), two: play(system(smoke))};
+        const before = drawn(layers);
+        const [lower, upper] = before.split(' ').map((name) => layers[name]);
+        expect(batchOf(lower)).toBe(batchOf(upper));
+        lower.simulationTarget = 'gpu';
+        expect(drawn(layers)).toBe(before);
+        expect(batchOf(lower)).toBeInstanceOf(GpuSpriteBatch);
+        lower.simulationTarget = 'cpu';
+        expect(drawn(layers)).toBe(before);
+        expect(batchOf(lower)).toBe(batchOf(upper));
+    });
+
+    it.each([['one'], ['two'], ['three'], ['one', 'two'], ['one', 'three'], ['two', 'three']])(
+        'stays as it was when their settings are set again with %s %s on the GPU',
+        (...moved) => {
+            const make = (look: typeof smoke) => ({
+                one: play(system(look)),
+                two: play(system(look)),
+                three: play(system(look)),
+            });
+            const setAgain = (layers: Record<string, ParticleSystem>) => {
+                for (const layer of Object.values(layers)) {
+                    layer.renderOrder = 0;
+                }
+            };
+            // Those that stay on the CPU have a batch of their own.
+            const [layers, reference] = [make(smoke), make(flash)];
+            const before = drawn(layers).trim();
+            for (const name of moved as Array<keyof typeof layers>) {
+                layers[name].simulationTarget = 'gpu';
+            }
+            frames(2);
+            setAgain(layers);
+            setAgain(reference);
+            expect(drawn(layers).trim()).toBe(drawn(reference).trim());
+            expect(drawn(layers).trim()).toBe(before);
+        }
+    );
+
+    it('does not change for the others when one joins their batch or leaves it', () => {
+        const layers = {
+            other: play(onGpu(smoke)),
+            under: play(system(flash)),
+            over: play(system(smoke)),
+        };
+        expect(drawn(layers)).toBe('other under over');
+        layers.other.simulationTarget = 'cpu';
+        expect(drawn(layers)).toBe('other under over');
+        expect(batchOf(layers.other)).toBe(batchOf(layers.over));
+        layers.other.simulationTarget = 'gpu';
+        expect(drawn(layers)).toBe('other under over');
+        layers.other.dispose();
+        expect(drawn(layers)).toBe('under over');
+    });
+
+    it('is that of the batches again once the render settings of one have changed', () => {
+        const layers = {one: play(onGpu(smoke)), two: play(onGpu(flash))};
+        layers.one.simulationTarget = 'cpu';
+        expect(drawn(layers)).toBe('one two');
+        layers.one.uTileCount = 2;
+        expect(drawn(layers)).toBe('two one');
     });
 });
 
@@ -1956,6 +2403,57 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect([ps.particleNum, particlesOf(ps).length]).toEqual([50, 50]);
     });
 
+    it('compiles what a system it holds draws with next, when its render settings have changed', async () => {
+        const compiled: string[] = [];
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        const draw = () => {
+            frames(1);
+            scene.render();
+        };
+        const ps = play(onGpu());
+        await renderer.warmUp();
+        draw();
+        const [before] = renderer.batches;
+        ps.uTileCount = 4;
+        await renderer.warmUp([ps]);
+        renderer.onProgramCompiledObservable.add(({name}) => compiled.push(name));
+        draw();
+        expect(batchOf(ps) === before).toBe(false);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(compiled).toEqual([]);
+
+        // What its batch takes in place asks for no other.
+        const count = renderer.batches.length;
+        ps.materialColor = {r: 1, g: 0, b: 0, a: 1};
+        await renderer.warmUp([ps]);
+        expect(renderer.batches).toHaveLength(count);
+    });
+
+    it.each([
+        ['one it holds', true],
+        ['one it does not hold', false],
+    ])('compiles the kernels of %s for an instance that has other data now', async (_name, held) => {
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        const ps = onGpu({behaviors: [new CustomData()]});
+        if (held) play(ps);
+        await renderer.warmUp([ps]);
+        frames(held ? 5 : 0);
+        const ramp = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
+        ramp.getInternalTexture()!.isReady = true;
+        ps.gradientMap = {ramp, bind: {offset: 'custom1.x'}};
+        engine.gpu.holdsCompiles = true;
+        let warm = false;
+        const warming = renderer.warmUp([ps]).then(() => (warm = true));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(warm).toBe(false);
+        engine.gpu.finishCompiles();
+        await warming;
+        if (!held) play(ps);
+        frames(1);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
     it('goes by the target of the renderer it warms up for', async () => {
         renderer.simulationTarget = 'gpu';
         const ps = system();
@@ -2042,6 +2540,22 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect(ps.activeSimulationTarget).toBe('cpu');
         expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
         expect(ps.particles.length).toBeGreaterThan(0);
+    });
+});
+
+describe('a device that comes back after it was lost', () => {
+    it('has renderers made before it was asked for draw nothing from what is gone', async () => {
+        // The renderer of the test is older than the device.
+        const ps = play(onGpu());
+        frames(10);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        restoreContext(engine);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(false);
+        expect(ps.particleNum).toBe(0);
+        await engine.gpu.settleReads();
+        frames(5);
+        expect(ps.particleNum).toBe(5);
+        expect(particlesOf(ps)).toHaveLength(5);
     });
 });
 
