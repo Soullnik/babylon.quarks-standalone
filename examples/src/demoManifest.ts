@@ -2,7 +2,7 @@ import type {DemoManifestEntry, DemoSection} from './types';
 
 /** The gallery's order: the showcase first, then the features, each by category. */
 export const SECTIONS: readonly {id: DemoSection; title: string; categories: readonly string[]}[] = [
-    {id: 'showcase', title: 'Showcase', categories: ['Magic', 'Buffs and auras']},
+    {id: 'showcase', title: 'Showcase', categories: ['Magic', 'Buffs and auras', 'Performance']},
     {
         id: 'features',
         title: 'Features',
@@ -54,6 +54,17 @@ export const demoManifest: DemoManifestEntry[] = [
             'One-shot character effect: a magic circle opening on the ground, light gathering there, shafts of light flaring up round the character in waves, shockwaves and dust, spiralling trail ribbons and falling stars.',
         tags: ['Trail', 'OrbitOverLife', 'HorizontalBillBoard'],
         captureAt: 1.2,
+    },
+    {
+        key: 'GpuSimulationDemo',
+        name: 'GPU Simulation',
+        module: 'gpuSimulation',
+        section: 'showcase',
+        category: 'Performance',
+        description:
+            "A spiral galaxy of 300,000 stars simulated in compute shaders (simulationTarget: 'gpu'), up to a million from the panel: two streams drawn in from the rim and round the core by VelocityOverLife, wound into arms, broken up into filaments by a TurbulenceField and dissolving into a bulge of old stars, coloured over life from rim to core, with gas, dust lanes and bright stars in the same stream. Compute shaders take WebGPU (?engine=webgpu, or the button in the panel); on WebGL the same systems run on the CPU with 6,000 stars.",
+        tags: ['simulationTarget', 'activeSimulationTarget', 'VelocityOverLife', 'TurbulenceField'],
+        captureAt: 3,
     },
     {
         key: 'EmitterShapeDemo',
@@ -365,17 +376,6 @@ export const demoManifest: DemoManifestEntry[] = [
         description:
             'A behaviour of your own, registered with loadPlugin as docs/EXTENDING.md describes: a travelling wave that lifts and colours a grid of sparks; it shows in the editor and saves with the effect.',
         tags: ['loadPlugin', 'Behavior'],
-        captureAt: 3,
-    },
-    {
-        key: 'GpuSimulationDemo',
-        name: 'GPU Simulation',
-        module: 'gpuSimulation',
-        section: 'features',
-        category: 'Performance',
-        description:
-            "A spiral galaxy of 300,000 stars simulated in compute shaders (simulationTarget: 'gpu'), up to a million from the panel: two streams carried out from the core and round it by VelocityOverLife, wound into arms and broken up into filaments by a TurbulenceField, coloured over life from core to rim, with gas, dust lanes and bright stars in the same stream. Compute shaders take WebGPU (?engine=webgpu, or the button in the panel); on WebGL the same systems run on the CPU with 6,000 stars.",
-        tags: ['simulationTarget', 'activeSimulationTarget', 'VelocityOverLife', 'TurbulenceField'],
         captureAt: 3,
     },
     {

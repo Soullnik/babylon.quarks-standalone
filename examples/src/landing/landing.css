@@ -1506,7 +1506,7 @@ figcaption code {
     font-variant-numeric: tabular-nums;
 }
 
-/* Twelve columns: a showcase card takes four, a feature card three. */
+/* Twelve columns: a showcase card takes six, a feature card three. */
 .demo-grid {
     list-style: none;
     margin: 0;
@@ -1555,7 +1555,7 @@ figcaption code {
 }
 
 .demo-large {
-    grid-column: span 4;
+    grid-column: span 6;
 }
 
 .demo-link {
@@ -1637,9 +1637,12 @@ figcaption code {
 
 @media (max-width: 1100px) {
     .demo,
-    .demo-large,
     .demo-grid[data-filtered] .demo-large {
         grid-column: span 4;
+    }
+
+    .demo-large {
+        grid-column: span 6;
     }
 }
 
@@ -1648,12 +1651,6 @@ figcaption code {
     .demo-large,
     .demo-grid[data-filtered] .demo-large {
         grid-column: span 6;
-    }
-
-    /* Two to a row: the first showcase card takes a row of its own, so the three showcase cards and
-       the even count of feature cards after them fill whole rows. */
-    .demo-grid:not([data-filtered]) .demo-large:first-child {
-        grid-column: span 12;
     }
 }
 
