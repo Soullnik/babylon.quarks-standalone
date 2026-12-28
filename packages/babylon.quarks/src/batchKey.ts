@@ -7,12 +7,12 @@ import {normalizeSurfaceLayers, readsUV1, SURFACE_LAYERS} from './surface/layers
 import type {SurfaceLayerName} from './surface/layerTypes';
 import {
     DEFAULT_SOFT_FAR_FADE,
+    finiteOr0,
     validMaterialColor,
     validMaterialColorScale,
     validRenderAlignment,
     validRenderFace,
     validSoftFade,
-    validSortingFudge,
     validTileCount,
 } from './system/normalize';
 
@@ -106,7 +106,7 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
         particleColor: settings.particleColor !== false,
         materialColor: validMaterialColor(settings.materialColor),
         materialColorScale: validMaterialColorScale(settings.materialColorScale),
-        sortingFudge: validSortingFudge(settings.sortingFudge),
+        sortingFudge: finiteOr0(settings.sortingFudge),
         softNearFade: softParticles ? validSoftFade(settings.softNearFade, 0) : 0,
         softFarFade: softParticles ? validSoftFade(settings.softFarFade, DEFAULT_SOFT_FAR_FADE) : 0,
         // An opaque batch draws with blending off, whatever mode it would blend with.

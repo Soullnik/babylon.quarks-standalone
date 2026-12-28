@@ -152,6 +152,14 @@ export class EmitterFrame {
     }
 
     /**
+     * Whether a force with these settings goes by where the emitter is: through its frame, or
+     * through the system's `motionScale`, which a scaled world force is multiplied by.
+     */
+    static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean {
+        return (worldSpace && scaled) || EmitterFrame.forceReadsFrame(space, worldSpace, scaled);
+    }
+
+    /**
      * The inverse of {@link toSimulation}: converts the direction `vector`, in the simulation
      * space, into `space`. A vector already in `space` is left as it is.
      */

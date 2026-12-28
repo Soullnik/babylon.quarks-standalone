@@ -335,6 +335,17 @@ export const demoManifest: DemoManifestEntry[] = [
         captureAt: 1.2,
     },
     {
+        key: 'BurningFieldDemo',
+        name: 'Burning Field',
+        module: 'burningField',
+        section: 'features',
+        category: 'Playback and pooling',
+        description:
+            'One fire of four particle systems played on 25 tiles at once by a SharedEffect: each tile catches when the front reaches it, burns by its own clock and lives out its last flames once stopped, for the systems and the draws of one fire.',
+        tags: ['SharedEffect', 'EffectPlay'],
+        captureAt: 2,
+    },
+    {
         key: 'ScriptedHitsDemo',
         name: 'Scripted Hits',
         module: 'scriptedHits',

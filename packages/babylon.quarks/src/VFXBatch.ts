@@ -48,6 +48,10 @@ export abstract class VFXBatch {
     /** Each system's place in the order of {@link systems}. */
     private readonly placeOf = new Map<IParticleSystem, number>();
     private nextPlace = 0;
+    /** Its number in the order the renderer made its batches in. @internal */
+    _made = 0;
+    /** Consecutive frames it has held no system. @internal */
+    _emptyFrames = 0;
     /** The settings every system in the batch shares, with what the render mode ignores at its default. */
     settings: StoredBatchSettings;
     /** @internal */

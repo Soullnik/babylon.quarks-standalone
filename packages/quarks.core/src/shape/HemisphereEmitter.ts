@@ -5,11 +5,12 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 /**
  * Interface representing the parameters for a hemisphere emitter.
@@ -57,7 +58,7 @@ export interface HemisphereEmitterParameters {
  * Emits from the half of a sphere on the +z side (Unity's Hemisphere shape): particles start inside
  * it, or on its surface, and head straight out.
  */
-export class HemisphereEmitter implements EmitterShape {
+export class HemisphereEmitter extends ArcShape implements EmitterShape {
     /** Always `'hemisphere'`. */
     type = 'hemisphere';
     /** Radius of the hemisphere. */
@@ -86,6 +87,7 @@ export class HemisphereEmitter implements EmitterShape {
     transform?: ShapeTransform;
 
     constructor(parameters: HemisphereEmitterParameters = {}) {
+        super();
         this.radius = parameters.radius ?? 10;
         this.arc = parameters.arc ?? 2.0 * Math.PI;
         this.thickness = parameters.thickness ?? 1;
@@ -95,41 +97,11 @@ export class HemisphereEmitter implements EmitterShape {
         this.memory = [];
         this.transform = parameters.transform;
     }
-    private currentValue = 0;
-    /** Whether {@link memory} holds the roll of a random speed, made as the sweep starts. */
-    private _speedRolled = false;
-
-    /**
-     * How far the arc sweep has come, in arcs, for a renderer that places particles itself.
-     * @internal
-     */
-    get _sweep(): number {
-        return this.currentValue;
-    }
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-        // Emptied, the memory no longer holds the roll a random speed reads.
-        this._speedRolled = false;
-    }
-
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random != this.mode) {
-            if (!this._speedRolled) {
-                this._speedRolled = true;
-                this.speed.startGen(this.memory);
-            }
-            this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-        }
-    }
-
     /**
      * Starts `p` at a point of the hemisphere, heading straight out at its start speed.
      */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         const v = random();
         const rand = shellRadius(this.thickness, 3);
         const theta = u * this.arc;

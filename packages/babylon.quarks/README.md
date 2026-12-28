@@ -23,12 +23,12 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Sub-emitters** and a rich set of composable behaviors (color/size/speed over life, noise turbulence, forces, attractors, collision, and more from `quarks.core`).
 - **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
 - **Trails** — texture modes (stretch, tile, per segment) with a texture scale, a minimum vertex distance and a lifetime (Unity's TrailRenderer settings), swept weapon trails along an emitter axis, world-space recording behind a moving emitter, and `clearTrails()` for teleports.
-- **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, and an `EffectPool` that plays one-shot effects without allocating.
+- **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, a camera offset, an `EffectPool` that plays one-shot effects without allocating, and a `SharedEffect` that plays one effect in many places with the systems of one.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
 - **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 160 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 165 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -210,11 +210,10 @@ too large for the device then ([a limit from the device](#what-differs)).
 Numbers and curves edited in place cost nothing. A behavior, shape or generator put in the place of
 another has the shaders written again, and a kind that was not there before has them compiled, which
 takes a few frames: the particles stand still for that long, or are out of sight if a render setting
-changed what is drawn of each. So do numbers that switch a part of a behavior on: a speed of
-`VelocityOverLife` or an amount of `Noise` (`positionAmount`, `rotationAmount`) that leaves 0, and
+changed what is drawn of each. So do numbers that switch something on: a speed of `VelocityOverLife`,
+an amount of `Noise` (`positionAmount`, `rotationAmount`) or a `cameraOffset` that leaves 0, and
 `fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, or its `cycles` to or from 1.
-Start a speed or an amount you animate from a tiny value instead of 0 to have its shaders from the
-start.
+Start one you animate from a tiny value instead of 0 to have its shaders from the start.
 
 Babylon's compute classes are imported on demand, so an application on WebGL that is built with code
 splitting does not load them. One bundled into a single file has them in it, and with them parts of
@@ -255,6 +254,7 @@ not.
 | a system that starts sub emitters (`EmitSubParticleSystem`)          | they are started from its particles                              |
 | a sub emitter simulated in local space                               | its particles follow their parents (world space runs on the GPU) |
 | `ApplySequences`                                                     | its sequencers are JavaScript that places the particles          |
+| the systems of an effect while a `SharedEffect` plays it             | each of its plays keeps track of its own particles               |
 
 ### What differs
 
@@ -401,9 +401,9 @@ QuarksUtil.addToBatchRenderer(effect, batchRenderer);
 QuarksUtil.play(effect);
 ```
 
-Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-4.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
+Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
 
-See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->33<!-- /demos:count --> interactive demos and usage patterns.
+See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->34<!-- /demos:count --> interactive demos and usage patterns.
 
 ## Custom behaviors and shapes
 

@@ -5,11 +5,12 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 
 /**
@@ -59,7 +60,7 @@ export interface RectangleEmitterParameters {
  * band toward the centre. Unity's Rectangle shape, a filled rectangle emitting along +z, is a
  * {@link BoxEmitter} with no depth instead.
  */
-export class RectangleEmitter implements EmitterShape {
+export class RectangleEmitter extends ArcShape implements EmitterShape {
     /** Always `'rectangle'`. */
     type = 'rectangle';
     /** Width of the rectangle, along x. */
@@ -91,26 +92,8 @@ export class RectangleEmitter implements EmitterShape {
     memory: GeneratorMemory;
     transform?: ShapeTransform;
 
-    private currentValue = 0;
-    /** Whether {@link memory} holds the roll of a random speed, made as the sweep starts. */
-    private _speedRolled = false;
-
-    /**
-     * How far the arc sweep has come, in arcs, for a renderer that places particles itself.
-     * @internal
-     */
-    get _sweep(): number {
-        return this.currentValue;
-    }
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-        // Emptied, the memory no longer holds the roll a random speed reads.
-        this._speedRolled = false;
-    }
-
     constructor(parameters: RectangleEmitterParameters = {}) {
+        super();
         this.width = parameters.width ?? 10;
         this.height = parameters.height ?? 10;
         this.thickness = parameters.thickness ?? 1;
@@ -121,21 +104,11 @@ export class RectangleEmitter implements EmitterShape {
         this.transform = parameters.transform;
     }
 
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random === this.mode) return;
-        if (!this._speedRolled) {
-            this._speedRolled = true;
-            this.speed.startGen(this.memory);
-        }
-        this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-    }
-
     /**
      * Starts `p` on the rectangle's edge, heading away from the centre at its start speed.
      */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         // Drawn and unused: seeded effects keep the random sequence they had.
         random();
 

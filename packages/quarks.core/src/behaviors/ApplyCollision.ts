@@ -239,14 +239,20 @@ export class ApplyCollision implements Behavior {
     }
 
     frameUpdate(delta: number): void {
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
         if (this.planes.length === 0) {
             this._simPlanes.length = 0;
-            return;
+            return false;
         }
-        if (this.ps !== undefined && this.ps.worldSpace) {
-            this._frame.refresh(this.ps);
+        const inWorld = this.ps !== undefined && this.ps.worldSpace;
+        if (inWorld) {
+            this._frame.refresh(this.ps!);
         }
         this.refreshPlanes();
+        return inWorld;
     }
 
     toJSON(): ApplyCollisionJSON {

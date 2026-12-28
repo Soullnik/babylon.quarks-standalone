@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-28
+
 ### Added
 
 - **GPU simulation: `ParticleSystem.simulationTarget`**, Niagara's Sim Target. `'gpu'` simulates a
@@ -21,9 +23,10 @@ and the package's version moves in lockstep with `quarks.core`.
   - What a GPU cannot do is simulated on the CPU, whatever the target: any system on WebGL, the
     Trail render mode, a `sortMode`, a `particleDied` listener, custom behaviors, shapes and
     generators, `ApplyCollision` with a physics resolver, a system that starts sub emitters, a
-    local-space sub emitter, `ApplySequences`. `ParticleSystem.activeSimulationTarget` tells where a
-    system runs and `simulationFallbackReasons` why it is not on the GPU; a system whose own target
-    is `'gpu'` also says it in the console, once, unless the engine has no compute shaders.
+    local-space sub emitter, `ApplySequences`, and an effect while a `SharedEffect` plays it.
+    `ParticleSystem.activeSimulationTarget` tells where a system runs and
+    `simulationFallbackReasons` why it is not on the GPU; a system whose own target is `'gpu'` also
+    says it in the console, once, unless the engine has no compute shaders.
   - A system told `'gpu'` goes there once what kept it on the CPU is gone and the move loses no
     particles for good: at once if it loops and emits at a rate, or else when it is empty or starts
     over. On the GPU its settings, curves and behaviors can be edited while it plays, as on the CPU,
@@ -48,57 +51,61 @@ and the package's version moves in lockstep with `quarks.core`.
     0.2 / 3.3 at 1,000,000.
   - New type `SimulationTarget`. The GPU Simulation demo is a galaxy of 300,000 stars, and the
     benchmark page has the GPU simulation as a backend and counts up to 1,000,000.
+- **`SharedEffect`: one effect playing in many places at once.** Fire on each of nine tiles, a torch
+  on each wall, a hit on everyone a blast reaches: `new SharedEffect(effect).play({position})` starts
+  the effect there from its beginning and returns the play. Its `root` node carries it, `stop()` ends
+  its emission, `clear()` removes its particles, `forEachParticle` reads them, and
+  `onFinishedObservable` fires when nothing of it is left. An `EffectPool` gives each play a copy
+  of the effect with systems of its own to step, sort and fill; here the effect's own systems emit
+  for every play, so nine plays cost as many systems as one. Every play runs its own prewarm, start
+  delay, bursts, rates, arc sweep, seed, sub emitters and `maxParticles`, and is drawn as a copy
+  placed there would be, turned, scaled or mirrored. Its way counts from its placement, so a
+  projectile trails from the muzzle, where a copy leaves out what it flew before its first update.
+  What the plays share is what is set on a system: its tint, playback speed and pause; the systems
+  are not culled, and the plays of an effect with `ApplySequences` must not overlap. Unity places one
+  system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo sets 25
+  tiles on fire with the four systems of one.
+- **`ParticleSystem.cameraOffset`: draws each particle nearer to the camera** along its line of sight,
+  or farther when negative, as Niagara's Camera Offset does: a glow that stays behind a character
+  whichever way the camera turns. In the emitter's units, so it scales with the effect. It works in
+  every render mode, to both ends of a beam, on the CPU and the GPU, splits no batch and moves
+  neither the simulation nor collisions, nor the order the system is drawn in among others. Saved
+  only when set (`cameraOffset`), with a field in the editor's Renderer module.
+- **`Behavior.followEmitter`**, optional, for a custom behavior that goes by where the emitter is, so
+  that it can follow each play of a `SharedEffect`; the built-in ones do. A behavior without it works
+  as before.
+- **`ArcShape`**, the base of the shapes that start particles along an arc (circle, cone, donut, edge,
+  hemisphere, rectangle, sphere), for a custom one like them. `EmissionState.shapeProgress` and the
+  optional `EmitterShape.advance` let a shape that goes through its points in order start each play
+  of a `SharedEffect` from the first.
 
 ### Changed
 
-- The bundle grows by about 31 kB gzipped, to 158 kB, for the GPU simulation. Babylon's compute
+- **Effect files are written as format 5**, for `cameraOffset`. Files of format 4 and older load and
+  look as they did. babylon.quarks 1.2 to 1.4 read a format-5 file after a newer-format warning,
+  without the offset. The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
+- A frame passes over the batches whose systems are all parked, so a scene that keeps many effects
+  ready (`EffectPool`, `SharedEffect`) no longer pays for each of their materials.
+- The bundle grows by about 32 kB gzipped, to 166 kB, for the GPU simulation. Babylon's compute
   classes are imported only once a system runs on the GPU, so an application on WebGL that is built
   with code splitting does not load them. One bundled into a single file has them in it, and with
   them parts of Babylon's WebGPU engine: about 60 kB gzipped more.
 
 ### Fixed
 
-- **A particle that nothing turns any more no longer trembles by its last spin.** Between two
-  simulation steps the renderer carries each particle on along its spin, and some particles kept the
-  spin of the last step they turned in, so they swung by up to a step's turn from frame to frame
-  wherever the display does not run at exactly 60 Hz: those `ringBufferMode` holds at the end of
-  their life, those of a system whose last turning behavior was removed while it played, unless a
-  behavior of your own is left, which may turn them, and a mesh particle born in the place of one that
-  a behavior added to a playing system had turned. They are now drawn still.
-
-- **Several `Noise` behaviors in one system each move the particles.** They shared one record of the
-  offset they had added to a particle, so each took back what another had added, and the particle
-  drifted away from where the noise puts it. Each now has its own, and a `Noise` that is replaced by
-  another while the system plays hands it on, so the particles do not jump. Nor do those born while a
-  `Noise` was out of the list when it is put back.
-
-- **A size or colour curve that dips below 0 is 0 there.** `SizeOverLife`, `SizeBySpeed`,
-  `ColorOverLife` and `ColorBySpeed` wrote what the curve said. A size on the other side of 0 than the
-  start size turned the sprite inside out, or swapped the edges of a swept trail, and a colour below 0
-  darkened an HDR target. A sprite showed it only on a frame that ended exactly on a simulation step,
-  as it was cut at 0 between two, but for the size of a sub emitter's particles in local space.
-
-- **A size below 0 that is meant is drawn between two simulation steps too.** A particle mirrored by a
-  negative start size, or by a behavior of your own, was only drawn on frames that ended exactly on a
-  step, once any behavior set its size. In a sub emitter in local space it always was.
-
-- **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
-  particles went on hitting the last ones and a physics resolver was never asked.
-
-- **A stretched billboard with `OrbitOverLife` points and stretches along its way round.** The
-  compiled pass that runs the behaviors turned the particle without adding the turn to its
-  `animatedVelocity`, so such a billboard ignored the orbit: it pointed, and with a `speedFactor`
-  stretched, along the rest of its velocity only. Pages whose Content-Security-Policy forbids
-  generated code already drew it right. Existing effects of this kind look different.
-
-- **A shape that sweeps its arc at a random speed goes on sweeping after `restart()`.** `reset()` on
-  the circle, cone, donut, edge, hemisphere, rectangle and sphere shapes emptied the memory that held
-  the speed's roll and rolled no other. In the `Loop` and `PingPong` modes an `IntervalValue` speed
-  then read as NaN, so the particles of the next play born after its first step had no position to
-  be drawn at (a burst at time 0 was placed right); a `RandomBetweenCurves` stayed halfway between
-  its curves. The speed is now rolled again for each play, the same one if the system has a `seed`.
-  The first play is what it was.
-
+- **A sub emitter of a local-space sub emitter starts where its parent particle is drawn.** The second
+  emission took the particle's place in the frame of its own system's emitter instead of the frame
+  the first emission gave it, so it started somewhere else whenever the two differed.
+  - **Breaking for a look:** effects that nest sub emitters, with a local-space one in the middle, may
+    draw the innermost particles in another place: the one they were meant for.
+- The bounds of a local-space sub emitter's particles are measured where they are drawn, not around
+  its own emitter, so they are no longer culled while in view or sorted by the wrong place.
+- An arc swept at a random speed rolls it again with each restart. An `IntervalValue` lost its roll
+  there, so from the second run on, the second use of an `EffectPool`'s copy say, the particles had
+  no place and were not drawn; a `RandomBetweenCurves` took the curve midway. A seeded system replays
+  its first run.
+- An `IntervalValue` set on a system while it plays gives the particles already alive the middle of
+  the range, as `RandomBetweenCurves` does, instead of `NaN`.
 - **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
   dissolved came back whole for a moment before it died: its frames ran past the last one of the
   sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15
@@ -106,6 +113,33 @@ and the package's version moves in lockstep with `quarks.core`.
   (`sortMode: 'oldestInFront'`) there and in Blending and Material Colour, whose flame without the
   particle colour now grows in and shrinks away; the flames of Renderer Options' Flip fade in and
   out.
+- **A particle that nothing turns any more no longer trembles by its last spin.** Between two
+  simulation steps the renderer carries each particle on along its spin, and some particles kept the
+  spin of the last step they turned in, so they swung by up to a step's turn from frame to frame
+  wherever the display does not run at exactly 60 Hz: those `ringBufferMode` holds at the end of
+  their life, those of a system whose last turning behavior was removed while it played, unless a
+  behavior of your own is left, which may turn them, and a mesh particle born in the place of one that
+  a behavior added to a playing system had turned. They are now drawn still.
+- **Several `Noise` behaviors in one system each move the particles.** They shared one record of the
+  offset they had added to a particle, so each took back what another had added, and the particle
+  drifted away from where the noise puts it. Each now has its own, and a `Noise` that is replaced by
+  another while the system plays hands it on, so the particles do not jump. Nor do those born while a
+  `Noise` was out of the list when it is put back.
+- **A size or colour curve that dips below 0 is 0 there.** `SizeOverLife`, `SizeBySpeed`,
+  `ColorOverLife` and `ColorBySpeed` wrote what the curve said. A size on the other side of 0 than the
+  start size turned the sprite inside out, or swapped the edges of a swept trail, and a colour below 0
+  darkened an HDR target. A sprite showed it only on a frame that ended exactly on a simulation step,
+  as it was cut at 0 between two, but for the size of a sub emitter's particles in local space.
+- **A size below 0 that is meant is drawn between two simulation steps too.** A particle mirrored by a
+  negative start size, or by a behavior of your own, was only drawn on frames that ended exactly on a
+  step, once any behavior set its size. In a sub emitter in local space it always was.
+- **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
+  particles went on hitting the last ones and a physics resolver was never asked.
+- **A stretched billboard with `OrbitOverLife` points and stretches along its way round.** The
+  compiled pass that runs the behaviors turned the particle without adding the turn to its
+  `animatedVelocity`, so such a billboard ignored the orbit: it pointed, and with a `speedFactor`
+  stretched, along the rest of its velocity only. Pages whose Content-Security-Policy forbids
+  generated code already drew it right. Existing effects of this kind look different.
 
 ## [1.4.2] — 2026-12-27
 

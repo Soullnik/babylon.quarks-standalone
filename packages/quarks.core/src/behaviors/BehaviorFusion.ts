@@ -146,7 +146,10 @@ function scalarValue(n: string, out: string, t: string): string {
             // [0, 1), so -1 marks a slot the column lacks, and a NaN in it (a row it never saw)
             // fails the test too. Not NaN as the mark: that boxes every sample read.
             let r = ${n}_col ? mem[row * ms + ${n}_slot] : -1;
-            if (!(r >= 0)) r = p.memory[${n}_slot];
+            if (!(r >= 0)) {
+                r = p.memory[${n}_slot];
+                if (r === undefined) r = 0.5;
+            }
             ${out} = (1 - r) * ${n}_a + r * ${n}_b;
         } else ${out} = ${n}.genValue(p.memory, ${t});`;
 }

@@ -125,16 +125,22 @@ export class ApplyForce implements Behavior {
     }
 
     frameUpdate(delta: number): void {
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
         this._direction.copy(this.direction);
-        // The frame is only read when the force needs converting.
         const system = this.ps;
-        if (
-            system !== undefined &&
-            EmitterFrame.forceReadsFrame(this.space, system.worldSpace, this.scaleWithEmitter)
-        ) {
-            this._frame.refresh(system);
-            this._frame.forceToSimulation(this._direction, this.space, system.worldSpace, this.scaleWithEmitter);
+        if (system === undefined) {
+            return false;
         }
+        const {space, scaleWithEmitter} = this;
+        // The frame is only read when the force needs converting.
+        if (EmitterFrame.forceReadsFrame(space, system.worldSpace, scaleWithEmitter)) {
+            this._frame.refresh(system);
+            this._frame.forceToSimulation(this._direction, space, system.worldSpace, scaleWithEmitter);
+        }
+        return EmitterFrame.forceGoesByFrame(space, system.worldSpace, scaleWithEmitter);
     }
 
     toJSON(): ApplyForceJSON {

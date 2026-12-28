@@ -13,6 +13,8 @@ export class ApplyCollision implements Behavior {
     // (undocumented)
     clone(): Behavior;
     dampen: number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -68,6 +70,8 @@ export class ApplyForce implements Behavior {
     get direction(): Vector3;
     set direction(value: Vector3Like);
     readonly _direction: Vector3;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -138,6 +142,20 @@ export interface ApplySequencesJSON extends BehaviorJSON {
 }
 
 // @public
+export abstract class ArcShape {
+    advance(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
+    protected arcPoint(emissionState: EmissionState): number;
+    abstract memory: GeneratorMemory;
+    abstract mode: EmitterMode;
+    reset(): void;
+    abstract speed: ValueGenerator | FunctionValueGenerator;
+    abstract spread: number;
+    // @internal
+    get _sweep(): number;
+    update(system: IParticleSystem, delta: number): void;
+}
+
+// @public
 export class AxisAngleGenerator implements RotationGenerator {
     constructor(axis: Vector3Like, angle: FunctionValueGenerator | ValueGenerator);
     // (undocumented)
@@ -162,6 +180,7 @@ export interface AxisAngleJSON {
 // @public
 export interface Behavior {
     clone(): Behavior;
+    followEmitter?(): boolean;
     frameUpdate(delta: number): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     reset(): void;
@@ -303,7 +322,7 @@ export interface ChangeEmitDirectionJSON extends BehaviorJSON {
 }
 
 // @public
-export class CircleEmitter implements EmitterShape {
+export class CircleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: CircleEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -312,18 +331,13 @@ export class CircleEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -513,7 +527,7 @@ export enum ConeEmitFrom {
 }
 
 // @public
-export class ConeEmitter implements EmitterShape {
+export class ConeEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: ConeEmitterParameters);
     angle: number;
     arc: number;
@@ -525,18 +539,13 @@ export class ConeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -711,7 +720,7 @@ export function degToRad(degrees: number): number;
 export function denormalize(value: number, array: number[]): number;
 
 // @public
-export class DonutEmitter implements EmitterShape {
+export class DonutEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: DonutEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -721,18 +730,13 @@ export class DonutEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -748,7 +752,7 @@ export interface DonutEmitterParameters {
 }
 
 // @public
-export class EdgeEmitter implements EmitterShape {
+export class EdgeEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: EdgeEmitterParameters);
     clone(): EmitterShape;
     static fromJSON(json: ShapeJSON): EdgeEmitter;
@@ -756,17 +760,12 @@ export class EdgeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -788,7 +787,9 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    play?: ParticlePlay;
     previousWorldPos?: Vector3;
+    shapeProgress?: ShapeProgress;
     time: number;
     travelDistance: number;
     waitEmiting: number;
@@ -799,7 +800,7 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(): void;
+    clearEmissions(play?: ParticlePlay): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
@@ -814,6 +815,8 @@ export class EmitSubParticleSystem implements Behavior {
     initialize(particle: Particle): void;
     // (undocumented)
     mode: SubParticleEmitMode;
+    // @internal
+    _onlyPlay?: ParticlePlay;
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
@@ -842,6 +845,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
     fromSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean): Vector3;
@@ -868,6 +872,7 @@ export enum EmitterMode {
 
 // @public
 export interface EmitterShape {
+    advance?(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
     clone(): EmitterShape;
     initialize(particle: Particle, emissionState: EmissionState): void;
     reset?(): void;
@@ -983,6 +988,8 @@ export class ForceOverLife implements Behavior {
     _apply(particle: Particle, t: number, step: number): void;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1229,7 +1236,7 @@ export class GridEmitter implements EmitterShape {
     column: number;
     static fromJSON(json: ShapeJSON): GridEmitter;
     height: number;
-    initialize(p: Particle): void;
+    initialize(p: Particle, emissionState?: EmissionState): void;
     reset(): void;
     row: number;
     sampling: GridSampling;
@@ -1260,7 +1267,7 @@ export enum GridSampling {
 }
 
 // @public
-export class HemisphereEmitter implements EmitterShape {
+export class HemisphereEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: HemisphereEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -1269,18 +1276,13 @@ export class HemisphereEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -1314,6 +1316,8 @@ export class InheritVelocity implements Behavior {
     constructor(multiplier?: FunctionValueGenerator | ValueGenerator, mode?: InheritVelocityMode);
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: InheritVelocityJSON): Behavior;
@@ -1465,6 +1469,8 @@ export class LimitSpeedOverLife implements Behavior {
     _convertsSpace(): boolean;
     dampen: number;
     dampenStep(delta: number): number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1662,6 +1668,8 @@ export class Noise implements Behavior {
     remap?: FunctionValueGenerator | undefined;
     // (undocumented)
     reset(): void;
+    // @internal
+    _rewind(seconds: number): void;
     // (undocumented)
     rotationAmount: FunctionValueGenerator | ValueGenerator;
     // @internal
@@ -1709,6 +1717,8 @@ export class OrbitOverLife implements Behavior {
     readonly _center: Vector3;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1755,6 +1765,7 @@ export interface Particle extends IParticle {
     readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     previousPosition?: Vector3;
     previousVelocity?: Vector3;
     reset(): void;
@@ -1766,6 +1777,11 @@ export interface Particle extends IParticle {
     startSpeed: number;
 }
 
+// @public
+export interface ParticlePlay {
+    alive: number;
+}
+
 // @internal
 export class ParticleStore {
     constructor(capacity?: number);
@@ -1775,12 +1791,14 @@ export class ParticleStore {
     animatedVelocity: Float32Array;
     capacity: number;
     color: Float32Array;
+    copyRow(source: ParticleStore, from: number, to: number): void;
     static readonly CUSTOM_DATA_STRIDE = 8;
     customData: Float32Array;
     ensureCapacity(count: number): boolean;
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
+    keepColumnsOf(source: ParticleStore): boolean;
     keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
@@ -2141,7 +2159,7 @@ export function readFormat<T>(options: FormatReadOptions, read: () => T): T;
 export function readFormatPart<T>(segment: string, read: () => T): T;
 
 // @public
-export class RectangleEmitter implements EmitterShape {
+export class RectangleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: RectangleEmitterParameters);
     clone(): EmitterShape;
     static fromJSON(json: ShapeJSON): RectangleEmitter;
@@ -2149,18 +2167,13 @@ export class RectangleEmitter implements EmitterShape {
     initialize(p: Particle, emissionState: EmissionState): void;
     memory: GeneratorMemory;
     mode: EmitterMode;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
     width: number;
 }
 
@@ -2374,6 +2387,12 @@ export interface ShapeJSON {
 }
 
 // @public
+export interface ShapeProgress {
+    readonly memory: GeneratorMemory;
+    value: number;
+}
+
+// @public
 export class ShapeTransform {
     constructor(position?: Vector3Like, rotation?: QuaternionLike, scale?: Vector3Like);
     apply(p: Particle): void;
@@ -2495,7 +2514,7 @@ export interface SpeedOverLifeJSON extends BehaviorJSON {
 }
 
 // @public
-export class SphereEmitter implements EmitterShape {
+export class SphereEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: SphereEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -2504,18 +2523,13 @@ export class SphereEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
-    // @internal
-    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -2547,7 +2561,9 @@ export class SpriteParticle implements Particle {
     set life(value: number);
     // (undocumented)
     memory: never[];
+    moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -2567,7 +2583,7 @@ export class SpriteParticle implements Particle {
     startSize: Vector3;
     get startSpeed(): number;
     set startSpeed(value: number);
-    readonly store: ParticleStore;
+    store: ParticleStore;
     storeIndex: number;
     get uvTile(): number;
     set uvTile(value: number);
@@ -2670,7 +2686,9 @@ export class TrailParticle implements Particle {
     measureHeadDistance(): void;
     // (undocumented)
     memory: never[];
+    moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -2688,7 +2706,7 @@ export class TrailParticle implements Particle {
     startSize: Vector3;
     get startSpeed(): number;
     set startSpeed(value: number);
-    readonly store: ParticleStore;
+    store: ParticleStore;
     storeIndex: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
     get uvTile(): number;
@@ -2738,6 +2756,8 @@ export class TurbulenceField implements Behavior {
     readonly initialOffset: Vector3;
     octaves: number;
     reset(): void;
+    // @internal
+    _rewind(seconds: number): void;
     get scale(): Vector3;
     set scale(value: Vector3Like);
     seed: number;
@@ -3129,6 +3149,8 @@ export class VelocityOverLife implements Behavior {
     _center: Vector3;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: VelocityOverLifeJSON): Behavior;

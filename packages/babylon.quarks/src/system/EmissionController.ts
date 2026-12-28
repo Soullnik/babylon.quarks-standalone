@@ -14,6 +14,7 @@ import {
 import {hasEnds, ScalarGenerator, writeEnds} from '../gpu/codecs/generators';
 import type {ParticleSystem} from '../ParticleSystem';
 import type {ParticleSpawner} from './ParticleSpawner';
+import {PlayEmission} from './PlayEmission';
 import type {BurstParameters} from './types';
 
 /** Points sampled over the rest of the cycle when a non-Bezier rate curve is 0 now, to see if it rises later. */
@@ -79,15 +80,21 @@ export class EmissionController {
         private readonly spawner: ParticleSpawner
     ) {}
 
+    /** What the generators rolled for `state`: a play of a shared effect has its own, for sub emissions too. */
+    private memoryOf(state: EmissionState): GeneratorMemory {
+        const part = state instanceof PlayEmission ? state : this.system._partIn(state.play);
+        return part?.memory ?? this.memory;
+    }
+
     /**
-     * Rolls the system-level generators into the memory and returns the start delay they gave.
-     * A generator that keeps a slot index into the memory, such as `IntervalValue`, would
+     * Rolls the system-level generators into `memory`, emptied first, and returns the start delay
+     * they gave. A generator that keeps a slot index into the memory, such as `IntervalValue`, would
      * otherwise read past the end of an emptied one and return NaN. The caller sets the random
      * source first, so a seeded system replays the same rates, counts and delay.
      */
-    rollGenerators(): number {
+    rollGenerators(memory: GeneratorMemory = this.memory): number {
         const system = this.system;
-        const memory = this.memory;
+        memory.length = 0;
         system.emissionBursts.forEach((burst) => burst.count.startGen(memory));
         system.emissionOverDistance.startGen(memory);
         system.startDelay.startGen(memory);
@@ -171,6 +178,8 @@ export class EmissionController {
                 return false;
             }
             state = system.emissionState;
+        } else if (state instanceof PlayEmission && (state.ended || system.looping)) {
+            return !state.ended;
         }
         if (state.waitEmiting > 0) {
             return true;
@@ -185,8 +194,10 @@ export class EmissionController {
             return false;
         }
         const timeRatio = state.time / system.duration;
+        const memory = this.memoryOf(state);
         return (
-            this.emitsFrom(system.emissionOverTime, timeRatio) || this.emitsFrom(system.emissionOverDistance, timeRatio)
+            this.emitsFrom(system.emissionOverTime, timeRatio, memory) ||
+            this.emitsFrom(system.emissionOverDistance, timeRatio, memory)
         );
     }
 
@@ -198,7 +209,7 @@ export class EmissionController {
     private emitsFrom(
         rate: ValueGenerator | FunctionValueGenerator,
         timeRatio: number,
-        memory: GeneratorMemory = this.memory
+        memory: GeneratorMemory
     ): boolean {
         if (rate.genValue(memory, timeRatio) > 0) {
             return true;
@@ -262,6 +273,7 @@ export class EmissionController {
         // own emission: a sub emitter's bursts belong to its parent particles,
         // which still go off as they die after the effect was told to end.
         const endedBefore = system.isEmitEnded && emissionState === system.emissionState;
+        const forPlay = emissionState instanceof PlayEmission ? emissionState : undefined;
         if (emissionState.time > duration) {
             if (system.looping) {
                 emissionState.time -= duration;
@@ -271,10 +283,10 @@ export class EmissionController {
                 }
                 // Behaviors carry on across the loop (a noise field keeps scrolling, sub emissions
                 // of live particles keep going); they reset only when the system restarts.
-            } else {
-                if (!system.isEmitEnded && !system.onlyUsedByOther) {
-                    system.endEmit();
-                }
+            } else if (forPlay !== undefined) {
+                forPlay.ended = true;
+            } else if (!system.isEmitEnded && !system.onlyUsedByOther) {
+                system.endEmit();
             }
         }
 
@@ -292,15 +304,15 @@ export class EmissionController {
         const previousWorldPos = emissionState.previousWorldPos;
         // What the rate had owed before this step, to place its particles along the step.
         const waitBefore = emissionState.waitEmiting;
-        if (!system.isEmitEnded) {
+        if (forPlay !== undefined ? !forPlay.ended : !system.isEmitEnded) {
             const timeRatio = emissionState.time / duration;
-            emissionState.waitEmiting +=
-                delta * system.emissionOverTime.genValue(this.memory, timeRatio) * qualityFactor;
+            const memory = this.memoryOf(emissionState);
+            emissionState.waitEmiting += delta * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
 
             if (previousWorldPos !== undefined) {
                 this.temp.set(emitterMatrix.elements[12], emitterMatrix.elements[13], emitterMatrix.elements[14]);
                 pathLength = previousWorldPos.distanceTo(this.temp);
-                const emitPerMeter = system.emissionOverDistance.genValue(this.memory, timeRatio) * qualityFactor;
+                const emitPerMeter = system.emissionOverDistance.genValue(memory, timeRatio) * qualityFactor;
                 if (emitPerMeter > 0) {
                     pathCarried = emissionState.travelDistance;
                     emissionState.travelDistance += pathLength;
@@ -424,7 +436,7 @@ export class EmissionController {
         }
         // The count curve runs over the cycle like every other start curve, on the state that is
         // emitting (a sub emission samples the parent particle's time, not the system's).
-        const rawCount = burst.count.genValue(this.memory, emissionState.time / this.system.duration);
+        const rawCount = burst.count.genValue(this.memoryOf(emissionState), emissionState.time / this.system.duration);
         const factor = this.system.emissionFactor();
         // Rounded at random, so a fraction is not always lost: three at 1.5 is four or five, on average 4.5.
         const count = Math.abs(factor - 1) < 0.001 ? rawCount : Math.floor(rawCount * factor + random());

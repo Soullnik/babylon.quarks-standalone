@@ -1,4 +1,7 @@
+import {Camera} from '@babylonjs/core/Cameras/camera';
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Scene} from '@babylonjs/core/scene';
 import {
@@ -20,6 +23,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {HEADER, RECORD} from '../src/gpu/ProgramBuilder';
 import {MeshSurfaceEmitter} from '../src/MeshSurfaceEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {RenderMode} from '../src/VFXBatch';
 import {FakeComputeEngine, loadCompute, updatesOf} from './fakeCompute';
 import {burstSystem, constant, curve, drawnInstances, runSource, spread, tilt, v} from './gpuTestUtils';
 
@@ -303,6 +307,97 @@ describe('the kernels, run on what the engine writes for them', () => {
             expect(Math.abs(ours[1] - theirs[1])).toBeLessThan(0.25 * theirs[1]);
         }
         noisy.dispose();
+    });
+});
+
+describe('cameraOffset in the kernels', () => {
+    const look = (scene: Scene, mode: number, rightHanded = false): void => {
+        scene.useRightHandedSystem = rightHanded;
+        const camera = new FreeCamera('eye', new Vector3(3, 4, -9), scene);
+        camera.setTarget(Vector3.Zero());
+        camera.mode = mode;
+    };
+    /** Moves the camera of every scene before each frame, as a player looking round. */
+    const drive = (system: ParticleSystem, frame: number): void => {
+        tilt(system);
+        const scene = system.emitter.getScene();
+        const camera = scene.activeCamera as FreeCamera;
+        camera.position.x = 3 + frame / 4;
+        scene.incrementRenderId();
+        camera.computeWorldMatrix();
+        camera.getViewMatrix(true);
+    };
+    const looks = {
+        BillBoard: {renderMode: RenderMode.BillBoard},
+        StretchedBillBoard: {
+            renderMode: RenderMode.StretchedBillBoard,
+            rendererEmitterSettings: {speedFactor: 0.2, lengthFactor: 1.5},
+        },
+        Mesh: {renderMode: RenderMode.Mesh},
+        Beam: {renderMode: RenderMode.Beam, beamEnd: {x: 6, y: -1, z: 2}},
+    };
+    const {PERSPECTIVE_CAMERA, ORTHOGRAPHIC_CAMERA} = Camera;
+
+    it.each(
+        Object.entries(looks).flatMap(([name, settings]) =>
+            [false, true].flatMap((worldSpace) => [
+                [name, 'perspective', worldSpace, settings, PERSPECTIVE_CAMERA] as const,
+                [name, 'orthographic', worldSpace, settings, ORTHOGRAPHIC_CAMERA] as const,
+            ])
+        )
+    )('draws %s as the CPU does, through a %s camera, in world space: %s', (_n, _c, worldSpace, settings, mode) => {
+        const {beamEnd, ...parameters} = settings as Parameters & {beamEnd?: ParticleSystem['beamEnd']};
+        const pair = new Pair((scene) => {
+            look(scene, mode);
+            return {...parameters, worldSpace, cameraOffset: 1.5};
+        });
+        pair.systems.forEach((system) => (system.beamEnd = beamEnd));
+        pair.play({frames: 5, drive}).expectSame();
+        pair.systems.forEach((system) => (system.cameraOffset = -3));
+        pair.play({frames: 4, drive}).expectSame();
+        pair.dispose();
+    });
+
+    it('goes along the view of a right-handed scene too', () => {
+        const pair = new Pair((scene) => {
+            look(scene, ORTHOGRAPHIC_CAMERA, true);
+            return {cameraOffset: 2};
+        });
+        pair.play({frames: 5, drive}).expectSame();
+        pair.dispose();
+    });
+
+    it('moves nothing in a scene without a camera', () => {
+        const pair = new Pair(() => ({cameraOffset: 2}));
+        pair.play({frames: 5}).expectSame();
+        const [onCpu] = pair.drawn();
+        pair.systems.forEach((system) => (system.cameraOffset = 0));
+        pair.play({frames: 1, delta: 0}).expectSame();
+        expect(pair.drawn()[0]).toEqual(onCpu);
+        pair.dispose();
+    });
+
+    it('is taken in while the system is paused and the camera moves, and costs nothing while unset', () => {
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            return {};
+        });
+        pair.play({frames: 5, drive});
+        const [, system] = pair.systems;
+        const source = () => system._simulation.simulation!['program'].updateSource;
+        expect(source()).not.toContain('pull(');
+        pair.systems.forEach((ps) => ps.pause());
+        pair.play({frames: 1, drive});
+        const dispatches = () => gpu.gpu.ran('update').length;
+        const still = dispatches();
+        pair.play({frames: 3, drive});
+        expect(dispatches()).toBe(still);
+
+        pair.systems.forEach((ps) => (ps.cameraOffset = 1));
+        pair.play({frames: 3, drive}).expectSame();
+        expect(source()).toContain('pull(');
+        expect(dispatches()).toBe(still + 3);
+        pair.dispose();
     });
 });
 

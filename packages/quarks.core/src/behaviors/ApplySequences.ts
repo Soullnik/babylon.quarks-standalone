@@ -55,7 +55,9 @@ interface SequenceState {
  * does when it restarts (`restart()`, `play()` after it finished, or a setter that restarts it),
  * not on each loop of a looping system, so particles emitted late in a long-running system take
  * ever later starts. Use it with a system that emits its particles at the start (a burst) and
- * plays the sequences once. Applies in every render mode.
+ * plays the sequences once. The plays of a `SharedEffect` go by one time and one count, so those of
+ * an effect with sequences must not overlap: an `EffectPool` gives each its own. Applies in every
+ * render mode.
  */
 export class ApplySequences implements Behavior {
     /**

@@ -43,6 +43,7 @@ import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {QuarksLoader} from '../src/QuarksLoader';
 import {serializeEffect} from '../src/QuarksSerializer';
+import {SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
 import {computeModules, FakeComputeEngine, loadCompute, particlesOf} from './fakeCompute';
@@ -674,6 +675,94 @@ describe('what cannot run on the GPU', () => {
         expect(child.particleNum % 3).toBe(0);
         expect(particlesOf(child)).toHaveLength(child.particleNum);
         expect(warn).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('an effect a SharedEffect plays', () => {
+    const warnings = () => warn.mock.calls.filter(([text]) => String(text).includes('SharedEffect'));
+
+    it.each(['gpu', 'auto'] as const)('runs on the CPU for as long, and then on the GPU again (%s)', (target) => {
+        const ps = play(
+            system({
+                simulationTarget: target,
+                looping: false,
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [burst(1500)],
+            })
+        );
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(1500);
+
+        const shared = new SharedEffect(ps.emitter);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([
+            'a SharedEffect, whose plays each keep track of their own particles',
+        ]);
+        expect(ps.particleNum).toBe(0);
+        const here = shared.play({position: new Vector3(0, 0, 0) as never});
+        const there = shared.play({position: new Vector3(9, 0, 0) as never});
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(ps.particleNum).toBe(3000);
+        expect(ps.particles[0].play).toBe(here);
+        frames(40);
+        expect([here.isFinished, there.isFinished, shared.activeCount]).toEqual([true, true, 0]);
+
+        shared.dispose();
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        frames(5);
+        expect(ps.particleNum).toBe(1500);
+        expect(particlesOf(ps)).toHaveLength(1500);
+        expect(batchOf(ps)).toBeInstanceOf(GpuSpriteBatch);
+        // The one that was told to run there says why it does not, once; the choice of 'auto' is nobody's worry.
+        expect(warnings()).toHaveLength(target === 'gpu' ? 1 : 0);
+    });
+
+    it('keeps its particles when it is told to run on the GPU meanwhile', () => {
+        const ps = play(system());
+        const shared = new SharedEffect(ps.emitter);
+        const one = shared.play();
+        frames(10);
+        const {particleNum} = ps;
+        expect(particleNum).toBeGreaterThan(5);
+        renderer.simulationTarget = 'gpu';
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.particleNum).toBe(particleNum + 1);
+        one.stop();
+        frames(40);
+        expect(one.isFinished).toBe(true);
+        shared.dispose();
+        frames(2);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+    });
+
+    it('is over though a sub emitter from outside of it goes to the GPU with particles of a play', () => {
+        const child = play(
+            system({
+                worldSpace: true,
+                startLife: new ConstantValue(Infinity),
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [burst(3)],
+            })
+        );
+        const parent = play(
+            system({looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: [burst(2)]})
+        );
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+        const shared = new SharedEffect(parent.emitter);
+        const one = shared.play();
+        frames(40);
+        expect(parent.particleNum).toBe(0);
+        expect(child.particleNum).toBe(6);
+        expect(one.isFinished).toBe(false);
+        child.simulationTarget = 'gpu';
+        frames(2);
+        expect(child.activeSimulationTarget).toBe('gpu');
+        expect(one.isFinished).toBe(true);
     });
 });
 

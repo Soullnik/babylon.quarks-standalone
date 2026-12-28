@@ -1,5 +1,6 @@
 import type {EmissionState} from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
+import {leavePlay} from '../system/PlayEmission';
 import type {SimulationTarget} from '../system/types';
 import {computeFailed, supportsCompute} from './ComputeDevice';
 import {GpuSimulation} from './GpuSimulation';
@@ -341,6 +342,7 @@ export class SimulationHost {
     /** The particles do not come along: the CPU's are dropped, the GPU's would take frames to read. */
     private moved(): void {
         const {system} = this;
+        system.particles.forEach(leavePlay);
         system.liveCount = 0;
         system.particles.length = 0;
         system.bounds.valid = false;

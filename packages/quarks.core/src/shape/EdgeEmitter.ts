@@ -5,9 +5,10 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 
 /**
@@ -42,7 +43,7 @@ export interface EdgeEmitterParameters {
  * A particle emitter that emits particles from a line along X, all moving along +Y like Unity's
  * single-sided Edge shape.
  */
-export class EdgeEmitter implements EmitterShape {
+export class EdgeEmitter extends ArcShape implements EmitterShape {
     /** Always `'edge'`. */
     type = 'edge';
     /** Half the length of the edge: it runs from -radius to radius along x. */
@@ -66,26 +67,8 @@ export class EdgeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     transform?: ShapeTransform;
 
-    private currentValue = 0;
-    /** Whether {@link memory} holds the roll of a random speed, made as the sweep starts. */
-    private _speedRolled = false;
-
-    /**
-     * How far the arc sweep has come, in arcs, for a renderer that places particles itself.
-     * @internal
-     */
-    get _sweep(): number {
-        return this.currentValue;
-    }
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-        // Emptied, the memory no longer holds the roll a random speed reads.
-        this._speedRolled = false;
-    }
-
     constructor(parameters: EdgeEmitterParameters = {}) {
+        super();
         this.radius = parameters.radius ?? 1;
         this.mode = parameters.mode ?? EmitterMode.Random;
         this.spread = parameters.spread ?? 0;
@@ -94,20 +77,9 @@ export class EdgeEmitter implements EmitterShape {
         this.transform = parameters.transform;
     }
 
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random != this.mode) {
-            if (!this._speedRolled) {
-                this._speedRolled = true;
-                this.speed.startGen(this.memory);
-            }
-            this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-        }
-    }
-
     /** Starts `p` on the edge, heading along +y at its start speed. */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         p.position.set((u * 2 - 1) * this.radius, 0, 0);
         p.velocity.set(0, p.startSpeed, 0);
         this.transform?.apply(p);

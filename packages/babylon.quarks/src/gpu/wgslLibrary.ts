@@ -45,6 +45,11 @@ const LIBRARY = {
     let t = 2.0 * cross(q.xyz, v);
     return v + q.w * t + cross(q.xyz, t);
 }`,
+    // `point`, `distance` nearer to the camera, which is as `LineOfSight.write` has it.
+    pull: `fn pull(point: vec3f, camera: vec4f, distance: f32) -> vec3f {
+    let way = camera.xyz - point * camera.w;
+    return point + way * (distance / max(length(way), 1e-30));
+}`,
     axisAngle: `fn axisAngle(axis: vec3f, angle: f32) -> vec4f {
     return vec4f(axis * sin(angle * 0.5), cos(angle * 0.5));
 }`,

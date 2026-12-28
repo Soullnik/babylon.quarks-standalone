@@ -23,6 +23,7 @@ import {
 import {alignsBillboards, takesPivotAndSizeLimits} from '../batchKey';
 import {STRETCHED_LENGTH_FACTOR} from '../batchSettings';
 import type {InstanceAttribute} from '../instancePack';
+import {LineOfSight, meanScale} from '../lineOfSight';
 import type {ParticleSystem} from '../ParticleSystem';
 import {SpriteBatch, STRETCH_DIRECTION_ONLY} from '../SpriteBatch';
 import {validRenderAlignment} from '../system/normalize';
@@ -108,6 +109,7 @@ const colorEnd = new Vector4();
 /** Doubles, as a life rounded to a float can last a step more or less. */
 const ends = new Float64Array(2);
 const stretch = new Float64Array(9);
+const sight = new LineOfSight();
 const NO_MEMORY: number[] = [];
 
 type ColorStart = ColorGenerator | FunctionColorGenerator;
@@ -657,6 +659,20 @@ size.x *= ${mirror};`);
         }
     }
 
+    const isPulled = () => system.cameraOffset !== 0;
+    const pulled = isPulled();
+    builder.guard(() => isPulled() === pulled);
+    let drawnAt = (point: string) => point;
+    if (pulled) {
+        const distance = update.frame('f32', (out, at) => {
+            out[at] = sight.look(system.emitter.getScene()) ? system.cameraOffset * meanScale(matrixOf()) : 0;
+        });
+        // After the distance, which has the camera looked at.
+        const camera = update.frame('vec4f', (out, at) => sight.write(out, at));
+        drawnAt = (point) => `pull(${point}, ${camera}, ${distance})`;
+        code.push(`position = ${drawnAt('position')};`);
+    }
+
     if (renderMode === RenderMode.StretchedBillBoard) {
         // The streak's way and length per unit of speed, and its length per unit of size.
         const factors = update.frame('vec2f', (out, at) => {
@@ -676,7 +692,8 @@ size.x *= ${mirror};`);
             system.getBeamEnd(vector);
             writeVector(out, at, vector);
         });
-        code.push(`let velocity = vec4f((${end} - position) * ${hasEnd}, 0.0);`);
+        // Both ends are drawn as near, so the beam keeps its line on screen.
+        code.push(`let velocity = vec4f((${drawnAt(end)} - position) * ${hasEnd}, 0.0);`);
     }
 
     const tint = update.frame('vec4f', (out, at) => {
@@ -815,12 +832,20 @@ export function buildSimulationProgram(
     if (sortMode !== 'none') {
         builder.reject(`sortMode '${sortMode}'`);
     }
+    const shared = system._isShared;
+    if (shared) {
+        builder.reject('a SharedEffect, whose plays each keep track of their own particles');
+    }
     const reportsDeaths = system._reportsDeaths;
     if (reportsDeaths) {
         builder.reject('a particleDied listener');
     }
     builder.guard(
-        () => system.sortMode === sortMode && system._reportsDeaths === reportsDeaths && followsParents() === follows
+        () =>
+            system.sortMode === sortMode &&
+            system._isShared === shared &&
+            system._reportsDeaths === reportsDeaths &&
+            followsParents() === follows
     );
     const life = startLife(system, builder, spawn);
 

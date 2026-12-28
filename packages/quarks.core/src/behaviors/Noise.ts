@@ -600,6 +600,12 @@ export class Noise implements Behavior {
         };
     }
 
+    /** Sets its clock back, for steps that lead up to now. @internal */
+    _rewind(seconds: number): void {
+        this.duration -= seconds;
+        this.scrollOffset -= this.scrollSpeed.genValue(this.scrollMemory, 0) * seconds;
+    }
+
     frameUpdate(delta: number): void {
         this.duration += delta;
         this.scrollOffset += this.scrollSpeed.genValue(this.scrollMemory, 0) * delta;

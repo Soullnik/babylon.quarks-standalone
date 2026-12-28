@@ -328,6 +328,15 @@ for (const [name, make] of Object.entries(modes)) {
         }
     }
 }
+for (const [name, make] of Object.entries(modes)) {
+    for (const cameraOffset of [1.5, -4]) {
+        each(
+            `${name}, cameraOffset ${cameraOffset}`,
+            (scene) => ({behaviors: turning(), cameraOffset, worldSpace: cameraOffset > 0, ...make(scene)}),
+            {drive: tilted, at: [1, 20, 60]}
+        );
+    }
+}
 for (const renderAlignment of ['view', 'world', 'local', 'simulation'] as const) {
     for (const worldSpace of [false, true]) {
         const where = `renderAlignment ${renderAlignment}, ${worldSpace ? 'world' : 'local'} space`;
@@ -408,6 +417,13 @@ for (const beamEnd of [undefined, {x: 3, y: 1, z: 2}]) {
         },
     });
 }
+
+each('Beam, cameraOffset', () => ({renderMode: RenderMode.Beam, worldSpace: true, cameraOffset: 2}), {
+    drive: (system) => {
+        tilted(system);
+        system.beamEnd = {x: 3, y: 1, z: 2} as never;
+    },
+});
 
 // Start values: read off curves where the emission is in its cycle.
 each('start values off curves', () => ({
