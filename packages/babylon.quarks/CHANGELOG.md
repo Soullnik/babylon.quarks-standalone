@@ -61,6 +61,13 @@ and the package's version moves in lockstep with `quarks.core`.
   its first run.
 - An `IntervalValue` set on a system while it plays gives the particles already alive the middle of
   the range, as `RandomBetweenCurves` does, instead of `NaN`.
+- **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
+  dissolved came back whole for a moment before it died: its frames ran past the last one of the
+  sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15
+  of a sheet of 16) for an animation that plays once. Puffs that cover one another keep their order
+  (`sortMode: 'oldestInFront'`) there and in Blending and Material Colour, whose flame without the
+  particle colour now grows in and shrinks away; the flames of Renderer Options' Flip fade in and
+  out.
 
 ## [1.4.2] — 2026-12-27
 

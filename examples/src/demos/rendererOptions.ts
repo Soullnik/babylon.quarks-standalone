@@ -365,6 +365,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     ])
                 )
             );
+            ps.addBehavior(new ColorOverLife(fade(0.2, 0.65)));
         },
     });
 
