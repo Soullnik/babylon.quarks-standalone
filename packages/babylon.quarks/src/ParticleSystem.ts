@@ -20,6 +20,7 @@ import {
     IParticleSystem,
     Matrix3,
     Matrix4,
+    Noise,
     Particle,
     ParticlePlay,
     ParticleStore,
@@ -34,6 +35,7 @@ import {
     StretchedBillBoardSettings,
     TrailParticle,
     TrailSettings,
+    TurbulenceField,
     ValueGenerator,
     Vector3,
     Vector3Generator,
@@ -412,7 +414,7 @@ export class ParticleSystem implements IParticleSystem {
         state.burstIndex = 0;
         state.burstWaveIndex = 0;
         state.burstWaves = undefined;
-        this.markBurstsBefore(seconds);
+        this.markBurstsBefore(state, seconds);
     }
 
     get time(): number {
@@ -2024,8 +2026,9 @@ export class ParticleSystem implements IParticleSystem {
     /** Rolls `emission` for a play about to start; {@link _addPlay} starts it. @internal */
     _rollPlay(emission: PlayEmission, play: ParticlePlay): void {
         emission.random = this.seedValue === undefined ? undefined : createSeededRandom(this.seedValue);
+        const delay = this.rollGenerators(emission.memory, emission.random);
         // A sub emitter's target emits for its parents' particles alone, by what it rolls here.
-        emission.begin(play, this.rollGenerators(emission.memory, emission.random), !this.onlyUsedByOther);
+        emission.begin(play, this.prewarm && this.looping ? 0 : delay, !this.onlyUsedByOther);
     }
 
     /** @internal */
@@ -2185,8 +2188,12 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
 
-        if (this.looping && this.prewarm && !this.prewarmed && plays === null) {
-            this.runPrewarm();
+        if (this.looping && this.prewarm) {
+            if (plays !== null) {
+                this.prewarmPlays(plays);
+            } else if (!this.prewarmed) {
+                this.runPrewarm(this.emissionState);
+            }
             if (this.paused || this.destroyed) return;
         }
 
@@ -2329,8 +2336,7 @@ export class ParticleSystem implements IParticleSystem {
      * cycle as fired, so a jump of the emission clock does not fire them late. The waves are
      * counted with the arithmetic the emission uses, so none is lost to rounding.
      */
-    private markBurstsBefore(time: number): void {
-        const state = this.emissionState;
+    private markBurstsBefore(state: EmissionState, time: number): void {
         const bursts = this.emissionBursts;
         const waves = (state.burstWaves ??= []);
         while (state.burstIndex < bursts.length && bursts[state.burstIndex].time < time) {
@@ -2356,20 +2362,61 @@ export class ParticleSystem implements IParticleSystem {
      * (the whole cycle when that is 0), and at most {@link maxPrewarmSeconds}, with the bursts
      * before that counted as fired.
      */
-    private runPrewarm(): void {
+    private runPrewarm(state: EmissionState): void {
         this.prewarmed = true;
-        const wanted = this.prewarmTime > 0 ? this.prewarmTime : this.duration;
-        const warm = Math.min(this.duration, wanted, Math.max(0, ParticleSystem.maxPrewarmSeconds));
+        const warm = this.prewarmSeconds();
         const steps = Math.round(warm / SIMULATION_STEP);
         if (warm < this.duration) {
-            const state = this.emissionState;
             state.time = this.duration - steps * SIMULATION_STEP;
             // The waves due before the warm-up count as fired, so the first step does not fire
             // them late; the waves inside it still fire as the time comes.
-            this.markBurstsBefore(state.time);
+            this.markBurstsBefore(state, state.time);
         }
         for (let i = 0; i < steps; i++) {
             this.simulateStep(SIMULATION_STEP);
+            if (this.paused || this.destroyed) return;
+        }
+    }
+
+    private prewarmSeconds(): number {
+        const wanted = this.prewarmTime > 0 ? this.prewarmTime : this.duration;
+        return Math.min(this.duration, wanted, Math.max(0, ParticleSystem.maxPrewarmSeconds));
+    }
+
+    /** Runs the {@link runPrewarm} of each play that has just started, as if it was alone in the system. */
+    private prewarmPlays(plays: PlayEmission[]): void {
+        for (let p = 0; p < plays.length; p++) {
+            const emission = plays[p];
+            // The plays share the one ring of a ring buffer, whose particles never die.
+            if (!emission.cold || this.ringBufferActive) {
+                continue;
+            }
+            emission.cold = false;
+            // The others' clocks are at now, which the steps have to end at rather than go past.
+            const steps = Math.round(this.prewarmSeconds() / SIMULATION_STEP);
+            const past = this.particleNum > 0 ? steps * SIMULATION_STEP : 0;
+            for (const behavior of this.behaviors) {
+                if (behavior instanceof EmitSubParticleSystem) {
+                    behavior._onlyPlay = emission.play;
+                } else if (behavior instanceof Noise || behavior instanceof TurbulenceField) {
+                    behavior._rewind(past);
+                }
+            }
+            this.plays = [emission];
+            try {
+                this.spawner.runApart(() => this.runPrewarm(emission));
+            } finally {
+                this.plays = plays;
+                this.bounds.valid = false;
+                for (const behavior of this.behaviors) {
+                    if (behavior instanceof EmitSubParticleSystem) {
+                        behavior._onlyPlay = undefined;
+                    }
+                }
+            }
+            if (this.destroyed) {
+                this.spawner.dropAfter(0);
+            }
             if (this.paused || this.destroyed) return;
         }
     }

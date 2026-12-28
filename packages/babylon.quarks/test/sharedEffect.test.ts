@@ -17,10 +17,12 @@ import {
     IntervalValue,
     type IParticleSystem,
     LimitSpeedOverLife,
+    Noise,
     OrbitOverLife,
     type Particle,
     setRandomSource,
     SubParticleEmitMode,
+    TurbulenceField,
     Vector3Function,
     VelocityOverLife,
 } from 'quarks.core';
@@ -431,18 +433,107 @@ describe('SharedEffect', () => {
                 plays.push(shared.play(at(plays.length * 10)));
             }
             stage.run(1);
-            plays.forEach((play, p) => {
-                const particles: string[] = [];
-                play.forEachParticle(({position, startSize, life, age}) =>
-                    particles.push([...position.toArray([]), startSize.x, life, age].map((n) => n.toFixed(4)).join())
-                );
-                // The dead make room for others in an order that hangs on all the plays.
-                films[p].push(particles.sort());
-            });
+            plays.forEach((play, p) => films[p].push(aliveIn(play)));
         }
         expect(films[0].some((particles) => particles.length > 5)).toBe(true);
         expect(films[1]).toEqual(films[0].slice(0, 35));
         expect(films[2]).toEqual(films[0].slice(0, 30));
+    });
+
+    /** The particles `play` has alive, a line of text for each, in an order that hangs on nothing else. */
+    function aliveIn(play: EffectPlay): string[] {
+        const particles: string[] = [];
+        play.forEachParticle(({position, velocity, startSize, life, age}) =>
+            particles.push(
+                [...position.toArray([]), ...velocity.toArray([]), startSize.x, life, age]
+                    .map((n) => (n + 1e-9).toFixed(3))
+                    .join()
+            )
+        );
+        return particles.sort();
+    }
+
+    const loop: Settings = {...course, looping: true, prewarm: true, startDelay: new ConstantValue(0.2)};
+
+    it.each(looks)('prewarms a play of %s as a copy of its own is, frame by frame', (_name, settings) => {
+        expectSame((scene) => [makeSystem(scene, {...loop, ...settings})], false);
+    });
+
+    it('prewarms the end of a cycle, as a copy does', () => {
+        const [time, burst] = [0.2, loop.emissionBursts![0]];
+        expectSame((scene) => [makeSystem(scene, {...loop, prewarmTime: time, emissionBursts: [burst]})], true);
+    });
+
+    it('prewarms a play among others as one alone', () => {
+        const shared = share(spark({...loop, emissionOverDistance: new ConstantValue(0)}));
+        const films = [0, 1].map(() => [] as string[][]);
+        const plays: EffectPlay[] = [];
+        for (let i = 0; i < 60; i++) {
+            if (i === 0 || i === 20) {
+                plays.push(shared.play(at(plays.length * 10)));
+            }
+            stage.run(1);
+            plays.forEach((play, p) => films[p].push(aliveIn(play)));
+        }
+        expect(films[0][0].length).toBeGreaterThan(2);
+        expect(films[1]).toEqual(films[0].slice(0, 40));
+    });
+
+    it.each<[string, (system: ParticleSystem) => void]>([
+        [
+            'fields that scroll',
+            (system) => {
+                const one = new ConstantValue(1);
+                system.addBehavior(new Noise(one, one, one, new ConstantValue(0), one));
+                const [scale, speed] = [new CoreVector3(1, 1, 1), new CoreVector3(3, 3, 3)];
+                system.addBehavior(new TurbulenceField(scale, 1, new CoreVector3(2, 2, 2), speed));
+            },
+        ],
+        [
+            'sub emitters',
+            (system) => {
+                const child = spark({looping: true, emissionOverTime: new ConstantValue(30)});
+                child.emitter.parent = system.emitter;
+                system.addBehavior(new EmitSubParticleSystem(system, false, child.emitter, SubParticleEmitMode.Birth));
+            },
+        ],
+    ])('leaves the other plays as they are while it prewarms one (%s)', (_name, add) => {
+        const filmOf = (others: boolean): string[][] => {
+            stage = makeStage();
+            const system = spark({
+                looping: true,
+                prewarm: true,
+                seed: 3,
+                emissionOverTime: new ConstantValue(20),
+                startLife: new ConstantValue(0.6),
+            });
+            add(system);
+            const shared = share(system);
+            const play = shared.play(at(0));
+            return Array.from({length: 40}, (_, i) => {
+                if (others && i % 10 === 7) {
+                    shared.play(at(i));
+                }
+                stage.run(1);
+                return aliveIn(play);
+            });
+        };
+        const alone = filmOf(false);
+        expect(alone[0].length).toBeGreaterThan(5);
+        expect(filmOf(true)).toEqual(alone);
+    });
+
+    it('drops a system disposed while it prewarms a play, with the particles of all of them', () => {
+        const system = spark({looping: true, prewarm: true, startLife: new ConstantValue(0.1)});
+        const shared = share(system);
+        const first = shared.play(at(0));
+        stage.run(1);
+        shared.play(at(5));
+        system.addEventListener('particleDied', () => system.dispose());
+        stage.run(1);
+        expect(system.isDisposed).toBe(true);
+        expect(system.particleNum).toBe(0);
+        expect(aliveIn(first)).toEqual([]);
     });
 
     it('starts a play where its node is by its first step, as a copy does', () => {

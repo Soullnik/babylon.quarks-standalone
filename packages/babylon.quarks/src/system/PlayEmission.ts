@@ -24,6 +24,8 @@ export class PlayEmission implements EmissionState {
     play?: ParticlePlay;
     /** Whether it emits nothing more. */
     ended = true;
+    /** Whether it has yet to be warmed up, in a system that prewarms. */
+    cold = false;
     /** What a seeded system rolls on for this play, from its seed on; the system's own source without. */
     random?: RandomSource;
     /** What the system-level generators rolled for this play, see `EmissionController.memory`. */
@@ -59,6 +61,7 @@ export class PlayEmission implements EmissionState {
         this.travelDistance = 0;
         this.previousWorldPos = undefined;
         this.ended = !emits;
+        this.cold = emits;
         this.delayLeft = delay > 0 ? delay : 0;
         this.motion.forget();
         this.velocity.set(0, 0, 0);

@@ -163,6 +163,53 @@ export class ParticleSpawner {
         this.dropAfter(kept);
     }
 
+    /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
+    runApart(during: () => void): void {
+        const system = this.system;
+        const pool = system as {store: ParticleStore; particles: Particle[]};
+        const {store, particles} = pool;
+        const {liveCount} = system;
+        const apart = new ParticleStore(0);
+        const born: Particle[] = [];
+        pool.store = apart;
+        pool.particles = born;
+        system.liveCount = 0;
+        try {
+            during();
+        } finally {
+            const bornCount = system.liveCount;
+            pool.store = store;
+            pool.particles = particles;
+            system.liveCount = liveCount;
+            this.takeIn(apart, born, bornCount);
+        }
+    }
+
+    /** Puts the first `count` of `particles`, in the rows of `from`, behind the live ones. */
+    private takeIn(from: ParticleStore, particles: readonly Particle[], count: number): void {
+        const system = this.system;
+        const {store} = system;
+        if (store.keepColumnsOf(from)) {
+            this.rebind();
+        }
+        for (let i = 0; i < count; i++) {
+            const particle = particles[i];
+            const row = system.liveCount++;
+            if (store.ensureCapacity(row + 1)) {
+                this.rebind();
+            }
+            store.copyRow(from, i, row);
+            store.recordMemory(row, particle.memory);
+            (particle as SpriteParticle | TrailParticle).moveTo(store, row);
+            const dead = system.particles[row];
+            if (dead !== undefined) {
+                // Its row is the newborn's now, which a sub emission of its last life would go on by.
+                dead.serial = (dead.serial ?? 0) + 1;
+            }
+            system.particles[row] = particle;
+        }
+    }
+
     /** Points every particle at the store's columns again, after any were replaced. */
     rebind(): void {
         const particles = this.system.particles;

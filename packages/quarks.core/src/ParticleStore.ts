@@ -370,6 +370,57 @@ export class ParticleStore {
         return true;
     }
 
+    /**
+     * Starts keeping the columns `source` keeps. Returns true when it added one, which leaves every
+     * particle's view of it to be rebound.
+     */
+    keepColumnsOf(source: ParticleStore): boolean {
+        const kept = [
+            source.previousVelocity !== ParticleStore.EMPTY && this.keepPreviousVelocity(),
+            source.animatedVelocity !== ParticleStore.EMPTY && this.keepAnimatedVelocity(),
+            source.rotationQuaternion !== ParticleStore.EMPTY && this.ensureQuaternionColumns(),
+            source.customData !== ParticleStore.EMPTY && this.keepCustomData(),
+        ];
+        return kept.includes(true);
+    }
+
+    /**
+     * Copies row `from` of `source`, whose columns this store keeps too (see {@link keepColumnsOf}),
+     * to row `to`, but for the {@link memory}, which {@link recordMemory} takes from the particle.
+     */
+    copyRow(source: ParticleStore, from: number, to: number): void {
+        const copy = (column: Float32Array | Float64Array | Uint8Array, of: typeof column, width: number): void => {
+            if (of.length > 0) {
+                for (let i = 0; i < width; i++) {
+                    column[to * width + i] = of[from * width + i];
+                }
+            }
+        };
+        copy(this.position, source.position, 3);
+        copy(this.previousPosition, source.previousPosition, 3);
+        copy(this.previousSize, source.previousSize, 3);
+        copy(this.previousColor, source.previousColor, 4);
+        copy(this.previousVelocity, source.previousVelocity, 3);
+        copy(this.animatedVelocity, source.animatedVelocity, 3);
+        copy(this.previousAnimatedVelocity, source.previousAnimatedVelocity, 3);
+        copy(this.velocity, source.velocity, 3);
+        // After what they may stand in for, see `useSizeSnapshot`.
+        copy(this.size, source.size, 3);
+        copy(this.color, source.color, 4);
+        copy(this.startSize, source.startSize, 3);
+        copy(this.startColor, source.startColor, 4);
+        copy(this.rotationQuaternion, source.rotationQuaternion, 4);
+        copy(this.angularVelocityQuaternion, source.angularVelocityQuaternion, 4);
+        copy(this.customData, source.customData, ParticleStore.CUSTOM_DATA_STRIDE);
+        copy(this.previousCustomData, source.previousCustomData, ParticleStore.CUSTOM_DATA_STRIDE);
+        copy(this.scalars, source.scalars, ParticleStore.SCALAR_STRIDE);
+        copy(this.rotation, source.rotation, 1);
+        copy(this.angularVelocity, source.angularVelocity, 1);
+        copy(this.uvTile, source.uvTile, 1);
+        copy(this.startSpeed, source.startSpeed, 1);
+        copy(this.flip, source.flip, 1);
+    }
+
     /** Swaps every column's rows `a` and `b`. */
     swapRows(a: number, b: number): void {
         if (a === b) {

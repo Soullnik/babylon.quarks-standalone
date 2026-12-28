@@ -99,6 +99,8 @@ export class EmitSubParticleSystem implements Behavior {
     private subEmissions = new Array<SubEmissionState>();
     /** Finished emission states, kept for reuse: a burst of deaths would otherwise allocate one plus a matrix each. */
     private spareEmissions = new Array<SubEmissionState>();
+    /** While set, only the emissions of this play go on. @internal */
+    _onlyPlay?: ParticlePlay;
     /** The frames of the emissions {@link endCarried} ends the particles of. */
     private readonly endingFrames = new Set<Matrix4>();
 
@@ -291,6 +293,9 @@ export class EmitSubParticleSystem implements Behavior {
         }
         for (let i = 0; i < this.subEmissions.length; i++) {
             const subEmissionState = this.subEmissions[i];
+            if (this._onlyPlay !== undefined && subEmissionState.play !== this._onlyPlay) {
+                continue;
+            }
             // A looping target runs its cycle again for a parent still alive; `emit` starts it over.
             if (subEmissionState.time >= target.duration && !(subEmissionState.endsWithParent && target.looping)) {
                 this.finishEmission(i);

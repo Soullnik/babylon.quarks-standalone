@@ -68,9 +68,9 @@ export interface EffectPlay {
  * pause. Plays that differ in those need a `SharedEffect` each. Besides:
  *
  * - `maxParticles` is each play's, except in a ring buffer system (`ringBufferMode`), where the
- *   plays share one ring. A ring never lets go of its particles: {@link EffectPlay.stop} and
- *   {@link EffectPlay.clear} its play.
- * - `prewarm` is not run, and a system is never culled (`cullingMode`), as it may be in many places.
+ *   plays share one ring. A ring never lets go of its particles, {@link EffectPlay.stop} and
+ *   {@link EffectPlay.clear} its play, and it is not prewarmed.
+ * - A system is never culled (`cullingMode`), as it may be in many places.
  * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
  *   built-in ones do; else it goes by where the latest play has it.
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles

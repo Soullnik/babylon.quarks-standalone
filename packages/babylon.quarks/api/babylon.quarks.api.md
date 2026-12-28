@@ -1110,6 +1110,8 @@ export class EmitSubParticleSystem implements Behavior {
     initialize(particle: Particle): void;
     // (undocumented)
     mode: SubParticleEmitMode;
+    // @internal
+    _onlyPlay?: ParticlePlay;
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
@@ -1885,6 +1887,8 @@ export class Noise implements Behavior {
     remap?: FunctionValueGenerator | undefined;
     // (undocumented)
     reset(): void;
+    // @internal
+    _rewind(seconds: number): void;
     // (undocumented)
     rotationAmount: FunctionValueGenerator | ValueGenerator;
     scrollSpeed: FunctionValueGenerator | ValueGenerator;
@@ -2126,12 +2130,14 @@ export class ParticleStore {
     animatedVelocity: Float32Array;
     capacity: number;
     color: Float32Array;
+    copyRow(source: ParticleStore, from: number, to: number): void;
     static readonly CUSTOM_DATA_STRIDE = 8;
     customData: Float32Array;
     ensureCapacity(count: number): boolean;
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
+    keepColumnsOf(source: ParticleStore): boolean;
     keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
@@ -3563,6 +3569,7 @@ export class SpriteParticle implements Particle {
     set life(value: number);
     // (undocumented)
     memory: never[];
+    moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
     play?: ParticlePlay;
     position: Vector3;
@@ -3584,7 +3591,7 @@ export class SpriteParticle implements Particle {
     startSize: Vector3;
     get startSpeed(): number;
     set startSpeed(value: number);
-    readonly store: ParticleStore;
+    store: ParticleStore;
     storeIndex: number;
     get uvTile(): number;
     set uvTile(value: number);
@@ -3914,6 +3921,7 @@ export class TrailParticle implements Particle {
     measureHeadDistance(): void;
     // (undocumented)
     memory: never[];
+    moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
     play?: ParticlePlay;
     position: Vector3;
@@ -3933,7 +3941,7 @@ export class TrailParticle implements Particle {
     startSize: Vector3;
     get startSpeed(): number;
     set startSpeed(value: number);
-    readonly store: ParticleStore;
+    store: ParticleStore;
     storeIndex: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
     get uvTile(): number;
@@ -3998,6 +4006,8 @@ export class TurbulenceField implements Behavior {
     readonly initialOffset: Vector3;
     octaves: number;
     reset(): void;
+    // @internal
+    _rewind(seconds: number): void;
     get scale(): Vector3;
     set scale(value: Vector3Like);
     seed: number;
