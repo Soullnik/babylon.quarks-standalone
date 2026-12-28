@@ -2,6 +2,7 @@ import {Quaternion} from '../math';
 import {random} from '../util/random';
 import type {RandomQuatJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {isBorn, isRolled} from './rolls';
 import {RotationGenerator} from './RotationGenerator';
 
 /**
@@ -44,14 +45,20 @@ export class RandomQuatGenerator implements RotationGenerator {
     }
 
     /**
-     * Writes the particle's rotation into `quat`.
+     * Writes the particle's rotation into `quat`; rolls it first if {@link
+     * RandomQuatGenerator.startGen} has not. A particle that was born without a roll for this
+     * instance (one alive when its behavior was added, or the setting replaced) takes no rotation,
+     * the middle of all of them.
      * @returns `quat`.
      */
     genValue(memory: GeneratorMemory, quat: Quaternion, delta: number, t: number): Quaternion {
-        if (this.indexCount === -1) {
+        if (this.indexCount === -1 && !isBorn(memory)) {
             this.startGen(memory);
         }
         const index = this.indexCount;
+        if (!isRolled(memory, index, 4)) {
+            return quat.set(0, 0, 0, 1);
+        }
         quat.set(memory[index], memory[index + 1], memory[index + 2], memory[index + 3]);
         return quat;
     }

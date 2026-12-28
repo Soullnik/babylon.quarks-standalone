@@ -1,5 +1,6 @@
 import {EulerGenerator, RotationGenerator, RotationGeneratorFromJSON} from '../functions';
 import type {RotationGeneratorJSON} from '../functions/FunctionJSON';
+import {isRolled} from '../functions/rolls';
 import {Euler, EulerOrder, Quaternion, QuaternionView} from '../math';
 import {Particle, SpriteParticle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -148,7 +149,7 @@ export class Rotation3DOverLife implements Behavior {
     _addAngles(particle: Particle, t: number, delta: number): void {
         const memory = particle.memory;
         const slot = this._angleSlot;
-        if (slot < 0 || memory.length < slot + 3) {
+        if (!isRolled(memory, slot, 3)) {
             this._turn(particle, t, delta);
             return;
         }

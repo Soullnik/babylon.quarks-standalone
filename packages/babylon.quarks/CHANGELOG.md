@@ -6,6 +6,31 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A behavior with a random range, added while a system plays, no longer breaks the particles
+  already alive.** A range is rolled at a particle's birth, so the ones born before had no roll, and
+  `IntervalValue`, `ColorRange`, `RandomColorBetweenGradient` and `RandomQuatGenerator` gave them
+  NaN: with `ApplyForce`, `SizeOverLife`, `ColorOverLife` and every other behavior that takes one,
+  they vanished. They now take the middle of the range (halfway between the numbers or the colours,
+  the two gradients in equal parts, no rotation), and the particles born after roll their own.
+  `RandomBetweenCurves` gave the middle already, but for one particle, which got a random mix; it
+  gets the middle too.
+- **Changing the list of behaviors while a system plays leaves the particles alive their random
+  values.** A behavior put before others, taken out or moved, or a setting that became random or
+  stopped being so, had the behaviors after it read each other's from the next birth on: sizes,
+  speeds, spins and colours jumped. Each of them now keeps its own, and the behavior whose setting
+  changed starts from the middle. One taken out and later put back can still read another's until
+  the next particle is born.
+- A random range set in place of another on a behavior that plays gives the particles alive the
+  middle until the next one is born, then the same place in the new range as they had in the old
+  one. So does a copy put in place of a behavior, with the values they had. Most ranges gave NaN
+  until then.
+- A seeded system still replays the same. Only one that is given a random range while it plays can
+  play out differently than in 1.4.2, as nothing is drawn any more for the particles alive: a range
+  that was never started, read from the memory of a particle already born, gives the middle rather
+  than roll.
+
 ## [1.4.2] — 2026-12-27
 
 ### Changed

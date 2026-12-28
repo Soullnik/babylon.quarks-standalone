@@ -485,7 +485,6 @@ export class ColorRange implements ColorGenerator {
     // (undocumented)
     clone(): ColorGenerator;
     static fromJSON(json: ColorRangeJSON): ColorRange;
-    // (undocumented)
     genColor(memory: GeneratorMemory, color: Vector4): Vector4;
     // @internal
     indexCount: number;

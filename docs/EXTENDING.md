@@ -190,3 +190,12 @@ Behaviors and shapes take numbers, curves and colours as generators: `ConstantVa
 instead of a plain number wherever an artist would want a curve or a random range. Read it with
 `genValue(particle.memory, t)`, where `t` is the particle's age over its life. Call `startGen`
 from `initialize` so random ranges pick their sample once per particle.
+
+A behavior can be added to a system whose particles are already alive, and `initialize` never ran
+for those. The built-in generators give them the middle of the range. A behavior that keeps slots
+of its own in `particle.memory` (it takes `memory.length` as its slot in `initialize`, then pushes)
+has to expect `undefined` there. Read them through the slot of the last `initialize`: when the list
+of behaviors changes, the system moves what the particles alive hold to the slots the next one born
+claims. Claim the same number for every particle where you can. A behavior that claims more for some
+than for others has to be the last one in the list to claim any: before others, particles lose what
+they hold for it whenever the number changes.

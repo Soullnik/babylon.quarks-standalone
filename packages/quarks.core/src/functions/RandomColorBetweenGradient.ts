@@ -4,6 +4,7 @@ import {FunctionColorGenerator} from './ColorGenerator';
 import type {RandomColorBetweenGradientJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {Gradient} from './Gradient';
+import {isBorn, MIDWAY} from './rolls';
 
 const tempColor: Vector4 = new Vector4();
 
@@ -33,16 +34,23 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
     }
 
     /**
-     * Writes into `color` the mix, at the particle's roll, of the two gradients at `t`.
+     * Writes into `color` the mix, at the particle's roll, of the two gradients at `t`; rolls it
+     * first if {@link RandomColorBetweenGradient.startGen} has not. A particle that was born without
+     * a roll for this instance (one alive when its behavior was added, or the setting replaced)
+     * takes the two in equal parts.
      * @returns `color`.
      */
     genColor(memory: GeneratorMemory, color: Vector4, t: number): Vector4 {
-        if (this.indexCount === -1) {
+        if (this.indexCount === -1 && !isBorn(memory)) {
             this.startGen(memory);
         }
         this.gradient1.genColor(memory, color, t);
         this.gradient2.genColor(memory, tempColor, t);
-        return color.lerp(tempColor, memory[this.indexCount]);
+        if (this.indexCount === -1) {
+            return color.lerp(tempColor, MIDWAY);
+        }
+        const roll = memory[this.indexCount];
+        return color.lerp(tempColor, roll >= 0 && roll <= 1 ? roll : 0.5);
     }
 
     /** The JSON form, `{type: 'RandomColorBetweenGradient', gradient1, gradient2}`. */

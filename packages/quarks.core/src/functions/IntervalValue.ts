@@ -2,6 +2,7 @@ import {MathUtils} from '../math';
 import {random} from '../util/random';
 import type {IntervalValueJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {isBorn, isRolled, MIDWAY} from './rolls';
 import {ValueGenerator} from './ValueGenerator';
 
 /**
@@ -35,20 +36,31 @@ export class IntervalValue implements ValueGenerator {
         memory.push(random());
     }
 
-    /** Rolls the particle's number again, in the slot {@link IntervalValue.startGen} claimed. */
+    /**
+     * Rolls the particle's number again, in the slot {@link IntervalValue.startGen} claimed; a
+     * particle that was not rolled for this instance keeps the middle of the range.
+     */
     reroll(memory: GeneratorMemory): void {
         const slot = this.indexCount;
-        if (slot >= 0 && slot < memory.length) {
+        if (isRolled(memory, slot)) {
             memory[slot] = random();
         }
     }
 
-    /** The particle's number; rolls it first if {@link IntervalValue.startGen} has not. */
+    /**
+     * The particle's number; rolls it first if {@link IntervalValue.startGen} has not. A particle
+     * that was born without a roll for this instance (one alive when its behavior was added, or the
+     * setting replaced) takes the middle of the range.
+     */
     genValue(memory: GeneratorMemory): number {
         if (this.indexCount === -1) {
+            if (isBorn(memory)) {
+                return MathUtils.lerp(this.a, this.b, MIDWAY);
+            }
             this.startGen(memory);
         }
-        return MathUtils.lerp(this.a, this.b, memory[this.indexCount]);
+        const roll = memory[this.indexCount];
+        return MathUtils.lerp(this.a, this.b, roll >= 0 && roll <= 1 ? roll : 0.5);
     }
 
     /** Always `'value'`. */

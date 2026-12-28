@@ -2603,7 +2603,11 @@ export class ParticleSystem implements IParticleSystem {
         return ps;
     }
 
-    /** Appends a behavior to {@link behaviors}; it runs on existing particles from the next step. */
+    /**
+     * Appends a behavior to {@link behaviors}; it runs on existing particles from the next step.
+     * Random ranges are rolled at a particle's birth, so the existing ones take the middle of them
+     * and the particles born from now on roll their own.
+     */
     addBehavior(behavior: Behavior): void {
         this.behaviors.push(behavior);
         // A sub emitter added here changes which system has to update first.

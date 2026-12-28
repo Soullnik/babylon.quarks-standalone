@@ -20,6 +20,7 @@ import {
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+import {MemoryLayout} from './MemoryLayout';
 
 /**
  * Start values that replace what the system's generators roll, for every particle of one
@@ -72,7 +73,9 @@ const unscaledDirection = new Vector3();
  * spawn and when, this decides what each one starts as.
  */
 export class ParticleSpawner {
-    constructor(private readonly system: ParticleSystem) {}
+    constructor(private readonly system: ParticleSystem) {
+        this.memoryLayout = new MemoryLayout(system);
+    }
 
     /**
      * The row a full ring buffer replaces next, the oldest. Particles of a ring buffer never die,
@@ -80,6 +83,9 @@ export class ParticleSpawner {
      * the cursor walks on from there.
      */
     private ringCursor = 0;
+
+    /** Where the behaviors keep their rolls in the memory of the particles alive. */
+    private readonly memoryLayout: MemoryLayout;
 
     /** Swaps rows `a` and `b`: the particle objects and their store rows. */
     private swapRows(a: number, b: number): void {
@@ -208,6 +214,7 @@ export class ParticleSpawner {
                 : Math.min(count, Math.max(0, maxParticles - system.particleNum));
         }
 
+        const living = system.particleNum;
         for (let i = 0; i < count; i++) {
             emissionState.burstParticleIndex = i;
             let particle: Particle;
@@ -388,8 +395,12 @@ export class ParticleSpawner {
                 const row = (particle as StoreBackedParticle).storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
                 customData.fill(0, row, row + ParticleStore.CUSTOM_DATA_STRIDE);
             }
-            for (let j = 0; j < behaviorCount; j++) {
-                behaviors[j].initialize(particle, system);
+            if (i === 0) {
+                this.memoryLayout.initialize(particle, living);
+            } else {
+                for (let j = 0; j < behaviorCount; j++) {
+                    behaviors[j].initialize(particle, system);
+                }
             }
             // Every generator has claimed its slot by now; give the compiled
             // behavior passes a column copy of the samples.
