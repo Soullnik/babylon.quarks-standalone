@@ -43,6 +43,7 @@ interface Layout {
 
 /** A birth under way. One can set off others in the same system. */
 class Birth {
+    /** The particle, unless one born within its birth took its place, as a full ring buffer has it do. */
     particle: Particle | undefined;
     /** Who claimed what in its memory. */
     readonly log: ClaimLog = {memory: undefined, count: 0, holders: [], slots: [], sizes: []};
@@ -99,7 +100,13 @@ export class MemoryLayout {
 
     /** Notes that `particle` is next in the emission, before anything claims a slot for it. */
     expect(particle: Particle): void {
-        this.births[this.depth - 1].particle = particle;
+        const innermost = this.depth - 1;
+        for (let i = 0; i < innermost; i++) {
+            if (this.births[i].particle === particle) {
+                this.births[i].particle = undefined;
+            }
+        }
+        this.births[innermost].particle = particle;
     }
 
     /** Notes that the emission is over, or that something in it threw. */
@@ -117,7 +124,13 @@ export class MemoryLayout {
         const {system} = this;
         // Whatever a behavior keeps there, not numbers alone.
         const memory: unknown[] = particle.memory;
+        const birth = this.births[this.depth - 1];
         let {current} = this;
+        if (birth.particle === undefined) {
+            // Another was born in its place as its start values were rolled: over with that one.
+            memory.length = 0;
+            birth.particle = particle;
+        }
         pad(memory, current.start);
         const behaviors = isSame(system.behaviors, current.behaviors) ? current.behaviors : system.behaviors.slice();
         const count = behaviors.length;
@@ -137,7 +150,6 @@ export class MemoryLayout {
             }
             return;
         }
-        const birth = this.births[this.depth - 1];
         const {log, starts, ends, firsts} = birth;
         birth.start = memory.length;
         let pairs = behaviors === current.behaviors ? undefined : pairUp(current.behaviors, behaviors);
@@ -154,6 +166,18 @@ export class MemoryLayout {
                 starts[j] = memory.length;
                 firsts[j] = log.count;
                 behaviors[j].initialize(particle, system);
+                for (let i = firsts[j]; i < log.count; i++) {
+                    if (owners.get(log.holders[i]) !== system) {
+                        owners.set(log.holders[i], system);
+                    }
+                }
+                if (birth.particle === undefined) {
+                    // Another was born in its place and has all it takes. What was claimed for this one
+                    // is void, and so is what the behavior put there since.
+                    memory.length = Math.min(memory.length, this.current.end);
+                    this.point(this.current, log.holders.slice(0, log.count));
+                    return;
+                }
                 if (this.current !== current) {
                     // Others were born meanwhile, and had other slots than those before them.
                     current = this.current;
@@ -171,11 +195,6 @@ export class MemoryLayout {
             log.memory = undefined;
         }
         firsts[count] = log.count;
-        for (let i = 0; i < log.count; i++) {
-            if (owners.get(log.holders[i]) !== system) {
-                owners.set(log.holders[i], system);
-            }
-        }
         if (pairs !== undefined || !this.isAsBefore(birth)) {
             const born = this.layoutOf(behaviors, birth);
             // The others go by the one born last, which has the behaviors as they are now. One that
@@ -201,6 +220,7 @@ export class MemoryLayout {
         if (apart.current !== this.current) {
             this.settle(apart.current);
         }
+        this.strays.push(...apart.strays);
     }
 
     /** Whether the slots claimed at `birth` are those of the {@link current} layout, for the same holders. */
@@ -261,24 +281,7 @@ export class MemoryLayout {
         const {particles, particleNum} = system;
         const before = this.current;
         this.current = layout;
-        const holders = holdersOf(layout);
-        for (const {parts} of [before, born]) {
-            for (const {claims} of parts) {
-                for (const {holder} of claims) {
-                    // One moved to another system has its slot there by now.
-                    if (!holders.has(holder) && owners.get(holder) === system) {
-                        holder.indexCount = -1;
-                    }
-                }
-            }
-        }
-        for (const {start, claims} of layout.parts) {
-            for (const {holder, at} of claims) {
-                if (owners.get(holder) === system) {
-                    holder.indexCount = start + at;
-                }
-            }
-        }
+        this.point(layout, [...holdersOf(before), ...holdersOf(born)]);
         const apart: Array<Particle | undefined> = [newborn, ...this.strays];
         for (let i = 0; i < this.depth; i++) {
             apart.push(this.births[i].particle);
@@ -292,22 +295,41 @@ export class MemoryLayout {
                 held = Math.max(held, particles[i].memory.length);
             }
         }
-        if (this.plan(before, layout, holders, held)) {
+        if (this.plan(before, layout, held)) {
             for (const particle of others) {
                 this.rearrange(particle);
             }
         }
-        if (newborn !== undefined && born !== layout && this.plan(born, layout, holders, newborn.memory.length)) {
+        if (newborn !== undefined && born !== layout && this.plan(born, layout, newborn.memory.length)) {
             this.rearrange(newborn);
         }
     }
 
+    /** Has those who claimed slots of `layout` read them there, and the `others` nowhere any more. */
+    private point({parts}: Layout, others: ReadonlyArray<SlotHolder>): void {
+        const {system} = this;
+        // One moved to another system has its slot there by now.
+        for (const holder of others) {
+            if (owners.get(holder) === system) {
+                holder.indexCount = -1;
+            }
+        }
+        for (const {start, claims} of parts) {
+            for (const {holder, at} of claims) {
+                if (owners.get(holder) === system) {
+                    holder.indexCount = start + at;
+                }
+            }
+        }
+    }
+
     /**
-     * Works out the {@link moves} from the slots of `before` to those of `after`, which are claimed by
-     * `holders`. Returns whether there are any for particles that hold `held` slots at most.
+     * Works out the {@link moves} from the slots of `before` to those of `after`. Returns whether
+     * there are any for particles that hold `held` slots at most.
      */
-    private plan(before: Layout, after: Layout, holders: ReadonlySet<SlotHolder>, held: number): boolean {
+    private plan(before: Layout, after: Layout, held: number): boolean {
         const {moves} = this;
+        const holders = holdersOf(after);
         moves.length = 0;
         for (let slot = 0; slot < after.end; slot++) {
             // The start values' slots, read at birth alone, stay as they are.
@@ -315,9 +337,12 @@ export class MemoryLayout {
         }
         // Where each holder reads: one that claimed twice, the slots it claimed last.
         const read = new Map<SlotHolder, {slot: number; size: number}>();
-        for (const {start, claims} of before.parts) {
+        for (const {start, end, claims} of before.parts) {
             for (const {holder, at, size} of claims) {
-                read.set(holder, {slot: start + at, size});
+                // One around the birth of another may have fewer slots than others have claimed.
+                if (start + at + size <= end) {
+                    read.set(holder, {slot: start + at, size});
+                }
             }
         }
         const pairs = pairUp(before.behaviors, after.behaviors);
@@ -335,6 +360,19 @@ export class MemoryLayout {
                 }
             }
         });
+        // Nothing is past the end of a layout but what an application put there itself, for a behavior or
+        // a generator that joined since and has slots of its own now.
+        let extra = before.end;
+        for (const {start, end, claims, fixed} of after.parts) {
+            for (let slot = start; slot < end && !fixed && extra < held; slot++) {
+                if (
+                    moves[slot] === -1 &&
+                    !claims.some(({at, size}) => slot >= start + at && slot < start + at + size)
+                ) {
+                    moves[slot] = extra++;
+                }
+            }
+        }
         // An unrolled slot past what they hold needs nothing: memory that ends before it holds none.
         return moves.some((from, to) => from !== to && (from !== -1 || to < held));
     }
@@ -413,10 +451,25 @@ function note(claims: Claim[], holder: SlotHolder, at: number, size: number): vo
     claims.push({holder, at, size});
 }
 
-/** Adds to `part` those who claimed slots of the same behavior for other particles, in `other`. */
+/**
+ * Adds to `part` those who claimed slots of the same behavior for other particles, in `other`: the
+ * last ones for each slot.
+ */
 function addClaims(part: Part, other: Part): void {
-    const own = new Set(part.claims.map(({holder}) => holder));
-    part.claims.unshift(...other.claims.filter(({holder}) => !own.has(holder)).map((claim) => ({...claim})));
+    const own = new Set<SlotHolder>();
+    const there: number[] = [];
+    for (const {holder, at} of part.claims) {
+        own.add(holder);
+        there[at] = (there[at] ?? 0) + 1;
+    }
+    for (let i = other.claims.length - 1; i >= 0; i--) {
+        const {holder, at, size} = other.claims[i];
+        const count = there[at] ?? 0;
+        if (!own.has(holder) && count < HOLDERS_PER_SLOT) {
+            there[at] = count + 1;
+            part.claims.unshift({holder, at, size});
+        }
+    }
 }
 
 /** `layout` with the room that the parts of `other`, a list of behaviors claimed later, need. */

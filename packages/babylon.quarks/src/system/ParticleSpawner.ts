@@ -347,8 +347,9 @@ export class ParticleSpawner {
             if (this.spawns !== spawns) {
                 // A behavior emitted as the last one was born, and took of the room.
                 spawns = this.spawns;
-                if (maxParticles !== undefined && !ring) {
-                    count = i + Math.min(count - i, this.roomFor(count - i, maxParticles, emissionState.play));
+                const max = system.maxParticles;
+                if (max !== undefined && !ring) {
+                    count = i + Math.min(count - i, this.roomFor(count - i, max, emissionState.play));
                 }
                 if (i === count) {
                     break;

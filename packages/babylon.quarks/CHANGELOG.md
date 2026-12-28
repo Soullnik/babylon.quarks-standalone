@@ -119,6 +119,9 @@ and the package's version moves in lockstep with `quarks.core`.
   speeds, spins and colours jumped. Each random range now keeps its own. One that was out of the
   system when a particle was born gives the particles then alive the middle once it is back; on the
   GPU it goes on with the numbers they had.
+- What a behavior or a generator of your own keeps in `particle.memory` moves along with that: read
+  it through the slot its last `initialize` or `startGen` took, not through one noted for each
+  particle. See [Extending](../../docs/EXTENDING.md).
 - A random range set in place of another on a behavior that plays gives the particles alive the
   middle until the next one is born, then the same place in the new range as they had in the old
   one. So does a copy put in place of a behavior, with the values they had. Most ranges gave NaN

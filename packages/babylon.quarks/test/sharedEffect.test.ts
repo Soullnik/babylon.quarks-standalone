@@ -28,6 +28,7 @@ import {
     OrbitOverLife,
     type Particle,
     PiecewiseBezier,
+    PointEmitter,
     RotationOverLife,
     setRandomSource,
     SizeOverLife,
@@ -675,6 +676,61 @@ describe('SharedEffect', () => {
             };
             expect(read(listening, true).slice(0, 35)).toEqual(old);
             expect(edits).toBeGreaterThan(0);
+        });
+
+        it('by its shape, as the last of the warm-up are born, leave those what they rolled', () => {
+            /** A range that keeps account of what it rolled. */
+            class Range extends IntervalValue {
+                readonly rolled = new Map<number[], number>();
+                override startGen(memory: number[]): void {
+                    super.startGen(memory);
+                    this.rolled.set(memory, 1 + 2 * memory[memory.length - 1]);
+                }
+            }
+            /** Has the size turn random as the particle `last` of the second play is born. */
+            const born = (last: number) => {
+                stage = makeStage();
+                const [sizes, speeds] = [new Range(1, 3), new Range(1, 3)];
+                const size = new SizeOverLife(new ConstantValue(1) as never);
+                let left = Infinity;
+                class Changing extends PointEmitter {
+                    override initialize(particle: Particle): void {
+                        super.initialize(particle);
+                        if (--left === 0) size.size = sizes as never;
+                    }
+                }
+                const system = spark({
+                    looping: true,
+                    prewarm: true,
+                    prewarmTime: 0.1,
+                    startLife: new ConstantValue(100),
+                    emissionOverTime: new ConstantValue(120),
+                    shape: new Changing(),
+                });
+                system.behaviors = [size, new SpeedOverLife(speeds as never)];
+                const shared = share(system);
+                shared.play(at(0));
+                stage.run(1);
+                const {particleNum} = system;
+                left = last;
+                shared.play(at(5));
+                stage.run(1);
+                system.emitParticles(1);
+                stage.run(1);
+                const alive = system.particles.slice(0, system.particleNum);
+                const wrong = alive.filter(({size: {x}, speedModifier, memory}) => {
+                    const own = sizes.rolled.get(memory) ?? 2;
+                    return (
+                        Math.abs(speedModifier - speeds.rolled.get(memory)!) > 1e-5 ||
+                        (last < Infinity && Math.abs(x - own) > 1e-5)
+                    );
+                });
+                expect({last, wrong: wrong.length}).toEqual({last, wrong: 0});
+                return alive.length - particleNum;
+            };
+            const count = born(Infinity);
+            expect(count).toBeGreaterThan(12);
+            for (let last = 1; last <= 14; last++) born(last);
         });
 
         it.each([false, true])('leave no turn to the particles once none turns them, another play: %s', (another) => {
