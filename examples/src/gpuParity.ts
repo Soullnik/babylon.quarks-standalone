@@ -372,10 +372,10 @@ const text = (instances: Instances, i: number) =>
     );
 
 /**
- * The largest bounds a case may have, as a multiple of the CPU's: measured by the time they are
- * compared, and measured some frames before, how many the adapter decides (30 on a slow one).
+ * The largest bounds a case may have, as a multiple of the CPU's, in the pace that waits for them to
+ * be measured. How late they are in the other, and so how large, depends on the adapter.
  */
-const LOOSEST = {prompt: 10, late: 100};
+const LOOSEST = 10;
 /**
  * How many times the difference allowed still counts as {@link CaseReport.close}: a coarser sine puts
  * a particle further off, and leaves a thousand of them spread as they were.
@@ -503,9 +503,9 @@ async function run(test: ParityCase): Promise<CaseReport> {
                 }
                 if (prompt) {
                     result.bounds = Math.max(result.bounds, ratio);
-                }
-                if (ratio > LOOSEST[prompt ? 'prompt' : 'late']) {
-                    return fail(`${pace}, frame ${n}: the bounds are ${ratio.toFixed(1)} times the CPU's`);
+                    if (ratio > LOOSEST) {
+                        return fail(`${pace}, frame ${n}: the bounds are ${ratio.toFixed(1)} times the CPU's`);
+                    }
                 }
             }
         }

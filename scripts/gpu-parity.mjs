@@ -63,9 +63,7 @@ console.log(`adapter: ${adapter}`);
 const problems = new Set();
 /** The case the page said it was at last, which may be stuck in it. */
 let running = 'none of them';
-const note = (problem) => {
-    problems.add(problem.slice(0, 2000));
-};
+const note = (problem) => problems.add(problem.slice(0, 2000));
 page.on('pageerror', (e) => note(`pageerror: ${e.message}`));
 page.on('console', (m) => {
     if (m.type() === 'error' || (m.type() === 'warning' && COUNTS.test(m.text()))) {

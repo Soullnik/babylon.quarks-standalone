@@ -1734,6 +1734,22 @@ describe('the batches of systems on the GPU', () => {
         expect(batchOf(red)!.mesh.forcedInstanceCount).toBe(11);
     });
 
+    it.each([
+        ['gpu', 'cpu'],
+        ['cpu', 'gpu'],
+    ] as const)('leave a system on the %s its batch when it becomes like one on the %s', (target, other) => {
+        const red = play(system({simulationTarget: target, materialColor: {r: 1, g: 0, b: 0, a: 1}}));
+        const blue = play(system({simulationTarget: other, materialColor: {r: 0, g: 0, b: 1, a: 1}}));
+        frames(1);
+        const batches = [batchOf(red), batchOf(blue)];
+        red.materialColor = {r: 0, g: 0, b: 1, a: 1};
+        frames(1);
+        expect(red.activeSimulationTarget).toBe(target);
+        expect(batchOf(red) === batches[0] && batchOf(blue) === batches[1]).toBe(true);
+        expect(renderer.batches).toHaveLength(2);
+        expect(batches[0]!.settings.materialColor).toEqual([0, 0, 1, 1]);
+    });
+
     it('are given instances with what a changed setting reads, while the particles stay', () => {
         const ps = play(onGpu());
         frames(5);
