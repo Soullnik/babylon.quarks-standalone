@@ -1,4 +1,4 @@
-import type {EmissionState, GeneratorMemory, Particle, ParticlePlay} from 'quarks.core';
+import type {EmissionState, GeneratorMemory, Particle, ParticlePlay, RandomSource} from 'quarks.core';
 import {Matrix4, Vector3} from 'quarks.core';
 import type {EmitterMatrix} from './emitterMatrix';
 import {EmitterMotion} from './EmitterMotion';
@@ -24,6 +24,8 @@ export class PlayEmission implements EmissionState {
     play?: ParticlePlay;
     /** Whether it emits nothing more. */
     ended = true;
+    /** What a seeded system rolls on for this play, from its seed on; the system's own source without. */
+    random?: RandomSource;
     /** What the system-level generators rolled for this play, see `EmissionController.memory`. */
     readonly memory: GeneratorMemory = [];
     /**

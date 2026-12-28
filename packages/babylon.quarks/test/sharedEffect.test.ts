@@ -422,6 +422,29 @@ describe('SharedEffect', () => {
         expect(carried.root.parent).toBe(parent);
     });
 
+    it('emits the same for each play of a seeded system, whatever else plays', () => {
+        const shared = share(spark({...course, emissionOverDistance: new ConstantValue(0)}), spark({seed: 9}));
+        const films = [0, 1, 2].map(() => [] as string[][]);
+        const plays: EffectPlay[] = [];
+        for (let i = 0; i < 40; i++) {
+            if (i % 5 === 0 && plays.length < films.length) {
+                plays.push(shared.play(at(plays.length * 10)));
+            }
+            stage.run(1);
+            plays.forEach((play, p) => {
+                const particles: string[] = [];
+                play.forEachParticle(({position, startSize, life, age}) =>
+                    particles.push([...position.toArray([]), startSize.x, life, age].map((n) => n.toFixed(4)).join())
+                );
+                // The dead make room for others in an order that hangs on all the plays.
+                films[p].push(particles.sort());
+            });
+        }
+        expect(films[0].some((particles) => particles.length > 5)).toBe(true);
+        expect(films[1]).toEqual(films[0].slice(0, 35));
+        expect(films[2]).toEqual(films[0].slice(0, 30));
+    });
+
     it('starts a play where its node is by its first step, as a copy does', () => {
         const trails = [true, false].map((asCopy) => {
             const at = makeStage();

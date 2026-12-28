@@ -1988,8 +1988,7 @@ export class ParticleSystem implements IParticleSystem {
         this.clock.setStartDelay(this.plays === null ? this.rollGenerators() : 0);
     }
 
-    private rollGenerators(memory?: GeneratorMemory): number {
-        const rng = this.rng;
+    private rollGenerators(memory?: GeneratorMemory, rng = this.rng): number {
         const previous = rng === undefined ? undefined : setRandomSource(rng);
         try {
             return this.emission.rollGenerators(memory);
@@ -2024,8 +2023,9 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Rolls `emission` for a play about to start; {@link _addPlay} starts it. @internal */
     _rollPlay(emission: PlayEmission, play: ParticlePlay): void {
+        emission.random = this.seedValue === undefined ? undefined : createSeededRandom(this.seedValue);
         // A sub emitter's target emits for its parents' particles alone, by what it rolls here.
-        emission.begin(play, this.rollGenerators(emission.memory), !this.onlyUsedByOther);
+        emission.begin(play, this.rollGenerators(emission.memory, emission.random), !this.onlyUsedByOther);
     }
 
     /** @internal */
@@ -2275,7 +2275,17 @@ export class ParticleSystem implements IParticleSystem {
                 continue;
             }
             this.standIn(emission);
-            this.emission.emit(delta, emission, emission.frame);
+            const {random} = emission;
+            if (random === undefined) {
+                this.emission.emit(delta, emission, emission.frame);
+            } else {
+                const previous = setRandomSource(random);
+                try {
+                    this.emission.emit(delta, emission, emission.frame);
+                } finally {
+                    setRandomSource(previous);
+                }
+            }
             if (!this.emission.hasPendingEmission(emission)) {
                 emission.ended = true;
             }
@@ -2510,7 +2520,8 @@ export class ParticleSystem implements IParticleSystem {
      * current one, unless a frame interpolates (see {@link update}).
      */
     private simulateStep(delta: number, emitterMatrix: Matrix4 = this.emitter.matrixWorld): void {
-        const rng = this.rng;
+        // A play alone rolls all on its own, as a copy would.
+        const rng = this.plays?.length === 1 ? this.plays[0].random : this.rng;
         if (rng === undefined) {
             this.stepOnce(delta, emitterMatrix);
             return;
