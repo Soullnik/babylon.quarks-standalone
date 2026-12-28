@@ -5,6 +5,7 @@ import {
     GeneratorMemory,
     Matrix3,
     Matrix4,
+    Noise,
     Particle,
     ParticleStore,
     Quaternion,
@@ -20,6 +21,7 @@ import {
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+import {stopTurning} from './integrate';
 
 /**
  * Start values that replace what the system's generators roll, for every particle of one
@@ -162,6 +164,11 @@ export class ParticleSpawner {
      */
     spawn(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
         const system = this.system;
+        const gpu = system._simulation.current();
+        if (gpu !== undefined) {
+            gpu.spawn(count, emissionState, matrix, overrides);
+            return;
+        }
         const translation = tempV;
         const scale = tempV2;
         // decompose writes tempQ, so no separate setFromRotationMatrix is needed.
@@ -276,12 +283,10 @@ export class ParticleSpawner {
                         // store's quaternion column; the value is overwritten below.
                         sprite.rotation = IDENTITY_QUATERNION;
                     }
-                    // A recycled particle can still carry the turn of whatever
+                    // A recycled particle's row can still carry the turn of whatever
                     // it was last time; the renderer would draw a fraction of it
                     // before any behavior has had a chance to say otherwise.
-                    if (sprite.angularVelocity instanceof Quaternion) {
-                        sprite.angularVelocity.set(0, 0, 0, 1);
-                    }
+                    stopTurning(system.store, (particle as StoreBackedParticle).storeIndex);
                     if (startRotationIsRotation) {
                         (startRotation as RotationGenerator).genValue(
                             particle.memory,
@@ -388,6 +393,7 @@ export class ParticleSpawner {
                 const row = (particle as StoreBackedParticle).storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
                 customData.fill(0, row, row + ParticleStore.CUSTOM_DATA_STRIDE);
             }
+            Noise._forget(particle, behaviors);
             for (let j = 0; j < behaviorCount; j++) {
                 behaviors[j].initialize(particle, system);
             }

@@ -345,7 +345,9 @@ export class EmitSubParticleSystem implements Behavior {
         const target = this.target;
         if (target !== undefined && !target.ringBufferActive) {
             const particles = target.particles;
-            for (let i = 0; i < target.particleNum; i++) {
+            // A target simulated on the GPU has none here, and none that live in their parent's frame.
+            const count = Math.min(target.particleNum, particles.length);
+            for (let i = 0; i < count; i++) {
                 const particle = particles[i] as Particle;
                 if (particle.parentMatrix !== undefined && frames.has(particle.parentMatrix)) {
                     particle.life = Math.min(particle.life, particle.age + DYING_LIFE);

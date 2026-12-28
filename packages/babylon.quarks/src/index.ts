@@ -291,6 +291,7 @@ export type {
     RingBufferMode,
     RotationAxis,
     ScalingMode,
+    SimulationTarget,
     StopAction,
 } from './ParticleSystem';
 export type {ProgramCompiledInfo, WarmUpOptions, WarmUpReport} from './programCache';

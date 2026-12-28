@@ -14,11 +14,14 @@ import {EmitSubParticleSystem, IParticleSystem, Vector3} from 'quarks.core';
 import {batchSettingsEqual, shaderKeyEqual, storedBatchSettings} from './batchKey';
 import {DrawOrder} from './drawOrder';
 import {envAtlasPending} from './envAtlas';
+import type {GpuSimulation} from './gpu/GpuSimulation';
+import {GpuSpriteBatch} from './gpu/GpuSpriteBatch';
 import type {ParticleEmitter} from './ParticleEmitter';
 import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 import {SpriteBatch} from './SpriteBatch';
+import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
 import {
     defaultMeshLighting,
@@ -304,6 +307,18 @@ export class BatchedRenderer extends TransformNode {
     private readonly programs = new ProgramCache();
 
     /**
+     * Where the systems that leave {@link ParticleSystem.simulationTarget} unset are simulated:
+     * `'cpu'`, the default, `'gpu'` or `'auto'`. One switch for a whole scene; a system that cannot
+     * run on the GPU stays on the CPU, tells why in {@link ParticleSystem.simulationFallbackReasons},
+     * and says nothing in the console, as it was not asked for by itself. Can be changed at any
+     * time; the particles alive in the systems that move are dropped. A system that has particles
+     * from {@link ParticleSystem.emitParticles} when it is added simulated them on the CPU, for want
+     * of a renderer, and stays there until they are gone, unless it goes on emitting others: add it
+     * first, or give it a target of its own.
+     */
+    simulationTarget: SimulationTarget = 'cpu';
+
+    /**
      * Whether systems whose {@link ParticleSystem.cullingMode} is not
      * `'always'` are tested against the active cameras each frame and paused
      * while unseen. Off, every system simulates every frame; the batches' own
@@ -438,6 +453,7 @@ export class BatchedRenderer extends TransformNode {
             previous.deleteSystem(system);
         }
         particleSystem._renderer = this;
+        particleSystem._simulation.joins(previous === undefined);
         // Added again after its settings changed: out of the old batch first, so it lands in the
         // one that matches now rather than in both.
         this.removeFromBatch(system);
@@ -500,16 +516,21 @@ export class BatchedRenderer extends TransformNode {
             return;
         }
         const system = particleSystem as IParticleSystem;
-        const index = this.batchIndexFor(particleSystem.getRendererSettings());
+        const onGpu = particleSystem._simulation.current() !== undefined;
+        const index = this.batchIndexFor(particleSystem.getRendererSettings(), onGpu);
         this.batchList[index].addSystem(system);
         this.batchIndexOf.set(system, index);
     }
 
     /** The index of the batch that draws `settings`, created when none does. */
-    private batchIndexFor(settings: VFXBatchSettings): number {
+    private batchIndexFor(settings: VFXBatchSettings, onGpu: boolean): number {
         const stored = storedBatchSettings(settings);
         for (let i = 0; i < this.batchList.length; i++) {
-            if (batchSettingsEqual(this.batchList[i].settings, stored)) {
+            const batch = this.batchList[i];
+            if (
+                batchSettingsEqual(batch.settings, stored) &&
+                (batch instanceof GpuSpriteBatch ? onGpu && batch.vacant : !onGpu)
+            ) {
                 return i;
             }
         }
@@ -525,7 +546,7 @@ export class BatchedRenderer extends TransformNode {
             case RenderMode.HorizontalBillBoard:
             case RenderMode.StretchedBillBoard:
             case RenderMode.Beam:
-                batch = new SpriteBatch(settings, scene, this.depth);
+                batch = new (onGpu ? GpuSpriteBatch : SpriteBatch)(settings, scene, this.depth);
                 break;
             default:
                 throw new Error(`Unsupported render mode: ${settings.renderMode}`);
@@ -607,8 +628,21 @@ export class BatchedRenderer extends TransformNode {
             }
             return asked.names;
         };
+        const simulating: GpuSimulation[] = [];
         const askFor = (system: ParticleSystem): void => {
-            const batch = this.batchList[this.batchIndexFor(system.getRendererSettings())];
+            if (!this._holds(system)) {
+                // One in no renderer yet is warmed up for where it will run in this one.
+                system._simulation.warmsUp(this);
+            }
+            const simulation = system._simulation.current();
+            if (simulation !== undefined) {
+                simulating.push(simulation);
+            }
+            // One that draws alone has its batch already; the others share one of their settings.
+            const index =
+                (simulation && this.batchIndexOf.get(system)) ??
+                this.batchIndexFor(system.getRendererSettings(), simulation !== undefined);
+            const batch = this.batchList[index];
             if (batch.systems.size === 0) {
                 batch.hide();
             }
@@ -621,6 +655,10 @@ export class BatchedRenderer extends TransformNode {
                     for (const system of batch.systems) {
                         names.push((system as ParticleSystem).emitter.name);
                         given.push(system as ParticleSystem);
+                        const simulation = (system as ParticleSystem)._simulation.current();
+                        if (simulation !== undefined) {
+                            simulating.push(simulation);
+                        }
                     }
                 }
             } else {
@@ -652,7 +690,8 @@ export class BatchedRenderer extends TransformNode {
                     }
                 }
                 waiting = stillWaiting;
-                if (waiting.length === 0 && awaitingAtlas.length === 0 && allCompiled(effects)) {
+                const simulationsReady = simulating.every((simulation) => simulation.poll() !== 'loading');
+                if (waiting.length === 0 && awaitingAtlas.length === 0 && allCompiled(effects) && simulationsReady) {
                     break;
                 }
                 // A timer rather than frames: a hidden page draws none and would never finish.
@@ -729,6 +768,11 @@ export class BatchedRenderer extends TransformNode {
         return removed;
     }
 
+    /** Whether `system` is one of the renderer's: it knows its last renderer when it is in none. @internal */
+    _holds(system: IParticleSystem): boolean {
+        return this.slotOf.has(system);
+    }
+
     /** Detaches a system from its batch, leaving the renderer's system list alone. */
     private removeFromBatch(system: IParticleSystem): boolean {
         const batchIndex = this.batchIndexOf.get(system);
@@ -738,6 +782,18 @@ export class BatchedRenderer extends TransformNode {
         this.batchList[batchIndex].removeSystem(system);
         this.batchIndexOf.delete(system);
         return true;
+    }
+
+    /**
+     * Has a system that moved between the CPU and the GPU drawn by a batch for where it is now. At
+     * once, as a paused system goes through no update that would. One in no batch gets the right
+     * one when it is put in one.
+     * @internal
+     */
+    _simulationMoved(system: ParticleSystem): void {
+        if (this.batchIndexOf.has(system)) {
+            this.updateSystem(system);
+        }
     }
 
     /**
@@ -761,12 +817,15 @@ export class BatchedRenderer extends TransformNode {
         if (batchIndex !== undefined) {
             const batch = this.batchList[batchIndex];
             const settings = storedBatchSettings((system as ParticleSystem).getRendererSettings());
+            const onGpu = (system as ParticleSystem)._simulation.simulation !== undefined;
             if (
                 batch.systems.size === 1 &&
                 shaderKeyEqual(batch.settings, settings) &&
+                batch instanceof GpuSpriteBatch === onGpu &&
                 // A batch that already draws with these values takes the system instead, so two
-                // batches never hold the same settings.
-                !this.batchList.some((other) => other !== batch && batchSettingsEqual(other.settings, settings))
+                // batches never hold the same settings. One drawn from the GPU has its batch alone.
+                (onGpu ||
+                    !this.batchList.some((other) => other !== batch && batchSettingsEqual(other.settings, settings)))
             ) {
                 batch.applyLiveSettings(settings);
                 return;
@@ -1019,6 +1078,13 @@ export class BatchedRenderer extends TransformNode {
 
     /** Rebuild instance buffers from current particle state without advancing simulation. */
     refreshBatches(): void {
+        for (let i = 0; i < this.batchList.length; i++) {
+            const batch = this.batchList[i];
+            if (batch instanceof GpuSpriteBatch) {
+                // Before any batch is filled, as the system may go to another one.
+                batch.edited?._applyRenderSettings();
+            }
+        }
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
         const scene = this.getScene();
         const camera = scene.activeCameras?.[0] ?? scene.activeCamera;

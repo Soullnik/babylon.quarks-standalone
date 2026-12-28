@@ -134,10 +134,18 @@ export type StopAction = 'none' | 'disable' | 'destroy';
  * without `particleDied`. Particles are replaced oldest first in the order they were emitted;
  * switching a mode on in a system whose particles have already died in a different order
  * replaces them in row order the first time round. `'oldestInFront'` and `'youngestInFront'`
- * sorting reads age, so a looping particle sorts by its age in the loop. Applies in every
- * render mode but Trail, whose particles always die at the end of their life.
+ * sorting reads age, so a looping particle sorts by its age in the loop. In a system simulated
+ * on the GPU, switching a mode on or off, or setting or clearing `maxParticles` with one on, drops
+ * the particles alive. Applies in every render mode but Trail, whose particles always die at the
+ * end of their life.
  */
 export type RingBufferMode = 'disabled' | 'pauseUntilReplaced' | 'loopUntilReplaced';
+
+/**
+ * Where a system's particles are simulated (Niagara's Sim Target): `'cpu'`, `'gpu'`, or `'auto'`,
+ * the GPU for a system whose emission gives it enough particles to be faster there.
+ */
+export type SimulationTarget = 'cpu' | 'gpu' | 'auto';
 
 /**
  * What the emitter's scale does to the system, as Unity's Scaling Mode, in world and local space
@@ -382,6 +390,8 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     rotationAxis?: RotationAxis;
     /** Seed for this system's own random generator, see {@link ParticleSystem.seed}. Default none. */
     seed?: number;
+    /** Where the particles are simulated, see {@link ParticleSystem.simulationTarget}. Default the renderer's. */
+    simulationTarget?: SimulationTarget;
     /** Draw order within the batch, see {@link ParticleSystem.sortMode}. Default `'none'`. */
     sortMode?: SortMode;
     /** Which faces a mesh particle draws, see {@link ParticleSystem.renderFace}. Default `'both'`. */

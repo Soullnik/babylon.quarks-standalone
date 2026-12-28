@@ -382,6 +382,27 @@ describe('GridEmitter sampling', () => {
         shape.row = 1;
         expect(cells(shape, 2)).toEqual(['0,0', '0,0']);
     });
+
+    it('hands out the cells of particles placed elsewhere, in the same turn', () => {
+        const grid = () => new GridEmitter({width: 3, height: 2, column: 3, row: 2, sampling: GridSampling.Sequential});
+        const all = cells(grid(), 6);
+        for (const [taken, more] of [
+            [0, 1],
+            [2, 5],
+            [6, 0],
+            [7, 3],
+            [20, 1],
+        ]) {
+            const shape = grid();
+            expect(shape._takeCells(taken, 6)).toBe(0);
+            // The particles it places itself go on from there.
+            expect(cells(shape, 1)).toEqual([all[taken % 6]]);
+            expect(shape._takeCells(more, 6)).toBe((taken + 1) % 6);
+            expect(cells(shape, 1)).toEqual([all[(taken + 1 + more) % 6]]);
+            shape.reset();
+            expect(shape._takeCells(1, 6)).toBe(0);
+        }
+    });
 });
 
 describe('the shape registry', () => {

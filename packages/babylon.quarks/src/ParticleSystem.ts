@@ -41,10 +41,12 @@ import {
 import {BatchedRenderer, VFXBatchSettings} from './BatchedRenderer';
 import {ensureEnvAtlasFromCube, getCachedEnvAtlas} from './envAtlas';
 import {ensureTriangleIndices} from './geometryUtil';
+import {SimulationHost} from './gpu/SimulationHost';
 import {disposeEmitterForSystem, ParticleEmitter} from './ParticleEmitter';
 import {BehaviorPlan} from './system/BehaviorPlan';
 import {BoundsTracker} from './system/BoundsTracker';
 import {burstInterval, burstWaveCount, EmissionController} from './system/EmissionController';
+import {EmitQueue} from './system/EmitQueue';
 import {EventDispatcher} from './system/EventDispatcher';
 import {
     DEFAULT_INDICES,
@@ -84,6 +86,7 @@ import {
     validRingBufferMode,
     validRotationAxis,
     validScalingMode,
+    validSimulationTarget,
     validSoftFade,
     validSortingFudge,
     validSortMode,
@@ -138,6 +141,7 @@ import type {
     RingBufferMode,
     RotationAxis,
     ScalingMode,
+    SimulationTarget,
     StopAction,
 } from './system/types';
 
@@ -153,6 +157,7 @@ export type {
     RingBufferMode,
     RotationAxis,
     ScalingMode,
+    SimulationTarget,
     StopAction,
 } from './system/types';
 
@@ -338,7 +343,7 @@ export class ParticleSystem implements IParticleSystem {
     liveCount = 0;
     /** Set by {@link pause}: the renderer skips the system's simulation while true. */
     paused: boolean;
-    /** The particle pool; the first {@link particleNum} are alive. */
+    /** The particle pool; the first {@link particleNum} are alive. Empty while the system runs on the GPU, see {@link simulationTarget}. */
     readonly particles: Array<Particle>;
     /**
      * Column storage shared by this system's particles.
@@ -397,6 +402,60 @@ export class ParticleSystem implements IParticleSystem {
     private readonly behaviorPlan = new BehaviorPlan();
     /** @internal **/
     _renderer?: BatchedRenderer;
+    /** Whether the system runs on the CPU or the GPU, and its simulation there. @internal */
+    readonly _simulation = new SimulationHost(this);
+    /**
+     * Where the particles are simulated (Niagara's Sim Target): `'cpu'`; `'gpu'`, in compute
+     * shaders, which carries hundreds of thousands of particles where the CPU carries thousands; or
+     * `'auto'`, the GPU when the system's emission makes it faster there. Unset, the default, takes
+     * {@link BatchedRenderer.simulationTarget}, which is `'cpu'`.
+     *
+     * `'auto'` goes by how many particles the rate and the bursts keep alive at once. It chooses when
+     * the system starts and at each {@link restart}, and stays with that in between. Particles that
+     * come by distance, from {@link emitParticles} or from a parent system are not known beforehand
+     * and count as none: tell a system that lives on those `'gpu'`. How many it takes may change
+     * between versions of the library.
+     *
+     * The effect looks the same on either: the same behaviors, shapes, generators and render modes
+     * run on the GPU, on Babylon's WebGPU engine. What cannot run there is simulated on the CPU
+     * whatever this says; {@link activeSimulationTarget} tells which it is and
+     * {@link simulationFallbackReasons} why. Those are the engines without compute shaders, the
+     * Trail render mode, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
+     * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
+     * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
+     * points (`ApplySequences`), and a sub emitter simulated in local space. A
+     * world-space sub emitter does run on the GPU, and its parent on the CPU. A system told `'gpu'`
+     * here, not by its renderer, that stays on the CPU for any other reason than the engine says so
+     * in the console, once. It moves to the GPU when what kept it on the CPU is gone and no
+     * particles are lost for good by that: at once if it loops and emits at a rate, or else once
+     * it has no particles or starts over. One on `'auto'` moves when it next starts.
+     *
+     * On the GPU, {@link particles} is empty: the particles are never read back. {@link particleNum}
+     * counts them all the same, exactly, except that one a collision's `lifetimeLoss` ends early is
+     * counted to the end of its full life. The bounds culling reads are measured on the GPU and a
+     * few frames old. Particles are drawn in no particular order within the system. A {@link seed}
+     * replays the same effect there each time, though not the one it plays on the CPU.
+     *
+     * Can be changed at any time; the particles alive when the system moves are dropped. Behaviors,
+     * shapes and generators can be swapped and edited there as on the CPU, and the particles alive
+     * go on with the new ones; only a ring buffer that starts or ends (see
+     * {@link RingBufferMode}) drops them. Other types than before compile new shaders, for which the
+     * particles stand still for a few frames, or are out of sight if a render setting changed what is
+     * drawn of each. To change one every frame, edit it in place rather than replace it: a new object
+     * has the shaders written, if not compiled, again. A speed of `VelocityOverLife` or an amount of
+     * `Noise` that leaves 0 compiles others too, so animate it from a tiny value.
+     *
+     * While the first shaders compile the system runs unseen, for about a second at most; then it
+     * stands still until they are there, and emits nothing, not from {@link emitParticles} or a
+     * parent system either. A prewarmed system does so from the start. Should they not compile, it
+     * plays on the CPU: anew when nothing of it had been seen, but for what {@link clear},
+     * {@link endEmit} or a set {@link time} did to it meanwhile.
+     * {@link BatchedRenderer.warmUp} compiles them ahead.
+     *
+     * It is a choice of the host, not a part of the effect, and is not saved in the effect JSON;
+     * `clone()` copies it.
+     */
+    simulationTarget?: SimulationTarget;
 
     /**
      * Seconds into the current emission cycle. Setting it jumps emission to that point, as Unity's
@@ -419,6 +478,7 @@ export class ParticleSystem implements IParticleSystem {
         state.burstWaveIndex = 0;
         state.burstWaves = undefined;
         this.markBurstsBefore(seconds);
+        this._simulation.steered();
     }
 
     get time(): number {
@@ -1338,12 +1398,16 @@ export class ParticleSystem implements IParticleSystem {
      * this seed, and restarted with it on {@link restart}: the effect plays out
      * identically every time, on every machine running the same minor version —
      * for replays, lock-step multiplayer and reproducible tests. A minor may draw
-     * in a different order (see STABILITY.md). Systems this one emits into roll on
+     * in a different order (see STABILITY.md). That holds for the CPU: simulated on the GPU
+     * (see {@link simulationTarget}) the same seed gives another play than on the CPU, the same one
+     * each time on one device but rounded differently on another, so keep replays and lock-step
+     * peers on `simulationTarget: 'cpu'`. Systems this one emits into roll on
      * its generator too. Unset (the default), rolls come from the global source
      * (`setRandomSource` in quarks.core). Saved in the effect JSON when set.
      * The behaviors roll on the same generator, and the ones with their own
      * randomness (a `TurbulenceField`'s noise) are built from their own seed,
-     * so the whole effect is covered.
+     * so the whole effect is covered. A sub emitter simulated on the GPU does not roll on its
+     * parent's generator: give it a seed of its own and restart it together with the parent.
      */
     get seed(): number | undefined {
         return this.seedValue;
@@ -1358,6 +1422,7 @@ export class ParticleSystem implements IParticleSystem {
             this.emission.memory.length = 0;
             this.initSystemGenerators();
         }
+        this._simulation.reseed();
     }
 
     /**
@@ -1385,8 +1450,8 @@ export class ParticleSystem implements IParticleSystem {
      */
     static maxPrewarmSeconds = 10;
 
-    /** What the system draws covers, for culling. See {@link getWorldBounds}. */
-    private readonly bounds = new BoundsTracker();
+    /** What the system draws covers, for culling. See {@link getWorldBounds}. @internal */
+    readonly bounds = new BoundsTracker();
 
     constructor(parameters: ParticleSystemParameters) {
         this.sceneRef = parameters.scene;
@@ -1502,6 +1567,7 @@ export class ParticleSystem implements IParticleSystem {
         this.rotationAxis = validRotationAxis(parameters.rotationAxis);
         this.alignToDirection = parameters.alignToDirection === true;
         this.seed = parameters.seed;
+        this.simulationTarget = validSimulationTarget(parameters.simulationTarget);
         this.ensureMeshNormals();
 
         this.materialRef = parameters.material ?? null;
@@ -1673,6 +1739,9 @@ export class ParticleSystem implements IParticleSystem {
     clear(): void {
         this.liveCount = 0;
         this.bounds.valid = false;
+        this._simulation.simulation?.clear();
+        this._simulation.steered();
+        this._unseenEmits.clear();
         for (const behavior of this.behaviors) {
             if (behavior instanceof EmitSubParticleSystem) {
                 behavior.clearEmissions();
@@ -1719,6 +1788,10 @@ export class ParticleSystem implements IParticleSystem {
      */
     endEmit(): void {
         this.emitEnded = true;
+        if (this.looping || this.emissionState.time <= this.duration) {
+            // Before its time: it is the user's wish, not the end of the play.
+            this._simulation.steered(true);
+        }
         this.events.fire({type: 'emitEnd', particleSystem: this});
     }
 
@@ -1735,6 +1808,8 @@ export class ParticleSystem implements IParticleSystem {
      * looks again whether it is seen, and one that catches up first runs the time it owes, so the
      * new particles start at age 0. Called while the system steps, from its `particleDied`
      * listener, the particles are born once the step has ended, where the emitter was at the call.
+     * A system simulated on the GPU emits nothing while it stands still for its shaders, see
+     * {@link simulationTarget}.
      *
      * For particles placed from code: one where each hit lands, or a driver system whose
      * particles start sub emitters at chosen points and times.
@@ -1745,12 +1820,12 @@ export class ParticleSystem implements IParticleSystem {
         }
         const whole = Math.floor(count);
         this.emitter.computeWorldMatrix(true);
-        if (this.integrating) {
+        if (this._integrating) {
             // The pass removing the dead holds the live count and the store's arrays: a row added
             // now would be dropped when it writes the count back.
             const matrix = this.emitter.matrixWorld;
             const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
-            this.deferEmit(whole, matrix, overrides);
+            this.deferredEmits.add(whole, matrix, overrides);
             return;
         }
         if (this.clock.owesCatchUp) {
@@ -1772,83 +1847,40 @@ export class ParticleSystem implements IParticleSystem {
         state.time = this.emissionState.time;
         state.burstParticleIndex = 0;
         state.burstParticleCount = 0;
-        // Bounds measured before these particles would keep a system that pauses off screen
-        // paused while they are in view.
-        this.bounds.valid = false;
+        const simulation = this._simulation.current();
+        if (simulation === undefined) {
+            // Bounds measured before these particles would keep a system that pauses off screen
+            // paused while they are in view. On the GPU they are extended by where these start.
+            this.bounds.valid = false;
+        } else if (!simulation.started && !simulation.standsStill && simulation.poll() !== 'ready') {
+            this._unseenEmits.add(count, matrix, overrides);
+        }
         this.spawner.spawn(count, state, matrix, overrides);
     }
 
-    /** Keeps an {@link emitParticles} call made during a step for {@link flushDeferredEmits}. */
-    private deferEmit(count: number, matrix: Matrix4, overrides: SpawnOverrides | undefined): void {
-        const pool = this.deferredEmits;
-        let entry = pool[this.deferredEmitCount];
-        if (entry === undefined) {
-            entry = {
-                count: 0,
-                matrix: new Matrix4(),
-                hasOverrides: false,
-                overrides: {
-                    position: undefined,
-                    addShapePosition: false,
-                    velocity: undefined,
-                    worldPosition: undefined,
-                    worldVelocity: undefined,
-                    life: undefined,
-                    size: undefined,
-                    color: undefined,
-                },
-                position: new Vector3(),
-                velocity: new Vector3(),
-                worldPosition: new Vector3(),
-                worldVelocity: new Vector3(),
-                color: new Vector4(),
-            };
-            pool.push(entry);
+    /** Makes a queued {@link emitParticles} call. */
+    private readonly spawnQueued = (count: number, matrix: Matrix4, overrides: SpawnOverrides | undefined): void => {
+        if (!this.destroyed) {
+            this.spawnFromCode(count, matrix, overrides);
         }
-        this.deferredEmitCount++;
-        entry.count = count;
-        entry.matrix.copy(matrix);
-        entry.hasOverrides = overrides !== undefined;
-        if (overrides !== undefined) {
-            const kept = entry.overrides;
-            kept.addShapePosition = overrides.addShapePosition;
-            kept.position = overrides.position && entry.position.copy(overrides.position);
-            kept.velocity = overrides.velocity && entry.velocity.copy(overrides.velocity);
-            kept.worldPosition = overrides.worldPosition && entry.worldPosition.copy(overrides.worldPosition);
-            kept.worldVelocity = overrides.worldVelocity && entry.worldVelocity.copy(overrides.worldVelocity);
-            kept.life = overrides.life;
-            kept.size = overrides.size;
-            kept.color = overrides.color && entry.color.copy(overrides.color);
-        }
+    };
+
+    /** Makes the {@link emitParticles} calls again that went to the GPU and never got there. @internal */
+    _emitUnseen(): void {
+        this._unseenEmits.flush(this.spawnQueued);
     }
 
-    /** Spawns the {@link emitParticles} calls made during the step that just ended. */
-    private flushDeferredEmits(): void {
-        // Index by index: a spawned particle's behaviors may defer more, which then run too.
-        for (let i = 0; i < this.deferredEmitCount && !this.destroyed; i++) {
-            const entry = this.deferredEmits[i];
-            this.spawnFromCode(entry.count, entry.matrix, entry.hasOverrides ? entry.overrides : undefined);
-        }
-        this.deferredEmitCount = 0;
-    }
+    /** Whether a step is removing the dead, see {@link emitParticles}. @internal */
+    _integrating = false;
 
-    /** Whether a step is removing the dead, see {@link emitParticles}. */
-    private integrating = false;
+    /** Whether a step is running the behaviors on the particles. @internal */
+    _runsBehaviors = false;
 
-    /** {@link emitParticles} calls a step deferred, pooled; the first {@link deferredEmitCount} are due. */
-    private readonly deferredEmits: Array<{
-        count: number;
-        matrix: Matrix4;
-        hasOverrides: boolean;
-        overrides: SpawnOverrides;
-        position: Vector3;
-        velocity: Vector3;
-        worldPosition: Vector3;
-        worldVelocity: Vector3;
-        color: Vector4;
-    }> = [];
+    /** {@link emitParticles} calls made while a step removed the dead, for its end. */
+    private readonly deferredEmits = new EmitQueue();
 
-    private deferredEmitCount = 0;
+    /** The ones of this play that wait for kernels which may turn out not to compile. @internal */
+    readonly _unseenEmits = new EmitQueue();
 
     /** What {@link emitParticles} hands the spawner, in the emitter's axes. */
     private overridesFor(params: EmitParams, matrix: Matrix4): SpawnOverrides {
@@ -1964,6 +1996,7 @@ export class ParticleSystem implements IParticleSystem {
         this.destroyed = true;
         // Nothing updates a disposed system again, so its particles would never die.
         this.liveCount = 0;
+        this._simulation.dispose();
         if (this._renderer) this._renderer.deleteSystem(this);
         disposeEmitterForSystem(this.emitter);
         this.events.fire({type: 'destroy', particleSystem: this});
@@ -1975,11 +2008,15 @@ export class ParticleSystem implements IParticleSystem {
      * as `IntervalValue`, would otherwise read past the end and return NaN. A seeded system rolls
      * them on its own generator, so a restart replays the same rates, counts and delay.
      */
-    private initSystemGenerators(): void {
+    private initSystemGenerators(restarting = false): void {
         const rng = this.rng;
         const previous = rng === undefined ? undefined : setRandomSource(rng);
         try {
             this.clock.setStartDelay(this.emission.rollGenerators());
+            if (restarting) {
+                // A sweeping shape (Loop, PingPong) starts its arc over, and rolls its speed anew.
+                this.emitterShape.reset?.();
+            }
         } finally {
             if (rng !== undefined) {
                 setRandomSource(previous ?? null);
@@ -2021,19 +2058,23 @@ export class ParticleSystem implements IParticleSystem {
         this.emissionBursts.forEach((burst) => Object.assign(burst, normalizeBurst(burst)));
         this.emissionBursts.sort((a, b) => a.time - b.time);
         this.behaviors.forEach((behavior) => behavior.reset());
-        // A sweeping shape (Loop, PingPong) starts its arc over, so the replay is the same.
-        this.emitterShape.reset?.();
         this.emitEnded = false;
         this.finishedEventFired = false;
         this.stopActionPending = false;
         this.prewarmed = false;
-        this.initSystemGenerators();
+        this.initSystemGenerators(true);
         this.previousEmitterPos = undefined;
         this.previousEmitterMatrix = undefined;
         this.emitterVelocity.set(0, 0, 0);
+        this._simulation.restart();
     }
 
     private firstTimeUpdate = true;
+
+    /** Whether the system has yet to run its {@link prewarm}. @internal */
+    get _awaitsPrewarm(): boolean {
+        return this.looping && this.prewarm && !this.prewarmed;
+    }
 
     /**
      * Advances the system by `delta` seconds of host time.
@@ -2048,7 +2089,11 @@ export class ParticleSystem implements IParticleSystem {
      * @internal
      */
     update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number) {
-        if (this.paused || this.destroyed) return;
+        if (this.destroyed) return;
+        if (this.paused) {
+            this._simulation.whilePaused();
+            return;
+        }
         const speed = this.playbackSpeed * this.timeDilationValue;
         delta = SimulationClock.frameSeconds(delta, speed);
 
@@ -2061,6 +2106,15 @@ export class ParticleSystem implements IParticleSystem {
             // Where the emitter goes while out of view is not motion to spread the frame of its
             // return over: that frame starts from wherever it is then.
             this.previousEmitterMatrix = undefined;
+            return;
+        }
+        const gpu = this._simulation.beginFrame();
+        if (gpu !== undefined && !gpu.makeRoom()) {
+            // Its kernels are still compiling and as many steps wait for them as may: time stops.
+            // Where the emitter goes meanwhile is neither motion nor a path to emit along.
+            this.previousEmitterPos = undefined;
+            this.previousEmitterMatrix = undefined;
+            this.emissionState.previousWorldPos = undefined;
             return;
         }
         if (this.clock.owesCatchUp) {
@@ -2088,15 +2142,16 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
 
-        if (this.looping && this.prewarm && !this.prewarmed) {
+        if (this._awaitsPrewarm) {
+            if (gpu !== undefined && gpu.poll() !== 'ready') {
+                // More steps than can wait for the kernels.
+                return;
+            }
             this.runPrewarm();
             if (this.paused || this.destroyed) return;
         }
 
-        if (this.neededToUpdateRender) {
-            if (this._renderer) this._renderer.updateSystem(this);
-            this.neededToUpdateRender = false;
-        }
+        this._applyRenderSettings();
 
         const emitterElements = this.emitter.matrixWorld.elements;
         this.tempEmitterPos.set(emitterElements[12], emitterElements[13], emitterElements[14]);
@@ -2158,13 +2213,22 @@ export class ParticleSystem implements IParticleSystem {
         }
     }
 
+    /** Has the simulation and the renderer take up render settings changed since they last did. @internal */
+    _applyRenderSettings(): void {
+        if (this.neededToUpdateRender) {
+            this._simulation.renderSettingsChanged();
+            this._renderer?.updateSystem(this);
+            this.neededToUpdateRender = false;
+        }
+    }
+
     /** Runs the steps a system missed while culled, as many as fit before `deadline`. */
     private catchUp(deadline: number): void {
         let steps = this.clock.takeCatchUpSteps();
         while (steps-- > 0) {
             this.simulateStep(SIMULATION_STEP);
             if (this.paused || this.destroyed) break;
-            if (steps > 0 && performance.now() >= deadline) {
+            if (steps > 0 && (performance.now() >= deadline || this._simulation.simulation?.makeRoom() === false)) {
                 break;
             }
         }
@@ -2226,7 +2290,8 @@ export class ParticleSystem implements IParticleSystem {
      * particles, or none have been measured yet; the caller should then treat
      * it as visible. Measured in full every few simulated steps and carried,
      * padded for the motion since, in between: conservative, and at most a
-     * frame behind the display.
+     * frame behind the display. On the GPU (see {@link simulationTarget}) the
+     * measurement is a few frames old when it arrives, and padded for those too.
      */
     getWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
         if (!this.bounds.toWorld(min, max, this.emitter)) {
@@ -2326,6 +2391,35 @@ export class ParticleSystem implements IParticleSystem {
         this.bounds.setWorld(minX, minY, minZ, maxX, maxY, maxZ, padding, followsEmitter ? this.emitter : undefined);
     }
 
+    /** Where the system runs now: {@link simulationTarget}, once the system can run there. */
+    get activeSimulationTarget(): 'cpu' | 'gpu' {
+        return this._simulation.simulation === undefined ? 'cpu' : 'gpu';
+    }
+
+    /**
+     * Why a system told to run on the GPU runs on the CPU, one phrase for each thing in the way;
+     * empty for one that runs where it was told. Known from the system's first update on. Written
+     * for people to read: the wording may change between versions.
+     */
+    get simulationFallbackReasons(): readonly string[] {
+        return this._simulation.reasons;
+    }
+
+    /** Whether something listens for each particle's death. @internal */
+    get _reportsDeaths(): boolean {
+        return this.events.has('particleDied');
+    }
+
+    /** Particles alive at once at the height of the system's own emission, roughly. @internal */
+    _expectedParticles(): number {
+        return this.emission.expectedParticles();
+    }
+
+    /** Whether the system goes on emitting at a rate, so that others follow particles it loses. @internal */
+    _refills(): boolean {
+        return this.emission.refills();
+    }
+
     /** Length of one simulation step, in seconds. See {@link simulationResidual}. */
     get simulationStep(): number {
         return SIMULATION_STEP;
@@ -2372,10 +2466,25 @@ export class ParticleSystem implements IParticleSystem {
 
     private stepOnce(delta: number, emitterMatrix: Matrix4): void {
         if (this.destroyed) return;
-        this.spawner.fitRing();
+        const simulation = this._simulation.current();
+        if (simulation === undefined) {
+            this.spawner.fitRing();
+        } else if (simulation.standsStill || !simulation.makeRoom()) {
+            // Time stops, in the middle of a frame too: what this step emits would be lost.
+            return;
+        }
         this.motionScale = this.measureMotionScale(emitterMatrix);
         if (!this.onlyUsedByOther) {
             this.emission.emit(delta, this.emissionState, emitterMatrix);
+        }
+        // Asked again: a listener of the emission's events may have changed what the system runs on.
+        const gpu = this._simulation.current();
+        if (gpu !== undefined) {
+            this.emitterShape.update(this, delta);
+            gpu.step(delta);
+            this.deferredEmits.flush(this.spawnQueued);
+            this.notifyFinished();
+            return;
         }
 
         const particles = this.particles;
@@ -2388,7 +2497,8 @@ export class ParticleSystem implements IParticleSystem {
         // Taken after emission on purpose: a particle born this step then starts from where it
         // was born rather than from whatever the row held before, and so is drawn at the emitter
         // instead of jumping.
-        const steps = this.behaviorPlan.steps(behaviors);
+        const isMesh = renderMode === RenderMode.Mesh;
+        const steps = this.behaviorPlan.steps(behaviors, isMesh, store, particles, particleCount);
         const snapshotSize = this.behaviorPlan.changesSize;
         const snapshotColor = this.behaviorPlan.changesColor;
         snapshotPreviousState(
@@ -2402,48 +2512,55 @@ export class ParticleSystem implements IParticleSystem {
         );
 
         this.emitterShape.update(this, delta);
-        runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store);
+        this._runsBehaviors = true;
+        try {
+            runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store);
+        } finally {
+            this._runsBehaviors = false;
+        }
 
-        const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;
+        const onDied = this._reportsDeaths ? this.fireParticleDied : undefined;
         // Read again: a behavior (a sub emitter aimed at this system) may have spawned more.
         let liveParticleCount = this.particleNum;
-        this.integrating = true;
-        if (!isTrailMode) {
-            liveParticleCount = integrateSprites(
-                delta,
-                particles,
-                store,
-                liveParticleCount,
-                snapshotSize,
-                snapshotColor,
-                this.bounds,
-                this,
-                onDied,
-                this.ringBufferStep()
-            );
-        } else {
-            // Trails: the newborn collapse, then motion, then the trail history,
-            // then removal, each over the particle objects the history lives on.
-            const trailSettings = this.rendererEmitterSettings as TrailSettings;
-            collapseTrailNewborns(store, particleCount, snapshotSize, snapshotColor);
-            moveTrails(
-                delta,
-                particles,
-                store,
-                particleCount,
-                Boolean(trailSettings.followLocalOrigin),
-                this.worldSpace,
-                emitterMatrix
-            );
-            recordTrailHistory(particles, particleCount, trailSettings, this.worldSpace, emitterMatrix);
-            liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied);
+        this._integrating = true;
+        try {
+            if (!isTrailMode) {
+                liveParticleCount = integrateSprites(
+                    delta,
+                    particles,
+                    store,
+                    liveParticleCount,
+                    snapshotSize,
+                    snapshotColor,
+                    this.bounds,
+                    this,
+                    onDied,
+                    this._ringBufferStep()
+                );
+            } else {
+                // Trails: the newborn collapse, then motion, then the trail history,
+                // then removal, each over the particle objects the history lives on.
+                const trailSettings = this.rendererEmitterSettings as TrailSettings;
+                collapseTrailNewborns(store, particleCount, snapshotSize, snapshotColor);
+                moveTrails(
+                    delta,
+                    particles,
+                    store,
+                    particleCount,
+                    Boolean(trailSettings.followLocalOrigin),
+                    this.worldSpace,
+                    emitterMatrix
+                );
+                recordTrailHistory(particles, particleCount, trailSettings, this.worldSpace, emitterMatrix);
+                liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied);
+            }
+            // A particleDied listener may have disposed the system, which drops every particle.
+            this.liveCount = this.destroyed ? 0 : liveParticleCount;
+        } finally {
+            // A listener that throws must not leave every later emitParticles() waiting for a step's end.
+            this._integrating = false;
         }
-        // A particleDied listener may have disposed the system, which drops every particle.
-        this.liveCount = this.destroyed ? 0 : liveParticleCount;
-        this.integrating = false;
-        if (this.deferredEmitCount > 0) {
-            this.flushDeferredEmits();
-        }
+        this.deferredEmits.flush(this.spawnQueued);
         this.notifyFinished();
     }
 
@@ -2513,8 +2630,8 @@ export class ParticleSystem implements IParticleSystem {
         event.particle = undefined;
     };
 
-    /** The ring buffer step for {@link integrateSprites}, or undefined when particles die by age. */
-    private ringBufferStep(): RingBufferStep | undefined {
+    /** The ring buffer step for {@link integrateSprites}, or undefined when particles die by age. @internal */
+    _ringBufferStep(): RingBufferStep | undefined {
         if (!this.ringBufferActive) {
             return undefined;
         }
@@ -2580,7 +2697,7 @@ export class ParticleSystem implements IParticleSystem {
      * entries the result names by uuid; give the same `metaData` to every system of a document so
      * shared ones are written once. The material entry holds live Babylon objects, so to write a
      * file use `serializeEffect`, which turns them into plain data. Runtime-only state
-     * (`tint`, `beamEnd`, the playing time) is not written.
+     * (`tint`, `beamEnd`, `simulationTarget`, the playing time) is not written.
      */
     toJSON(metaData?: BabylonMetaData | string): ParticleSystemJSONParameters {
         return particleSystemToJSON(this, metaData);
@@ -2705,6 +2822,7 @@ export class ParticleSystem implements IParticleSystem {
             copy.tint = this.tint;
         }
         copy.emissionMultiplier = this.emissionMultiplier;
+        copy.simulationTarget = this.simulationTarget;
         const beamEnd = this.beamEnd;
         if (beamEnd) {
             // A node the beam follows stays the same node. A point is copied by value: a Babylon

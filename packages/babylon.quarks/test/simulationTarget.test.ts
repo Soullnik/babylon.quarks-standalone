@@ -1,0 +1,2023 @@
+import {Constants} from '@babylonjs/core/Engines/constants';
+import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {Texture} from '@babylonjs/core/Materials/Textures/texture';
+import {Mesh} from '@babylonjs/core/Meshes/mesh';
+import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
+import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
+import {Scene} from '@babylonjs/core/scene';
+import {
+    ApplyCollision,
+    ApplyForce,
+    ApplySequences,
+    AxisAngleGenerator,
+    Behavior,
+    Bezier,
+    ColorOverLife,
+    ConstantColor,
+    ConstantValue,
+    createSeededRandom,
+    EmitSubParticleSystem,
+    Gradient,
+    InheritVelocity,
+    IntervalValue,
+    PiecewiseBezier,
+    PointEmitter,
+    RandomBetweenCurves,
+    Rotation3DOverLife,
+    RotationOverLife,
+    setRandomSource,
+    ShapeJSON,
+    SizeOverLife,
+    SpriteParticle,
+    SubParticleEmitMode,
+    Vector3,
+    Vector3Function,
+    Vector4,
+} from 'quarks.core';
+import type {BurstParameters} from '../src';
+import {BatchedRenderer} from '../src/BatchedRenderer';
+import * as devices from '../src/gpu/ComputeDevice';
+import {GpuSpriteBatch} from '../src/gpu/GpuSpriteBatch';
+import {MeshSurfaceEmitter} from '../src/MeshSurfaceEmitter';
+import {ParticleEmitter} from '../src/ParticleEmitter';
+import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {QuarksLoader} from '../src/QuarksLoader';
+import {serializeEffect} from '../src/QuarksSerializer';
+import {SpriteBatch} from '../src/SpriteBatch';
+import {RenderMode} from '../src/VFXBatch';
+import {computeModules, FakeComputeEngine, loadCompute, particlesOf} from './fakeCompute';
+import {emptyMeta} from './internals';
+
+/**
+ * Where a system is simulated, as its user sees it: what `simulationTarget` asks for, what the
+ * system runs on and why, and what becomes of its particles and its batch when that changes. The
+ * GPU is the fake one of fakeCompute.ts; what the kernels compute is compared with the CPU on a
+ * real one by the parity page.
+ */
+const STEP = 1 / 60;
+let engine: FakeComputeEngine;
+let scene: Scene;
+let renderer: BatchedRenderer;
+let warn: jest.SpyInstance;
+
+beforeEach(async () => {
+    engine = new FakeComputeEngine();
+    scene = new Scene(engine);
+    renderer = new BatchedRenderer('effects', scene);
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await loadCompute(engine);
+});
+
+afterEach(() => {
+    expect(engine.gpu.problems).toEqual([]);
+    warn.mockRestore();
+    scene.dispose();
+    engine.dispose();
+});
+
+const burst = (count: number, time = 0): BurstParameters => ({
+    time,
+    count: new ConstantValue(count),
+    cycle: 1,
+    interval: 0,
+    probability: 1,
+});
+
+/** Sixty particles a second that live for half of one, on the target the renderer says. */
+function system(parameters: Partial<ParticleSystemParameters> = {}): ParticleSystem {
+    return new ParticleSystem({
+        scene,
+        duration: 1,
+        looping: true,
+        startLife: new ConstantValue(0.5),
+        startSpeed: new ConstantValue(1),
+        startSize: new ConstantValue(1),
+        startColor: new ConstantColor(new Vector4(1, 1, 1, 1)),
+        emissionOverTime: new ConstantValue(60),
+        shape: new PointEmitter(),
+        ...parameters,
+    });
+}
+
+const seconds = (value: number) => new ConstantValue(value);
+
+const onGpu = (parameters: Partial<ParticleSystemParameters> = {}) => system({simulationTarget: 'gpu', ...parameters});
+
+/** Adds a system to the renderer and returns it. */
+function play(ps: ParticleSystem): ParticleSystem {
+    renderer.addSystem(ps);
+    return ps;
+}
+
+function frames(count: number): void {
+    for (let i = 0; i < count; i++) {
+        renderer.update(STEP);
+        engine.endFrame();
+    }
+}
+
+/** The batch that draws `ps`. */
+const batchOf = (ps: ParticleSystem) => renderer.batches.find((batch) => batch.systems.has(ps));
+
+/** Buffers of the simulations that are still on the GPU. */
+const buffers = () => engine.gpu.liveBuffers.map((buffer) => buffer.label);
+
+/** Slows particles down; a behavior from outside the library. */
+class Drag implements Behavior {
+    type = 'Drag';
+    initialize(): void {}
+    update(particle: SpriteParticle, delta: number): void {
+        particle.velocity.multiplyScalar(1 - delta);
+    }
+    frameUpdate(): void {}
+    toJSON() {
+        return {type: this.type};
+    }
+    clone(): Behavior {
+        return new Drag();
+    }
+    reset(): void {}
+}
+
+/** A shape from outside the library. */
+class LineEmitter extends PointEmitter {
+    override type = 'line';
+    override toJSON(): ShapeJSON {
+        return {type: 'line'};
+    }
+}
+
+/** A generator from outside the library. */
+class Twice extends ConstantValue {
+    override genValue(): number {
+        return this.value * 2;
+    }
+}
+class Dawn extends Gradient {}
+class Stretch extends Vector3Function {}
+class Swing extends AxisAngleGenerator {}
+
+const ones = () => [new ConstantValue(1), new ConstantValue(1), new ConstantValue(1)] as const;
+
+describe('simulationTarget', () => {
+    it('is unset by default, takes the three targets and drops anything else', () => {
+        expect(system().simulationTarget).toBeUndefined();
+        for (const simulationTarget of ['cpu', 'gpu', 'auto'] as const) {
+            expect(system({simulationTarget}).simulationTarget).toBe(simulationTarget);
+        }
+        for (const wrong of ['GPU', '', 1, true, null, {}]) {
+            expect(system({simulationTarget: wrong as never}).simulationTarget).toBeUndefined();
+        }
+    });
+
+    it('is the CPU for anything that is not one of them, on the renderer too', () => {
+        renderer.simulationTarget = 'GPU' as never;
+        const ps = play(system());
+        const own = play(onGpu());
+        own.simulationTarget = true as never;
+        frames(1);
+        expect([ps.activeSimulationTarget, own.activeSimulationTarget]).toEqual(['cpu', 'cpu']);
+        expect(own.simulationFallbackReasons).toEqual([]);
+    });
+
+    it('is the renderer’s while unset, and that is the CPU until told otherwise', () => {
+        expect(renderer.simulationTarget).toBe('cpu');
+        const [follows, stays] = [play(system()), play(system({simulationTarget: 'cpu'}))];
+        const own = play(onGpu());
+        const targets = () => [follows, stays, own].map((ps) => ps.activeSimulationTarget);
+        expect(targets()).toEqual(['cpu', 'cpu', 'gpu']);
+
+        renderer.simulationTarget = 'gpu';
+        frames(1);
+        expect(targets()).toEqual(['gpu', 'cpu', 'gpu']);
+        renderer.simulationTarget = 'cpu';
+        frames(1);
+        expect(targets()).toEqual(['cpu', 'cpu', 'gpu']);
+
+        // And back to the renderer's once unset again.
+        own.simulationTarget = undefined;
+        frames(1);
+        expect(targets()).toEqual(['cpu', 'cpu', 'cpu']);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('is the one of the renderer the system is moved to', () => {
+        const other = new BatchedRenderer('other', scene);
+        other.simulationTarget = 'gpu';
+        const ps = play(system());
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        other.addSystem(ps);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(0);
+        expect(other.batches[0]).toBeInstanceOf(GpuSpriteBatch);
+        renderer.addSystem(ps);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(buffers()).toEqual([]);
+    });
+
+    it('holds for a system updated by hand, in no renderer', () => {
+        const unset = system();
+        const told = onGpu();
+        for (let i = 0; i < 10; i++) {
+            unset.update(STEP);
+            told.update(STEP);
+        }
+        expect(unset.activeSimulationTarget).toBe('cpu');
+        expect(told.activeSimulationTarget).toBe('gpu');
+        expect(told.particleNum).toBe(unset.particleNum);
+        expect(told.particleNum).toBeGreaterThan(0);
+    });
+
+    it('is copied by clone(), given to the constructor or set later', () => {
+        const ps = onGpu();
+        expect(ps.clone().simulationTarget).toBe('gpu');
+        ps.simulationTarget = 'auto';
+        expect(ps.clone().simulationTarget).toBe('auto');
+        ps.simulationTarget = undefined;
+        expect(ps.clone().simulationTarget).toBeUndefined();
+        const copy = (play(onGpu()).emitter.clone('copy') as ParticleEmitter).system as ParticleSystem;
+        expect(copy.simulationTarget).toBe('gpu');
+    });
+
+    it('is not a part of the effect: never written, and not read from a file that has it', () => {
+        const ps = play(onGpu());
+        frames(3);
+        const json = ps.toJSON(emptyMeta());
+        expect(json).not.toHaveProperty('simulationTarget');
+        expect(json).toEqual(system().toJSON(emptyMeta()));
+        const document = JSON.stringify(serializeEffect(ps.emitter));
+        expect(document).not.toContain('simulation');
+
+        const given = {...json, simulationTarget: 'gpu'};
+        expect(ParticleSystem.fromJSON(given, emptyMeta(), scene).simulationTarget).toBeUndefined();
+        const loaded = new QuarksLoader(scene).parse(JSON.parse(document)) as ParticleEmitter;
+        expect((loaded.system as ParticleSystem).simulationTarget).toBeUndefined();
+    });
+});
+
+describe('a system on the GPU', () => {
+    it('is there once added, keeps no particles on the CPU, and counts them as the CPU does', () => {
+        const parameters = {startLife: new ConstantValue(0.2), emissionBursts: [burst(7, 0.1)]};
+        const ps = play(onGpu(parameters));
+        const reference = play(system(parameters));
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        const counts = new Set<number>();
+        for (let i = 0; i < 90; i++) {
+            frames(1);
+            expect(ps.particleNum).toBe(reference.particleNum);
+            expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+            expect(ps.particles).toHaveLength(0);
+            counts.add(ps.particleNum);
+        }
+        expect(counts.size).toBeGreaterThan(5);
+        expect(renderer.liveParticleCount).toBe(2 * ps.particleNum);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('plays to its end and stops as on the CPU', () => {
+        const events: Record<string, string[]> = {cpu: [], gpu: []};
+        const systems = (['cpu', 'gpu'] as const).map((simulationTarget) => {
+            const ps = play(system({simulationTarget, looping: false, stopAction: 'destroy', prewarm: false}));
+            ps.addEventListener('finished', () => events[simulationTarget].push(`finished ${frame}`));
+            ps.addEventListener('destroy', () => events[simulationTarget].push(`destroy ${frame}`));
+            return ps;
+        });
+        let frame = 0;
+        for (; frame < 120; frame++) frames(1);
+        expect(events.gpu).toEqual(events.cpu);
+        expect(events.gpu).toHaveLength(2);
+        expect(systems.every((ps) => ps.isDisposed)).toBe(true);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('drops its particles on clear(), and starts over on restart()', () => {
+        const ps = play(onGpu());
+        frames(20);
+        const {particleNum} = ps;
+        ps.clear();
+        expect(ps.particleNum).toBe(0);
+        frames(1);
+        expect(ps.particleNum).toBeLessThan(3);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        ps.restart();
+        expect(ps.particleNum).toBe(0);
+        frames(20);
+        expect(ps.particleNum).toBe(particleNum);
+        expect(particlesOf(ps)).toHaveLength(particleNum);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+    });
+});
+
+describe('the random numbers of a system on the GPU', () => {
+    const quiet = {emissionOverTime: new ConstantValue(0), emissionBursts: [burst(3)]};
+    const seeds = (ps: ParticleSystem) => particlesOf(ps).map(({seed}) => seed);
+
+    it('are those of its seed in its first play too, whenever that is set', () => {
+        const first = play(onGpu({...quiet, seed: 5}));
+        const later = play(onGpu(quiet));
+        const changed = play(onGpu({...quiet, seed: 1}));
+        later.seed = changed.seed = 5;
+        frames(2);
+        const expected = seeds(first);
+        expect(new Set(expected).size).toBe(3);
+        for (const ps of [first, later, changed]) {
+            expect(seeds(ps)).toEqual(expected);
+            ps.restart();
+        }
+        frames(2);
+        for (const ps of [first, later, changed]) {
+            expect(seeds(ps)).toEqual(expected);
+        }
+    });
+
+    it('are others from a new seed on, for those not spawned yet', () => {
+        const lives = {startLife: new IntervalValue(0.1, 2), emissionBursts: [burst(200)], seed: 1};
+        engine.gpu.holdsCompiles = true;
+        const [ps, reference] = [play(onGpu({...quiet, ...lives})), play(onGpu({...quiet, ...lives}))];
+        frames(2);
+        ps.seed = 9;
+        engine.gpu.finishCompiles();
+        for (let i = 0; i < 100; i++) {
+            frames(1);
+            // The count is of the lives the GPU rolls too.
+            expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        }
+        expect(seeds(ps)).not.toEqual([]);
+        expect(ps.particleNum).toBeGreaterThan(0);
+        frames(200);
+        for (const each of [ps, reference]) {
+            each.emitParticles(4);
+        }
+        frames(1);
+        expect(seeds(ps)).not.toEqual(seeds(reference));
+    });
+
+    it('come from the source of the library without a seed', () => {
+        const rolled = () => {
+            setRandomSource(createSeededRandom(11));
+            try {
+                const ps = play(onGpu(quiet));
+                frames(2);
+                return seeds(ps);
+            } finally {
+                setRandomSource(null);
+            }
+        };
+        expect(rolled()).toEqual(rolled());
+    });
+});
+
+describe('an engine without compute shaders', () => {
+    const REASON = 'the engine has no compute shaders, which take WebGPU';
+
+    it('plays a system told to run on the GPU on the CPU, without a word', () => {
+        const webgl = new NullEngine();
+        const plain = new Scene(webgl);
+        const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+            jest.spyOn(console, method).mockImplementation(() => {})
+        );
+        const loads = computeModules.loads;
+        const effects = new BatchedRenderer('webgl', plain);
+        const play = (simulationTarget?: 'cpu' | 'gpu' | 'auto') => {
+            const ps = system({scene: plain, simulationTarget, seed: 5});
+            effects.addSystem(ps);
+            return ps;
+        };
+        const [cpu, gpu, auto, unset] = [play('cpu'), play('gpu'), play('auto'), play()];
+        effects.simulationTarget = 'gpu';
+        for (let i = 0; i < 30; i++) effects.update(STEP);
+        gpu.restart();
+        cpu.restart();
+        for (let i = 0; i < 30; i++) effects.update(STEP);
+
+        const state = (ps: ParticleSystem) =>
+            ps.particles.slice(0, ps.particleNum).map(({position, age}) => [position.x, position.y, position.z, age]);
+        expect(cpu.particleNum).toBeGreaterThan(20);
+        expect(state(gpu)).toEqual(state(cpu));
+        for (const ps of [cpu, gpu, auto, unset]) {
+            expect(ps.activeSimulationTarget).toBe('cpu');
+            expect(ps.simulationFallbackReasons).toEqual(ps === cpu ? [] : [REASON]);
+        }
+        // All share a batch, as without a word of the GPU.
+        expect(effects.batches).toHaveLength(1);
+        expect(computeModules.loads).toBe(loads);
+        for (const spy of spies) {
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        }
+        plain.dispose();
+        webgl.dispose();
+    });
+
+    it('is one on WebGPU without them, too', () => {
+        engine.getCaps().supportComputeShaders = false;
+        const ps = play(onGpu());
+        expect(ps.simulationFallbackReasons).toEqual([REASON]);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.simulationTarget = 'cpu';
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        expect(warn).not.toHaveBeenCalled();
+    });
+});
+
+/** Everything that keeps a system on the CPU, with the reason it gives. */
+const REJECTED: Array<[string, () => ParticleSystem, string]> = [
+    ['trails', () => onGpu({renderMode: RenderMode.Trail}), 'trails'],
+    ['a sort mode', () => onGpu({sortMode: 'distance'}), "sortMode 'distance'"],
+    [
+        'a listener of the particles’ deaths',
+        () => {
+            const ps = onGpu();
+            ps.addEventListener('particleDied', () => {});
+            return ps;
+        },
+        'a particleDied listener',
+    ],
+    [
+        'a behavior from outside the library',
+        () => onGpu({behaviors: [new Drag()]}),
+        'a behavior of its own kind (Drag)',
+    ],
+    [
+        'a shape from outside the library',
+        () => onGpu({shape: new LineEmitter()}),
+        'an emitter shape of its own kind (line)',
+    ],
+    [
+        'a start value from outside the library',
+        () => onGpu({startSpeed: new Twice(1)}),
+        'startSpeed: a generator of its own kind',
+    ],
+    [
+        'a behavior’s value from outside the library',
+        () => onGpu({behaviors: [new RotationOverLife(new Twice(1))]}),
+        'a value generator of its own kind (Twice)',
+    ],
+    [
+        'collisions with the host’s physics',
+        () => onGpu({behaviors: [new ApplyCollision({resolve: () => false}, 0.5)]}),
+        'ApplyCollision with a physics resolver',
+    ],
+    [
+        'a behavior’s colour from outside the library',
+        () => onGpu({behaviors: [new ColorOverLife(new Dawn())]}),
+        'a colour generator of its own kind (Dawn)',
+    ],
+    [
+        'a behavior’s vector from outside the library',
+        () => onGpu({behaviors: [new SizeOverLife(new Stretch(...ones()))]}),
+        'a vector generator of its own kind (Stretch)',
+    ],
+    [
+        'a behavior’s rotation from outside the library',
+        () =>
+            onGpu({
+                renderMode: RenderMode.Mesh,
+                behaviors: [new Rotation3DOverLife(new Swing(new Vector3(0, 1, 0), new ConstantValue(1)))],
+            }),
+        'a rotation generator of its own kind (Swing)',
+    ],
+    [
+        'a start rotation from outside the library',
+        () =>
+            onGpu({
+                renderMode: RenderMode.Mesh,
+                startRotation: new Swing(new Vector3(0, 1, 0), new ConstantValue(1)),
+            }),
+        'startRotation: a generator of its own kind',
+    ],
+    ['sequences', () => onGpu({behaviors: [new ApplySequences(0.1)]}), 'ApplySequences'],
+    [
+        'sub emitters',
+        () => {
+            const ps = onGpu();
+            ps.addBehavior(new EmitSubParticleSystem(ps, false, system().emitter, SubParticleEmitMode.Death));
+            return ps;
+        },
+        'EmitSubParticleSystem: its sub emitters follow the particles on the CPU',
+    ],
+    [
+        'being a sub emitter in local space',
+        () => onGpu({onlyUsedByOther: true}),
+        'a sub emitter simulated in local space, whose particles follow their parents',
+    ],
+];
+
+describe('what cannot run on the GPU', () => {
+    it.each(REJECTED)('stays on the CPU and says why, once: %s', (_name, make, reason) => {
+        const ps = make();
+        ps.emitter.name = 'embers';
+        play(ps);
+        expect(ps.simulationTarget).toBe('gpu');
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([reason]);
+        frames(20);
+        ps.restart();
+        frames(20);
+        expect(ps.simulationFallbackReasons).toEqual([reason]);
+        expect(ps.particles.slice(0, ps.particleNum)).toHaveLength(ps.onlyUsedByOther ? 0 : 20);
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(warn.mock.calls).toEqual([
+            [`[babylon.quarks] "embers" is simulated on the CPU, not the GPU it asked for: ${reason}.`],
+        ]);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('gives every reason there is', () => {
+        const ps = play(
+            onGpu({sortMode: 'youngestInFront', behaviors: [new Drag(), new Drag(), new ApplySequences(1)]})
+        );
+        const reasons = ["sortMode 'youngestInFront'", 'a behavior of its own kind (Drag)', 'ApplySequences'];
+        expect(ps.simulationFallbackReasons).toEqual(reasons);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain(`${reasons.join('; ')}.`);
+    });
+
+    it('warns for the "gpu" of the system alone: a renderer’s, or "auto", asks for what can be', () => {
+        const auto = play(
+            system({simulationTarget: 'auto', sortMode: 'distance', emissionOverTime: new ConstantValue(5000)})
+        );
+        expect(auto.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+        expect(warn).not.toHaveBeenCalled();
+        renderer.simulationTarget = 'gpu';
+        const unset = play(system({sortMode: 'distance'}));
+        expect(unset.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+        expect(warn).not.toHaveBeenCalled();
+        play(onGpu({sortMode: 'distance'}));
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('warns for a system that comes to ask for itself, whoever asked for it before', () => {
+        const makers = [
+            () => {
+                renderer.simulationTarget = 'gpu';
+                return play(system({sortMode: 'distance'}));
+            },
+            () => {
+                renderer.simulationTarget = 'cpu';
+                const parameters = {sortMode: 'distance' as const, emissionOverTime: new ConstantValue(5000)};
+                return play(system({simulationTarget: 'auto', ...parameters}));
+            },
+        ];
+        for (const make of makers) {
+            warn.mockClear();
+            const ps = make();
+            frames(3);
+            expect(ps.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+            expect(warn).not.toHaveBeenCalled();
+            ps.simulationTarget = 'gpu';
+            frames(3);
+            ps.restart();
+            frames(3);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][0]).toContain("sortMode 'distance'");
+            renderer.deleteSystem(ps);
+        }
+    });
+
+    it('is left when it goes together with the target, also while the system is paused', () => {
+        const ps = play(onGpu());
+        frames(5);
+        ps.pause();
+        ps.sortMode = 'distance';
+        ps.simulationTarget = 'cpu';
+        ps.emitParticles(3);
+        expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 3]);
+        ps.sortMode = 'none';
+        ps.simulationTarget = 'gpu';
+        ps.play();
+        frames(3);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it('moves to the CPU when it comes up mid-play, and back once it is gone', () => {
+        const ps = play(onGpu());
+        frames(20);
+        const listener = jest.fn();
+        ps.addEventListener('particleDied', listener);
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual(['a particleDied listener']);
+        expect(buffers()).toEqual([]);
+        frames(40);
+        expect(listener).toHaveBeenCalled();
+
+        ps.removeEventListener('particleDied', listener);
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        frames(10);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['sortMode', (ps: ParticleSystem) => (ps.sortMode = 'distance'), "sortMode 'distance'"],
+        ['renderMode', (ps: ParticleSystem) => (ps.renderMode = RenderMode.Trail), 'trails'],
+        ['behaviors', (ps: ParticleSystem) => ps.addBehavior(new Drag()), 'a behavior of its own kind (Drag)'],
+        [
+            'shape',
+            (ps: ParticleSystem) => (ps.emitterShape = new LineEmitter()),
+            'an emitter shape of its own kind (line)',
+        ],
+        ['startSize', (ps: ParticleSystem) => (ps.startSize = new Twice(1)), 'startSize: a generator of its own kind'],
+    ])('is noticed when %s is set to it in the middle of a play', (_name, change, reason) => {
+        const ps = play(onGpu());
+        frames(20);
+        change(ps);
+        frames(2);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([reason]);
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        // The particles it had are gone, and it goes on emitting.
+        expect(ps.particleNum).toBeLessThan(5);
+        frames(20);
+        expect(ps.particles.length).toBeGreaterThan(10);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('is noticed when a changed render setting has the kernels written anew', () => {
+        const ps = play(onGpu());
+        frames(5);
+        ps.onlyUsedByOther = true;
+        ps.gradientMap = {ramp: new Texture(null, scene), bind: {offset: 'custom1.x'}};
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([
+            'a sub emitter simulated in local space, whose particles follow their parents',
+        ]);
+        expect(ps.particleNum).toBe(0);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('is a sub emitter’s parent, but not the sub emitter in world space', () => {
+        const make = () => {
+            const child = play(
+                onGpu({worldSpace: true, emissionOverTime: new ConstantValue(0), emissionBursts: [burst(3)]})
+            );
+            const parent = play(onGpu({startLife: new ConstantValue(0.1)}));
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Death));
+            return {child, parent};
+        };
+        const {child, parent} = make();
+        frames(1);
+        expect(parent.activeSimulationTarget).toBe('cpu');
+        expect(child.activeSimulationTarget).toBe('gpu');
+        frames(20);
+        expect(child.particleNum).toBeGreaterThan(10);
+        expect(child.particleNum % 3).toBe(0);
+        expect(particlesOf(child)).toHaveLength(child.particleNum);
+        expect(warn).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a GPU that fails', () => {
+    const REASON = 'the compute shaders could not be compiled';
+
+    it.each(['emit', 'update', 'measure', 'copy'])(
+        'sends the system to the CPU from its beginning when nothing of it was drawn yet: the %s kernel',
+        (kind) => {
+            engine.gpu.failing = (kernel) => kernel.kind === kind;
+            const parameters = {emissionBursts: [burst(9)], emissionOverTime: new ConstantValue(0)};
+            const ps = play(onGpu(parameters));
+            frames(5);
+            expect(ps.activeSimulationTarget).toBe('cpu');
+            expect(ps.simulationFallbackReasons).toEqual([REASON]);
+            // The burst at the start of the play is here.
+            expect(ps.particles.slice(0, ps.particleNum)).toHaveLength(9);
+            expect(ps.particles[0].age).toBeLessThan(5 * STEP);
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(warn.mock.calls[0][0]).toContain(REASON);
+            expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+            expect(buffers()).toEqual([]);
+            ps.restart();
+            frames(5);
+            expect(ps.simulationFallbackReasons).toEqual([REASON]);
+            expect(warn).toHaveBeenCalledTimes(1);
+        }
+    );
+
+    it('has "auto" play on the CPU for good, and tries again once the system is another', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        const ps = play(system({simulationTarget: 'auto', emissionOverTime: new ConstantValue(4000), duration: 100}));
+        frames(30);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.time).toBeGreaterThan(25 * STEP);
+        ps.restart();
+        frames(10);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.time).toBeGreaterThan(9 * STEP);
+        expect(ps.simulationFallbackReasons).toEqual([REASON]);
+        expect(warn).not.toHaveBeenCalled();
+
+        engine.gpu.failing = () => false;
+        ps.behaviors = [new RotationOverLife(new ConstantValue(1))];
+        frames(1);
+        // What it chose holds until it starts over.
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.restart();
+        frames(5);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+    });
+
+    it('lets a system it had drawn go on from where it was, with new particles', () => {
+        const ps = play(onGpu({looping: false, duration: 10}));
+        frames(20);
+        engine.gpu.failing = (kernel) => kernel.kind === 'update' && kernel.source.includes('curve');
+        ps.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, 0, 0), 0]])));
+        frames(3);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([REASON]);
+        expect(ps.time).toBeGreaterThan(20 * STEP);
+        expect(ps.particleNum).toBeLessThan(4);
+        frames(10);
+        expect(ps.particleNum).toBeGreaterThan(8);
+    });
+
+    it('has a system that had played on the CPU go on, not start over', () => {
+        const oneShot = play(
+            system({looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: [burst(30)]})
+        );
+        const finished = jest.fn();
+        oneShot.addEventListener('finished', finished);
+        const long = play(system({looping: false, duration: 60}));
+        frames(120);
+        expect(finished).toHaveBeenCalledTimes(1);
+        const {time} = long;
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        renderer.simulationTarget = 'gpu';
+        frames(5);
+        expect([oneShot.particleNum, finished.mock.calls.length]).toEqual([0, 1]);
+        expect(long.time).toBeCloseTo(time + 5 * STEP, 6);
+        expect([oneShot, long].map((ps) => ps.simulationFallbackReasons)).toEqual([[REASON], [REASON]]);
+
+        // Nor is every edit a reason to try the GPU again, which would cost the particles alive.
+        frames(20);
+        const {particleNum} = long;
+        long.addBehavior(new ApplyForce(new Vector3(0, 1, 0), new ConstantValue(1)));
+        frames(3);
+        expect(long.particleNum).toBe(particleNum + 3);
+        expect(long.simulationFallbackReasons).toEqual([REASON]);
+        engine.gpu.failing = () => false;
+        long.restart();
+        frames(1);
+        expect(long.activeSimulationTarget).toBe('gpu');
+    });
+
+    it('is one whose compute classes do not load, too', () => {
+        const device = jest.spyOn(devices, 'computeDevice').mockReturnValue('loading');
+        const ps = play(onGpu());
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        device.mockReturnValue('failed');
+        const failed = jest.spyOn(devices, 'computeFailed').mockReturnValue(true);
+        frames(1);
+        // One that comes later is told so as well, unless it was its renderer that asked.
+        const later = play(onGpu());
+        renderer.simulationTarget = 'gpu';
+        const unset = play(system());
+        frames(1);
+        device.mockRestore();
+        failed.mockRestore();
+        const reason = "Babylon.js's compute shaders could not be loaded";
+        for (const each of [ps, later, unset]) {
+            expect(each.activeSimulationTarget).toBe('cpu');
+            expect(each.simulationFallbackReasons).toEqual([reason]);
+        }
+        expect(warn).toHaveBeenCalledTimes(2);
+        // From its beginning.
+        expect(ps.time).toBeCloseTo(2 * STEP, 9);
+    });
+
+    it('still has what emitParticles() was asked for before it was known to', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const once = {looping: false, emissionOverTime: new ConstantValue(0), stopAction: 'destroy' as const};
+        const ps = play(onGpu({...once, worldSpace: true}));
+        const looping = play(onGpu());
+        const reference = play(system());
+        const played = play(system({looping: false, emissionOverTime: new ConstantValue(0), duration: 10}));
+        ps.emitParticles(20, {position: new Vector3(1, 2, 3), startLifetime: 0.4});
+        frames(3);
+        ps.emitParticles(5);
+        looping.emitParticles(4);
+        reference.emitParticles(4);
+        // One that has played on the CPU before is not started over, and gets them all the same.
+        played.emitParticles(2, {startLifetime: 5});
+        frames(2);
+        played.simulationTarget = 'gpu';
+        frames(1);
+        played.emitParticles(6);
+        expect(played.particleNum).toBe(6);
+        engine.gpu.finishCompiles();
+        frames(2);
+        expect([ps, looping, played].map((each) => each.simulationFallbackReasons)).toEqual([
+            [REASON],
+            [REASON],
+            [REASON],
+        ]);
+        expect([ps.particleNum, played.particleNum]).toEqual([25, 6]);
+        expect([ps.isDisposed, played.isDisposed]).toEqual([false, false]);
+        expect(ps.particles[0].life).toBeCloseTo(0.4, 6);
+        expect(ps.particles[20].life).toBeCloseTo(0.5, 6);
+        // It started over, with the four there from its beginning.
+        expect(looping.particleNum).toBe(2 + 4);
+        frames(60);
+        expect(ps.isDisposed).toBe(true);
+        expect(reference.isDisposed).toBe(false);
+    });
+
+    it('does not undo what was done to the system before it was known to', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const waves = {emissionOverTime: new ConstantValue(0), duration: 2, startLife: new ConstantValue(9)};
+        const bursts = () => [burst(3), burst(5, 0.25), burst(7, 0.5)];
+        const edits: Array<[string, Partial<ParticleSystemParameters>, (ps: ParticleSystem) => void]> = [
+            ['ended', {duration: 9, stopAction: 'destroy'}, (ps) => ps.endEmit()],
+            ['ended early', {...waves, looping: false, emissionBursts: bursts()}, (ps) => ps.endEmit()],
+            ['cleared', {...waves, looping: false, emissionBursts: bursts()}, (ps) => ps.clear()],
+            ['moved on', {...waves, looping: false, emissionBursts: bursts()}, (ps) => (ps.time = 0.4)],
+            ['moved back', {...waves, looping: false, emissionBursts: bursts()}, (ps) => (ps.time = 0)],
+            [
+                'started over',
+                {...waves, looping: false, emissionBursts: bursts()},
+                (ps) => {
+                    ps.clear();
+                    ps.restart();
+                },
+            ],
+        ];
+        const pairs = edits.map(([, parameters]) => [play(onGpu(parameters)), play(system(parameters))]);
+        frames(10);
+        pairs.forEach((pair, i) => pair.forEach(edits[i][2]));
+        frames(3);
+        engine.gpu.finishCompiles();
+        frames(2);
+        for (const [ps] of pairs) {
+            expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['cpu', [REASON]]);
+        }
+        frames(60);
+        const outcome = ({isDisposed, isEmitEnded, particleNum}: ParticleSystem) => ({
+            isDisposed,
+            isEmitEnded,
+            particleNum,
+        });
+        const outcomes = pairs.map(([ps, reference], i) => [edits[i][0], outcome(ps), outcome(reference)]);
+        expect(outcomes[0]).toEqual(['ended', outcomes[0][2], outcomes[0][2]]);
+        expect(outcomes[0][1]).toMatchObject({isDisposed: true});
+        // Ended where it was, with none of the particles that were on the GPU.
+        expect(outcomes[1][1]).toEqual({isDisposed: false, isEmitEnded: true, particleNum: 0});
+        // Only the bursts after the call: 5 and 7, then 7 alone. Moved back, all three come again.
+        expect(outcomes[2]).toEqual(['cleared', outcomes[2][2], outcomes[2][2]]);
+        expect(outcomes[2][1]).toMatchObject({particleNum: 12});
+        expect(outcomes[3][1]).toMatchObject({particleNum: 7});
+        expect(outcomes[4][1]).toMatchObject({particleNum: 15});
+        expect(outcomes[5]).toEqual(['started over', outcomes[4][1], outcomes[4][1]]);
+        // The play after is one from the beginning.
+        const [cleared] = pairs[2];
+        cleared.restart();
+        frames(40);
+        expect(cleared.particleNum).toBe(15);
+    });
+
+    it('has a system that was ended before it came to the GPU emit nothing', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const ps = system({duration: 9, startLife: seconds(9)});
+        ps.endEmit();
+        ps.simulationTarget = 'gpu';
+        play(ps);
+        ps.emitParticles(5);
+        frames(10);
+        expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['gpu', 5]);
+        engine.gpu.finishCompiles();
+        frames(10);
+        expect([ps.activeSimulationTarget, ps.particleNum, ps.isEmitEnded]).toEqual(['cpu', 5, true]);
+    });
+
+    it('has a one-shot that ran out meanwhile start over', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const ended = jest.fn();
+        const ps = play(onGpu({looping: false, duration: 0.1, emissionBursts: [burst(9)], startLife: seconds(5)}));
+        ps.addEventListener('emitEnd', ended);
+        frames(20);
+        expect([ended.mock.calls.length, ps.isEmitEnded]).toEqual([1, true]);
+        engine.gpu.finishCompiles();
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        // Nothing of it had been seen: it plays, and ends, for the first time.
+        expect([ps.isEmitEnded, ps.particleNum]).toEqual([false, 9 + 1]);
+    });
+
+    it('is taken up by a paused system too, which stays paused', () => {
+        engine.gpu.failing = ({kind}) => kind === 'update';
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu());
+        const held = play(onGpu({emissionOverTime: new ConstantValue(0)}));
+        frames(10);
+        ps.pause();
+        held.emitParticles(4);
+        held.pause();
+        frames(5);
+        expect([ps.activeSimulationTarget, held.activeSimulationTarget]).toEqual(['gpu', 'gpu']);
+        engine.gpu.finishCompiles();
+        frames(1);
+        for (const each of [ps, held]) {
+            expect([each.activeSimulationTarget, each.paused]).toEqual(['cpu', true]);
+            expect(each.simulationFallbackReasons).toEqual([REASON]);
+        }
+        expect([ps.particleNum, ps.time, held.particleNum]).toEqual([0, 0, 4]);
+        ps.play();
+        frames(3);
+        expect(ps.particleNum).toBe(3);
+    });
+
+    it('has none of it left over for the play after', () => {
+        engine.gpu.holdsCompiles = true;
+        const quiet = {emissionOverTime: new ConstantValue(0)};
+        const [cleared, restarted, drawn] = [play(onGpu(quiet)), play(onGpu(quiet)), play(onGpu(quiet))];
+        for (const ps of [cleared, restarted, drawn]) {
+            ps.emitParticles(5);
+        }
+        frames(2);
+        cleared.clear();
+        restarted.restart();
+        engine.gpu.failing = ({source}) => source.includes('curve');
+        engine.gpu.finishCompiles();
+        frames(1);
+        expect(particlesOf(drawn)).toHaveLength(5);
+        const curved = new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, 0, 0), 0]]));
+        for (const ps of [cleared, restarted, drawn]) {
+            ps.behaviors = [curved.clone()];
+        }
+        frames(1);
+        engine.gpu.finishCompiles();
+        frames(2);
+        for (const ps of [cleared, restarted, drawn]) {
+            expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 0]);
+        }
+    });
+});
+
+describe('kernels that take frames to compile', () => {
+    it('hold the particles back until they are ready, as far along as if drawn from the start', () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu());
+        const reference = play(system());
+        frames(10);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(reference.particleNum);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(false);
+        expect(engine.gpu.ran('update')).toHaveLength(0);
+        engine.gpu.finishCompiles();
+        frames(1);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(particlesOf(ps)).toHaveLength(reference.particleNum);
+        expect(Math.max(...particlesOf(ps).map(({age}) => age))).toBe(11);
+    });
+
+    it('stop the clock once more steps wait than may, instead of dropping any', () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu({looping: false, duration: 100}));
+        frames(200);
+        const {time} = ps;
+        expect(time).toBeLessThan(1.2);
+        frames(50);
+        expect(ps.time).toBe(time);
+        engine.gpu.finishCompiles();
+        frames(10);
+        expect(ps.time).toBeCloseTo(time + 10 * STEP, 6);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it.each([
+        [1 / 60, 1],
+        [1 / 60, 3],
+        [1 / 25, 1],
+        [1 / 20, 1],
+        [1 / 10, 1],
+    ])('stop it in the middle of a frame too, so that no burst is lost: %f s at speed %d', (delta, playbackSpeed) => {
+        engine.gpu.holdsCompiles = true;
+        const parameters = (step: number) => ({
+            looping: false,
+            duration: 5,
+            playbackSpeed,
+            startLife: seconds(9),
+            emissionOverTime: new ConstantValue(0),
+            emissionBursts: [burst(20, (step - 0.5) * STEP)],
+        });
+        const systems = Array.from({length: 12}, (_, i) => play(onGpu(parameters(60 + i))));
+        const run = (count: number) => {
+            for (let i = 0; i < count; i++) {
+                renderer.update(delta);
+                engine.endFrame();
+            }
+        };
+        run(Math.ceil(2 / delta));
+        for (const ps of systems) {
+            expect(ps.time).toBeCloseTo(64 * STEP, 6);
+        }
+        engine.gpu.finishCompiles();
+        run(Math.ceil(1 / delta));
+        expect(systems.map((ps) => particlesOf(ps).length)).toEqual(systems.map(() => 20));
+    });
+
+    it('do not make a motion of where the emitter goes while time stands still', () => {
+        engine.gpu.holdsCompiles = true;
+        const behaviors = () => [new InheritVelocity(new ConstantValue(1), 'initial')];
+        const ps = play(onGpu({behaviors: behaviors(), worldSpace: true, emissionOverDistance: new ConstantValue(10)}));
+        const reference = play(
+            system({behaviors: behaviors(), worldSpace: true, emissionOverDistance: new ConstantValue(10)})
+        );
+        const run = (count: number, delta = STEP) => {
+            for (let i = 0; i < count; i++) {
+                for (const each of [ps, reference]) {
+                    each.emitter.position.x += 6 * delta;
+                    each.emitter.computeWorldMatrix(true);
+                }
+                renderer.update(delta);
+                engine.endFrame();
+            }
+        };
+        for (const delta of [STEP, 2 * STEP]) {
+            ps.restart();
+            reference.restart();
+            engine.gpu.holdsCompiles = true;
+            ps.behaviors = [...behaviors(), ...(delta === STEP ? [] : [new RotationOverLife(new ConstantValue(1))])];
+            run(180, delta);
+            expect(ps.time).toBeLessThan(1.1);
+            const before = ps.particleNum;
+            engine.gpu.finishCompiles();
+            const spawned = jest.spyOn(ps['_simulation'].simulation!, 'spawn');
+            run(1, delta);
+            expect(ps['emitterVelocity'].x).toBeCloseTo(6, 3);
+            // None along the way it made meanwhile: by the rate and the distance of this frame alone.
+            const born = spawned.mock.calls.reduce((sum, [count]) => sum + count, 0);
+            expect(born).toBeLessThanOrEqual(5);
+            expect(ps.particleNum).toBeLessThanOrEqual(before + 5);
+            for (const [, , matrix] of spawned.mock.calls) {
+                expect(ps.emitter.position.x - matrix.elements[12]).toBeLessThan(6 * delta + 1e-6);
+            }
+            spawned.mockRestore();
+            run(3, delta);
+            expect(ps['emitterVelocity'].x).toBeCloseTo(6, 3);
+        }
+    });
+
+    it('hold prewarming back too', () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu({prewarm: true}));
+        const reference = play(system({prewarm: true}));
+        frames(10);
+        expect(ps.particleNum).toBe(0);
+        engine.gpu.finishCompiles();
+        frames(1);
+        expect(ps.particleNum).toBe(reference.particleNum);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it('take nothing from code for a system that is to prewarm, which would run it through all of that', () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu({prewarm: true, emissionOverTime: new ConstantValue(0)}));
+        for (let i = 0; i < 5; i++) {
+            ps.emitParticles(20);
+            frames(1);
+        }
+        expect(ps.particleNum).toBe(0);
+        engine.gpu.finishCompiles();
+        frames(1);
+        ps.emitParticles(20);
+        frames(1);
+        expect([ps.particleNum, particlesOf(ps).length]).toEqual([20, 20]);
+    });
+
+    it('have the system start over when what it had spawned was for others', () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = play(onGpu({emissionOverTime: new ConstantValue(0), emissionBursts: [burst(12)]}));
+        frames(3);
+        expect(ps.particleNum).toBe(12);
+        ps.addBehavior(new ApplyForce(new Vector3(0, 1, 0), new ConstantValue(1)));
+        frames(1);
+        engine.gpu.finishCompiles();
+        frames(3);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(12);
+        expect(particlesOf(ps)).toHaveLength(12);
+    });
+});
+
+describe('simulationTarget "auto"', () => {
+    const auto = (parameters: Partial<ParticleSystemParameters> = {}) =>
+        system({simulationTarget: 'auto', ...parameters});
+    const flood = (perSecond: number) => ({
+        emissionOverTime: new ConstantValue(perSecond),
+        startLife: new ConstantValue(1),
+        duration: 5,
+    });
+
+    it.each<[string, Partial<ParticleSystemParameters>, number]>([
+        ['a rate, over a lifetime', flood(800), 800],
+        ['the highest of a rolled life', {...flood(1000), startLife: new IntervalValue(0.9, 0.9)}, 900],
+        [
+            'the peak of a curve',
+            {...flood(0), emissionOverTime: new PiecewiseBezier([[new Bezier(0, 700, 700, 0), 0]])},
+            525,
+        ],
+        ['a life cut off by the end of the emission', {...flood(400), looping: false, duration: 0.5}, 200],
+        ['a burst', {...flood(0), emissionBursts: [burst(600)]}, 600],
+        ['a burst again each cycle of a life', {...flood(0), duration: 0.25, emissionBursts: [burst(200)]}, 800],
+        [
+            'the waves of a burst within a life',
+            {...flood(0), emissionBursts: [{...burst(100), cycle: 50, interval: 0.25}]},
+            500,
+        ],
+        ['no more than maxParticles', {...flood(50000), maxParticles: 300}, 300],
+        [
+            'all it can hold, when they never die',
+            {...flood(500), startLife: new ConstantValue(Infinity), maxParticles: 800},
+            800,
+        ],
+        [
+            'what a cycle emits, when they never die and nothing limits them',
+            {...flood(100), startLife: new ConstantValue(Infinity), emissionBursts: [burst(50)]},
+            550,
+        ],
+        [
+            'what it ever emits, when they never die and it ends',
+            {...flood(100), startLife: new ConstantValue(Infinity), looping: false, maxParticles: 900},
+            500,
+        ],
+        [
+            'all a ring buffer holds',
+            {...flood(100), startLife: new ConstantValue(0.1), ringBufferMode: 'pauseUntilReplaced', maxParticles: 700},
+            700,
+        ],
+        [
+            'what a ring buffer is ever given, when it ends',
+            {...flood(100), ringBufferMode: 'loopUntilReplaced', looping: false, maxParticles: 700},
+            500,
+        ],
+        [
+            'nothing, for a ring buffer nothing is emitted into',
+            {...flood(0), ringBufferMode: 'pauseUntilReplaced', maxParticles: 7000},
+            0,
+        ],
+        ['nothing of its own, for a sub emitter', {...flood(50000), onlyUsedByOther: true, worldSpace: true}, 0],
+    ])('goes by how many particles are alive at once: %s', (_name, parameters, expected) => {
+        const ps = play(auto(parameters));
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual([
+            `about ${expected} particles at a time, too few for the GPU to be faster`,
+        ]);
+        expect(ps._expectedParticles()).toBeCloseTo(expected, 0);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('counts by the middle of what a life is rolled between, the same each time', () => {
+        const curveOf = (a: number, b: number) => new PiecewiseBezier([[new Bezier(a, a, b, b), 0]]);
+        const lives = [new IntervalValue(0.5, 1.5), new RandomBetweenCurves(curveOf(0, 0.5), curveOf(1, 1.5))];
+        for (const startLife of lives) {
+            const counts = Array.from({length: 20}, () => auto({...flood(1200), startLife})._expectedParticles());
+            expect(counts).toEqual(counts.map(() => expect.closeTo(1200, 3)));
+        }
+        // One of its own kind is asked, which rolls it.
+        const own = {type: 'value', startGen: jest.fn(), genValue: () => 2, toJSON: () => ({}), clone: () => own};
+        expect(auto({...flood(100), startLife: own as never})._expectedParticles()).toBeCloseTo(200, 6);
+        expect(own.startGen).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the first play of a seeded system what it is without', () => {
+        const counts = (simulationTarget: 'gpu' | 'auto' | undefined, again = false) => {
+            const ps = system({seed: 7, simulationTarget, emissionBursts: [burst(1)]});
+            ps.emissionOverTime = new IntervalValue(20, 200);
+            ps.emissionBursts[0].count = new IntervalValue(1, 50);
+            play(ps);
+            if (again) {
+                frames(3);
+                ps.restart();
+            }
+            frames(20);
+            return ps.particleNum;
+        };
+        expect(counts('auto')).toBe(counts(undefined));
+        expect(counts('gpu')).toBe(counts('gpu'));
+        // From a restart on all of these are rolled before a particle of the CPU's rolls anything.
+        expect([counts('auto', true), counts('gpu', true)]).toEqual([0, 0].map(() => counts(undefined, true)));
+    });
+
+    it('goes by the settings there are at the first frame, not only as the system is added', () => {
+        const ps = play(auto(flood(10)));
+        ps.emissionOverTime = new ConstantValue(5000);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        ps.emissionOverTime = new ConstantValue(10);
+        frames(3);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        ps.restart();
+        ps.emissionOverTime = new ConstantValue(5000);
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        ps.restart();
+        ps.emissionOverTime = new ConstantValue(10);
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+
+        // Not at the cost of particles that are there already.
+        const early = play(auto(flood(10)));
+        early.emitParticles(30);
+        early.emissionOverTime = new ConstantValue(5000);
+        frames(1);
+        expect(early.activeSimulationTarget).toBe('cpu');
+        expect(early.particleNum).toBeGreaterThan(30);
+    });
+
+    it('takes the GPU from a thousand on', () => {
+        expect(play(auto(flood(999))).activeSimulationTarget).toBe('cpu');
+        const ps = play(auto(flood(1000)));
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        renderer.simulationTarget = 'auto';
+        expect(play(system(flood(1000))).activeSimulationTarget).toBe('gpu');
+        expect(play(system(flood(10))).activeSimulationTarget).toBe('cpu');
+    });
+
+    it('is a number whatever the life and the rate are, and no reason for gigabytes at the start', () => {
+        for (const seconds of [Infinity, 1e300, NaN]) {
+            for (const rate of [0, 5000, Infinity]) {
+                const ps = auto({...flood(rate), startLife: new ConstantValue(seconds)});
+                expect(Number.isFinite(ps._expectedParticles())).toBe(true);
+            }
+        }
+        const ps = play(auto({...flood(5000), startLife: new ConstantValue(3600)}));
+        frames(3);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(Math.max(...engine.gpu.liveBuffers.map(({capacity}) => capacity))).toBeLessThan(2 ** 24);
+    });
+
+    it('counts what the emission multiplier makes of it', () => {
+        const ps = auto(flood(400));
+        ps.emissionMultiplier = 3;
+        expect(play(ps).activeSimulationTarget).toBe('gpu');
+    });
+
+    it('chooses again when the system starts over, not while it plays', () => {
+        const ps = play(auto(flood(300)));
+        frames(5);
+        ps.emissionOverTime = new ConstantValue(5000);
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.restart();
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        frames(5);
+        expect(batchOf(ps)).toBeInstanceOf(GpuSpriteBatch);
+        ps.emissionOverTime = new ConstantValue(10);
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        ps.restart();
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        frames(5);
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('keeps the particles of a system on the GPU that is told to be there', () => {
+        const ps = play(auto(flood(2000)));
+        frames(10);
+        const {particleNum} = ps;
+        const {simulation} = ps._simulation;
+        ps.simulationTarget = 'gpu';
+        frames(1);
+        expect(ps._simulation.simulation).toBe(simulation);
+        expect(ps.particleNum).toBeGreaterThan(particleNum);
+    });
+});
+
+describe('a move nobody asked for', () => {
+    const WAITS = ['the particles alive, which would not come along: it moves once they are gone'];
+    /** Particles that are all there are, a second to three of them. */
+    const once = (parameters: Partial<ParticleSystemParameters> = {}) => ({
+        looping: false,
+        startLife: new IntervalValue(1, 3),
+        emissionOverTime: new ConstantValue(0),
+        emissionBursts: [burst(30)],
+        ...parameters,
+    });
+
+    it.each(['restart', 'stop'] as const)('waits for the step to end when a listener that goes calls %s()', (call) => {
+        for (const simulationTarget of ['gpu', 'auto'] as const) {
+            const count = simulationTarget === 'auto' ? 2000 : 20;
+            const parameters = {startLife: new ConstantValue(0.2), emissionBursts: [burst(count)]};
+            const ps = play(system({simulationTarget, ...once(parameters)}));
+            const listener = jest.fn(() => {
+                ps.removeEventListener('particleDied', listener);
+                ps[call]();
+            });
+            ps.addEventListener('particleDied', listener);
+            if (simulationTarget === 'auto') {
+                ps.restart();
+            }
+            frames(1);
+            expect(ps.activeSimulationTarget).toBe('cpu');
+            while (listener.mock.calls.length === 0) {
+                frames(1);
+            }
+            expect(ps._integrating).toBe(false);
+            ps.play();
+            frames(2);
+            expect(ps.activeSimulationTarget).toBe('gpu');
+            // From its beginning again, by the restart or by play() after the stop.
+            expect(ps.particleNum).toBe(count);
+            ps.emitParticles(7);
+            frames(1);
+            expect(ps.particleNum).toBe(count + 7);
+            expect(particlesOf(ps)).toHaveLength(count + 7);
+        }
+    });
+
+    it.each(['restart', 'stop'] as const)('waits for the behaviors to end when one that goes calls %s()', (call) => {
+        for (const simulationTarget of ['gpu', 'auto'] as const) {
+            for (const method of ['update', 'frameUpdate'] as const) {
+                const count = simulationTarget === 'auto' ? 2000 : 20;
+                const ps = play(system({simulationTarget, ...once({emissionBursts: [burst(count)]})}));
+                let calls = 0;
+                const leaving = new Drag();
+                leaving[method] = () => {
+                    if (ps.time > 0.1 && calls++ === 0) {
+                        ps.behaviors = [];
+                        ps[call]();
+                    }
+                };
+                ps.behaviors = [leaving];
+                ps.restart();
+                frames(12);
+                expect([calls > 0, ps._runsBehaviors]).toEqual([true, false]);
+                ps.play();
+                frames(2);
+                expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['gpu', count]);
+                expect(particlesOf(ps)).toHaveLength(count);
+            }
+        }
+    });
+
+    it('leaves emitParticles() working after a listener that throws', () => {
+        const ps = play(system(once({startLife: new ConstantValue(0.1)})));
+        ps.addEventListener('particleDied', () => {
+            throw new Error('of the host');
+        });
+        expect(() => frames(10)).toThrow('of the host');
+        const {particleNum} = ps;
+        ps.emitParticles(3);
+        expect(ps.particleNum).toBe(particleNum + 3);
+    });
+
+    it('waits for the particles a system had before it came to a renderer on the GPU', () => {
+        renderer.simulationTarget = 'gpu';
+        const add = (parameters: Partial<ParticleSystemParameters> = {}) => {
+            const ps = system({...once({emissionBursts: []}), startLife: new ConstantValue(0.5), ...parameters});
+            ps.emitParticles(50);
+            return play(ps);
+        };
+        const ps = add();
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([50, 'cpu']);
+        expect(ps.simulationFallbackReasons).toEqual(WAITS);
+        frames(20);
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([50, 'cpu']);
+        frames(20);
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([0, 'gpu']);
+        expect(ps.simulationFallbackReasons).toEqual([]);
+
+        // Not one that does not draw, either; and it moves with a new start.
+        const unseen = add({rendererEnabled: false});
+        frames(1);
+        expect([unseen.particleNum, unseen.simulationFallbackReasons]).toEqual([50, WAITS]);
+        unseen.restart();
+        expect([unseen.particleNum, unseen.activeSimulationTarget]).toEqual([0, 'gpu']);
+
+        // One told where to be was there from the first.
+        const told = add({simulationTarget: 'gpu'});
+        frames(5);
+        expect([told.particleNum, told.activeSimulationTarget]).toEqual([50, 'gpu']);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('is made at once when the target is changed while it waits', () => {
+        renderer.simulationTarget = 'gpu';
+        const ps = system(once({emissionBursts: []}));
+        ps.emitParticles(50);
+        play(ps);
+        frames(2);
+        expect(ps.particleNum).toBe(50);
+        ps.simulationTarget = 'auto';
+        frames(1);
+        // Too few to be there.
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([50, 'cpu']);
+        ps.simulationTarget = 'gpu';
+        frames(1);
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([0, 'gpu']);
+    });
+
+    it.each<[string, (ps: ParticleSystem) => () => void]>([
+        [
+            'a listener',
+            (ps) => {
+                const listener = () => {};
+                ps.addEventListener('particleDied', listener);
+                return () => ps.removeEventListener('particleDied', listener);
+            },
+        ],
+        [
+            'a sort mode',
+            (ps) => {
+                ps.sortMode = 'distance';
+                return () => (ps.sortMode = 'none');
+            },
+        ],
+    ])('waits for the end of an effect that would lose its last particles: %s', (_name, hinder) => {
+        const parameters = once({stopAction: 'destroy', seed: 3});
+        const [ps, reference] = [play(onGpu(parameters)), play(system(parameters))];
+        const undo = hinder(ps);
+        frames(30);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        undo();
+        for (let i = 0; i < 200; i++) {
+            frames(1);
+            expect([ps.particleNum, ps.isDisposed]).toEqual([reference.particleNum, reference.isDisposed]);
+            if (!ps.isDisposed) {
+                expect(ps.simulationFallbackReasons).toEqual(WAITS);
+            }
+        }
+        expect(ps.isDisposed).toBe(true);
+    });
+
+    it('is no obstacle to tell of, and leaves the one warning to what is', () => {
+        const ps = play(system(once({sortMode: 'distance'})));
+        renderer.simulationTarget = 'gpu';
+        frames(5);
+        ps.sortMode = 'none';
+        ps.simulationTarget = 'gpu';
+        frames(5);
+        expect(ps.simulationFallbackReasons).toEqual(WAITS);
+        expect(warn).not.toHaveBeenCalled();
+        ps.sortMode = 'distance';
+        frames(2);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain("sortMode 'distance'");
+    });
+
+    it('is given up when the reason for the CPU is back, and goes by the settings there are by then', () => {
+        const ps = play(onGpu(once({sortMode: 'distance'})));
+        frames(5);
+        ps.sortMode = 'none';
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual(WAITS);
+        ps.sortMode = 'distance';
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+        ps.sortMode = 'none';
+        frames(1);
+        ps.behaviors = [new RotationOverLife(new ConstantValue(1))];
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual(WAITS);
+        frames(200);
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([0, 'gpu']);
+        expect(ps._simulation.simulation!.isCurrent()).toBe(true);
+    });
+
+    it('goes by the render settings of the time it is made', () => {
+        const ramp = () => ({ramp: new Texture(null, scene), bind: {offset: 'custom1.x' as const}});
+        const ps = play(onGpu(once({sortMode: 'distance'})));
+        for (const [before, after] of [
+            [undefined, ramp()],
+            [ramp(), undefined],
+        ]) {
+            ps.sortMode = 'distance';
+            ps.gradientMap = before;
+            ps.restart();
+            frames(5);
+            ps.sortMode = 'none';
+            frames(1);
+            expect(ps.simulationFallbackReasons).toEqual(WAITS);
+            ps.gradientMap = after;
+            frames(200);
+            expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([0, 'gpu']);
+            ps.emitParticles(4);
+            frames(1);
+            expect(particlesOf(ps)).toHaveLength(4);
+            const reads = batchOf(ps)!.mesh.getVerticesDataKinds().includes('customData1');
+            expect(reads).toBe(after !== undefined);
+            expect(ps._simulation.simulation!.layout.some(([kind]) => kind === 'customData')).toBe(after !== undefined);
+        }
+    });
+
+    it('waits for the last particles of a system that is turned down to nothing', () => {
+        const ps = play(onGpu({sortMode: 'distance', startLife: new ConstantValue(2)}));
+        frames(60);
+        ps.emissionMultiplier = 0;
+        ps.sortMode = 'none';
+        frames(5);
+        expect([ps.particleNum, ps.simulationFallbackReasons]).toEqual([60, WAITS]);
+        ps.emissionMultiplier = 1;
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+    });
+
+    it('is none when the system is told to stay on the CPU as the reason goes', () => {
+        const edits: Array<(ps: ParticleSystem) => void> = [
+            (ps) => (ps.simulationTarget = 'cpu'),
+            (ps) => (ps.simulationTarget = 'auto'),
+        ];
+        for (const edit of edits) {
+            const ps = play(onGpu({sortMode: 'distance'}));
+            frames(40);
+            const {particleNum} = ps;
+            expect(particleNum).toBeGreaterThan(25);
+            edit(ps);
+            ps.sortMode = 'none';
+            frames(1);
+            expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([particleNum, 'cpu']);
+        }
+    });
+});
+
+describe('changing simulationTarget while the system plays', () => {
+    it('drops the particles and goes on from the same time, both ways', () => {
+        const ps = play(system({looping: false, duration: 10}));
+        // Of another blending, so in a batch of its own.
+        const reference = play(system({blendMode: Constants.ALPHA_COMBINE, looping: false, duration: 10}));
+        const kinds: string[] = [];
+        for (const target of ['gpu', 'cpu', 'gpu'] as const) {
+            frames(20);
+            expect(ps.particleNum).toBeGreaterThan(15);
+            const before = batchOf(ps)!;
+            ps.simulationTarget = target;
+            // Nothing happens to the particles until the system is stepped.
+            expect(ps.particleNum).toBeGreaterThan(15);
+            frames(1);
+            expect(ps.activeSimulationTarget).toBe(target);
+            expect(ps.particleNum).toBeLessThan(3);
+            expect(ps.time).toBe(reference.time);
+            expect(batchOf(ps) === before).toBe(false);
+            expect(before.systems.has(ps)).toBe(false);
+            kinds.push(batchOf(ps)!.constructor.name);
+            frames(10);
+            expect(ps.particles).toHaveLength(target === 'gpu' ? 0 : ps.particleNum);
+            expect(target === 'gpu' ? particlesOf(ps) : ps.particles).toHaveLength(ps.particleNum);
+            expect(batchOf(ps)!.mesh.forcedInstanceCount).toBe(ps.particleNum);
+            expect(buffers().length > 0).toBe(target === 'gpu');
+        }
+        expect(kinds).toEqual(['GpuSpriteBatch', 'SpriteBatch', 'GpuSpriteBatch']);
+    });
+
+    it.each([
+        ['gpu', 'cpu'],
+        ['cpu', 'gpu'],
+    ] as const)('leaves the bounds of what is gone behind, from the %s to the %s', async (from, to) => {
+        const ps = play(system({simulationTarget: from, startSpeed: new ConstantValue(600)}));
+        for (let i = 0; i < 32; i++) {
+            frames(1);
+            await engine.gpu.settleReads();
+        }
+        const [min, max] = [new Vector3(), new Vector3()];
+        expect(ps.getWorldBounds(min, max)).toBe(true);
+        expect(max.x - min.x).toBeGreaterThan(100);
+        ps.startSpeed = new ConstantValue(0.001);
+        ps.simulationTarget = to;
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe(to);
+        expect(ps.particleNum).toBeGreaterThan(0);
+        // Not the box of the particles before; one that is not measured yet is drawn wherever it is.
+        expect(ps.getWorldBounds(min, max) ? max.x - min.x : 0).toBeLessThan(100);
+    });
+
+    it('reaches a paused system once it plays on', () => {
+        const ps = play(system());
+        frames(20);
+        ps.pause();
+        ps.simulationTarget = 'gpu';
+        const {particleNum} = ps;
+        frames(5);
+        expect(ps.particleNum).toBe(particleNum);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.play();
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBeLessThan(particleNum);
+    });
+
+    it('reaches a system that emits when told to', () => {
+        const ps = play(system({emissionOverTime: new ConstantValue(0)}));
+        ps.emitParticles(5);
+        expect(ps.particles).toHaveLength(5);
+        ps.simulationTarget = 'gpu';
+        ps.emitParticles(8);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(8);
+        frames(1);
+        expect(particlesOf(ps)).toHaveLength(8);
+    });
+});
+
+describe('the batches of systems on the GPU', () => {
+    it('hold one system each, whatever the others’ settings are; the CPU’s share', () => {
+        const gpu = [play(onGpu()), play(onGpu()), play(onGpu())];
+        const cpu = [play(system()), play(system())];
+        frames(5);
+        const batches = gpu.map((ps) => batchOf(ps)!);
+        expect(new Set(batches).size).toBe(3);
+        for (const [i, batch] of batches.entries()) {
+            expect(batch).toBeInstanceOf(GpuSpriteBatch);
+            expect(batch.systems.size).toBe(1);
+            expect(batch.mesh.forcedInstanceCount).toBe(gpu[i].particleNum);
+        }
+        expect(batchOf(cpu[0]) === batchOf(cpu[1])).toBe(true);
+        expect(batchOf(cpu[0])).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(renderer.batches).toHaveLength(4);
+        expect(renderer.getBatchRenderStats().map(({instanceCount}) => instanceCount)).toEqual(
+            renderer.batches.map((batch) => [...batch.systems].reduce((sum, ps) => sum + ps.particleNum, 0))
+        );
+    });
+
+    it('are taken over by the next system with the same settings, and by none on the CPU', () => {
+        const first = play(onGpu());
+        const second = play(onGpu());
+        frames(5);
+        const batch = batchOf(first)!;
+        first.dispose();
+        frames(1);
+        expect(batch.mesh.isVisible).toBe(false);
+        const onCpu = play(system());
+        expect(batchOf(onCpu) === batch).toBe(false);
+        const other = play(onGpu({blendMode: Constants.ALPHA_COMBINE}));
+        expect(batchOf(other) === batch).toBe(false);
+        const third = play(onGpu());
+        expect(batchOf(third) === batch).toBe(true);
+        expect(batchOf(second) === batch).toBe(false);
+        frames(5);
+        expect(batch.mesh.isVisible).toBe(true);
+        expect(batch.mesh.forcedInstanceCount).toBe(third.particleNum);
+        // And a batch of the CPU's is not for the GPU.
+        const shared = batchOf(onCpu)!;
+        onCpu.dispose();
+        expect(batchOf(play(onGpu())) === shared).toBe(false);
+    });
+
+    it('are freed when no system has taken them for a while', () => {
+        const ps = play(onGpu());
+        frames(5);
+        const {mesh} = batchOf(ps)!;
+        ps.dispose();
+        frames(100);
+        expect(renderer.batches).toHaveLength(1);
+        frames(30);
+        expect(renderer.batches).toHaveLength(0);
+        expect(mesh.isDisposed()).toBe(true);
+    });
+
+    it('take a changed render setting in place, and keep to themselves when it makes two alike', () => {
+        const red = play(onGpu({materialColor: {r: 1, g: 0, b: 0, a: 1}, startLife: new ConstantValue(5)}));
+        const blue = play(onGpu({materialColor: {r: 0, g: 0, b: 1, a: 1}, startLife: new ConstantValue(5)}));
+        frames(5);
+        const batches = [batchOf(red), batchOf(blue)];
+        red.materialColor = {r: 0, g: 0, b: 1, a: 1};
+        frames(5);
+        expect(batchOf(red) === batches[0] && batchOf(blue) === batches[1]).toBe(true);
+        expect(batches[0]!.settings.materialColor).toEqual([0, 0, 1, 1]);
+        expect(red.particleNum).toBe(10);
+
+        // Another shader: another batch, with the particles it had.
+        red.blending = Constants.ALPHA_COMBINE;
+        frames(1);
+        expect(batchOf(red) === batches[0]).toBe(false);
+        expect(red.particleNum).toBe(11);
+        expect(particlesOf(red)).toHaveLength(11);
+        expect(batchOf(red)!.mesh.forcedInstanceCount).toBe(11);
+    });
+
+    it('are given instances with what a changed setting reads, while the particles stay', () => {
+        const ps = play(onGpu());
+        frames(5);
+        const kinds = () => batchOf(ps)!.mesh.getVerticesDataKinds();
+        expect(kinds()).not.toContain('customData1');
+        ps.gradientMap = {ramp: new Texture(null, scene), bind: {offset: 'custom1.x'}};
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(kinds()).toContain('customData1');
+        expect(ps.particleNum).toBe(6);
+        expect(particlesOf(ps)).toHaveLength(6);
+    });
+
+    it('draw a system by each render mode it can be on the GPU in', () => {
+        for (const renderMode of [
+            RenderMode.BillBoard,
+            RenderMode.StretchedBillBoard,
+            RenderMode.HorizontalBillBoard,
+            RenderMode.VerticalBillBoard,
+            RenderMode.Mesh,
+            RenderMode.Beam,
+        ]) {
+            const ps = play(onGpu({renderMode}));
+            frames(5);
+            expect(ps.activeSimulationTarget).toBe('gpu');
+            expect(batchOf(ps)).toBeInstanceOf(GpuSpriteBatch);
+            const kinds = batchOf(ps)!.mesh.getVerticesDataKinds();
+            expect(kinds.includes('velocity')).toBe(
+                renderMode === RenderMode.StretchedBillBoard || renderMode === RenderMode.Beam
+            );
+            ps.dispose();
+        }
+    });
+
+    it('hide with their system’s emitter, and draw what it held when it is back', () => {
+        const ps = play(onGpu());
+        frames(10);
+        const {particleNum} = ps;
+        ps.emitter.setEnabled(false);
+        frames(5);
+        const batch = batchOf(ps)!;
+        expect(batch.mesh.isVisible).toBe(false);
+        expect(ps.particleNum).toBe(particleNum);
+        ps.emitter.setEnabled(true);
+        frames(1);
+        expect(batch.mesh.isVisible).toBe(true);
+        expect(ps.particleNum).toBe(particleNum + 1);
+        expect(particlesOf(ps)).toHaveLength(particleNum + 1);
+    });
+
+    it('are none for a system that draws nothing, which plays all the same', () => {
+        const ps = play(onGpu({rendererEnabled: false}));
+        const reference = play(system({rendererEnabled: false}));
+        frames(100);
+        expect(renderer.batches).toHaveLength(0);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(ps.particleNum).toBe(reference.particleNum);
+        ps.rendererEnabled = true;
+        frames(1);
+        expect(batchOf(ps)).toBeInstanceOf(GpuSpriteBatch);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+});
+
+describe('BatchedRenderer.warmUp for systems on the GPU', () => {
+    /** Whether `promise` has settled, after a few of the warm-up's polls. */
+    async function settles(promise: Promise<unknown>): Promise<boolean> {
+        let done = false;
+        promise.then(
+            () => (done = true),
+            () => (done = true)
+        );
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        return done;
+    }
+
+    beforeEach(() => {
+        // The null engine never finishes a raw texture; a browser has it at once.
+        SpriteBatch['whiteTexture'](scene).getInternalTexture()!.isReady = true;
+    });
+
+    it('waits for the kernels as it does for the shaders, before the system is added', async () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        expect(await settles(warm)).toBe(false);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        engine.gpu.finishCompiles();
+        expect((await warm).compiled).toBeGreaterThan(0);
+
+        const [batch] = renderer.batches;
+        expect(batch).toBeInstanceOf(GpuSpriteBatch);
+        expect(batch.mesh.isVisible).toBe(false);
+        play(ps);
+        expect(batchOf(ps) === batch).toBe(true);
+        frames(1);
+        // Nothing is left to compile: drawn on its first frame.
+        expect(batch.mesh.isVisible).toBe(true);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it('takes up a limit that is taken away before anything is made', async () => {
+        const device = jest.spyOn(devices, 'computeDevice').mockReturnValue('loading');
+        const parameters = {emissionOverTime: new ConstantValue(0), startLife: seconds(9), maxParticles: 50};
+        const ps = onGpu({...parameters, ringBufferMode: 'pauseUntilReplaced'});
+        const warm = renderer.warmUp([ps]);
+        ps.maxParticles = undefined;
+        device.mockRestore();
+        await warm;
+        play(ps);
+        for (let i = 0; i < 5; i++) {
+            ps.emitParticles(10);
+            frames(1);
+        }
+        expect([ps.particleNum, particlesOf(ps).length]).toEqual([50, 50]);
+    });
+
+    it('goes by the target of the renderer it warms up for', async () => {
+        renderer.simulationTarget = 'gpu';
+        const ps = system();
+        await renderer.warmUp([ps]);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        const [batch] = renderer.batches;
+        expect(batch).toBeInstanceOf(GpuSpriteBatch);
+        play(ps);
+        frames(1);
+        expect(renderer.batches).toEqual([batch]);
+        expect(batch.mesh.isVisible).toBe(true);
+    });
+
+    it('leaves the particles alone that a system has had before', async () => {
+        renderer.simulationTarget = 'gpu';
+        const ps = system({looping: false, emissionOverTime: new ConstantValue(0), stopAction: 'destroy'});
+        ps.emitParticles(50);
+        await renderer.warmUp([ps]);
+        expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([50, 'cpu']);
+        play(ps);
+        frames(5);
+        expect([ps.particleNum, ps.activeSimulationTarget, ps.isDisposed]).toEqual([50, 'cpu', false]);
+    });
+
+    it('goes by it too for a system taken out of another renderer', async () => {
+        const other = new BatchedRenderer('gpu', scene);
+        other.simulationTarget = 'gpu';
+        const ps = play(system());
+        renderer.deleteSystem(ps);
+        await other.warmUp([ps]);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(other.batches.map((batch) => batch instanceof GpuSpriteBatch)).toEqual([true]);
+        other.addSystem(ps);
+        frames(1);
+        expect(other.batches).toHaveLength(1);
+
+        // One warmed up for a renderer it never came to goes by the one it is in, and was last in.
+        const kept = play(system());
+        renderer.deleteSystem(kept);
+        await other.warmUp([kept]);
+        play(kept);
+        expect(kept.activeSimulationTarget).toBe('cpu');
+        renderer.deleteSystem(kept);
+        kept.emitParticles(5);
+        expect([kept.activeSimulationTarget, kept.particleNum]).toEqual(['cpu', 5]);
+    });
+
+    it('does not wait for a system disposed meanwhile, nor makes anything for it', async () => {
+        engine.gpu.holdsCompiles = true;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        expect(await settles(warm)).toBe(false);
+        ps.dispose();
+        expect(await settles(warm)).toBe(true);
+        expect(buffers()).toEqual([]);
+        renderer.simulationTarget = 'gpu';
+        ps.simulationTarget = undefined;
+        await renderer.warmUp([ps]);
+        expect([ps.activeSimulationTarget, buffers()]).toEqual(['cpu', []]);
+    });
+
+    it('waits for the systems it holds, each in the batch that is its own', async () => {
+        engine.gpu.holdsCompiles = true;
+        const systems = [play(onGpu()), play(onGpu()), play(system())];
+        for (const asked of [undefined, systems]) {
+            const warm = renderer.warmUp(asked);
+            expect(await settles(warm)).toBe(asked !== undefined);
+            engine.gpu.finishCompiles();
+            await warm;
+            expect(renderer.batches).toHaveLength(3);
+        }
+    });
+
+    it('does not wait for a kernel that fails', async () => {
+        engine.gpu.holdsCompiles = true;
+        engine.gpu.failing = () => true;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        expect(await settles(warm)).toBe(false);
+        engine.gpu.finishCompiles();
+        await warm;
+        play(ps);
+        frames(2);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
+        expect(ps.particles.length).toBeGreaterThan(0);
+    });
+});
+
+describe('disposing what is on the GPU', () => {
+    it('frees everything of the system and leaves the others alone', async () => {
+        const kept = play(onGpu());
+        frames(2);
+        const others = buffers().length;
+        const ps = play(onGpu({behaviors: [new ColorOverLife(new Gradient())]}));
+        frames(10);
+        expect(buffers().length).toBeGreaterThan(others);
+        ps.dispose();
+        expect(buffers()).toHaveLength(others);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.particleNum).toBe(0);
+        // The bounds it was measuring come back to no one.
+        await engine.gpu.settleReads();
+        ps.restart();
+        ps.update(STEP);
+        ps.emitParticles(5);
+        renderer.simulationTarget = 'gpu';
+        frames(3);
+        expect(ps.particleNum).toBe(0);
+        expect(buffers()).toHaveLength(others);
+        expect(kept.particleNum).toBeGreaterThan(10);
+    });
+
+    it('is safe before the first frame, and twice', () => {
+        const ps = play(onGpu());
+        ps.dispose();
+        ps.dispose();
+        expect(renderer.batches.every((batch) => batch.systems.size === 0)).toBe(true);
+        frames(3);
+        expect(buffers()).toEqual([]);
+    });
+
+    it('lets a system outlive its renderer and play on in another', () => {
+        const ps = play(onGpu());
+        frames(10);
+        const {particleNum} = ps;
+        renderer.dispose();
+        expect(ps.isDisposed).toBe(false);
+        renderer = new BatchedRenderer('next', scene);
+        play(ps);
+        frames(1);
+        expect(ps.particleNum).toBe(particleNum + 1);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(batchOf(ps)!.mesh.forcedInstanceCount).toBe(ps.particleNum);
+    });
+});
+
+describe('MeshSurfaceEmitter as the kernels read it', () => {
+    /** The rows of `emitter`'s table: the share of the area, a corner, and the two edges from it. */
+    function rows(emitter: MeshSurfaceEmitter): number[][] {
+        const table = emitter._triangleTable()!;
+        const floats = Array.from(new Float32Array(table.buffer, table.byteOffset, table.length));
+        const words = MeshSurfaceEmitter._TRIANGLE_WORDS;
+        return Array.from({length: floats.length / words}, (_, i) => floats.slice(i * words, (i + 1) * words));
+    }
+
+    function meshOf(positions: number[], indices: number[]): Mesh {
+        const mesh = new Mesh('surface', scene);
+        const data = new VertexData();
+        data.positions = positions;
+        data.indices = indices;
+        data.applyToMesh(mesh);
+        return mesh;
+    }
+
+    it('is a row for each triangle, with the share of the area up to it', () => {
+        // Areas of 2 and 6.
+        const mesh = meshOf([0, 0, 1, 2, 0, 1, 0, 2, 1, 0, -6, 1], [0, 1, 2, 0, 3, 1]);
+        expect(rows(new MeshSurfaceEmitter(mesh))).toEqual([
+            [0.25, 0, 0, 1, 2, 0, 0, 0, 2, 0],
+            [1, 0, 0, 1, 0, -6, 0, 2, 0, 0],
+        ]);
+    });
+
+    it('gives a surface without an area no share at all', () => {
+        const mesh = meshOf([1, 1, 1, 1, 1, 1, 1, 1, 1], [0, 1, 2]);
+        expect(rows(new MeshSurfaceEmitter(mesh))).toEqual([[0, 1, 1, 1, 0, 0, 0, 0, 0, 0]]);
+    });
+
+    it('is made once, and again for another mesh', () => {
+        const emitter = new MeshSurfaceEmitter(MeshBuilder.CreateBox('box', {size: 2}, scene));
+        const table = emitter._triangleTable();
+        expect(emitter._triangleTable()).toBe(table);
+        const box = rows(emitter);
+        expect(box).toHaveLength(12);
+        expect(box.map(([share]) => share)).toEqual(box.map((_, i) => Math.fround((i + 1) / 12)));
+        expect(emitter._reach()).toBeCloseTo(Math.sqrt(3), 6);
+        expect(emitter._reach()).toBe(emitter._reach());
+
+        emitter.mesh = MeshBuilder.CreatePlane('plane', {size: 6}, scene);
+        expect(emitter._triangleTable()).not.toBe(table);
+        expect(rows(emitter)).toHaveLength(2);
+        expect(emitter._reach()).toBeCloseTo(3 * Math.SQRT2, 6);
+
+        emitter.mesh = undefined;
+        expect(emitter._triangleTable()).toBeNull();
+        expect(emitter._reach()).toBe(0);
+    });
+
+    it('has none without a mesh, or with one that has no geometry', () => {
+        for (const emitter of [new MeshSurfaceEmitter(), new MeshSurfaceEmitter(new Mesh('empty', scene))]) {
+            expect(emitter._triangleTable()).toBeNull();
+            expect(emitter._reach()).toBe(0);
+        }
+    });
+
+    it('starts particles on the GPU, whose bounds take in the whole mesh from the first frame', () => {
+        const ps = play(onGpu({shape: new MeshSurfaceEmitter(MeshBuilder.CreateBox('big', {size: 20}, scene))}));
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+});

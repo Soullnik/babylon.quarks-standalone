@@ -174,6 +174,16 @@ function holdAge(ring: RingBufferStep, life: number): number {
     return ring.loopEnd > ring.loopStart ? Infinity : Math.max(ring.loopEnd, HELD_AGE) * life;
 }
 
+/** Drops the last step's turn from row `i`: the renderer would go on carrying the particle along it. */
+export function stopTurning(store: ParticleStore, i: number): void {
+    store.angularVelocity[i] = 0;
+    const turns = store.angularVelocityQuaternion;
+    if (turns.length > 0) {
+        turns.fill(0, i * 4, i * 4 + 3);
+        turns[i * 4 + 3] = 1;
+    }
+}
+
 /**
  * The sprite path's step after the behaviors, as one pass over the columns that does three
  * things, none of which touches a particle object until a death. Returns the live count.
@@ -288,6 +298,11 @@ export function integrateSprites(
         // Speed is tracked every step: it bounds how far the particles
         // can have moved since the last measurement. A behavior's direct move counts too.
         if (frozen) {
+            if (age >= life) {
+                // Past its end the behaviors leave it be, and the last turn they gave it would
+                // stand; one held before that they go on turning.
+                stopTurning(store, i);
+            }
             continue;
         }
         if (hasAnimated) {

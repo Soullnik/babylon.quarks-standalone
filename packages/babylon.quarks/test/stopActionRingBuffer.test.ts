@@ -5,14 +5,18 @@ import {
     ConstantColor,
     ConstantValue,
     EmitSubParticleSystem,
+    EulerGenerator,
     Gradient,
     IntervalValue,
     PointEmitter,
+    Rotation3DOverLife,
+    RotationOverLife,
     SubParticleEmitMode,
     Vector2,
     Vector3,
     Vector4,
 } from 'quarks.core';
+import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {QuarksLoader} from '../src/QuarksLoader';
@@ -511,6 +515,28 @@ describe('ringBufferMode at the edges', () => {
         }
     });
 
+    it('goes on turning a particle held within its life, and no more one held at its end', () => {
+        const spun = (extra: object) => {
+            const ps = ring({
+                startLife: new ConstantValue(0.2),
+                behaviors: [new RotationOverLife(new ConstantValue(3))],
+                ...extra,
+            });
+            for (let i = 0; i < 60; i++) ps.update(STEP);
+            const {angularVelocity} = ps.store;
+            return [ps.particles[0].rotation as number, angularVelocity[0]];
+        };
+        const [turned, speed] = spun({
+            ringBufferMode: 'loopUntilReplaced',
+            ringBufferLoopRange: new Vector2(0.5, 0.5),
+        });
+        // A tenth of a second of it would be 0.3.
+        expect(turned).toBeGreaterThan(0.5);
+        // What the renderer carries the particle on along between two steps.
+        expect(speed).toBeCloseTo(3, 5);
+        expect(spun({})[1]).toBe(0);
+    });
+
     it('reads an assigned loop range clamped into 0..1 and in order', () => {
         const ps = system({
             emissionOverTime: new ConstantValue(0),
@@ -533,6 +559,58 @@ describe('ringBufferMode at the edges', () => {
             expect(ps.particles[0].age).toBeLessThan(ps.particles[0].life);
         }
         ps.dispose();
+    });
+
+    // A loop range at the end of life holds a particle there, as a pause does: no behavior runs on it.
+    describe.each([
+        ['pauseUntilReplaced', new Vector2(0, 1)],
+        ['loopUntilReplaced', new Vector2(1, 1)],
+    ] as const)('a particle held at the end of its life (%s)', (ringBufferMode, ringBufferLoopRange) => {
+        const spin = () => new RotationOverLife(new ConstantValue(6));
+        const spin3D = () =>
+            new Rotation3DOverLife(
+                new EulerGenerator(new ConstantValue(1), new ConstantValue(2), new ConstantValue(3))
+            );
+        it.each([
+            ['a billboard', {renderMode: RenderMode.BillBoard}, spin],
+            ['a billboard laid flat', {renderMode: RenderMode.BillBoard, renderAlignment: 'world'} as const, spin],
+            ['a mesh turning about one axis', {renderMode: RenderMode.Mesh}, spin],
+            ['a mesh turning about three', {renderMode: RenderMode.Mesh}, spin3D],
+        ])('is drawn as the last step it turned on left it, whenever the frame falls: %s', (_name, mode, turn) => {
+            const ps = system({
+                ...mode,
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                maxParticles: 1,
+                ringBufferMode,
+                ringBufferLoopRange,
+                behaviors: [turn()],
+            });
+            const renderer = new BatchedRenderer('held', scene);
+            renderer.addSystem(ps);
+            const drawn = () => {
+                const {rotationBuffer} = renderer.batches[0] as unknown as {rotationBuffer: Float32Array};
+                return Array.from(rotationBuffer.subarray(0, 4));
+            };
+            for (let i = 0; i < 10; i++) renderer.update(STEP);
+            const turning = drawn();
+            // A third of a step at a time: most frames fall between two steps.
+            renderer.update(STEP / 3);
+            expect(drawn()).not.toEqual(turning);
+
+            for (let i = 0; i < 60; i++) renderer.update(STEP);
+            expect(ps.particles[0].age).toBe(ps.particles[0].life);
+            const held = drawn();
+            expect(held).not.toEqual(turning);
+            const residuals = new Set<number>();
+            for (let i = 0; i < 9; i++) {
+                renderer.update(STEP / 3);
+                residuals.add(Math.sign(Math.round(ps.simulationResidual * 1e6)));
+                expect(drawn()).toEqual(held);
+            }
+            expect(residuals.size).toBeGreaterThan(1);
+            renderer.dispose();
+        });
     });
 
     it.each([

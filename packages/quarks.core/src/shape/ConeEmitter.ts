@@ -131,10 +131,22 @@ export class ConeEmitter implements EmitterShape {
     transform?: ShapeTransform;
 
     private currentValue = 0;
+    /** Whether {@link memory} holds the roll of a random speed, made as the sweep starts. */
+    private _speedRolled = false;
+
+    /**
+     * How far the arc sweep has come, in arcs, for a renderer that places particles itself.
+     * @internal
+     */
+    get _sweep(): number {
+        return this.currentValue;
+    }
 
     reset(): void {
         this.currentValue = 0;
         this.memory.length = 0;
+        // Emptied, the memory no longer holds the roll a random speed reads.
+        this._speedRolled = false;
     }
 
     constructor(parameters: ConeEmitterParameters = {}) {
@@ -154,6 +166,10 @@ export class ConeEmitter implements EmitterShape {
     /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
     update(system: IParticleSystem, delta: number): void {
         if (EmitterMode.Random != this.mode) {
+            if (!this._speedRolled) {
+                this._speedRolled = true;
+                this.speed.startGen(this.memory);
+            }
             this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
         }
     }

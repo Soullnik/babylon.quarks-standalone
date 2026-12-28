@@ -3,8 +3,10 @@ import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyForce,
     Behavior,
+    CircleEmitter,
     ConstantColor,
     ConstantValue,
+    EmitterShape,
     OrbitOverLife,
     PointEmitter,
     Vector3,
@@ -34,7 +36,11 @@ afterEach(() => {
     engine.dispose();
 });
 
-function system(renderMode: RenderMode, behaviors: Behavior[]): ParticleSystem {
+function system(
+    renderMode: RenderMode,
+    behaviors: Behavior[],
+    shape: EmitterShape = new PointEmitter()
+): ParticleSystem {
     return new ParticleSystem({
         scene,
         duration: 10,
@@ -46,7 +52,7 @@ function system(renderMode: RenderMode, behaviors: Behavior[]): ParticleSystem {
         startColor: new ConstantColor(new Vector4(1, 1, 1, 1)),
         emissionOverTime: new ConstantValue(0),
         emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
-        shape: new PointEmitter(),
+        shape,
         renderMode,
         rendererEmitterSettings:
             renderMode === RenderMode.StretchedBillBoard ? {speedFactor: 0.5, lengthFactor: 0.1} : {},
@@ -96,6 +102,23 @@ describe('animated velocity', () => {
         // The step's speed reaches the bounds' padding: the rise counts, not only the force.
         const bounds = (ps as unknown as {bounds: {maxSpeedSq: number}}).bounds;
         expect(Math.sqrt(bounds.maxSpeedSq)).toBeGreaterThan(4);
+        renderer.dispose();
+    });
+
+    it.each<[string, () => Behavior[]]>([
+        ['alone', () => []],
+        ['next to another behavior', () => [new ApplyForce(new Vector3(0, 0, 0), new ConstantValue(1))]],
+    ])('is the way round of an orbit, %s', (_name, others) => {
+        const shape = new CircleEmitter({radius: 2, thickness: 0});
+        const orbit = new OrbitOverLife(new ConstantValue(4), new Vector3(0, 0, 1));
+        const ps = system(RenderMode.StretchedBillBoard, [orbit, ...others()], shape);
+        const renderer = play(ps, 6);
+        const drawn = drawnVelocity(renderer);
+        // 4 radians a second at 2 from the middle, times the speed factor 0.5, across the radius.
+        expect(Math.hypot(...drawn)).toBeCloseTo(4, 1);
+        const {x, y} = ps.particles[0].position;
+        expect(Math.hypot(x, y)).toBeCloseTo(2, 3);
+        expect(Math.abs(drawn[0] * x + drawn[1] * y)).toBeLessThan(0.5);
         renderer.dispose();
     });
 

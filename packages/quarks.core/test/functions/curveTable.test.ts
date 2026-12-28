@@ -147,3 +147,71 @@ describe('sampled curve tables', () => {
         expect(curve.genValue(memory, 0.42)).toBe(reference.genValueExact(0.42));
     });
 });
+
+/** Whoever keeps a copy of a table elsewhere renews it when its revision has moved. */
+describe('table revisions', () => {
+    it('count a curve sampled anew, and nothing else', () => {
+        const curve = new PiecewiseBezier([[new Bezier(0.2, 0.3, 0.7, 0.1), 0]]);
+        expect(curve._tableRevision).toBe(0);
+        curve.refreshTable();
+        expect(curve._tableRevision).toBe(1);
+        curve.refreshTable();
+        curve.genValue(memory, 0.5);
+        expect(curve._tableRevision).toBe(1);
+
+        curve.functions[0][0].p[2] = 0.9;
+        expect(curve._tableRevision).toBe(1);
+        curve.refreshTable();
+        expect(curve._tableRevision).toBe(2);
+        curve.insertFunction(0.5, new Bezier(1, 1, 1, 1));
+        curve.refreshTable();
+        expect(curve._tableRevision).toBe(3);
+
+        // Dropped and sampled again: whoever has a copy cannot tell that it is the same.
+        curve.clearTable();
+        curve.refreshTable();
+        expect(curve._tableRevision).toBe(4);
+    });
+
+    it('count a curve emptied, once', () => {
+        const curve = new PiecewiseBezier([[new Bezier(1, 1, 1, 1), 0]]);
+        curve.refreshTable();
+        curve.functions.length = 0;
+        curve.refreshTable();
+        expect(curve.sampledTable()).toBeNull();
+        expect(curve._tableRevision).toBe(2);
+        curve.refreshTable();
+        expect(curve._tableRevision).toBe(2);
+
+        const empty = new PiecewiseBezier([]);
+        empty.refreshTable();
+        expect(empty._tableRevision).toBe(0);
+    });
+
+    it('count a gradient sampled anew, and nothing else', () => {
+        const gradient = new Gradient([[new Vector3(0.2, 0.3, 0.7), 0]], [[1, 0]]);
+        expect(gradient._tableRevision).toBe(0);
+        gradient.refreshTable();
+        gradient.refreshTable();
+        gradient.genColor(memory, new Vector4(), 0.5);
+        expect(gradient._tableRevision).toBe(1);
+        gradient.color.keys[0][0].x = 1;
+        gradient.refreshTable();
+        expect(gradient._tableRevision).toBe(2);
+        gradient.alpha.keys[0][0] = 0.5;
+        gradient.refreshTable();
+        expect(gradient._tableRevision).toBe(3);
+        gradient.clearTable();
+        gradient.refreshTable();
+        expect(gradient._tableRevision).toBe(4);
+    });
+
+    it('belong to one curve: a clone starts at its own', () => {
+        const curve = new PiecewiseBezier([[new Bezier(0, 1, 1, 0), 0]]);
+        curve.refreshTable();
+        expect((curve.clone() as PiecewiseBezier)._tableRevision).toBe(0);
+        const gradient = new Gradient();
+        gradient.refreshTable();
+        expect((gradient.clone() as Gradient)._tableRevision).toBe(0);
+    });
+});

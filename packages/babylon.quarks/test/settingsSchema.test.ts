@@ -23,6 +23,7 @@ afterAll(() => {
  * Where each constructor parameter is written and copied. TypeScript makes this list name every
  * parameter, so a new one fails to compile here until it is placed: in the settings table, or in
  * the code that handles the document's meta, the render mode's settings, the shape or the behaviors.
+ * `simulationTarget` is not part of the effect and never written.
  */
 const HANDLED_BY: Record<keyof ParticleSystemParameters, 'table' | 'elsewhere'> = {
     stopAction: 'table',
@@ -90,6 +91,7 @@ const HANDLED_BY: Record<keyof ParticleSystemParameters, 'table' | 'elsewhere'> 
     scalingMode: 'table',
     rotationAxis: 'table',
     seed: 'table',
+    simulationTarget: 'elsewhere',
     sortMode: 'table',
     alignToDirection: 'table',
     minParticleSize: 'table',

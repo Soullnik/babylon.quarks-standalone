@@ -71,6 +71,19 @@ export class GridEmitter implements EmitterShape {
     /** The cell the next {@link GridSampling.Sequential} particle starts in. */
     private nextCell = 0;
 
+    /**
+     * Takes the cells of the next `count` {@link GridSampling.Sequential} particles, for a renderer
+     * that places them itself, and returns the first; the rest follow it, wrapping after `cells`.
+     * @internal
+     */
+    _takeCells(count: number, cells: number): number {
+        const first = this.nextCell % cells;
+        if (count > 0) {
+            this.nextCell = ((first + count - 1) % cells) + 1;
+        }
+        return first;
+    }
+
     constructor(parameters: GridEmitterParameters = {}) {
         this.width = parameters.width ?? 1;
         this.height = parameters.height ?? 1;

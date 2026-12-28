@@ -549,6 +549,9 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     ${vectorSetup(`c${k}`, `b${k}._center`)}
                     const alen${k} = ax${k}x * ax${k}x + ax${k}y * ax${k}y + ax${k}z * ax${k}z;
                     const orbit${k} = alen${k} !== 0;
+                    // The velocity of the turn, for a renderer drawing along it (animatedVelocity).
+                    const av${k} = store.animatedVelocity;
+                    const keepAv${k} = av${k}.length > 0 && delta > 0;
                     const chalf${k} = (g${k}_cv * delta) / 2;
                     const csn${k} = Math.sin(chalf${k});
                     const cqx${k} = ax${k}x * csn${k}, cqy${k} = ax${k}y * csn${k}, cqz${k} = ax${k}z * csn${k};
@@ -570,9 +573,13 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     px = Math.fround(px - tx); py = Math.fround(py - ty); pz = Math.fround(pz - tz);
                     ${rotateInPlace('px', 'py', 'pz', 'qx', 'qy', 'qz', 'qw')}
                     px = Math.fround(Math.fround(px) + tx); py = Math.fround(Math.fround(py) + ty); pz = Math.fround(Math.fround(pz) + tz);
-                    pos[o3] = px + c${k}x;
-                    pos[o3 + 1] = py + c${k}y;
-                    pos[o3 + 2] = pz + c${k}z;}`,
+                    px = Math.fround(px + c${k}x); py = Math.fround(py + c${k}y); pz = Math.fround(pz + c${k}z);
+                    if (keepAv${k}) {
+                        av${k}[o3] += (px - pos[o3]) / delta;
+                        av${k}[o3 + 1] += (py - pos[o3 + 1]) / delta;
+                        av${k}[o3 + 2] += (pz - pos[o3 + 2]) / delta;
+                    }
+                    pos[o3] = px; pos[o3 + 1] = py; pos[o3 + 2] = pz;}`,
             };
         case 'Rotation3DOverLife':
             return {

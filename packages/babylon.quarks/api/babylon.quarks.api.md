@@ -9,6 +9,7 @@ import { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture.js';
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo.js';
 import { Camera } from '@babylonjs/core/Cameras/camera.js';
 import { Color3 } from '@babylonjs/core/Maths/math.color.js';
+import { DataBuffer } from '@babylonjs/core/Buffers/dataBuffer.js';
 import { DepthRenderer } from '@babylonjs/core/Rendering/depthRenderer.js';
 import { Effect } from '@babylonjs/core/Materials/effect.js';
 import { IImageProcessingConfigurationDefines } from '@babylonjs/core/Materials/imageProcessingConfiguration.defines.js';
@@ -264,6 +265,8 @@ export class BatchedRenderer extends TransformNode {
     }>;
     getMeshLighting(): MeshLightingSettings;
     // @internal
+    _holds(system: IParticleSystem): boolean;
+    // @internal
     _invalidateUpdateOrder(): void;
     get liveParticleCount(): number;
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
@@ -274,6 +277,9 @@ export class BatchedRenderer extends TransformNode {
     setDepthTexture(depth: BaseTexture | DepthRenderer | null, options?: DepthTextureOptions): void;
     setMeshLighting(lighting: Partial<MeshLightingSettings>): void;
     simulationBudgetMs: number;
+    // @internal
+    _simulationMoved(system: ParticleSystem): void;
+    simulationTarget: SimulationTarget;
     get systemToBatchIndex(): ReadonlyMap<IParticleSystem, number>;
     update(delta: number): void;
     updateSystem(system: IParticleSystem): void;
@@ -530,6 +536,8 @@ export class CircleEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -727,6 +735,8 @@ export class ConeEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -945,6 +955,8 @@ export class DonutEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -978,6 +990,8 @@ export class EdgeEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
@@ -1424,6 +1438,8 @@ export class Gradient implements FunctionColorGenerator {
     // (undocumented)
     startGen(memory: GeneratorMemory): void;
     static readonly TABLE_SIZE = 257;
+    // @internal
+    _tableRevision: number;
     // (undocumented)
     toJSON(): GradientJSON;
     // (undocumented)
@@ -1502,6 +1518,8 @@ export class GridEmitter implements EmitterShape {
     reset(): void;
     row: number;
     sampling: GridSampling;
+    // @internal
+    _takeCells(count: number, cells: number): number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
@@ -1540,6 +1558,8 @@ export class HemisphereEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -1807,8 +1827,14 @@ export class MeshSurfaceEmitter implements EmitterShape {
     initialize(p: Particle): void;
     get mesh(): Mesh | undefined;
     set mesh(mesh: Mesh | undefined);
+    // @internal
+    _reach(): number;
     toJSON(): ShapeJSON;
     transform?: ShapeTransform;
+    // @internal
+    static readonly _TRIANGLE_WORDS = 10;
+    // @internal
+    _triangleTable(): Uint32Array | null;
     type: string;
     update(_system: IParticleSystem, _delta: number): void;
 }
@@ -1842,13 +1868,23 @@ export class Noise implements Behavior {
     clone(): Behavior;
     // @internal
     duration: number;
+    // @internal
+    static _forget(particle: Particle, behaviors: ReadonlyArray<Behavior>): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     // (undocumented)
     frequency: FunctionValueGenerator | ValueGenerator;
     static fromJSON(json: NoiseJSON): Behavior;
+    // @internal
+    static readonly _GENERATORS = 100;
+    // @internal
+    static _handOver(before: ReadonlyArray<Behavior>, after: ReadonlyArray<Behavior>, particles: ReadonlyArray<Particle>, count: number): void;
+    // @internal
+    static _heirs(before: ReadonlyArray<Behavior>, after: ReadonlyArray<Behavior>): Array<[Noise, Noise]>;
     // (undocumented)
     initialize(particle: Particle): void;
+    // @internal
+    static _permutation(index: number): Uint8Array;
     // (undocumented)
     positionAmount: FunctionValueGenerator | ValueGenerator;
     // (undocumented)
@@ -1858,6 +1894,8 @@ export class Noise implements Behavior {
     reset(): void;
     // (undocumented)
     rotationAmount: FunctionValueGenerator | ValueGenerator;
+    // @internal
+    get _scroll(): number;
     scrollSpeed: FunctionValueGenerator | ValueGenerator;
     // (undocumented)
     toJSON(): NoiseJSON;
@@ -2123,6 +2161,7 @@ export class ParticleStore {
 // @public
 export class ParticleSystem implements IParticleSystem {
     constructor(parameters: ParticleSystemParameters);
+    get activeSimulationTarget(): 'cpu' | 'gpu';
     addBehavior(behavior: Behavior): void;
     addEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
     alignToDirection: boolean;
@@ -2132,12 +2171,20 @@ export class ParticleSystem implements IParticleSystem {
     set applyFog(apply: boolean);
     get applyImageProcessing(): boolean;
     set applyImageProcessing(apply: boolean);
+    // @internal
+    _applyRenderSettings(): void;
+    // @internal
+    get _awaitsPrewarm(): boolean;
     beamEnd?: BeamEnd;
     behaviors: Array<Behavior>;
     get blending(): number;
     set blending(blending: number);
     get blendTiles(): boolean;
     set blendTiles(v: boolean);
+    // Warning: (ae-forgotten-export) The symbol "BoundsTracker" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    readonly bounds: BoundsTracker;
     static catchUpBudgetMs: number;
     clear(): void;
     clearTrails(): void;
@@ -2165,9 +2212,13 @@ export class ParticleSystem implements IParticleSystem {
     emitter: ParticleEmitter;
     emitterShape: EmitterShape;
     emitterVelocity: Vector3;
+    // @internal
+    _emitUnseen(): void;
     endEmit(): void;
     get erosion(): ParticleErosion | undefined;
     set erosion(erosion: ParticleErosionOptions | undefined);
+    // @internal
+    _expectedParticles(): number;
     // @internal
     finishedEventFired: boolean;
     get flip(): Vector2Like | undefined;
@@ -2190,6 +2241,8 @@ export class ParticleSystem implements IParticleSystem {
     set instancingUVs(uvs: Float32Array);
     get instancingUVs2(): Float32Array | undefined;
     set instancingUVs2(uvs: Float32Array | undefined);
+    // @internal
+    _integrating: boolean;
     isAlive(withSubEmitters?: boolean): boolean;
     get isDisposed(): boolean;
     get isEmitEnded(): boolean;
@@ -2237,6 +2290,8 @@ export class ParticleSystem implements IParticleSystem {
     prewarm: boolean;
     get prewarmTime(): number;
     set prewarmTime(seconds: number);
+    // @internal
+    _refills(): boolean;
     removeAllEventListeners(event?: ParticleSystemEventType): void;
     removeEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
     get renderAlignment(): RenderAlignment;
@@ -2256,6 +2311,8 @@ export class ParticleSystem implements IParticleSystem {
     set renderMode(renderMode: RenderMode);
     get renderOrder(): number;
     set renderOrder(renderOrder: number);
+    // @internal
+    get _reportsDeaths(): boolean;
     restart(): void;
     resume(): void;
     get rim(): MeshRim | undefined;
@@ -2264,15 +2321,27 @@ export class ParticleSystem implements IParticleSystem {
     get ringBufferLoopRange(): Vector2Like;
     set ringBufferLoopRange(value: Vector2Like);
     ringBufferMode: RingBufferMode;
+    // Warning: (ae-forgotten-export) The symbol "RingBufferStep" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _ringBufferStep(): RingBufferStep | undefined;
     rotationAxis: RotationAxis;
+    // @internal
+    _runsBehaviors: boolean;
     scalingMode: ScalingMode;
     get seed(): number | undefined;
     set seed(seed: number | undefined);
     setQualityFactor(qualityFactor: number): void;
     // @internal
     setWorldBounds(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number, padding: number, followsEmitter?: boolean): void;
+    // Warning: (ae-forgotten-export) The symbol "SimulationHost" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    readonly _simulation: SimulationHost;
+    get simulationFallbackReasons(): readonly string[];
     get simulationResidual(): number;
     get simulationStep(): number;
+    simulationTarget?: SimulationTarget;
     get softFarFade(): number;
     set softFarFade(v: number);
     get softNearFade(): number;
@@ -2306,6 +2375,10 @@ export class ParticleSystem implements IParticleSystem {
     toJSON(metaData?: BabylonMetaData | string): ParticleSystemJSONParameters;
     get transparent(): boolean;
     set transparent(transparent: boolean);
+    // Warning: (ae-forgotten-export) The symbol "EmitQueue" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    readonly _unseenEmits: EmitQueue;
     // @internal
     update(delta: number, stepDeadline?: number, catchUpDeadline?: number): void;
     get uTileCount(): number;
@@ -2450,6 +2523,7 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     scene?: Scene;
     seed?: number;
     shape?: EmitterShape;
+    simulationTarget?: SimulationTarget;
     softFarFade?: number;
     softNearFade?: number;
     softParticles?: boolean;
@@ -2505,6 +2579,8 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     sampledTable(): Float32Array | null;
     startGen(memory: GeneratorMemory): void;
     static readonly TABLE_SIZE = 257;
+    // @internal
+    _tableRevision: number;
     toJSON(): PiecewiseBezierJSON;
     toSVG(length: number, segments: number): string;
     type: 'function';
@@ -2999,6 +3075,8 @@ export class RectangleEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -3323,6 +3401,9 @@ export interface ShapeTransformJSON {
 }
 
 // @public
+export type SimulationTarget = 'cpu' | 'gpu' | 'auto';
+
+// @public
 export class SizeBySpeed implements Behavior {
     constructor(size: FunctionValueGenerator | Vector3Generator, speedRange: IntervalValue);
     // (undocumented)
@@ -3436,6 +3517,8 @@ export class SphereEmitter implements EmitterShape {
     reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
+    // @internal
+    get _sweep(): number;
     thickness: number;
     toJSON(): ShapeJSON;
     // (undocumented)
@@ -4379,7 +4462,7 @@ export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
 
 // Warnings were encountered during analysis:
 //
-// dist/types/index.d.ts:1203:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
+// dist/types/index.d.ts:1204:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
 
 // (No @packageDocumentation comment for this package)
 
