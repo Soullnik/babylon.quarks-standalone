@@ -4,7 +4,8 @@
  * same on either. Needs WebGPU.
  *
  * `?only=text` runs the cases whose name has the text in it, `&software` leaves out those that need
- * a finer sine than a software adapter has. Reports into `window.__parity` for
+ * a finer sine than a software adapter has, and draws only the frames compared, as such an adapter
+ * takes longer to draw thousands of particles than to simulate them. Reports into `window.__parity` for
  * `scripts/gpu-parity.mjs`, one entry a case.
  */
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
@@ -49,6 +50,9 @@ type SystemInside = {
 };
 type BatchInside = {pack?: {array: Float32Array}; instanceLayout: Layout; drawnInstances(): number};
 
+const query = new URLSearchParams(location.search);
+const software = query.has('software');
+
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const engine = new WebGPUEngine(canvas);
 await engine.initAsync();
@@ -59,12 +63,14 @@ engine.onEffectErrorObservable.add(({errors: text}) => errors.push(text));
 
 const strideOf = (layout: Layout) => layout.reduce((sum, [, size]) => sum + size, 0);
 
-function frame(renderers: BatchedRenderer[], delta: number): void {
+function frame(renderers: BatchedRenderer[], delta: number, drawn: boolean): void {
     engine.beginFrame();
     for (const renderer of renderers) {
         renderer.update(delta);
     }
-    scene.render();
+    if (drawn) {
+        scene.render();
+    }
     engine.endFrame();
 }
 
@@ -443,7 +449,7 @@ async function run(test: ParityCase): Promise<CaseReport> {
                 }
                 const delta = deltas[n % deltas.length];
                 time += delta;
-                frame(renderers, delta);
+                frame(renderers, delta, !software || at.includes(n));
                 while (prompt && inside.simulation?.measuring) {
                     await nextTask();
                 }
@@ -530,10 +536,9 @@ async function run(test: ParityCase): Promise<CaseReport> {
     }
 }
 
-const query = new URLSearchParams(location.search);
 const only = query.get('only') ?? '';
 const named = PARITY_CASES.filter(({name}) => name.includes(only));
-const chosen = named.filter(({precise}) => !(precise && query.has('software')));
+const chosen = named.filter(({precise}) => !(precise && software));
 report.total = chosen.length;
 report.skipped = named.length - chosen.length;
 for (const test of chosen) {

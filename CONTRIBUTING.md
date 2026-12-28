@@ -104,9 +104,10 @@ which Playwright's own Chromium does not have on Windows: name an installed brow
   goes into both simulations, with a case there. Run it on a real GPU, and with `--software` on
   Chromium's software adapter, as CI does, whose trigonometry is coarser; every case holds on both,
   but for those marked `precise`, which are left out there: they need a finer sine than WGSL promises.
-  The software run takes about fifteen minutes. Since that adapter changes with the browser, up to 5%
-  of its cases may be a little further off than allowed without failing it; they are listed. A case
-  that is far off or does not end fails either run, as does an error on the page or on the GPU.
+  The software run draws only the frames it compares, and takes some five minutes. Since that adapter
+  changes with the browser, up to 5% of its cases may be a little further off than allowed without
+  failing it; they are listed. A case that is far off or does not end fails either run, as does an
+  error on the page or on the GPU.
   `--only=text` plays the cases whose name has the text in it. The Jest tests hold the kernels to the
   CPU's numbers closer than either, running them in JavaScript
   (`packages/babylon.quarks/test/gpuTestUtils.ts`), alone and on what the engine hands them

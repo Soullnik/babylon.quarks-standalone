@@ -24,8 +24,16 @@ import {examplesBase} from './examplesBase.mjs';
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const all = process.argv.includes('--all');
 const software = process.argv.includes('--software');
-/** Has Chromium leave the GPU alone, as `validate-shaders.mjs` does. */
-const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader'];
+/**
+ * Has Chromium leave the GPU alone, as `validate-shaders.mjs` does. On Linux it also needs Vulkan on
+ * SwiftShader: without it nothing there can back the canvas of a WebGPU engine, and the first frame
+ * loses the device.
+ */
+const SOFTWARE = [
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
+    ...(process.platform === 'linux' ? ['--enable-features=Vulkan', '--use-vulkan=swiftshader'] : []),
+];
 /** The share of the cases whose numbers may be a little further off than allowed on SwiftShader. */
 const SOFTWARE_SLACK = 0.05;
 /** Longest a single case may take before the run is given up on. */
