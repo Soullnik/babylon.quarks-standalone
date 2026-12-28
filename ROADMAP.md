@@ -27,6 +27,12 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
   this project's CI-class VM, 50k particles simulate and upload in about 3.5 ms per frame, 5–7×
   faster than Babylon's built-in CPU `ParticleSystem` on the same scenario (see the README's
   benchmark table and `examples/benchmark.html`).
+- On WebGPU a system can run in compute shaders behind the same `ParticleSystem` API
+  (`simulationTarget`, [#18](https://github.com/Soullnik/babylon.quarks-standalone/issues/18)):
+  the library's behaviors, shapes and generators, in every render mode but Trail. A million
+  particles take 0.4 ms of JavaScript and a 3.8 ms frame on a desktop NVIDIA GPU. What cannot run
+  there falls back to the CPU and says why; the package README's
+  [GPU simulation](packages/babylon.quarks/README.md#gpu-simulation) lists it.
 - Editor: 27 Shuriken-style modules, hierarchy of systems, undo/redo, timeline, projects in
   IndexedDB, import/export round-trips through `QuarksLoader`. Its core is unit tested with a 95%
   coverage floor and its React modules are tested under jsdom.
@@ -65,10 +71,10 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
 
 ## Later
 
-- **GPU simulation** ([#18](https://github.com/Soullnik/babylon.quarks-standalone/issues/18)): a
-  compute-shader backend on WebGPU behind the same `ParticleSystem` API, for the scenes where
-  Babylon's `GPUParticleSystem` still wins on sheer count. Weeks, not days; the design document
-  in #18 stands. Planned for 1.x: it adds a backend and changes neither the API nor the format.
+- **GPU simulation, what is left**: the systems that still fall back to the CPU. A sort on the GPU
+  for `sortMode`, the trail render mode (its history and its ribbon in buffers the kernels write),
+  and sub emitters whose parent runs on the GPU, which start on the CPU from the parent's
+  particles.
 - **Per-particle ribbon trails** on billboard systems (Unity's Trails module): a different
   render architecture from the trail render mode.
 - **Beams as ribbons** (Niagara's beam emitter): a beam is one quad from each particle to one
@@ -84,8 +90,8 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
 The competition is Babylon's built-ins: `ParticleSystem`, `GPUParticleSystem` and the Node
 Particle Editor. What this library adds: trails, mesh particles with lighting and rim, sub
 emitters and behavior composition, batching of many systems into few draw calls, a CPU
-simulation that is 5–7× faster than the built-in one, the Shuriken-style editor, the Unity
-exporter, and a format shared with three.js through quarks.core.
+simulation that is 5–7× faster than the built-in one, the same effects simulated on the GPU, the
+Shuriken-style editor, the Unity exporter, and a format shared with three.js through quarks.core.
 
 Channels, in order of reach: the Babylon.js forum thread (an update with a GIF per release),
 the community extensions list and awesome-babylonjs, Playground snippets built on the UMD

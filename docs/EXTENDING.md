@@ -96,6 +96,19 @@ The renderer treats a custom behavior as able to change any particle value, incl
 colour. So it copies those values for the renderer every step while the behavior is on the system.
 That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
 
+### GPU simulation
+
+Custom behaviors, emitter shapes and value generators run on the CPU. A system told to simulate on
+the GPU (`simulationTarget`) stays on the CPU while it has one, and `simulationFallbackReasons`
+names it; the other systems of the scene still run on the GPU. A generator counts where it gives a
+start value or is part of a behavior. One that drives the emission (a rate, a burst's count, the
+start delay) or a shape's arc speed does not, as those are worked out on the CPU either way. There is
+nothing to do for this in your code. A subclass of a built-in counts as custom too. To change what a built-in shape or
+generator does, subclass it: a method set on an instance is noticed on behaviors only.
+
+On the GPU `system.particles` is empty. Code that reads the particles from outside the system should
+ask for `simulationTarget: 'cpu'`, or check `system.activeSimulationTarget`.
+
 ## An emitter shape
 
 A shape places each new particle and gives it a start direction. Implement `EmitterShape`:

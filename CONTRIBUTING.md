@@ -69,7 +69,8 @@ npm run test:coverage                          # the same suites with the covera
 npm run docs                                   # TypeDoc API docs
 npm run docs:check                             # renders the API docs of quarks.core and babylon.quarks; fails on a missing TSDoc or broken {@link} (CI runs it)
 npm run check:demos                            # every demo in headless Chromium, fails on errors, an empty canvas or a missing gallery preview
-npm run validate:shaders                       # every shader variant, GLSL and WGSL, through a real compiler (CI runs it)
+npm run validate:shaders                       # every shader variant, GLSL and WGSL, and the compute kernels, through a real compiler (CI runs it)
+npm run validate:gpu                           # effects simulated on the CPU and in compute shaders, compared by what they draw (CI runs it)
 npm run check:allocations                      # what a steady frame allocates, per render mode and behavior; nothing per particle (CI runs it)
 npm run check:pack                             # tarball contents, a consumer project importing them, and each bundle's gzipped size budget (scripts/size-budget.json)
 ```
@@ -80,13 +81,33 @@ the `@babylonjs/core` peer range admits and against the latest one. To do the sa
 rewrites the package files and the lockfile, so restore them with `git checkout` afterwards. When a
 change needs a newer Babylon.js, raise the peer ranges of babylon.quarks and the editor with it.
 
-The last two need the examples served on port 3010 (`npm run dev -w examples`, or
-`npm run build:examples && npm run preview -w examples` for what CI runs) and a Chromium: Playwright's
-own (`npx playwright install chromium`) or one named in `CHROMIUM_PATH`. `validate:shaders` needs no GPU:
-Chromium's software adapter compiles GLSL and WGSL like any other, which is how CI runs it
-(`--lang=glsl` or `--lang=wgsl` compiles one language). `check:demos --webgpu` also
-opens every demo under WebGPU and needs a real adapter; software adapters crash on texture uploads.
-`check:demos --shard=1/2` opens every other demo, which is how CI splits them over two machines.
+`check:demos`, `validate:shaders` and `validate:gpu` need the examples served on port 3010
+(`npm run dev -w examples`, or `npm run build:examples && npm run preview -w examples` for what CI
+runs) and a Chromium: Playwright's own (`npx playwright install chromium`) or one named in
+`CHROMIUM_PATH`. `validate:shaders` needs no GPU: Chromium's software adapter compiles GLSL and WGSL
+like any other, which is how CI runs it (`--lang=glsl`, `--lang=wgsl` or `--lang=compute` compiles one
+language). `check:demos --webgpu` also opens every demo under WebGPU and needs a real adapter;
+software adapters crash on texture uploads. `check:demos --shard=1/2` opens every other demo, which is
+how CI splits them over two machines.
+
+Two checks guard the simulation in compute shaders (`simulationTarget: 'gpu'`). Both take WebGPU,
+which Playwright's own Chromium does not have on Windows: name an installed browser there, as in
+`CHROMIUM_CHANNEL=msedge npm run validate:gpu`.
+
+- `validate:shaders` compiles the kernels (`--lang=compute`). A kernel is written from a system's
+  settings, so `examples/src/shaderValidate.ts` sets up systems that together have all the code there
+  is: each behavior alone and with all the others, each shape, each kind of generator, each render
+  setup. A stock behavior or shape that no system there has fails the check. Add a form of a behavior
+  or a shape that writes other code to the lists in that file.
+- `validate:gpu` plays the effects of `examples/src/gpuParityCases.ts` on the CPU and on the GPU at
+  once and compares what each would draw. A change to what a behavior, a shape or a render mode does
+  goes into both simulations, with a case there. Run it on a real GPU, and with `--software` on
+  Chromium's software adapter, as CI does, whose trigonometry is coarser; every case holds on both,
+  but for those marked `precise`, which are left out there: they need a finer sine than WGSL promises.
+  The software run takes about fifteen minutes, and up to 5% of its cases may differ without failing it,
+  since the adapter changes with the browser; what differs is listed. `--only=text` plays the cases
+  whose name has the text in it. The Jest tests hold the kernels to the CPU's numbers closer than
+  either, running them in JavaScript (`packages/babylon.quarks/test/gpuTestUtils.ts`).
 
 Jest transpiles TypeScript without checking types (`isolatedModules` in each package's
 `tsconfig.test.json`), which keeps the suites fast; `npm run typecheck` is where type errors in
