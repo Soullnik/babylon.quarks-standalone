@@ -13,6 +13,8 @@ export class ApplyCollision implements Behavior {
     // (undocumented)
     clone(): Behavior;
     dampen: number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -68,6 +70,8 @@ export class ApplyForce implements Behavior {
     get direction(): Vector3;
     set direction(value: Vector3Like);
     readonly _direction: Vector3;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -162,6 +166,7 @@ export interface AxisAngleJSON {
 // @public
 export interface Behavior {
     clone(): Behavior;
+    followEmitter?(): boolean;
     frameUpdate(delta: number): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     reset(): void;
@@ -780,6 +785,7 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    play?: ParticlePlay;
     previousWorldPos?: Vector3;
     time: number;
     travelDistance: number;
@@ -791,7 +797,7 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(): void;
+    clearEmissions(play?: ParticlePlay): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
@@ -834,6 +840,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
     fromSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean): Vector3;
@@ -975,6 +982,8 @@ export class ForceOverLife implements Behavior {
     _apply(particle: Particle, t: number, step: number): void;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1301,6 +1310,8 @@ export class InheritVelocity implements Behavior {
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
+    followEmitter(): boolean;
+    // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: InheritVelocityJSON): Behavior;
     // (undocumented)
@@ -1451,6 +1462,8 @@ export class LimitSpeedOverLife implements Behavior {
     _convertsSpace(): boolean;
     dampen: number;
     dampenStep(delta: number): number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1683,6 +1696,8 @@ export class OrbitOverLife implements Behavior {
     readonly _center: Vector3;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1729,6 +1744,7 @@ export interface Particle extends IParticle {
     readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     previousPosition?: Vector3;
     previousVelocity?: Vector3;
     reset(): void;
@@ -1738,6 +1754,11 @@ export interface Particle extends IParticle {
     startColor: Vector4;
     startSize: Vector3;
     startSpeed: number;
+}
+
+// @public
+export interface ParticlePlay {
+    alive: number;
 }
 
 // @internal
@@ -2516,6 +2537,7 @@ export class SpriteParticle implements Particle {
     // (undocumented)
     memory: never[];
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -2639,6 +2661,7 @@ export class TrailParticle implements Particle {
     // (undocumented)
     memory: never[];
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -3097,6 +3120,8 @@ export class VelocityOverLife implements Behavior {
     _center: Vector3;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: VelocityOverLifeJSON): Behavior;

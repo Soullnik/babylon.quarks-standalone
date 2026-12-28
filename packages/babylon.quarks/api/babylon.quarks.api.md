@@ -69,6 +69,8 @@ export class ApplyCollision implements Behavior {
     // (undocumented)
     clone(): Behavior;
     dampen: number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -120,6 +122,8 @@ export class ApplyForce implements Behavior {
     get direction(): Vector3;
     set direction(value: Vector3Like);
     readonly _direction: Vector3;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -243,6 +247,10 @@ export interface BabylonMetaData {
 // @public
 export class BatchedRenderer extends TransformNode {
     constructor(name: string, scene: Scene);
+    // Warning: (ae-forgotten-export) The symbol "FramePart" needs to be exported by the entry point index.d.ts
+    //
+    // @internal (undocumented)
+    _addFramePart(part: FramePart): void;
     addSystem(system: IParticleSystem): void;
     get batches(): ReadonlyArray<VFXBatch>;
     catchUpBudgetMs: number;
@@ -269,6 +277,8 @@ export class BatchedRenderer extends TransformNode {
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
     releasePrograms(): void;
+    // @internal (undocumented)
+    _removeFramePart(part: FramePart): void;
     // @internal
     _rewatchEmitter(system: IParticleSystem): void;
     setDepthTexture(depth: BaseTexture | DepthRenderer | null, options?: DepthTextureOptions): void;
@@ -296,6 +306,7 @@ export type BeamEnd = {
 // @public
 export interface Behavior {
     clone(): Behavior;
+    followEmitter?(): boolean;
     frameUpdate(delta: number): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     reset(): void;
@@ -1023,6 +1034,16 @@ export interface EffectPlacement {
 }
 
 // @public
+export interface EffectPlay {
+    clear(filter?: (system: ParticleSystem) => boolean): void;
+    forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void;
+    readonly isFinished: boolean;
+    readonly onFinishedObservable: Observable<EffectPlay>;
+    readonly root: TransformNode;
+    stop(): void;
+}
+
+// @public
 export class EffectPool {
     constructor(template: TransformNode, options: EffectPoolOptions);
     acquire(placement?: Vector3_2 | EffectPlacement, parent?: Node_2 | null): TransformNode | null;
@@ -1052,6 +1073,7 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    play?: ParticlePlay;
     previousWorldPos?: Vector3;
     time: number;
     travelDistance: number;
@@ -1073,7 +1095,7 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(): void;
+    clearEmissions(play?: ParticlePlay): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
@@ -1116,6 +1138,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
     fromSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean): Vector3;
@@ -1229,6 +1252,8 @@ export class ForceOverLife implements Behavior {
     _apply(particle: Particle, t: number, step: number): void;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1581,6 +1606,8 @@ export class InheritVelocity implements Behavior {
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
+    followEmitter(): boolean;
+    // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: InheritVelocityJSON): Behavior;
     // (undocumented)
@@ -1728,6 +1755,8 @@ export class LimitSpeedOverLife implements Behavior {
     _convertsSpace(): boolean;
     dampen: number;
     dampenStep(delta: number): number;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1919,6 +1948,8 @@ export class OrbitOverLife implements Behavior {
     readonly _center: Vector3;
     // (undocumented)
     clone(): Behavior;
+    // (undocumented)
+    followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number): void;
@@ -1965,6 +1996,7 @@ export interface Particle extends IParticle {
     readonly customData2?: Vector4;
     emissionState?: EmissionState;
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     previousPosition?: Vector3;
     previousVelocity?: Vector3;
     reset(): void;
@@ -1986,6 +2018,10 @@ export class ParticleEmitter extends TransformNode {
     get matrixWorld(): Matrix4;
     get mirrored(): boolean;
     get shapeScale(): Vector3;
+    // Warning: (ae-forgotten-export) The symbol "EmitterMatrix" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _standIn: EmitterMatrix | null;
     system: IParticleSystem;
     toJSON(meta?: BabylonMetaData): ParticleEmitterJSON;
     get uuid(): string;
@@ -2076,6 +2112,11 @@ export interface ParticleMaterialSource {
     transparencyMode?: number | null;
 }
 
+// @public
+export interface ParticlePlay {
+    alive: number;
+}
+
 // @internal
 export class ParticleStore {
     constructor(capacity?: number);
@@ -2125,6 +2166,8 @@ export class ParticleSystem implements IParticleSystem {
     constructor(parameters: ParticleSystemParameters);
     addBehavior(behavior: Behavior): void;
     addEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
+    // @internal (undocumented)
+    _addPlay(emission: PlayEmission): void;
     alignToDirection: boolean;
     get alphaTest(): number;
     set alphaTest(cutoff: number);
@@ -2138,8 +2181,12 @@ export class ParticleSystem implements IParticleSystem {
     set blending(blending: number);
     get blendTiles(): boolean;
     set blendTiles(v: boolean);
+    get cameraOffset(): number;
+    set cameraOffset(offset: number);
     static catchUpBudgetMs: number;
     clear(): void;
+    // @internal
+    _clearPlay(play: ParticlePlay): void;
     clearTrails(): void;
     clone(): ParticleSystem;
     // @internal
@@ -2194,6 +2241,8 @@ export class ParticleSystem implements IParticleSystem {
     get isDisposed(): boolean;
     get isEmitEnded(): boolean;
     isFinished(): boolean;
+    // @internal
+    get _isShared(): boolean;
     get layers(): {
         mask: number;
     };
@@ -2218,13 +2267,19 @@ export class ParticleSystem implements IParticleSystem {
     static maxPrewarmSeconds: number;
     get minParticleSize(): number;
     set minParticleSize(size: number);
+    // @internal
+    _mirroredFrames(): ReadonlyArray<Matrix4 | undefined> | null;
     motionScale: number;
     neededToUpdateRender: boolean;
     onlyUsedByOther: boolean;
+    // @internal
+    get _ownFrames(): boolean;
     get particleColor(): boolean;
     set particleColor(particleColor: boolean);
     get particleNum(): number;
     readonly particles: Array<Particle>;
+    // @internal
+    _partIn(play: ParticlePlay | undefined): PlayEmission | undefined;
     pause(): void;
     paused: boolean;
     get pivot(): Vector3Like | undefined;
@@ -2239,6 +2294,8 @@ export class ParticleSystem implements IParticleSystem {
     set prewarmTime(seconds: number);
     removeAllEventListeners(event?: ParticleSystemEventType): void;
     removeEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
+    // @internal (undocumented)
+    _removePlay(emission: PlayEmission): void;
     get renderAlignment(): RenderAlignment;
     set renderAlignment(alignment: RenderAlignment);
     // @internal (undocumented)
@@ -2264,13 +2321,21 @@ export class ParticleSystem implements IParticleSystem {
     get ringBufferLoopRange(): Vector2Like;
     set ringBufferLoopRange(value: Vector2Like);
     ringBufferMode: RingBufferMode;
+    // Warning: (ae-forgotten-export) The symbol "PlayEmission" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _rollPlay(emission: PlayEmission, play: ParticlePlay): void;
     rotationAxis: RotationAxis;
     scalingMode: ScalingMode;
     get seed(): number | undefined;
     set seed(seed: number | undefined);
+    // @internal
+    _setFramesBounds(min: Vector3Like, max: Vector3Like, scale: number): void;
     setQualityFactor(qualityFactor: number): void;
     // @internal
     setWorldBounds(minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number, padding: number, followsEmitter?: boolean): void;
+    // @internal
+    _share(): void;
     get simulationResidual(): number;
     get simulationStep(): number;
     get softFarFade(): number;
@@ -2307,6 +2372,8 @@ export class ParticleSystem implements IParticleSystem {
     get transparent(): boolean;
     set transparent(transparent: boolean);
     // @internal
+    _unshare(): void;
+    // @internal
     update(delta: number, stepDeadline?: number, catchUpDeadline?: number): void;
     get uTileCount(): number;
     set uTileCount(u: number);
@@ -2337,6 +2404,7 @@ export interface ParticleSystemJSONParameters {
     behaviors?: BehaviorJSON[];
     blending?: number;
     blendTiles?: boolean;
+    cameraOffset?: number;
     cullingMode?: CullingMode;
     depthTest?: boolean;
     depthWrite?: boolean;
@@ -2405,6 +2473,7 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     behaviors?: Array<Behavior>;
     blendMode?: number;
     blendTiles?: boolean;
+    cameraOffset?: number;
     cullingMode?: CullingMode;
     depthTest?: boolean;
     depthWrite?: boolean;
@@ -2583,7 +2652,7 @@ export interface ProgramCompiledInfo {
 }
 
 // @public
-export const QUARKS_FORMAT_VERSION = 4;
+export const QUARKS_FORMAT_VERSION = 5;
 
 // @public
 export interface QuarksBatchLoadOptions extends QuarksLoadOptions {
@@ -3323,6 +3392,14 @@ export interface ShapeTransformJSON {
 }
 
 // @public
+export class SharedEffect {
+    constructor(effect: TransformNode);
+    get activeCount(): number;
+    dispose(): void;
+    play(placement?: EffectPlacement): EffectPlay;
+}
+
+// @public
 export class SizeBySpeed implements Behavior {
     constructor(size: FunctionValueGenerator | Vector3Generator, speedRange: IntervalValue);
     // (undocumented)
@@ -3487,6 +3564,7 @@ export class SpriteParticle implements Particle {
     // (undocumented)
     memory: never[];
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -3837,6 +3915,7 @@ export class TrailParticle implements Particle {
     // (undocumented)
     memory: never[];
     parentMatrix?: Matrix4;
+    play?: ParticlePlay;
     position: Vector3;
     previousPosition: Vector3;
     previousVelocity: Vector3;
@@ -4077,6 +4156,8 @@ export class VelocityOverLife implements Behavior {
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
+    followEmitter(): boolean;
+    // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: VelocityOverLifeJSON): Behavior;
     // (undocumented)
@@ -4198,6 +4279,8 @@ export abstract class VFXBatch {
     // @internal
     protected drawsWhile(filled: boolean): void;
     // @internal
+    _emptyFrames: number;
+    // @internal
     enabledSystems(): readonly IParticleSystem[];
     // @internal (undocumented)
     endWarmUp(request: ProgramRequest): void;
@@ -4218,6 +4301,8 @@ export abstract class VFXBatch {
     isSettled(): boolean;
     // @internal (undocumented)
     isWarmingUp(): boolean;
+    // @internal
+    _made: number;
     // @internal (undocumented)
     protected maxParticles: number;
     // @internal

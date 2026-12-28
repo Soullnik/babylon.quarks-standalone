@@ -76,6 +76,11 @@ for a local-space system, and the world for a `worldSpace` system. To work in an
 the emitter's frame from `system.emitter.matrixWorld`. Keep `system` from `initialize`, and
 read the matrix in `frameUpdate`, because the emitter can move.
 
+An effect played by a `SharedEffect` has its emitter in many places in one step. For a behavior that
+reads the emitter's frame, define **`followEmitter()`** too: read the frame there, call it from
+`frameUpdate`, and return `true`. The system then calls it for each play before it updates the
+particles of that play. Without it, all of them go by the place of one play.
+
 ### Performance and the compiled pass
 
 The renderer compiles runs of built-in behaviors into one loop over the particle columns. A custom

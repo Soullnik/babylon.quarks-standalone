@@ -7,6 +7,15 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+### Added
+
+- **Renderer module: Camera offset**, babylon.quarks' `ParticleSystem.cameraOffset`: how much nearer
+  to the camera, or farther when negative, the particles are drawn.
+
+### Changed
+
+- Effects are saved as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
+
 ## [0.37.0] — 2026-12-16
 
 Released with babylon.quarks 1.4.0.
