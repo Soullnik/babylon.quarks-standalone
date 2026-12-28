@@ -1,7 +1,7 @@
 import type {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Observable} from '@babylonjs/core/Misc/observable';
 import type {Node} from '@babylonjs/core/node';
-import type {ParticlePlay} from 'quarks.core';
+import type {Particle, ParticlePlay} from 'quarks.core';
 import type {BatchedRenderer, FramePart} from './BatchedRenderer';
 import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from './effectPlacement';
 import type {ParticleSystem} from './ParticleSystem';
@@ -35,6 +35,12 @@ export interface EffectPlay {
      * @param filter - Only the particles of the systems it is true for; all by default.
      */
     clear(filter?: (system: ParticleSystem) => boolean): void;
+    /**
+     * Calls `visit` with each particle the play has alive, its sub emitters' included: what its own
+     * systems' `particles` would be in a copy of the effect, for a light that breathes with this
+     * flame, say. Not from inside the renderer's update.
+     */
+    forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void;
 }
 
 /**
@@ -145,7 +151,7 @@ export class SharedEffect {
         }
         const stand = this.spare.pop() ?? new PlayStand(this.effect, this.systems);
         placeEffect(stand.root, placement, this.rest);
-        const play = new SharedPlay(stand, this.clearPlay);
+        const play = new SharedPlay(stand, this.systems, this.clearPlay);
         for (const {system, emission} of stand.layers) {
             system._rollPlay(emission, play);
         }
@@ -266,6 +272,7 @@ class SharedPlay implements EffectPlay, ParticlePlay {
 
     constructor(
         readonly stand: PlayStand,
+        private readonly systems: Iterable<ParticleSystem>,
         private readonly clearPlay: (play: SharedPlay, filter?: (system: ParticleSystem) => boolean) => void
     ) {
         this.root = stand.root;
@@ -281,6 +288,17 @@ class SharedPlay implements EffectPlay, ParticlePlay {
     clear(filter?: (system: ParticleSystem) => boolean): void {
         if (!this.isFinished) {
             this.clearPlay(this, filter);
+        }
+    }
+
+    forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void {
+        for (const system of this.systems) {
+            const {particles, particleNum} = system;
+            for (let i = 0; i < particleNum; i++) {
+                if (particles[i].play === this) {
+                    visit(particles[i], system);
+                }
+            }
         }
     }
 

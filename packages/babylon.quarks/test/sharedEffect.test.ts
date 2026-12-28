@@ -502,6 +502,30 @@ describe('SharedEffect', () => {
         expect([local.particleNum, world.particleNum]).toEqual([1, 1]);
     });
 
+    it('visits the particles of one play, those its sub emitters gave it too', () => {
+        const parent = spark({
+            emissionBursts: [{time: 0, count: new ConstantValue(2), cycle: 1, interval: 0, probability: 1}],
+        });
+        const child = spark();
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+        const shared = share(parent, child);
+        const plays = [shared.play(at(0)), shared.play(at(50))];
+        const seen = (play: EffectPlay): Array<[ParticleSystem, number]> => {
+            const found: Array<[ParticleSystem, number]> = [];
+            play.forEachParticle((particle, system) => found.push([system, particle.parentMatrix!.elements[12]]));
+            return found;
+        };
+        expect(seen(plays[0])).toEqual([]);
+        stage.run(3);
+        for (const [i, play] of plays.entries()) {
+            const found = seen(play);
+            expect(found.map(([system]) => system)).toEqual([parent, parent, child, child]);
+            expect(found.every(([, x]) => Math.round(x) === i * 50)).toBe(true);
+        }
+        stage.run(60);
+        expect(plays.flatMap(seen)).toEqual([]);
+    });
+
     it('clears after the update when asked from inside it', () => {
         const system = spark({
             startLife: new ConstantValue(1),
