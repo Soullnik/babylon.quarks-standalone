@@ -192,25 +192,32 @@ test('a local-space force that joins the system of a SharedEffect pushes each pl
     }
 });
 
-test('a behavior is told the system by every frameUpdate, those of a play that is prewarmed too', () => {
-    const told: Array<[number, unknown]> = [];
-    class Following extends TurbulenceField {
+test('a turbulence field is told the system by every frameUpdate, and drifts on as another play is prewarmed', () => {
+    const told: unknown[] = [];
+    class Fast extends TurbulenceField {
         override frameUpdate(delta: number, system?: IParticleSystem): void {
-            super.frameUpdate(delta);
-            told.push([delta, system]);
+            super.frameUpdate(delta * 2);
+            told.push(system);
         }
     }
     const one = new Vector3(1, 1, 1);
-    const {system, step} = playing(true);
-    system.looping = system.prewarm = true;
-    system.behaviors = [new Following(one, 1, one, one)];
-    const root = new TransformNode('effect', scene);
-    system.emitter.parent = root;
-    const shared = new SharedEffect(root);
-    shared.play({position: new BVector3(0, 0, 0)});
-    step(2);
-    shared.play({position: new BVector3(9, 0, 0)});
-    step(2);
-    expect(told.length).toBeGreaterThan(60);
-    expect(told.filter(([delta, by]) => by !== system || !(delta > 0))).toEqual([]);
+    const drift = [1, 2].map((plays) => {
+        const {system, step} = playing(true);
+        system.looping = system.prewarm = true;
+        const field = new Fast(one, 1, one, one);
+        const start = field.timeOffset.x;
+        system.behaviors = [field];
+        const root = new TransformNode('effect', scene);
+        system.emitter.parent = root;
+        const shared = new SharedEffect(root);
+        for (let i = 0; i < plays; i++) {
+            shared.play({position: new BVector3(i * 9, 0, 0)});
+            step(2);
+        }
+        step(4 - plays * 2);
+        expect(told.length).toBeGreaterThan(60 * plays);
+        expect(new Set(told.splice(0))).toEqual(new Set([system]));
+        return field.timeOffset.x - start;
+    });
+    expect(drift[1]).toBeCloseTo(drift[0], 5);
 });

@@ -2543,8 +2543,10 @@ export class ParticleSystem implements IParticleSystem {
             for (const behavior of this.behaviors) {
                 if (behavior instanceof EmitSubParticleSystem) {
                     behavior._onlyPlay = emission.play;
-                } else if (behavior instanceof Noise || behavior instanceof TurbulenceField) {
+                } else if (behavior instanceof Noise) {
                     behavior._rewind(past);
+                } else if (behavior instanceof TurbulenceField) {
+                    behavior._rewind(past, this);
                 }
             }
             // A step sees to a change of the list on the particles it finds, and in there it finds the play's own.

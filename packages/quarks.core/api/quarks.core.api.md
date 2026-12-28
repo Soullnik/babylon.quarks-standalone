@@ -2759,7 +2759,7 @@ export class TurbulenceField implements Behavior {
     octaves: number;
     reset(): void;
     // @internal
-    _rewind(seconds: number): void;
+    _rewind(seconds: number, system: IParticleSystem): void;
     get scale(): Vector3;
     set scale(value: Vector3Like);
     seed: number;
