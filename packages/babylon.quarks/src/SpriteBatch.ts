@@ -979,12 +979,12 @@ export class SpriteBatch extends VFXBatch {
             // a spin turns the other way on screen (measured in Unity 6). The emitter's turn comes
             // from `decompose`, which leaves the mirror on the X scale: the particle's turn is
             // mirrored along X (mirrorTurn) and the X size made negative. Particles that carry
-            // their own parent transform are laid by that instead.
+            // their own parent transform are laid by that instead: mirrored in a play that is, not
+            // by a parent particle's.
+            const turnsMeshes = isMeshRender && turnsWithEmitter;
             const mirrorsMeshes =
-                isMeshRender &&
-                turnsWithEmitter &&
-                !ownFrames &&
-                (system.emitter as {mirrored?: boolean}).mirrored === true;
+                turnsMeshes && !ownFrames && (system.emitter as {mirrored?: boolean}).mirrored === true;
+            const mirroredFrames = turnsMeshes && ownFrames ? (system as ParticleSystem)._mirroredFrames() : null;
             const absScaleX = Math.abs(scale.x);
             const absScaleY = Math.abs(scale.y);
             const absScaleZ = Math.abs(scale.z);
@@ -1197,7 +1197,7 @@ export class SpriteBatch extends VFXBatch {
                                 .copy(own)
                                 .multiply(SpriteBatch.partialTurn(step, stepFraction, this.quaternion5_));
                         }
-                        if (mirrorsMeshes) {
+                        if (mirrorsMeshes || mirroredFrames?.includes(particle.parentMatrix)) {
                             own = SpriteBatch.mirrorTurn(own, this.quaternion6_);
                         }
                         let q: Quaternion;
@@ -1356,10 +1356,15 @@ export class SpriteBatch extends VFXBatch {
                     SpriteBatch.applyFlipFromParticles(this.sizeBuffer, firstIndex * 3, particles, particleNum);
                 }
             }
-            if (mirrorsMeshes) {
+            if (mirrorsMeshes || mirroredFrames !== null) {
                 const sizes = this.sizeBuffer;
-                for (let o = firstIndex * 3; o < index * 3; o += 3) {
-                    sizes[o] = -sizes[o];
+                for (let i = firstIndex; i < index; i++) {
+                    if (
+                        mirrorsMeshes ||
+                        mirroredFrames!.includes((particles[i - firstIndex] as SpriteParticle).parentMatrix)
+                    ) {
+                        sizes[i * 3] = -sizes[i * 3];
+                    }
                 }
             }
             const cameraOffset = (system as ParticleSystem).cameraOffset;

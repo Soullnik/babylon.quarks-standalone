@@ -67,7 +67,6 @@ export interface EffectPlay {
  * - `prewarm` is not run, and a system is never culled (`cullingMode`), as it may be in many places.
  * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
  *   built-in ones do; else it goes by where the latest play has it.
- * - A play under a mirroring scale draws its meshes unmirrored, as a sub emitter does.
  * - A system with a `seed` draws every play from one sequence, which starts over with a play that
  *   starts while no other runs.
  * - The effect's own node places nothing meanwhile, and meshes in the effect are not shown for each

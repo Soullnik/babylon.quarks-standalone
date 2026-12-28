@@ -11,6 +11,7 @@ import {
     ConstantValue,
     Vector3 as CoreVector3,
     EmitSubParticleSystem,
+    EulerGenerator,
     ForceOverLife,
     InheritVelocity,
     IntervalValue,
@@ -285,6 +286,46 @@ describe('SharedEffect', () => {
             system.addBehavior(new InheritVelocity(new ConstantValue(0.5), 'initial'));
             return [system];
         }, true);
+    });
+
+    it.each(
+        (['hierarchy', 'local', 'shape'] as const).flatMap((scalingMode) =>
+            [false, true].map((worldSpace) => [scalingMode, worldSpace ? 'world' : 'local', worldSpace] as const)
+        )
+    )('mirrors the meshes of a play as a copy placed there does (%s, %s space)', (scalingMode, _name, worldSpace) => {
+        const turning = (): ParticleSystem =>
+            spark({
+                renderMode: RenderMode.Mesh,
+                renderAlignment: 'local',
+                scalingMode,
+                worldSpace,
+                startRotation: new EulerGenerator(
+                    new ConstantValue(0.3),
+                    new ConstantValue(0.6),
+                    new ConstantValue(0.9),
+                    'YXZ'
+                ),
+            });
+        const places: EffectPlacement[] = [
+            {position: new Vector3(-6, 0, 0), scaling: new Vector3(-1, 1, 1)},
+            {position: new Vector3(0, 0, 0)},
+            {position: new Vector3(6, 0, 0), scaling: new Vector3(1.5, 1.5, -1.5), rotation: new Vector3(0.4, 1, 0)},
+        ];
+        const effect = makeEffect(stage, turning());
+        effect.getChildTransformNodes(false).find((node) => node.name === 'layer 0')!.scaling.y = -1;
+        const pool = new EffectPool(effect, {renderer: stage.renderer});
+        for (const placement of places) pool.acquire(placement);
+        effect.setEnabled(false);
+        stage.run(4);
+        const byPlace = (): number[][] => drawn(stage).sort((a, b) => a[0] - b[0]);
+        const copied = byPlace();
+        expect(copied).toHaveLength(3);
+        pool.dispose();
+        effect.setEnabled(true);
+        const shared = new SharedEffect(effect);
+        for (const placement of places) shared.play(placement);
+        stage.run(4);
+        expect(byPlace()).toEqual(copied);
     });
 
     it.each([

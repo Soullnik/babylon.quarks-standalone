@@ -2068,6 +2068,16 @@ export class ParticleSystem implements IParticleSystem {
         return play && this.plays?.find((emission) => emission.play === play);
     }
 
+    /**
+     * The frames of the plays whose scale mirrors the system, see `ParticleEmitter.mirrored`; null
+     * while there are none.
+     * @internal
+     */
+    _mirroredFrames(): ReadonlyArray<Matrix4 | undefined> | null {
+        const mirrored = (emission: PlayEmission): boolean => emission.placed.mirrored;
+        return this.plays?.some(mirrored) ? this.plays.filter(mirrored).map(({frame}) => frame) : null;
+    }
+
     /** Puts the emitter where the play of `emission` has it. */
     private standIn(emission: PlayEmission): void {
         this.emitter._standIn = emission.placed;
