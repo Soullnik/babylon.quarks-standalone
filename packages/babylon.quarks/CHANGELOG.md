@@ -6,6 +6,28 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`Behavior.frameUpdate` is passed the system** it runs in, as an optional second argument, the
+  one `initialize` gets. A custom behavior that converts between the emitter's space and the world
+  can take it from there; one that declares `frameUpdate(delta)` works as before.
+
+### Fixed
+
+- **A behavior added to a system that is already playing works in the right space at once.** The
+  behaviors that convert between the emitter's space and the one the system simulates in learned
+  their system from the next particle born. Until then, and for good in a system that emits no more:
+  - a world-space `ApplyForce` or `ForceOverLife` pushed a local-space system's particles along the
+    emitter's axes, and a local-space one a world-space system's along the world's;
+  - their strength was off under a scaled emitter: a force that scales with it did not in a
+    world-space system, and one with `scaleWithEmitter: false` did in a local-space system;
+  - `VelocityOverLife` and `OrbitOverLife` took the same wrong axes, and in a world-space system
+    turned the particles about the world's origin instead of the emitter;
+  - `LimitSpeedOverLife` with limits per axis limited along the wrong ones;
+  - in a world-space system the planes of `ApplyCollision` stood as if the emitter were at the
+    world's origin, unturned;
+  - `InheritVelocity` in its `'current'` mode did nothing.
+
 ## [1.4.2] — 2026-12-27
 
 ### Changed

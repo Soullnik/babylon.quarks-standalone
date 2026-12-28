@@ -51,7 +51,7 @@ export class OrbitOverLife implements Behavior {
      * @internal
      */
     temp = new Vector3();
-    /** Learned in {@link initialize}, so undefined until this behavior sees a particle. */
+    /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate}. */
     readonly _frame = new EmitterFrame();
@@ -165,7 +165,10 @@ export class OrbitOverLife implements Behavior {
         }
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         if (this.converts()) {
             this._frame.refresh(this.ps as IParticleSystem);
         }

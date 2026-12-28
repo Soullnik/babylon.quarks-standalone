@@ -45,7 +45,7 @@ export class ForceOverLife implements Behavior {
      * @internal
      */
     _temp = new Vector3();
-    /** Learned in {@link initialize}, so undefined until this behavior sees a particle. */
+    /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate}. */
     readonly _frame = new EmitterFrame();
@@ -105,7 +105,7 @@ export class ForceOverLife implements Behavior {
             this._reroll(memory);
         }
         this._temp.set(this.x.genValue(memory, t), this.y.genValue(memory, t), this.z.genValue(memory, t));
-        // Undefined until initialize() has run for this behavior; treat an
+        // Undefined before the behavior's first step or particle in a system; treat an
         // unknown system as world space rather than throwing.
         const worldSpace = this.ps === undefined || this.ps.worldSpace;
         this._frame.forceToSimulation(this._temp, this.space, worldSpace, this.scaleWithEmitter);
@@ -115,8 +115,8 @@ export class ForceOverLife implements Behavior {
     /**
      * What the force is multiplied by before it reaches the velocity: the
      * step, and the system's `motionScale` for a world force in a world-space
-     * system that scales with the emitter. An unknown system (before
-     * {@link initialize}) counts as world space.
+     * system that scales with the emitter. An unknown system
+     * (before {@link ps} is set) counts as world space.
      */
     _step(delta: number): number {
         const system = this.ps;
@@ -185,7 +185,10 @@ export class ForceOverLife implements Behavior {
         );
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         // A curve read from its table is a few loads, which the update loops can inline; read
         // through the curve itself, every particle's three calls box their numbers.
         this.x.refreshTable?.();

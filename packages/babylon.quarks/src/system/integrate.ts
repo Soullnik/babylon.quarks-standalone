@@ -1,6 +1,7 @@
 import {
     Behavior,
     FusionStep,
+    IParticleSystem,
     Matrix4,
     Particle,
     ParticleStore,
@@ -88,8 +89,9 @@ export function snapshotPreviousState(
     }
 }
 
-/** Runs the behaviors' frame updates and then each step of the plan over the live particles. */
+/** Runs the behaviors' frame updates and then each step of the plan over the live particles of `system`. */
 export function runBehaviorSteps(
+    system: IParticleSystem,
     steps: ReadonlyArray<FusionStep>,
     behaviors: Behavior[],
     particles: Particle[],
@@ -101,7 +103,7 @@ export function runBehaviorSteps(
         const step = steps[s];
         const stepBehaviors = step.behaviors;
         for (let j = 0; j < stepBehaviors.length; j++) {
-            stepBehaviors[j].frameUpdate(delta);
+            stepBehaviors[j].frameUpdate(delta, system);
         }
         // Nothing to update: skip, matching what the per-particle loop did.
         // A behavior may set up state before its loop that is only valid

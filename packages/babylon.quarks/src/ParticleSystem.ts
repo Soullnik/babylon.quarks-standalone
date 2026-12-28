@@ -2402,7 +2402,7 @@ export class ParticleSystem implements IParticleSystem {
         );
 
         this.emitterShape.update(this, delta);
-        runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store);
+        runBehaviorSteps(this, steps, behaviors, particles, particleCount, delta, store);
 
         const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;
         // Read again: a behavior (a sub emitter aimed at this system) may have spawned more.

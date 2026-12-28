@@ -122,7 +122,7 @@ export class ApplyCollision implements Behavior {
     lifetimeLoss: number;
     /** The particle's collision radius as a share of half its size, against planes. */
     radiusScale: number;
-    /** Learned in {@link initialize}, so undefined until this behavior sees a particle. */
+    /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate}. */
     readonly _frame = new EmitterFrame();
@@ -238,7 +238,10 @@ export class ApplyCollision implements Behavior {
         }
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         if (this.planes.length === 0) {
             return;
         }
