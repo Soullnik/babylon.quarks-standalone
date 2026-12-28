@@ -110,11 +110,13 @@ for (;;) {
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
 }
-for (const problem of [...problems].slice(0, 20)) console.log(problem);
+const found = [...problems].slice(0, 20);
+for (const problem of found) console.log(problem);
 // A page that is stuck does not close either.
 await Promise.race([browser.close(), new Promise((resolve) => setTimeout(resolve, 10 * 1000))]);
 if (!state?.done) {
-    console.log(`the page stopped after ${printed} of ${state?.total ?? '?'} cases, at: ${running}`);
+    found.push(`the page stopped after ${printed} of ${state?.total ?? '?'} cases, at: ${running}`);
+    console.log(found.at(-1));
 }
 const failed = state?.cases.filter((c) => !c.ok) ?? [];
 const total = state?.total ?? 0;
@@ -132,4 +134,11 @@ if (state?.done && failed.length > 0 && forgiven) {
 if (problems.size > 0) {
     console.log(`the page logged ${problems.size} errors or warnings, see above`);
 }
-process.exit(state?.done && total > 0 && forgiven && problems.size === 0 ? 0 : 1);
+const ok = state?.done && total > 0 && forgiven && problems.size === 0;
+if (!ok && process.env.GITHUB_ACTIONS === 'true') {
+    // Shown on the pull request, where the log is for those who are signed in only.
+    const said = [...found, ...failed.map((c) => `${c.name}: ${c.error}`)].join('\n').slice(0, 4000);
+    const escaped = said.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    console.log(`::error title=GPU parity in Chromium ${browser.version()}, ${adapter}::${escaped}`);
+}
+process.exit(ok ? 0 : 1);
