@@ -149,7 +149,8 @@ function flat(scene: Scene, name: string, color: Color3, lit = false): StandardM
  *   covers, and a glow round it that adds. The puffs crossfade their frames (`blendTiles`).
  * - Material colour: the same flame with the material's colour (`materialColor`), brightened in
  *   linear space (`materialColorScale`), and with the particle's own colour left out
- *   (`particleColor: false`): a white flame, its fade gone.
+ *   (`particleColor: false`): a white flame that has no alpha to fade by, so its tongues grow in
+ *   and shrink away instead.
  * - Alpha test: tumbling leaves blown toward the camera, green when they set off and red by the
  *   time they are near. Blended and unsorted on the left, they are drawn in the order they were
  *   born (or nearly, as dead ones' places are reused), so green ones behind are drawn over red
@@ -235,6 +236,11 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                               {texture: smoke, ...sheetOf('smoke_puff'), blendTiles: true}),
                         transparent: true,
                         blendMode: mode.blendMode,
+                        // Where one puff covers another, their order has to hold: unsorted, one that
+                        // dies gives its place to the last one drawn, which jumps behind the others.
+                        // The modes that only add or multiply look the same in any order.
+                        sortMode:
+                            mode.premultiplied || mode.blendMode === Constants.ALPHA_COMBINE ? 'oldestInFront' : 'none',
                     })
                 );
                 puffs.emitter.position.set(x, -2.2, 0);
@@ -307,13 +313,24 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                         ])
                     )
                 );
+                // Without the particle colour there is no alpha over life to fade a tongue by, so it
+                // grows from nothing and shrinks back to it instead.
                 flame.addBehavior(
                     new SizeOverLife(
-                        curve([
-                            [0, 0.7],
-                            [0.3, 1],
-                            [1, 0.45],
-                        ])
+                        curve(
+                            column.options.particleColor === false
+                                ? [
+                                      [0, 0],
+                                      [0.2, 1],
+                                      [0.6, 0.8],
+                                      [1, 0],
+                                  ]
+                                : [
+                                      [0, 0.7],
+                                      [0.3, 1],
+                                      [1, 0.45],
+                                  ]
+                        )
                     )
                 );
                 // White-hot at the base, orange, then a dull red as it fades: the particle's colour.

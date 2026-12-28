@@ -127,16 +127,22 @@ export function init({scene, camera, add}: DemoContext): DemoRun {
             ...sheetOf('smoke_puff'),
             blendTiles: true,
             blendMode: Constants.ALPHA_COMBINE,
+            // Puffs that cover one another need an order that holds: unsorted, one that dies gives
+            // its place to the last one drawn, which jumps behind the others.
+            sortMode: 'oldestInFront',
         })
     );
+    // To the last frame, which is all but empty, and not past it: `blendTiles` would fade it into
+    // the first, and the puff would be back for a moment before it dies.
     smoke.addBehavior(
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 15.99],
+                [1, 15],
             ])
         )
     );
+    smoke.addBehavior(new ColorOverLife(fade(0.12, 0.85)));
     smoke.addBehavior(new RotationOverLife(new IntervalValue(-0.6, 0.6)));
 
     // Stretched billboards: sparks in a fountain, each laid along its motion.
