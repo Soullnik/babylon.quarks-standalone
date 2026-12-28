@@ -169,10 +169,16 @@ export class OrbitOverLife implements Behavior {
         if (particleSystem !== undefined) {
             this.ps = particleSystem;
         }
-        if (this.converts()) {
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
+        const converts = this.converts();
+        if (converts) {
             this._frame.refresh(this.ps as IParticleSystem);
         }
         this.refreshAxis();
+        return converts;
     }
 
     toJSON(): OrbitOverLifeJSON {

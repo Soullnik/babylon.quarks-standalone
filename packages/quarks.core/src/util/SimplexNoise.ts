@@ -60,6 +60,15 @@ export class SimplexNoise {
     private p: Uint8Array;
     private perm: Uint8Array;
     private permMod12: Uint8Array;
+
+    /**
+     * The 256 entries that make this field, for a renderer that samples the same one itself.
+     * @internal
+     */
+    get _permutation(): Uint8Array {
+        return this.p;
+    }
+
     /**
      * Creates a new `SimplexNoise` instance.
      * This involves some setup. You can save a few cpu cycles by reusing the same instance.

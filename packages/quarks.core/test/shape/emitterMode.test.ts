@@ -6,11 +6,17 @@ import {
     CircleEmitter,
     ConeEmitter,
     ConstantValue,
+    DonutEmitter,
+    EdgeEmitter,
     EmissionState,
     EmitterMode,
     getValueFromEmitterMode,
+    HemisphereEmitter,
+    IntervalValue,
     IParticleSystem,
     PointEmitter,
+    RectangleEmitter,
+    SphereEmitter,
     SpriteParticle,
 } from '../../src';
 
@@ -108,6 +114,37 @@ describe('sweeping shapes', () => {
         shape.memory.push(0.5);
         shape.reset();
         expect(shape.memory).toEqual([]);
+    });
+
+    test.each([
+        ['circle', CircleEmitter],
+        ['cone', ConeEmitter],
+        ['donut', DonutEmitter],
+        ['edge', EdgeEmitter],
+        ['hemisphere', HemisphereEmitter],
+        ['rectangle', RectangleEmitter],
+        ['sphere', SphereEmitter],
+    ])('with a random speed, a reset %s sweeps on at a speed rolled again', (_, Shape) => {
+        const shape = new Shape({mode: EmitterMode.Loop, speed: new IntervalValue(1, 2)});
+        const speeds = new Set<number>();
+        for (let play = 0; play < 5; play++) {
+            shape.update(system(), 0.25);
+            const speed = shape._sweep / 0.25;
+            expect(speed).toBeGreaterThanOrEqual(1);
+            expect(speed).toBeLessThanOrEqual(2);
+            // The same roll for the whole play.
+            shape.update(system(), 0.25);
+            expect(shape._sweep).toBeCloseTo(speed * 0.5, 9);
+            const p = new SpriteParticle();
+            p.startSpeed = 1;
+            shape.initialize(p, emissionState());
+            expect(Number.isFinite(p.position.length())).toBe(true);
+
+            speeds.add(speed);
+            shape.reset();
+            expect(shape._sweep).toBe(0);
+        }
+        expect(speeds.size).toBeGreaterThan(1);
     });
 });
 

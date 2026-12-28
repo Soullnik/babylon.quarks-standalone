@@ -10,6 +10,7 @@ export {
     ApplyCollision,
     ApplyForce,
     ApplySequences,
+    ArcShape,
     AxisAngleGenerator,
     BehaviorFromJSON,
     BehaviorToJSON,
@@ -185,6 +186,7 @@ export type {
     ParameterPair,
     ParameterType,
     Particle,
+    ParticlePlay,
     ParticleSystemEvent,
     ParticleSystemEventType,
     PhysicsResolver,
@@ -213,6 +215,7 @@ export type {
     Sequencer,
     SequencerJSON,
     ShapeJSON,
+    ShapeProgress,
     ShapeTransformJSON,
     SizeBySpeedJSON,
     SizeOverLifeJSON,
@@ -264,8 +267,9 @@ export type {
     SurfaceLayersJSON,
     UVDistortionJSON,
 } from './effectDocumentJSON';
+export type {EffectPlacement} from './effectPlacement';
 export {EffectPool} from './EffectPool';
-export type {EffectPlacement, EffectPoolOptions} from './EffectPool';
+export type {EffectPoolOptions} from './EffectPool';
 export {
     cacheEnvAtlas,
     createEnvAtlasFromFaceUrls,
@@ -291,6 +295,7 @@ export type {
     RingBufferMode,
     RotationAxis,
     ScalingMode,
+    SimulationTarget,
     StopAction,
 } from './ParticleSystem';
 export type {ProgramCompiledInfo, WarmUpOptions, WarmUpReport} from './programCache';
@@ -330,6 +335,8 @@ export type {
 export type {ShaderSources} from './shaders/shaderLanguageSupport';
 export {shaderVariants} from './shaderVariants';
 export type {ShaderVariant} from './shaderVariants';
+export {SharedEffect} from './SharedEffect';
+export type {EffectPlay} from './SharedEffect';
 export {decodeSoftDepth, softDepthParams} from './softDepth';
 export type {DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 export type {ParticleMaterialSource} from './system/materialResolve';

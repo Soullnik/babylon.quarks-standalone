@@ -14,6 +14,7 @@ import type {VFXBatchSettings} from '../BatchedRenderer';
 import {copyPrefix} from '../prefixViews';
 import {trailLifetime, trailMinVertexDistance} from '../trailSettings';
 import type {BoundsTracker} from './BoundsTracker';
+import {leavePlay} from './PlayEmission';
 import {SIMULATION_STEP} from './SimulationClock';
 
 // The passes of one simulation step after emission: the snapshot the renderer extrapolates
@@ -35,6 +36,8 @@ export interface BoundsSettings {
     rendererEmitterSettings: RendererEmitterSettings;
     /** Whether the positions are in world space already. */
     worldSpace: boolean;
+    /** Whether particles are carried each by a frame of its own, see `Particle.parentMatrix`. */
+    _ownFrames: boolean;
 }
 
 const tempV = new Vector3();
@@ -89,7 +92,18 @@ export function snapshotPreviousState(
     }
 }
 
-/** Runs the behaviors' frame updates and then each step of the plan over the live particles of `system`. */
+/** The live particles of a system that emits in many places at once, by place. */
+export interface PlayParts {
+    /** Sorts the first `count` out, for {@link enter}, and returns how many places there are. */
+    sort(count: number): number;
+    /** Puts the emitter at place `index` and returns the particles emitted there. */
+    enter(index: number): Particle[];
+}
+
+/**
+ * Runs the behaviors' frame updates and then each step of the plan over the live particles of `system`:
+ * at one go, or with `parts` place by place where the step's behaviors go by where the emitter is.
+ */
 export function runBehaviorSteps(
     system: IParticleSystem,
     steps: ReadonlyArray<FusionStep>,
@@ -97,8 +111,10 @@ export function runBehaviorSteps(
     particles: Particle[],
     particleCount: number,
     delta: number,
-    store: ParticleStore
+    store: ParticleStore,
+    parts?: PlayParts
 ): void {
+    let places = 0;
     for (let s = 0; s < steps.length; s++) {
         const step = steps[s];
         const stepBehaviors = step.behaviors;
@@ -111,21 +127,54 @@ export function runBehaviorSteps(
         if (particleCount === 0) {
             continue;
         }
-        if (step.run !== undefined) {
-            step.run(behaviors, particles, particleCount, delta, store);
+        if (parts === undefined || !followEmitter(stepBehaviors)) {
+            runStep(step, behaviors, particles, particleCount, delta, store);
             continue;
         }
-        const behavior = stepBehaviors[0];
-        if (step.updateAll === true) {
-            behavior.updateAll!(particles, particleCount, delta);
-            continue;
-        }
-        for (let i = 0; i < particleCount; i++) {
-            const particle = particles[i];
-            // Inlined `died` — this runs once per behavior per particle.
-            if (particle.age < particle.life) {
-                behavior.update(particle, delta);
+        places ||= parts.sort(particleCount);
+        for (let i = 0; i < places; i++) {
+            const there = parts.enter(i);
+            if (there.length > 0) {
+                followEmitter(stepBehaviors);
+                runStep(step, behaviors, there, there.length, delta, store);
             }
+        }
+    }
+}
+
+/** Has the behaviors take in where the emitter is; whether any goes by it. */
+function followEmitter(behaviors: readonly Behavior[]): boolean {
+    let follows = false;
+    for (let i = 0; i < behaviors.length; i++) {
+        if (behaviors[i].followEmitter?.() === true) {
+            follows = true;
+        }
+    }
+    return follows;
+}
+
+function runStep(
+    step: FusionStep,
+    behaviors: Behavior[],
+    particles: Particle[],
+    count: number,
+    delta: number,
+    store: ParticleStore
+): void {
+    if (step.run !== undefined) {
+        step.run(behaviors, particles, count, delta, store);
+        return;
+    }
+    const behavior = step.behaviors[0];
+    if (step.updateAll === true) {
+        behavior.updateAll!(particles, count, delta);
+        return;
+    }
+    for (let i = 0; i < count; i++) {
+        const particle = particles[i];
+        // Inlined `died` — this runs once per behavior per particle.
+        if (particle.age < particle.life) {
+            behavior.update(particle, delta);
         }
     }
 }
@@ -145,6 +194,7 @@ function retire(particles: Particle[], store: ParticleStore, i: number, last: nu
         survivor.setStoreIndex(i);
         (particle as StoreBackedParticle).setStoreIndex(last);
     }
+    leavePlay(particle);
     return particle;
 }
 
@@ -174,6 +224,16 @@ const HELD_AGE = 1e-6;
  */
 function holdAge(ring: RingBufferStep, life: number): number {
     return ring.loopEnd > ring.loopStart ? Infinity : Math.max(ring.loopEnd, HELD_AGE) * life;
+}
+
+/** Drops the last step's turn from row `i`: the renderer would go on carrying the particle along it. */
+export function stopTurning(store: ParticleStore, i: number): void {
+    store.angularVelocity[i] = 0;
+    const turns = store.angularVelocityQuaternion;
+    if (turns.length > 0) {
+        turns.fill(0, i * 4, i * 4 + 3);
+        turns[i * 4 + 3] = 1;
+    }
 }
 
 /**
@@ -290,6 +350,11 @@ export function integrateSprites(
         // Speed is tracked every step: it bounds how far the particles
         // can have moved since the last measurement. A behavior's direct move counts too.
         if (frozen) {
+            if (age >= life) {
+                // Past its end the behaviors leave it be, and the last turn they gave it would
+                // stand; one held before that they go on turning.
+                stopTurning(store, i);
+            }
             continue;
         }
         if (hasAnimated) {
@@ -347,7 +412,8 @@ export function integrateSprites(
         settings.rendererSettings,
         settings.rendererEmitterSettings,
         settings.worldSpace,
-        SIMULATION_STEP
+        SIMULATION_STEP,
+        settings._ownFrames && !settings.worldSpace
     );
     return liveParticleCount;
 }
@@ -416,7 +482,7 @@ export function moveTrails(
             if ((particle as TrailParticle).localPosition) {
                 particle.position.copy((particle as TrailParticle).localPosition!);
                 if (worldSpace) {
-                    particle.position.applyMatrix4(emitterMatrix);
+                    particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
                 }
             } else {
                 particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);

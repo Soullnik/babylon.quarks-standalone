@@ -48,6 +48,10 @@ export abstract class VFXBatch {
     /** Each system's place in the order of {@link systems}. */
     private readonly placeOf = new Map<IParticleSystem, number>();
     private nextPlace = 0;
+    /** Its number in the order the renderer made its batches in. @internal */
+    _made = 0;
+    /** Consecutive frames it has held no system. @internal */
+    _emptyFrames = 0;
     /** The settings every system in the batch shares, with what the render mode ignores at its default. */
     settings: StoredBatchSettings;
     /** @internal */
@@ -484,10 +488,18 @@ export abstract class VFXBatch {
     /** @internal */
     addSystem(system: IParticleSystem): void {
         if (!this.systems.has(system)) {
+            const place = this._takePlace();
             this.systems.add(system);
-            this.placeOf.set(system, this.nextPlace++);
+            this.placeOf.set(system, place);
+            (system as ParticleSystem)._drawRank = this._made;
+            (system as ParticleSystem)._drawPlace = place;
         }
         this.setSystemEnabled(system, system.emitter.visible);
+    }
+
+    /** The place in the order of {@link systems} after all others. @internal */
+    _takePlace(): number {
+        return this.nextPlace++;
     }
 
     /** @internal */

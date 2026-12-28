@@ -1,6 +1,7 @@
 import {FunctionValueGenerator, GeneratorFromJSON, Vector3Function, Vector3Generator} from '../functions';
 import type {ValueGeneratorJSON, Vector3GeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {scaleStartSize} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -48,14 +49,11 @@ export class SizeOverLife implements Behavior {
     update(particle: Particle, delta: number): void {
         const t = stepEndLife(particle, delta);
         if (this._sizeIsVector3) {
-            (this._size as Vector3Function).genValue(particle.memory, particle.size, t).multiply(particle.startSize);
+            const scale = (this._size as Vector3Function).genValue(particle.memory, particle.size, t);
+            scaleStartSize(particle, scale.x, scale.y, scale.z);
         } else {
             const scale = (this._size as FunctionValueGenerator).genValue(particle.memory, t);
-            const size = particle.size;
-            const startSize = particle.startSize;
-            size.x = startSize.x * scale;
-            size.y = startSize.y * scale;
-            size.z = startSize.z * scale;
+            scaleStartSize(particle, scale, scale, scale);
         }
     }
 
@@ -69,9 +67,8 @@ export class SizeOverLife implements Behavior {
                 if (particle.age >= particle.life) {
                     continue;
                 }
-                generator
-                    .genValue(particle.memory, particle.size, stepEndLife(particle, delta))
-                    .multiply(particle.startSize);
+                const scale = generator.genValue(particle.memory, particle.size, stepEndLife(particle, delta));
+                scaleStartSize(particle, scale.x, scale.y, scale.z);
             }
             return;
         }
@@ -82,11 +79,7 @@ export class SizeOverLife implements Behavior {
                 continue;
             }
             const scale = generator.genValue(particle.memory, stepEndLife(particle, delta));
-            const size = particle.size;
-            const startSize = particle.startSize;
-            size.x = startSize.x * scale;
-            size.y = startSize.y * scale;
-            size.z = startSize.z * scale;
+            scaleStartSize(particle, scale, scale, scale);
         }
     }
     toJSON(): SizeOverLifeJSON {

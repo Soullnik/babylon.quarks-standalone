@@ -103,6 +103,17 @@ export interface Behavior {
      * not told keeps the system it knows.
      */
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
+    /**
+     * Optional, for a behavior whose {@link update} goes by where the emitter is: its matrix, its
+     * velocity or the system's `motionScale`. Takes in where it is now, for the updates to come,
+     * and returns whether they go by it at all with the settings as they are.
+     *
+     * A system that emits in many places at once (babylon.quarks' `SharedEffect`) puts its emitter
+     * at each of them in turn, calls this and updates the particles emitted there. Any other system
+     * calls {@link frameUpdate} alone, which has to take the emitter in as well. Without it all the
+     * particles are updated as if the emitter was where `frameUpdate` found it.
+     */
+    followEmitter?(): boolean;
     /** The behavior's settings as plain data, with its `type`; see the interface's description. */
     toJSON(): BehaviorJSON;
     /** A copy with the same settings that shares nothing mutable with this one. */

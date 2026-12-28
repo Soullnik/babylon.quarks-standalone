@@ -26,6 +26,7 @@ import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
 import {
     DEFAULT_SOFT_FAR_FADE,
+    finiteOr0,
     normalizeBursts,
     validCullingMode,
     validLoopRange,
@@ -36,7 +37,6 @@ import {
     validRingBufferMode,
     validRotationAxis,
     validScalingMode,
-    validSortingFudge,
     validSortMode,
     validStopAction,
     validTileCount,
@@ -325,7 +325,13 @@ export const SETTINGS: ReadonlyArray<SettingDescriptor> = [
         'sortingFudge',
         (s) => s.sortingFudge,
         0,
-        (json) => (typeof json === 'number' ? validSortingFudge(json) : undefined)
+        (json) => (typeof json === 'number' ? finiteOr0(json) : undefined)
+    ),
+    plain(
+        'cameraOffset',
+        (s) => s.cameraOffset,
+        0,
+        (json) => (typeof json === 'number' ? finiteOr0(json) : undefined)
     ),
     plain('softFarFade', (s) => s.softFarFade, DEFAULT_SOFT_FAR_FADE, softFade),
     plain('softNearFade', (s) => s.softNearFade, 0, softFade),

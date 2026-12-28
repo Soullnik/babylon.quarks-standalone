@@ -1,5 +1,6 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
-import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
+import {Vector3 as BVector3, Quaternion} from '@babylonjs/core/Maths/math.vector';
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyCollision,
@@ -19,6 +20,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
+import {SharedEffect} from '../src/SharedEffect';
 
 // A behavior converts between the emitter's space and the one the system simulates in, for which it
 // has to know the system. One that joins a system already playing sees no particle born, and has to
@@ -152,4 +154,38 @@ describe('a world-space force that joins a system that plays', () => {
             expect(inWorld.z).toBeCloseTo(0, 5);
         }
     });
+});
+
+test('a local-space force that joins the system of a SharedEffect pushes each play along its own axis', () => {
+    const {system, step} = playing(true);
+    system.clear();
+    const root = new TransformNode('effect', scene);
+    system.emitter.parent = root;
+    const shared = new SharedEffect(root);
+    const plays = [0, 1].map((side) =>
+        shared.play({position: new BVector3(side * 9, 0, 0), rotation: new BVector3(0, 0, (side * Math.PI) / 2)})
+    );
+    step(3);
+    const velocities = () =>
+        plays.map((play) => {
+            const all: Array<[number, number, number]> = [];
+            play.forEachParticle(({velocity: {x, y, z}}) => all.push([x, y, z]));
+            return all;
+        });
+    const before = velocities();
+    expect(before.map((of) => of.length)).toEqual([5, 5]);
+    system.addBehavior(new ApplyForce(new Vector3(0, -1, 0), constant(6), 'local'));
+    step(1);
+    const gained = velocities().map((of, i) =>
+        of.map((v, j) => BVector3.FromArray(v.map((n, k) => n - before[i][j][k])))
+    );
+    const [upright, turned] = gained;
+    const quarter = Quaternion.RotationAxis(BVector3.Forward(), Math.PI / 2);
+    for (let i = 0; i < 5; i++) {
+        expect(upright[i].length()).toBeCloseTo(6 * STEP, 5);
+        // The second play is the first one turned by a quarter about Z.
+        const expected = upright[i].applyRotationQuaternion(quarter);
+        expect(BVector3.Distance(turned[i], expected)).toBeCloseTo(0, 5);
+        expect(BVector3.Distance(turned[i], upright[i])).toBeGreaterThan(0.01);
+    }
 });

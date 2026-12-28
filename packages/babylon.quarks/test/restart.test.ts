@@ -1,6 +1,17 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
-import {Bezier, ConstantColor, ConstantValue, IntervalValue, PiecewiseBezier, PointEmitter, Vector4} from 'quarks.core';
+import {
+    Bezier,
+    CircleEmitter,
+    ConstantColor,
+    ConstantValue,
+    EmitterMode,
+    IntervalValue,
+    PiecewiseBezier,
+    PointEmitter,
+    ValueGenerator,
+    Vector4,
+} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {EffectPool} from '../src/EffectPool';
 import {ParticleEmitter} from '../src/ParticleEmitter';
@@ -231,6 +242,53 @@ describe('disposing the emitter node', () => {
 });
 
 describe('restart() and a sweeping shape', () => {
+    it('replays a sweep whose speed is rolled, from the first play on', () => {
+        const play = (ps: ParticleSystem) => {
+            run(ps, 0.5);
+            return ps.particles.slice(0, ps.particleNum).map(({position: {x, y}}) => [x, y]);
+        };
+        const make = () =>
+            system({
+                emissionOverTime: new ConstantValue(60),
+                shape: new CircleEmitter({mode: EmitterMode.Loop, thickness: 0, speed: new IntervalValue(0.2, 4)}),
+            });
+        const ps = make();
+        const first = play(ps);
+        expect(first.length).toBeGreaterThan(20);
+        for (let i = 0; i < 2; i++) {
+            ps.restart();
+            expect(play(ps)).toEqual(first);
+        }
+        expect(play(make())).toEqual(first);
+    });
+
+    it('rolls the speed when the sweep starts, so that it takes nothing from the seed before', () => {
+        const born = (mode: EmitterMode, speed: ValueGenerator) => {
+            const ps = system({
+                startLife: new IntervalValue(1, 9),
+                emissionOverTime: new ConstantValue(100),
+                shape: new CircleEmitter({mode, speed}),
+            });
+            run(ps, 0.5);
+            return ps.particles.slice(0, ps.particleNum).map(({life, position: {x, y}}) => [life, x, y]);
+        };
+        // A mode without a sweep has no use for a speed: the same play whatever it is.
+        const {Random, Loop} = EmitterMode;
+        expect(born(Random, new IntervalValue(0.2, 4))).toEqual(born(Random, new ConstantValue(1)));
+        // The first particle is born before the shape has swept, so its rolls come first.
+        expect(born(Loop, new IntervalValue(0.2, 4))[0]).toEqual(born(Loop, new ConstantValue(1))[0]);
+    });
+
+    it('leaves the sweep of a shape alone when another system is given it', () => {
+        const shape = new CircleEmitter({mode: EmitterMode.Loop, speed: new ConstantValue(0.5), radius: 1});
+        const ps = system({emissionOverTime: new ConstantValue(60), shape});
+        run(ps, 0.5);
+        const sweep = (shape as unknown as {_sweep: number})._sweep;
+        expect(sweep).toBeGreaterThan(0);
+        system({shape, seed: 2});
+        expect((shape as unknown as {_sweep: number})._sweep).toBe(sweep);
+    });
+
     it('starts the arc over, so a seeded Loop shape replays the same positions', () => {
         const {CircleEmitter, EmitterMode} = jest.requireActual<typeof import('quarks.core')>('quarks.core');
         const ps = system({

@@ -12,6 +12,15 @@ const babylonExternal = ['@babylonjs/core', /^@babylonjs\/core\/.*/];
 // and TypeScript's node16/nodenext resolution need the file extension on deep imports.
 const babylonPaths = (id) => (id.startsWith('@babylonjs/core/') && !id.endsWith('.js') ? `${id}.js` : id);
 
+// Rollup's `globals` cover static imports only: a dynamic one would ask the browser for the module.
+const dynamicBabylonGlobal = {
+    name: 'dynamic-babylon-global',
+    renderDynamicImport: ({targetModuleId}) =>
+        targetModuleId?.startsWith('@babylonjs/core')
+            ? {left: '(() => Promise.resolve(globalThis.BABYLON))(', right: ')'}
+            : null,
+};
+
 const typescriptPlugin = () =>
     typescript({
         tsconfig: './tsconfig.json',
@@ -53,7 +62,7 @@ export default [
             globals: (id) => (id.startsWith('@babylonjs/core') ? 'BABYLON' : id),
         },
         external: babylonExternal,
-        plugins: [resolve(), commonjs(), typescriptPlugin(), terser()],
+        plugins: [resolve(), commonjs(), typescriptPlugin(), dynamicBabylonGlobal, terser()],
     },
     // Roll the tsc output (dist-types/, includes quarks.core via symlink) into a
     // single self-contained public declaration bundle.

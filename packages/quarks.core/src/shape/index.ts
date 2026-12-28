@@ -1,3 +1,4 @@
+export * from './ArcShape';
 export * from './BoxEmitter';
 export * from './CircleEmitter';
 export * from './ConeEmitter';

@@ -5,11 +5,12 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 
 /** The cosine of 89°: how far from the axis {@link ConeEmitFrom.Volume} follows a side line at most. */
@@ -89,7 +90,7 @@ export interface ConeEmitterParameters {
  * With {@link ConeEmitFrom.Volume}, particles start anywhere on those lines up to
  * {@link ConeEmitter.length} along z.
  */
-export class ConeEmitter implements EmitterShape {
+export class ConeEmitter extends ArcShape implements EmitterShape {
     /** Always `'cone'`. */
     type = 'cone';
     /** Radius of the disc particles start on. */
@@ -130,14 +131,8 @@ export class ConeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     transform?: ShapeTransform;
 
-    private currentValue = 0;
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-    }
-
     constructor(parameters: ConeEmitterParameters = {}) {
+        super();
         this.radius = parameters.radius ?? 10;
         this.arc = parameters.arc ?? 2.0 * Math.PI;
         this.thickness = parameters.thickness ?? 1;
@@ -151,16 +146,9 @@ export class ConeEmitter implements EmitterShape {
         this.transform = parameters.transform;
     }
 
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random != this.mode) {
-            this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-        }
-    }
-
     /** Starts `p` on the disc, heading into the cone at its start speed. */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         // Uniform over the area of the ring between radius 1 - thickness and 1 (Unity's Radius
         // Thickness).
         const r = shellRadius(this.thickness, 2);

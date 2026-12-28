@@ -181,4 +181,47 @@ describe("a local sub emission draws at its parent particle's frame's scale", ()
         expect(child.particles[0].parentMatrix).toBeUndefined();
         renderer.dispose();
     });
+
+    it('sends on what its particles emit from where they are drawn', () => {
+        for (const worldSpace of [false, true]) {
+            const spark = system({worldSpace});
+            const child = system();
+            child.addBehavior(new EmitSubParticleSystem(child, false, spark.emitter, SubParticleEmitMode.Birth));
+            const parent = parentOf(child, 0.5);
+            parent.emitter.position.x = 10;
+            parent.emitter.computeWorldMatrix(true);
+            child.emitter.position.x = -3;
+            const renderer = play(parent, child, spark);
+            renderer.update(STEP);
+            const offsets = batchOf<SpriteBatch>(renderer, spark)['offsetBuffer'] as Float32Array;
+            const xs = Array.from({length: child.particleNum + spark.particleNum}, (_, i) => offsets[i * 3]);
+            expect(xs).toEqual([10, 10]);
+            renderer.dispose();
+        }
+    });
+
+    it.each([
+        ['billboard', {}],
+        ['mesh', {renderMode: RenderMode.Mesh}],
+        ['trail', {renderMode: RenderMode.Trail, rendererEmitterSettings: {startLength: new ConstantValue(8)}}],
+    ])('is bounded by where its frame puts it, not by the emitter of its system (%s)', (_, settings) => {
+        const child = system(settings);
+        child.emitter.position.x = -100;
+        const parent = parentOf(child, 0.5);
+        parent.emitter.position.x = 10;
+        parent.emitter.computeWorldMatrix(true);
+        const renderer = play(parent, child);
+        const min = {x: 0, y: 0, z: 0};
+        const max = {x: 0, y: 0, z: 0};
+        expect(child.getWorldBounds(min, max)).toBe(true);
+        for (const [low, high, at] of [
+            [min.x, max.x, 10],
+            [min.y, max.y, 0],
+        ]) {
+            expect(low).toBeLessThanOrEqual(at - START_SIZE * 0.25);
+            expect(high).toBeGreaterThanOrEqual(at + START_SIZE * 0.25);
+            expect(high - low).toBeLessThan(6);
+        }
+        renderer.dispose();
+    });
 });

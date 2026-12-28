@@ -2,7 +2,7 @@ import type {DemoManifestEntry, DemoSection} from './types';
 
 /** The gallery's order: the showcase first, then the features, each by category. */
 export const SECTIONS: readonly {id: DemoSection; title: string; categories: readonly string[]}[] = [
-    {id: 'showcase', title: 'Showcase', categories: ['Magic', 'Buffs and auras']},
+    {id: 'showcase', title: 'Showcase', categories: ['Magic', 'Buffs and auras', 'Performance']},
     {
         id: 'features',
         title: 'Features',
@@ -54,6 +54,17 @@ export const demoManifest: DemoManifestEntry[] = [
             'One-shot character effect: a magic circle opening on the ground, light gathering there, shafts of light flaring up round the character in waves, shockwaves and dust, spiralling trail ribbons and falling stars.',
         tags: ['Trail', 'OrbitOverLife', 'HorizontalBillBoard'],
         captureAt: 1.2,
+    },
+    {
+        key: 'GpuSimulationDemo',
+        name: 'GPU Simulation',
+        module: 'gpuSimulation',
+        section: 'showcase',
+        category: 'Performance',
+        description:
+            "A spiral galaxy of 300,000 stars simulated in compute shaders (simulationTarget: 'gpu'), up to a million from the panel: two streams drawn in from the rim and round the core by VelocityOverLife, wound into arms, broken up into filaments by a TurbulenceField and dissolving into a bulge of old stars, coloured over life from rim to core, with gas, dust lanes and bright stars in the same stream. Compute shaders take WebGPU (?engine=webgpu, or the button in the panel); on WebGL the same systems run on the CPU with 6,000 stars.",
+        tags: ['simulationTarget', 'activeSimulationTarget', 'VelocityOverLife', 'TurbulenceField'],
+        captureAt: 3,
     },
     {
         key: 'EmitterShapeDemo',
@@ -322,6 +333,17 @@ export const demoManifest: DemoManifestEntry[] = [
             'One hit effect cloned by an EffectPool and played on six targets in turn without allocating; QuarksUtil.getDuration paces the hits and emissionMultiplier makes every third one heavier.',
         tags: ['EffectPool', 'emissionMultiplier'],
         captureAt: 1.2,
+    },
+    {
+        key: 'BurningFieldDemo',
+        name: 'Burning Field',
+        module: 'burningField',
+        section: 'features',
+        category: 'Playback and pooling',
+        description:
+            'One fire of four particle systems played on 25 tiles at once by a SharedEffect: each tile catches when the front reaches it, burns by its own clock and lives out its last flames once stopped, for the systems and the draws of one fire.',
+        tags: ['SharedEffect', 'EffectPlay'],
+        captureAt: 2,
     },
     {
         key: 'ScriptedHitsDemo',

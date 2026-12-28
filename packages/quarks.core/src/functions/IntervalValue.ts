@@ -43,12 +43,17 @@ export class IntervalValue implements ValueGenerator {
         }
     }
 
-    /** The particle's number; rolls it first if {@link IntervalValue.startGen} has not. */
+    /**
+     * The particle's number; rolls it first if {@link IntervalValue.startGen} never has. A particle
+     * that was not rolled for this instance (one alive when the setting was replaced) takes the
+     * middle of the range rather than a missing roll.
+     */
     genValue(memory: GeneratorMemory): number {
         if (this.indexCount === -1) {
             this.startGen(memory);
         }
-        return MathUtils.lerp(this.a, this.b, memory[this.indexCount]);
+        const rolled = memory[this.indexCount];
+        return MathUtils.lerp(this.a, this.b, rolled === undefined ? 0.5 : rolled);
     }
 
     /** Always `'value'`. */
