@@ -1,4 +1,4 @@
-import type {EmissionState, GeneratorMemory, Particle, ParticlePlay, RandomSource} from 'quarks.core';
+import type {EmissionState, GeneratorMemory, Particle, ParticlePlay, RandomSource, ShapeProgress} from 'quarks.core';
 import {Matrix4, Vector3} from 'quarks.core';
 import type {EmitterMatrix} from './emitterMatrix';
 import {EmitterMotion} from './EmitterMotion';
@@ -20,7 +20,7 @@ export class PlayEmission implements EmissionState {
     time = 0;
     waitEmiting = 0;
     travelDistance = 0;
-    shapeProgress = 0;
+    readonly shapeProgress: ShapeProgress = {value: 0, memory: []};
     previousWorldPos?: Vector3;
     play?: ParticlePlay;
     /** Whether it emits nothing more. */
@@ -60,7 +60,8 @@ export class PlayEmission implements EmissionState {
         this.time = 0;
         this.waitEmiting = 0;
         this.travelDistance = 0;
-        this.shapeProgress = 0;
+        this.shapeProgress.value = 0;
+        this.shapeProgress.memory.length = 0;
         this.previousWorldPos = undefined;
         this.ended = !emits;
         this.cold = emits;

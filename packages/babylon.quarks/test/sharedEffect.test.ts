@@ -598,6 +598,17 @@ describe('SharedEffect', () => {
         expect(system.isDisposed).toBe(true);
         expect(system.particleNum).toBe(0);
         expect(aliveIn(first)).toEqual([]);
+        expect(shared.activeCount).toBe(0);
+    });
+
+    it('finishes a play though a system of it is disposed before the first step', () => {
+        const [gone, left] = [spark({looping: true}), spark({renderOrder: 1})];
+        const play = share(gone, left).play();
+        gone.dispose();
+        stage.run(1);
+        expect(play.isFinished).toBe(false);
+        stage.run(20);
+        expect(play.isFinished).toBe(true);
     });
 
     it('starts a play given no placement where its node is by its first step, as a copy does', () => {
@@ -965,17 +976,24 @@ describe('SharedEffect', () => {
         ],
     ];
 
-    it.each(inOrder)('goes through %s from its start for each play, as a copy does', (_name, make) => {
-        expectPlaysLikeCopies((scene) => [
-            makeSystem(scene, {
-                startSpeed: zero,
-                startLife: one,
-                startDelay: new ConstantValue(0.05),
-                emissionOverTime: new ConstantValue(30),
-                shape: make(),
-            }),
-        ]);
-    });
+    const atRandomSpeed = (): EmitterShape =>
+        new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: new IntervalValue(0.5, 3)});
+
+    it.each([...inOrder, ['a circle swept at a random speed', atRandomSpeed] as const])(
+        'goes through %s from its start for each play, as a copy does',
+        (_name, make) => {
+            expectPlaysLikeCopies((scene) => [
+                makeSystem(scene, {
+                    seed: 5,
+                    startSpeed: zero,
+                    startLife: one,
+                    startDelay: new ConstantValue(0.05),
+                    emissionOverTime: new ConstantValue(30),
+                    shape: make(),
+                }),
+            ]);
+        }
+    );
 
     it.each(inOrder)('goes through %s for the sub emissions of each play alike', (_name, make) => {
         const steady = {startSpeed: zero, startLife: new ConstantValue(0.2)};
@@ -1096,9 +1114,16 @@ describe('SharedEffect', () => {
         const system = spark({looping: true});
         const shared = share(system);
         const plays = [0, 1, 2].map((x) => shared.play(at(x)));
-        plays[0].onFinishedObservable.add(() => shared.play(at(5)));
+        const told: number[] = [];
+        plays.forEach((play, i) =>
+            play.onFinishedObservable.add(() => {
+                told.push(i);
+                shared.play(at(5));
+            })
+        );
         stage.run(3);
         expect(() => shared.dispose()).toThrow('disposed');
+        expect(told).toEqual([0, 1, 2]);
         expect(plays.map((play) => play.isFinished)).toEqual([true, true, true]);
         const effect = stage.scene.getTransformNodeByName('effect')!;
         expect([system._isShared, system.particleNum, effect.isEnabled()]).toEqual([false, 0, true]);
@@ -1109,11 +1134,16 @@ describe('SharedEffect', () => {
         const long = spark({looping: true});
         const short = spark({startLife: new ConstantValue(0.05), renderOrder: 1});
         const shared = share(long, short);
-        shared.play().onFinishedObservable.add(() => shared.play());
-        short.addEventListener('particleDied', () => shared.dispose());
+        const play = shared.play();
+        play.onFinishedObservable.add(() => shared.play());
+        short.addEventListener('particleDied', () => {
+            play.stop();
+            play.clear();
+            shared.dispose();
+        });
         expect(() => stage.run(10)).toThrow('disposed');
-        expect(() => stage.run(10)).not.toThrow();
         expect(long._isShared).toBe(false);
+        expect(() => stage.run(10)).not.toThrow();
     });
 
     it('stands no play on a node disposed since its last one', () => {

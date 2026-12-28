@@ -91,11 +91,11 @@ export class GridEmitter implements EmitterShape {
         let c: number;
         if (this.sampling === GridSampling.Sequential) {
             const own = emissionState?.shapeProgress;
-            const cell = (own ?? this.nextCell) % (rows * columns);
+            const cell = (own?.value ?? this.nextCell) % (rows * columns);
             if (own === undefined) {
                 this.nextCell = cell + 1;
             } else {
-                emissionState!.shapeProgress = cell + 1;
+                own.value = cell + 1;
             }
             r = Math.floor(cell / columns);
             c = cell % columns;

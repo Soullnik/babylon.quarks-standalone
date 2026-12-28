@@ -787,7 +787,7 @@ export interface EmissionState {
     particle?: Particle;
     play?: ParticlePlay;
     previousWorldPos?: Vector3;
-    shapeProgress?: number;
+    shapeProgress?: ShapeProgress;
     time: number;
     travelDistance: number;
     waitEmiting: number;
@@ -2364,6 +2364,12 @@ export interface ShapeJSON {
     transform?: ShapeTransformJSON;
     type: string;
     width?: number;
+}
+
+// @public
+export interface ShapeProgress {
+    readonly memory: GeneratorMemory;
+    value: number;
 }
 
 // @public

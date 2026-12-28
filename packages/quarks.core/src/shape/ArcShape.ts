@@ -27,21 +27,31 @@ export abstract class ArcShape {
 
     /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
     update(system: IParticleSystem, delta: number): void {
-        this.currentValue += this.sweep(system.emissionState, system, delta);
+        this.currentValue += this.sweep(system.emissionState, this.memory, system, delta);
     }
 
     /** Advances the sweep `emissionState` keeps for itself, see `EmitterShape.advance`. */
     advance(emissionState: EmissionState, system: IParticleSystem, delta: number): void {
-        emissionState.shapeProgress = (emissionState.shapeProgress ?? 0) + this.sweep(emissionState, system, delta);
+        const {shapeProgress} = emissionState;
+        if (shapeProgress !== undefined) {
+            shapeProgress.value += this.sweep(emissionState, shapeProgress.memory, system, delta);
+        }
     }
 
     /** Where along the arc, 0 to 1, the next particle of `emissionState` starts. */
     protected arcPoint(emissionState: EmissionState): number {
-        const swept = emissionState.shapeProgress ?? this.currentValue;
+        const swept = emissionState.shapeProgress?.value ?? this.currentValue;
         return getValueFromEmitterMode(this.mode, swept, this.spread, emissionState);
     }
 
-    private sweep({time}: EmissionState, system: IParticleSystem, delta: number): number {
-        return this.mode === EmitterMode.Random ? 0 : this.speed.genValue(this.memory, time / system.duration) * delta;
+    private sweep({time}: EmissionState, memory: GeneratorMemory, system: IParticleSystem, delta: number): number {
+        if (this.mode === EmitterMode.Random) {
+            return 0;
+        }
+        if (memory.length === 0) {
+            // A generator that has rolled before does not see that this memory is a new one.
+            this.speed.startGen(memory);
+        }
+        return this.speed.genValue(memory, time / system.duration) * delta;
     }
 }

@@ -1,9 +1,17 @@
-import {FunctionValueGenerator, ValueGenerator} from './functions';
+import {FunctionValueGenerator, GeneratorMemory, ValueGenerator} from './functions';
 import type {Vector2Like, Vector3Like} from './Like';
 import {Matrix4, Vector3} from './math';
 import type {Particle} from './Particle';
 import {IParticle} from './Particle';
 import {ParticleStore} from './ParticleStore';
+/** How far one emission has got through a shape that takes its points in order. */
+export interface ShapeProgress {
+    /** Arcs swept by an `ArcShape`, or cells filled of a `Sequential` grid. */
+    value: number;
+    /** What the generator that moves it, an arc's speed, rolled for this emission. */
+    readonly memory: GeneratorMemory;
+}
+
 /**
  * Where a system, or one sub emission, is in its emission: the cycle time, the burst and wave
  * counters and the rate and distance carry-over. The system owns one; `EmitSubParticleSystem` keeps
@@ -49,11 +57,10 @@ export interface EmissionState {
     /** What the emission belongs to, when one system emits for several; see {@link Particle.play}. */
     play?: ParticlePlay;
     /**
-     * How far through its shape the emission has got, when it keeps count of that itself: arcs swept
-     * by an `ArcShape`, or cells filled of a `Sequential` grid. Unset, the shape keeps count, for all
-     * the system emits.
+     * How far through its shape the emission has got, when it keeps count of that itself. Unset, the
+     * shape keeps count, for all the system emits.
      */
-    shapeProgress?: number;
+    shapeProgress?: ShapeProgress;
 }
 
 /** One of the plays of an effect a system emits for at once, when its host has it do so. */

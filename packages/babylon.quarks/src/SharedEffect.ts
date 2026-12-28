@@ -83,6 +83,8 @@ export interface EffectPlay {
  * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
  *   built-in ones do, and a custom shape that changes with time `EmitterShape.advance`; else they
  *   go by the latest play. The time of an `ApplySequences` is one for all plays.
+ * - A shape swept in time by a sub emitter's target moves on for a play while that has particles
+ *   there, also if the target loops, where a copy's sweeps from the start.
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles
  *   live, sub emissions among it, all the plays draw from one sequence, which starts over with a
  *   play that starts while no other runs.
@@ -222,10 +224,7 @@ export class SharedEffect {
             this.effect.parent = this.formerParent?.isDisposed() ? null : this.formerParent;
             this.effect.setEnabled(this.wasEnabled);
         }
-        // Last: a listener may throw, by asking for another play, say.
-        for (const play of plays) {
-            play.announceEnd();
-        }
+        runAll(plays.map((play) => () => play.announceEnd()));
     }
 
     private readonly onEffectDisposed = (): void => this.dispose();
@@ -251,9 +250,7 @@ export class SharedEffect {
         afterSteps: () => {
             this.updating = false;
             if (this.deferred.length > 0) {
-                for (const act of this.deferred.splice(0)) {
-                    act();
-                }
+                runAll(this.deferred.splice(0));
             }
             for (let i = this.playing.length - 1; i >= 0; i--) {
                 // A listener may have ended others.
@@ -308,6 +305,24 @@ export class SharedEffect {
         }
         this.settle(play);
     };
+}
+
+/**
+ * Runs each of `acts` whatever another throws, as a listener that asks a disposed effect for a play
+ * does; the first error is thrown after the last.
+ */
+function runAll(acts: ReadonlyArray<() => void>): void {
+    const errors: unknown[] = [];
+    for (const act of acts) {
+        try {
+            act();
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+    if (errors.length > 0) {
+        throw errors[0];
+    }
 }
 
 class SharedPlay implements EffectPlay, ParticlePlay {

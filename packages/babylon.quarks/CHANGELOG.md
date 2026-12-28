@@ -15,19 +15,19 @@ and the package's version moves in lockstep with `quarks.core`.
   `onFinishedObservable` fires when nothing of it is left. An `EffectPool` gives each play a copy
   of the effect with systems of its own to step, sort and fill; here the effect's own systems emit
   for every play, so nine plays cost as many systems as one. Every play runs its own prewarm, start
-  delay, bursts, rates, arc sweep, seed, sub emitters and `maxParticles`, and is drawn as a copy placed there
-  would be, turned, scaled or mirrored. Its way counts from its placement, so a projectile trails
-  from the muzzle, where a copy leaves out what it flew before its first update. What the plays share
-  is what is set on a system: its tint, playback speed and pause; the systems are not culled, and
-  the plays of an effect with `ApplySequences` must not overlap. Unity
-  places one system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo
-  sets 25 tiles on fire with the four systems of one.
+  delay, bursts, rates, arc sweep, seed, sub emitters and `maxParticles`, and is drawn as a copy
+  placed there would be, turned, scaled or mirrored. Its way counts from its placement, so a
+  projectile trails from the muzzle, where a copy leaves out what it flew before its first update.
+  What the plays share is what is set on a system: its tint, playback speed and pause; the systems
+  are not culled, and the plays of an effect with `ApplySequences` must not overlap. Unity places one
+  system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo sets 25
+  tiles on fire with the four systems of one.
 - **`ParticleSystem.cameraOffset`: draws each particle nearer to the camera** along its line of sight,
   or farther when negative, as Niagara's Camera Offset does: a glow that stays behind a character
   whichever way the camera turns. In the emitter's units, so it scales with the effect. It works in
   every render mode, to both ends of a beam, splits no batch and moves neither the simulation nor
-  collisions, nor the order the system is drawn in among others. Saved only when
-  set (`cameraOffset`), with a field in the editor's Renderer module.
+  collisions, nor the order the system is drawn in among others. Saved only when set
+  (`cameraOffset`), with a field in the editor's Renderer module.
 - **`Behavior.followEmitter`**, optional, for a custom behavior that goes by where the emitter is, so
   that it can follow each play of a `SharedEffect`; the built-in ones do. A behavior without it works
   as before.
@@ -53,6 +53,8 @@ and the package's version moves in lockstep with `quarks.core`.
     draw the innermost particles in another place: the one they were meant for.
 - The bounds of a local-space sub emitter's particles are measured where they are drawn, not around
   its own emitter, so they are no longer culled while in view or sorted by the wrong place.
+- An arc swept at a random speed (an `IntervalValue`) places particles after a restart too; from the
+  second run on they had no place at all, so an `EffectPool`'s copy drew them once.
 
 ## [1.4.2] — 2026-12-27
 

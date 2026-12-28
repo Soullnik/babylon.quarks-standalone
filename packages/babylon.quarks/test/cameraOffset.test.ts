@@ -4,7 +4,7 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
-import {ConeEmitter, ConstantValue} from 'quarks.core';
+import {ConeEmitter, ConstantValue, Vector3 as CoreVector3} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {SharedEffect} from '../src/SharedEffect';
@@ -117,12 +117,24 @@ describe('camera offset', () => {
     });
 
     it.each(
-        [RenderMode.BillBoard, RenderMode.Beam, RenderMode.Trail].flatMap((mode) => [
-            [RenderMode[mode], 'an emitter', mode, false] as const,
-            [RenderMode[mode], 'the plays of a shared effect', mode, true] as const,
+        [
+            ['billboards', {renderMode: RenderMode.BillBoard}] as const,
+            ['beams', {renderMode: RenderMode.Beam}] as const,
+            ['trails', {renderMode: RenderMode.Trail}] as const,
+            [
+                'swept trails',
+                {
+                    renderMode: RenderMode.Trail,
+                    startSize: new ConstantValue(9),
+                    rendererEmitterSettings: {startLength: new ConstantValue(5), sideAxis: new CoreVector3(0, 1, 0)},
+                },
+            ] as const,
+        ].flatMap(([name, parameters]) => [
+            [name, 'an emitter', parameters, false] as const,
+            [name, 'the plays of a shared effect', parameters, true] as const,
         ])
-    )('bounds what is drawn and sorts %s of %s by where they are', (_mode, _by, renderMode, shared) => {
-        const made = system({renderMode, texture: null, scalingMode: 'hierarchy'});
+    )('bounds what is drawn and sorts %s of %s by where they are', (_name, _by, parameters, shared) => {
+        const made = system({...parameters, texture: null, scalingMode: 'hierarchy'});
         made.beamEnd = new Vector3(1, 2, 9);
         if (shared) {
             const root = new TransformNode('effect', scene);

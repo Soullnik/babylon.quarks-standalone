@@ -22,6 +22,7 @@ import {
     Quaternion,
     RectangleEmitter,
     ShapeJSON,
+    ShapeProgress,
     ShapeTransform,
     SphereEmitter,
     SpriteParticle,
@@ -243,6 +244,11 @@ describe('RectangleEmitter', () => {
 });
 
 describe('a shape an emission goes through by itself', () => {
+    const counting = (time = 0): EmissionState & {shapeProgress: ShapeProgress} => ({
+        ...emissionState(),
+        time,
+        shapeProgress: {value: 0, memory: []},
+    });
     const system = {emissionState: {time: 0}, duration: 1} as never;
     const place = (shape: EmitterShape, state: EmissionState): number[] => {
         const particle = new SpriteParticle();
@@ -254,33 +260,44 @@ describe('a shape an emission goes through by itself', () => {
     it('sweeps the arc for each emission from its own start, at the speed of its own time', () => {
         const speed = new PiecewiseBezier([[new Bezier(0, 1 / 3, 2 / 3, 1), 0]]);
         const shape = new EdgeEmitter({radius: 1, mode: EmitterMode.Loop, speed});
-        const [early, late] = [0.25, 0.5].map((time) => ({...emissionState(), time, shapeProgress: 0}));
+        const [early, late] = [0.25, 0.5].map(counting);
         shape.advance(early, system, 1);
         shape.advance(late, system, 1);
         shape.advance({...emissionState(), time: 0.7}, system, 1);
-        expect([early, late].map(({shapeProgress}) => shapeProgress)).toEqual([0.25, 0.5]);
+        expect([early, late].map(({shapeProgress}) => shapeProgress.value)).toEqual([0.25, 0.5]);
         expect(place(shape, early)[0]).toBeCloseTo(-0.5);
         expect(place(shape, late)[0]).toBeCloseTo(0);
         // One that keeps no count goes by the shape's own, which none of them moved.
         expect(place(shape, emissionState())[0]).toBe(-1);
-        const starting = emissionState();
-        shape.advance({...starting, time: 0.5}, system, 1);
-        expect(starting.shapeProgress).toBeUndefined();
     });
 
     it('fills a sequential grid for each emission from the first cell', () => {
         const shape = new GridEmitter({width: 3, height: 1, column: 3, row: 1, sampling: GridSampling.Sequential});
-        const own = {...emissionState(), shapeProgress: 0};
+        const own = counting();
         expect([1, 2, 3, 4].map(() => place(shape, own)[0])).toEqual([-1, 0, 1, -1]);
         expect(place(shape, emissionState())[0]).toBe(-1);
     });
 
-    it('sweeps at a random speed after a restart too', () => {
-        const shape = new CircleEmitter({radius: 1, mode: EmitterMode.Loop, speed: new IntervalValue(1, 2)});
-        shape.update(system, 0.1);
-        shape.reset();
-        shape.update(system, 0.1);
-        expect(place(shape, emissionState())).not.toContain(NaN);
+    it('rolls a random speed once for each emission, and again after a restart', () => {
+        const shape = new EdgeEmitter({radius: 1, mode: EmitterMode.Loop, speed: new IntervalValue(0, 1)});
+        const [first, second] = [counting(), counting()];
+        const rolls = [0.25, 0.5, 0.125, 0.75];
+        withRandomSource(
+            () => rolls.shift()!,
+            () => {
+                for (let i = 0; i < 2; i++) {
+                    shape.advance(first, system, 0.5);
+                    shape.advance(second, system, 0.5);
+                    shape.update(system, 0.5);
+                }
+                expect([first, second].map(({shapeProgress}) => shapeProgress.value)).toEqual([0.25, 0.5]);
+                expect(place(shape, emissionState())[0]).toBeCloseTo(-0.75);
+                shape.reset();
+                shape.update(system, 1);
+                expect(place(shape, emissionState())[0]).toBeCloseTo(0.5);
+            }
+        );
+        expect(rolls).toEqual([]);
     });
 });
 

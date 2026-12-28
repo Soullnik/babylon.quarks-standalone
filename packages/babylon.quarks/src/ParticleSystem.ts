@@ -1973,9 +1973,7 @@ export class ParticleSystem implements IParticleSystem {
         // of a `SharedEffect` would wait for them, its sub emissions and what it has yet to emit.
         this.spawner.dropAfter(0);
         this.dropSubEmissions();
-        for (const emission of this.plays ?? []) {
-            emission.ended = true;
-        }
+        this.endPlays();
         if (this._renderer) this._renderer.deleteSystem(this);
         disposeEmitterForSystem(this.emitter);
         this.events.fire({type: 'destroy', particleSystem: this});
@@ -2037,6 +2035,15 @@ export class ParticleSystem implements IParticleSystem {
     _addPlay(emission: PlayEmission): void {
         this.plays!.push(emission);
         this.standIn(emission);
+        if (this.destroyed) {
+            this.endPlays();
+        }
+    }
+
+    private endPlays(): void {
+        for (const emission of this.plays ?? []) {
+            emission.ended = true;
+        }
     }
 
     /** @internal */
@@ -2292,10 +2299,17 @@ export class ParticleSystem implements IParticleSystem {
             if (emission.waits(delta)) {
                 continue;
             }
-            if (!emission.ended) {
+            const {random} = emission;
+            if (random === undefined) {
                 this.emitForPlay(emission, delta);
+                continue;
             }
-            this.advanceShape(emission, delta);
+            const previous = setRandomSource(random);
+            try {
+                this.emitForPlay(emission, delta);
+            } finally {
+                setRandomSource(previous);
+            }
         }
         if (plays.length > 0) {
             this.standIn(plays[plays.length - 1]);
@@ -2304,11 +2318,12 @@ export class ParticleSystem implements IParticleSystem {
 
     private advanceShape(emission: PlayEmission, delta: number): void {
         const {shapeProgress} = emission;
+        const before = shapeProgress.value;
         this.emitterShape.advance?.(emission, this, delta);
-        // A sub emitter's target of a copy runs only while it has particles: another play's keep
-        // this one running, and must not move the shape on for a play that has none yet.
-        if (emission.shapeProgress !== shapeProgress && this.onlyUsedByOther && !this.holdsAny(emission.play)) {
-            emission.shapeProgress = shapeProgress;
+        // A sub emitter's target rests while no play has particles of it: those of another play,
+        // which keep it running, must not move the shape on for one that has none.
+        if (shapeProgress.value !== before && this.onlyUsedByOther && !this.holdsAny(emission.play)) {
+            shapeProgress.value = before;
         }
     }
 
@@ -2322,21 +2337,12 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private emitForPlay(emission: PlayEmission, delta: number): void {
-        this.standIn(emission);
-        const {random} = emission;
-        if (random === undefined) {
+        if (!emission.ended) {
+            this.standIn(emission);
             this.emission.emit(delta, emission, emission.frame);
-        } else {
-            const previous = setRandomSource(random);
-            try {
-                this.emission.emit(delta, emission, emission.frame);
-            } finally {
-                setRandomSource(previous);
-            }
+            emission.ended ||= !this.emission.hasPendingEmission(emission);
         }
-        if (!this.emission.hasPendingEmission(emission)) {
-            emission.ended = true;
-        }
+        this.advanceShape(emission, delta);
     }
 
     /** The live particles by play, for the behaviors that go by where the emitter is; none for a single play. */
@@ -2454,6 +2460,7 @@ export class ParticleSystem implements IParticleSystem {
             }
             if (this.destroyed) {
                 this.spawner.dropAfter(0);
+                this.endPlays();
             }
             if (this.paused || this.destroyed) return;
         }
@@ -2676,7 +2683,9 @@ export class ParticleSystem implements IParticleSystem {
             this.rebindParticles
         );
 
-        this.emitterShape.update(this, delta);
+        if (this.plays === null || this.emitterShape.advance === undefined) {
+            this.emitterShape.update(this, delta);
+        }
         runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store, this.gatherPlays());
 
         const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;
@@ -2859,7 +2868,6 @@ export class ParticleSystem implements IParticleSystem {
         try {
             this.emission.emit(delta, emissionState, emitterMatrix);
         } finally {
-            part.shapeProgress = emissionState.shapeProgress;
             emissionState.shapeProgress = undefined;
             this.emitter._standIn = _standIn;
             this.emitterVelocity = emitterVelocity;

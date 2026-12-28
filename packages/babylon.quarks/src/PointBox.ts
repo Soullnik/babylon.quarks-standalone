@@ -33,4 +33,22 @@ export class PointBox {
         this.reach = Math.max(this.reach, reach);
         return this;
     }
+
+    /**
+     * Takes in both ends of the first `count` widths, each `sizes` long along `sides` with its middle
+     * in `points`, drawn within `reach`.
+     */
+    addWidths(points: Float32Array, sides: Float32Array, sizes: Float32Array, count: number, reach: number): this {
+        const {min, max} = this;
+        for (let i = 0, o = 0; i < count; i++, o += 3) {
+            const half = Math.abs(sizes[i]) * 0.5;
+            const x = Math.abs(sides[o]) * half;
+            const y = Math.abs(sides[o + 1]) * half;
+            const z = Math.abs(sides[o + 2]) * half;
+            min.minimizeInPlaceFromFloats(points[o] - x, points[o + 1] - y, points[o + 2] - z);
+            max.maximizeInPlaceFromFloats(points[o] + x, points[o + 1] + y, points[o + 2] + z);
+        }
+        this.reach = Math.max(this.reach, reach);
+        return this;
+    }
 }

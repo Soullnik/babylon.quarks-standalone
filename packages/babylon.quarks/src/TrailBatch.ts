@@ -821,7 +821,11 @@ export class TrailBatch extends VFXBatch {
                 }
                 if (sight !== undefined) {
                     const distance = cameraOffset! * sight.scaleOf(particleMatrix ?? emitterMatrix);
-                    placed!.add(drawn.position, 0, drawnCount, Math.abs(distance));
+                    if (swept) {
+                        placed!.addWidths(drawn.position, drawn.side, drawn.size, drawnCount, Math.abs(distance));
+                    } else {
+                        placed!.add(drawn.position, 0, drawnCount, Math.abs(distance));
+                    }
                     sight.pull(drawn.position, 0, drawnCount, distance);
                 }
                 // The per-segment texture modes span the ribbon in samples: the recorded ones, plus

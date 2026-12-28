@@ -215,6 +215,7 @@ export type {
     Sequencer,
     SequencerJSON,
     ShapeJSON,
+    ShapeProgress,
     ShapeTransformJSON,
     SizeBySpeedJSON,
     SizeOverLifeJSON,
