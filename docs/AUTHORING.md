@@ -248,5 +248,7 @@ the StackBlitz link), put your file and its textures in a `public/` folder next 
   effects that play many times, such as hits and footsteps: it keeps copies ready, so playing one
   allocates nothing. Size it for what comes next with `reserve` (before a fight that plays an
   effect many times at once) and `trim` (after it).
+- `SharedEffect`, in the same docs, for an effect that plays in many places at once and looks the
+  same in each, such as fire on every tile of a patch: all the plays run on the systems of one copy.
 - [The demo gallery](https://soullnik.github.io/babylon.quarks-standalone/): every demo has an
   **Open in editor** button, so you can take any of them apart.

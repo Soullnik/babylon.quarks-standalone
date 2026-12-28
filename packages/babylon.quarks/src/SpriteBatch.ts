@@ -22,6 +22,7 @@ import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} fr
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
+import {firstCamera, LineOfSight} from './lineOfSight';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
 import {copyPrefix, copyRange} from './prefixViews';
@@ -32,8 +33,37 @@ import {surfaceReadsCustomData} from './surface/shader';
 import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
-/** The speed factor a stretched billboard with a speed factor of 0 is drawn with, see `update`. */
-const STRETCH_DIRECTION_ONLY = 1e-4;
+/** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
+type InstanceSettings = Parameters<typeof alignsBillboards>[0] & Parameters<typeof surfaceReadsCustomData>[0];
+
+/** Whether each instance turns by a quaternion rather than an angle; see `SpriteBatch.turnsByQuaternion`. */
+function turnsByQuaternion(settings: InstanceSettings): boolean {
+    return settings.renderMode === RenderMode.Mesh || alignsBillboards(settings);
+}
+
+/** What an instance of a batch with `settings` holds, in order: a mesh draws along no velocity. @internal */
+export function instanceLayoutOf(settings: InstanceSettings): readonly InstanceAttribute[] {
+    const layout: InstanceAttribute[] = [
+        ['offset', 3],
+        ['size', 3],
+        ['color', 4],
+        ['uvTile', 1],
+        ['rotation', turnsByQuaternion(settings) ? 4 : 1],
+    ];
+    if (drawsAlongVelocity(settings.renderMode)) {
+        layout.push(['velocity', 4]);
+    }
+    if (settings.renderMode === RenderMode.Mesh) {
+        layout.push(STRETCH_ATTRIBUTE);
+    }
+    if (surfaceReadsCustomData(settings)) {
+        layout.push(CUSTOM_DATA_ATTRIBUTE);
+    }
+    return layout;
+}
+
+/** The speed factor a stretched billboard with a speed factor of 0 is drawn with, see `update`. @internal */
+export const STRETCH_DIRECTION_ONLY = 1e-4;
 
 /** How far toward its geometry a mesh system's sorting centre moves, see `sortCentre`. */
 const SORT_NUDGE = 1e-3;
@@ -93,7 +123,7 @@ export class SpriteBatch extends VFXBatch {
     private readonly geometryLayout: Array<[kind: string, offset: number, size: number]> = [];
     private vertexCount = 0;
     /** The instance attributes, in the order of {@link instanceSources}. */
-    private instanceLayout: InstanceAttribute[] = [];
+    protected instanceLayout: readonly InstanceAttribute[] = [];
     /** The instance arrays in the order of {@link instanceLayout}, gathered each frame a batch draws. */
     private readonly instanceSources: Array<Float32Array | undefined> = [];
     /** The meshes of the runs after the first (see `runCount`), kept while the geometry is. */
@@ -121,7 +151,7 @@ export class SpriteBatch extends VFXBatch {
      * laid along the world's or the emitter's axes (see `RenderAlignment`).
      */
     private turnsByQuaternion(): boolean {
-        return this.settings.renderMode === RenderMode.Mesh || alignsBillboards(this.settings);
+        return turnsByQuaternion(this.settings);
     }
 
     /** Sets {@link meshCenter} from the mesh's vertices. */
@@ -411,7 +441,8 @@ export class SpriteBatch extends VFXBatch {
         this.customDataBuffer = undefined;
     }
 
-    private buildExpandableBuffers(): void {
+    /** Makes the arrays the batch fills, for {@link maxParticles} instances. @internal */
+    protected allocateArrays(): void {
         this.offsetBuffer = new Float32Array(this.maxParticles * 3);
         this.colorBuffer = new Float32Array(this.maxParticles * 4);
         this.sizeBuffer = new Float32Array(this.maxParticles * 3);
@@ -424,26 +455,14 @@ export class SpriteBatch extends VFXBatch {
             this.stretchBuffer = new Float32Array(this.maxParticles * 9);
         }
 
-        const layout: InstanceAttribute[] = [
-            ['offset', 3],
-            ['size', 3],
-            ['color', 4],
-            ['uvTile', 1],
-            ['rotation', this.turnsByQuaternion() ? 4 : 1],
-        ];
-        // A mesh draws along no velocity, so a batch has one or the other, in the next slot.
-        if (this.velocityBuffer) {
-            layout.push(['velocity', 4]);
-        }
         if (surfaceReadsCustomData(this.settings)) {
             this.customDataBuffer = new Float32Array(this.maxParticles * ParticleStore.CUSTOM_DATA_STRIDE);
         }
-        if (this.stretchBuffer) {
-            layout.push(STRETCH_ATTRIBUTE);
-        }
-        if (this.customDataBuffer) {
-            layout.push(CUSTOM_DATA_ATTRIBUTE);
-        }
+    }
+
+    private buildExpandableBuffers(): void {
+        this.allocateArrays();
+        const layout = instanceLayoutOf(this.settings);
         // A layout that changed lays the packs out anew; one as before keeps them as they are.
         if (!sameLayout(layout, this.instanceLayout)) {
             this.instanceLayout = layout;
@@ -508,7 +527,7 @@ export class SpriteBatch extends VFXBatch {
         let ey = 0;
         let ez = 0;
         if (mode === 'distance') {
-            const camera = this.scene.activeCameras?.[0] ?? this.scene.activeCamera;
+            const camera = firstCamera(this.scene);
             if (!camera) {
                 return;
             }
@@ -883,6 +902,7 @@ export class SpriteBatch extends VFXBatch {
     private quaternion6_ = new Quaternion();
     private rotationMat_ = new Matrix3();
     private rotationMat2_ = new Matrix3();
+    private readonly lineOfSight_ = new LineOfSight();
     /** Slot 0 holds the zero-alpha instance since the batch last went empty. */
     private clearedInstanceUploaded = false;
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
@@ -943,6 +963,9 @@ export class SpriteBatch extends VFXBatch {
             const scale = this.vector3_;
             const systemWorldSpace = system.worldSpace;
             const emitterMatrix = system.emitter.matrixWorld;
+            // Particles only carry their own parent transform when the system
+            // emits through another one, or for the plays of a shared effect.
+            const ownFrames = (system as ParticleSystem)._ownFrames === true;
             // Whether a mesh's rotation is measured in the emitter's axes (see RenderAlignment):
             // always for 'local', and for 'simulation' when the system simulates in local space.
             // 'world' and 'view' write the particle's own turn; the shader turns 'view' to the camera.
@@ -974,12 +997,12 @@ export class SpriteBatch extends VFXBatch {
             // a spin turns the other way on screen (measured in Unity 6). The emitter's turn comes
             // from `decompose`, which leaves the mirror on the X scale: the particle's turn is
             // mirrored along X (mirrorTurn) and the X size made negative. Particles that carry
-            // their own parent transform are laid by that instead.
+            // their own parent transform are laid by that instead: mirrored in a play that is, not
+            // by a parent particle's.
+            const turnsMeshes = isMeshRender && turnsWithEmitter;
             const mirrorsMeshes =
-                isMeshRender &&
-                turnsWithEmitter &&
-                system.onlyUsedByOther !== true &&
-                (system.emitter as {mirrored?: boolean}).mirrored === true;
+                turnsMeshes && !ownFrames && (system.emitter as {mirrored?: boolean}).mirrored === true;
+            const mirroredFrames = turnsMeshes && ownFrames ? (system as ParticleSystem)._mirroredFrames() : null;
             const absScaleX = Math.abs(scale.x);
             const absScaleY = Math.abs(scale.y);
             const absScaleZ = Math.abs(scale.z);
@@ -1018,10 +1041,9 @@ export class SpriteBatch extends VFXBatch {
             // transform can be copied as one range instead of gathered.
             const store = system.store;
             const copiedColor = store !== undefined;
-            // Particles only carry their own parent transform when the system
-            // emits through another one; otherwise the whole range shares the
+            // Without a frame of their own to be laid by, the whole range shares the
             // emitter's matrix and can be transformed in place after the copy.
-            const sharedTransform = store !== undefined && system.onlyUsedByOther !== true;
+            const sharedTransform = store !== undefined && (!ownFrames || (systemWorldSpace && !turnsWithEmitter));
             // The simulation runs on a fixed step that the display does not
             // share, so the last step is usually in the past by the time the
             // frame is drawn. Continuing the motion that step produced puts each
@@ -1051,14 +1073,7 @@ export class SpriteBatch extends VFXBatch {
                     copyPrefix(this.offsetBuffer, index * 3, store.position, particleNum * 3);
                 }
                 if (stepFraction !== 0 && particleNum > 0 && store.previousSize !== store.size) {
-                    SpriteBatch.continueVector3(
-                        this.sizeBuffer,
-                        index * 3,
-                        store.size,
-                        store.previousSize,
-                        particleNum,
-                        stepFraction
-                    );
+                    SpriteBatch.continueSize(this.sizeBuffer, index * 3, store, particleNum, stepFraction);
                 } else {
                     copyPrefix(this.sizeBuffer, index * 3, store.size, particleNum * 3);
                 }
@@ -1100,14 +1115,7 @@ export class SpriteBatch extends VFXBatch {
                 }
                 const sizes = this.sizeBuffer;
                 if (stepFraction !== 0 && store!.previousSize !== store!.size) {
-                    SpriteBatch.continueVector3(
-                        sizes,
-                        base,
-                        store!.size,
-                        store!.previousSize,
-                        particleNum,
-                        stepFraction
-                    );
+                    SpriteBatch.continueSize(sizes, base, store!, particleNum, stepFraction);
                 } else {
                     copyPrefix(sizes, base, store!.size, particleNum * 3);
                 }
@@ -1193,7 +1201,7 @@ export class SpriteBatch extends VFXBatch {
                                 .copy(own)
                                 .multiply(SpriteBatch.partialTurn(step, stepFraction, this.quaternion5_));
                         }
-                        if (mirrorsMeshes) {
+                        if (mirrorsMeshes || mirroredFrames?.includes(particle.parentMatrix)) {
                             own = SpriteBatch.mirrorTurn(own, this.quaternion6_);
                         }
                         let q: Quaternion;
@@ -1319,6 +1327,9 @@ export class SpriteBatch extends VFXBatch {
                         this.velocityBuffer[vi + 3] = lengthFactor;
                     }
                 }
+                if (ownFrames && !systemWorldSpace) {
+                    this.measureOwnFrames(system as ParticleSystem, firstIndex, index);
+                }
             }
 
             if (isMeshRender) {
@@ -1349,14 +1360,24 @@ export class SpriteBatch extends VFXBatch {
                     SpriteBatch.applyFlipFromParticles(this.sizeBuffer, firstIndex * 3, particles, particleNum);
                 }
             }
-            if (mirrorsMeshes) {
+            if (mirrorsMeshes || mirroredFrames !== null) {
                 const sizes = this.sizeBuffer;
-                for (let o = firstIndex * 3; o < index * 3; o += 3) {
-                    sizes[o] = -sizes[o];
+                for (let i = firstIndex; i < index; i++) {
+                    if (
+                        mirrorsMeshes ||
+                        mirroredFrames!.includes((particles[i - firstIndex] as SpriteParticle).parentMatrix)
+                    ) {
+                        sizes[i * 3] = -sizes[i * 3];
+                    }
                 }
             }
+            const {cameraOffset} = system as ParticleSystem;
+            const pulls = Boolean(cameraOffset) && this.lineOfSight_.look(this.scene);
+            if (pulls) {
+                this.pullToCamera(system, firstIndex, index, cameraOffset, ownFrames);
+            }
             if (isBeamRender && this.velocityBuffer) {
-                this.writeBeams(system as ParticleSystem, firstIndex, index - firstIndex);
+                this.writeBeams(system as ParticleSystem, firstIndex, index, pulls ? cameraOffset : 0);
             }
         }
 
@@ -1420,16 +1441,25 @@ export class SpriteBatch extends VFXBatch {
                 this.syncDrawMesh(mesh);
                 mesh.isVisible = true;
             }
-            this.refreshBoundingInfo(mesh, runFrom, toSystem);
-            const key = this.runKeys[r];
-            if (Number.isNaN(key)) {
-                clearDrawOrder(mesh.subMeshes[0]);
-            } else {
-                setDrawOrder(mesh.subMeshes[0], key, this.runSequences[r]);
-            }
+            this.placeDraw(mesh, r, runFrom, toSystem);
             draws++;
         }
         this.hideRunsFrom(Math.max(0, draws - 1));
+    }
+
+    /**
+     * Gives `mesh`, which draws run `run` with the visible systems from `from` to `to`, their
+     * bounds and its place in the renderer's order.
+     * @internal
+     */
+    protected placeDraw(mesh: Mesh, run: number, from: number, to: number): void {
+        this.refreshBoundingInfo(mesh, from, to);
+        const key = this.runKeys[run];
+        if (Number.isNaN(key)) {
+            clearDrawOrder(mesh.subMeshes[0]);
+        } else {
+            setDrawOrder(mesh.subMeshes[0], key, this.runSequences[run]);
+        }
     }
 
     /** Stops drawing the run meshes from `index` on. */
@@ -1462,25 +1492,58 @@ export class SpriteBatch extends VFXBatch {
     }
 
     private readonly beamEnd_ = new Vector3();
+    private readonly drawnBeamEnd_ = new Float32Array(3);
 
     /**
-     * Writes, for the `count` instances from `first`, the world vector from
+     * Writes, for the instances from `first` up to `end`, the world vector from
      * each one's drawn position to the system's beam end into the velocity
      * buffer, which the stretched shader under `BEAM` lays the quad along. A
-     * beam without an end gets no length.
+     * beam without an end gets no length. `cameraOffset` draws the end nearer to
+     * the camera as it does the start, so the beam keeps its line on screen.
      */
-    private writeBeams(system: ParticleSystem, first: number, count: number): void {
+    private writeBeams(system: ParticleSystem, first: number, end: number, cameraOffset: number): void {
         const velocities = this.velocityBuffer!;
         const offsets = this.offsetBuffer;
-        const end = this.beamEnd_;
-        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(end);
-        for (let i = first; i < first + count; i++) {
+        const beamEnd = this.beamEnd_;
+        const drawnEnd = this.drawnBeamEnd_;
+        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(beamEnd);
+        for (let i = first; i < end; i++) {
             const o = i * 3;
             const v = i * 4;
-            velocities[v] = hasEnd ? end.x - offsets[o] : 0;
-            velocities[v + 1] = hasEnd ? end.y - offsets[o + 1] : 0;
-            velocities[v + 2] = hasEnd ? end.z - offsets[o + 2] : 0;
+            drawnEnd[0] = beamEnd.x;
+            drawnEnd[1] = beamEnd.y;
+            drawnEnd[2] = beamEnd.z;
+            if (cameraOffset !== 0) {
+                const scale = this.lineOfSight_.scaleOf(this.frameOf(system, i - first));
+                this.lineOfSight_.pull(drawnEnd, 0, 1, cameraOffset * scale);
+            }
+            velocities[v] = hasEnd ? drawnEnd[0] - offsets[o] : 0;
+            velocities[v + 1] = hasEnd ? drawnEnd[1] - offsets[o + 1] : 0;
+            velocities[v + 2] = hasEnd ? drawnEnd[2] - offsets[o + 2] : 0;
             velocities[v + 3] = 0;
+        }
+    }
+
+    /** What carries a system's particle at `index`: a frame of its own, or the emitter's. */
+    private frameOf(system: IParticleSystem, index: number): Matrix4 {
+        return (system.particles[index] as SpriteParticle).parentMatrix ?? system.emitter.matrixWorld;
+    }
+
+    /** Draws a system's instances nearer to the camera by its {@link ParticleSystem.cameraOffset}. */
+    private pullToCamera(
+        system: IParticleSystem,
+        first: number,
+        end: number,
+        offset: number,
+        ownFrames: boolean
+    ): void {
+        const sight = this.lineOfSight_;
+        if (!ownFrames) {
+            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(system.emitter.matrixWorld));
+            return;
+        }
+        for (let i = first; i < end; i++) {
+            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)));
         }
     }
 
@@ -1692,6 +1755,35 @@ export class SpriteBatch extends VFXBatch {
         }
     }
 
+    /**
+     * Records the world box of the particles just written from instance `first` to `end`, each
+     * brought there by a frame of its own: the store holds them each in its frame, so their system
+     * cannot.
+     */
+    private measureOwnFrames(system: ParticleSystem, first: number, end: number): void {
+        const {particles} = system;
+        const offsets = this.offsetBuffer;
+        const min = this.boundsMin_.set(Infinity, Infinity, Infinity);
+        const max = this.boundsMax_.set(-Infinity, -Infinity, -Infinity);
+        let scale = 0;
+        let last: Matrix4 | null = null;
+        for (let i = first, o = first * 3; i < end; i++, o += 3) {
+            min.x = Math.min(min.x, offsets[o]);
+            min.y = Math.min(min.y, offsets[o + 1]);
+            min.z = Math.min(min.z, offsets[o + 2]);
+            max.x = Math.max(max.x, offsets[o]);
+            max.y = Math.max(max.y, offsets[o + 1]);
+            max.z = Math.max(max.z, offsets[o + 2]);
+            const frame = particles[i - first].parentMatrix ?? system.emitter.matrixWorld;
+            if (frame !== last) {
+                last = frame;
+                const axes = this.frameScale(frame);
+                scale = Math.max(scale, axes.x, axes.y, axes.z);
+            }
+        }
+        system._setFramesBounds(min, max, scale);
+    }
+
     /** The unsigned lengths of a parent frame's axes, as an emitter's scale is read. */
     private frameScale(frame: Matrix4): Vector3 {
         if (this.frameScaleOf_ !== frame) {
@@ -1861,27 +1953,32 @@ export class SpriteBatch extends VFXBatch {
     }
 
     /**
-     * Continues a three-component column by `fraction` of the step it just took,
-     * never below zero.
+     * Continues the sizes by `fraction` of the step they just took, never past zero. A frame that
+     * falls before the end of that step has a negative one, and a size on the way there.
      *
-     * Size fades to nothing at the end of a life, so the last step before death
-     * can point past zero; a negative size turns a sprite inside out.
+     * Size fades to nothing at the end of a life, so the last step before death can point past
+     * zero, and a size on the other side of it turns a sprite inside out. One that is below zero
+     * already was put there on purpose, by a start size or a custom behavior, and stays there.
      */
-    private static continueVector3(
+    private static continueSize(
         target: Float32Array,
         base: number,
-        current: Float32Array,
-        previous: Float32Array,
+        store: ParticleStore,
         count: number,
         fraction: number
     ): void {
+        const {size: current, previousSize: previous} = store;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 3) {
-            const x = current[o] + (current[o] - previous[o]) * fraction;
-            const y = current[o + 1] + (current[o + 1] - previous[o + 1]) * fraction;
-            const z = current[o + 2] + (current[o + 2] - previous[o + 2]) * fraction;
-            target[base + o] = x > 0 ? x : 0;
-            target[base + o + 1] = y > 0 ? y : 0;
-            target[base + o + 2] = z > 0 ? z : 0;
+            const x = current[o];
+            const y = current[o + 1];
+            const z = current[o + 2];
+            const nextX = x + (x - previous[o]) * fraction;
+            const nextY = y + (y - previous[o + 1]) * fraction;
+            const nextZ = z + (z - previous[o + 2]) * fraction;
+            target[base + o] = between || nextX * x > 0 ? nextX : 0;
+            target[base + o + 1] = between || nextY * y > 0 ? nextY : 0;
+            target[base + o + 2] = between || nextZ * z > 0 ? nextZ : 0;
         }
     }
 
@@ -1925,15 +2022,20 @@ export class SpriteBatch extends VFXBatch {
     ): void {
         const current = store.color;
         const previous = store.previousColor;
+        const between = fraction < 0;
         for (let i = 0, o = 0; i < count; i++, o += 4) {
-            const r = current[o] + (current[o] - previous[o]) * fraction;
-            const g = current[o + 1] + (current[o + 1] - previous[o + 1]) * fraction;
-            const b = current[o + 2] + (current[o + 2] - previous[o + 2]) * fraction;
-            const a = current[o + 3] + (current[o + 3] - previous[o + 3]) * fraction;
-            target[base + o] = r > 0 ? r : 0;
-            target[base + o + 1] = g > 0 ? g : 0;
-            target[base + o + 2] = b > 0 ? b : 0;
-            target[base + o + 3] = a > 0 ? a : 0;
+            const r = current[o];
+            const g = current[o + 1];
+            const b = current[o + 2];
+            const a = current[o + 3];
+            const nextR = r + (r - previous[o]) * fraction;
+            const nextG = g + (g - previous[o + 1]) * fraction;
+            const nextB = b + (b - previous[o + 2]) * fraction;
+            const nextA = a + (a - previous[o + 3]) * fraction;
+            target[base + o] = between || nextR * r > 0 ? nextR : 0;
+            target[base + o + 1] = between || nextG * g > 0 ? nextG : 0;
+            target[base + o + 2] = between || nextB * b > 0 ? nextB : 0;
+            target[base + o + 3] = between || nextA * a > 0 ? nextA : 0;
         }
     }
 

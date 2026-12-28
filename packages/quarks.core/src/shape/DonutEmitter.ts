@@ -5,11 +5,12 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 
 /**
@@ -63,7 +64,7 @@ export interface DonutEmitterParameters {
  * Emits from a torus around z (Unity's Donut shape): particles start in its tube, or on the tube's
  * surface, and head out from the tube's centre line.
  */
-export class DonutEmitter implements EmitterShape {
+export class DonutEmitter extends ArcShape implements EmitterShape {
     /** Always `'donut'`. */
     type = 'donut';
     /** Radius of the torus, from its centre to the centre line of its tube. */
@@ -94,6 +95,7 @@ export class DonutEmitter implements EmitterShape {
     transform?: ShapeTransform;
 
     constructor(parameters: DonutEmitterParameters = {}) {
+        super();
         this.radius = parameters.radius ?? 10;
         this.arc = parameters.arc ?? 2.0 * Math.PI;
         this.thickness = parameters.thickness ?? 1;
@@ -105,25 +107,11 @@ export class DonutEmitter implements EmitterShape {
         this.transform = parameters.transform;
     }
 
-    private currentValue = 0;
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-    }
-
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random != this.mode) {
-            this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-        }
-    }
-
     /**
      * Starts `p` in the tube, heading out from the tube's centre line at its start speed.
      */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         const v = random();
         // Uniform over the area of the tube's cross-section ring.
         const rand = shellRadius(this.thickness, 2);

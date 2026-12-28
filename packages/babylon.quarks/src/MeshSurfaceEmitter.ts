@@ -22,6 +22,8 @@ export class MeshSurfaceEmitter implements EmitterShape {
     private _positions?: Float32Array;
     private _indices?: Uint32Array | Int32Array;
     private _meshReferenceId?: string;
+    private _triangles?: Uint32Array;
+    private _farthest?: number;
     /** Offset, rotation and scale of the mesh within the particle system. */
     transform?: ShapeTransform;
 
@@ -39,6 +41,8 @@ export class MeshSurfaceEmitter implements EmitterShape {
         this._positions = undefined;
         this._indices = undefined;
         this._triangleIndexToArea.length = 0;
+        this._triangles = undefined;
+        this._farthest = undefined;
         if (!mesh) return;
 
         const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
@@ -89,6 +93,55 @@ export class MeshSurfaceEmitter implements EmitterShape {
         this._meshReferenceId = meshReferenceId;
         this.transform = transform;
         if (mesh) this.mesh = mesh;
+    }
+
+    /** Words each triangle takes in {@link _triangleTable}. @internal */
+    static readonly _TRIANGLE_WORDS = 10;
+
+    /**
+     * The surface as a table of floats for a renderer that places particles itself, one row per
+     * triangle: the share of the whole area up to and with it, its first corner, and the edges from
+     * there to the second and the third. Null without a mesh; another table once the mesh is set.
+     * @internal
+     */
+    _triangleTable(): Uint32Array | null {
+        const positions = this._positions;
+        const indices = this._indices;
+        if (!positions || !indices) {
+            return null;
+        }
+        if (this._triangles === undefined) {
+            const areas = this._triangleIndexToArea;
+            const count = areas.length - 1;
+            const table = new Float32Array(count * MeshSurfaceEmitter._TRIANGLE_WORDS);
+            for (let i = 0, row = 0; i < count; i++, row += MeshSurfaceEmitter._TRIANGLE_WORDS) {
+                table[row] = areas[count] > 0 ? areas[i + 1] / areas[count] : 0;
+                for (let axis = 0; axis < 3; axis++) {
+                    const corner = positions[indices[i * 3] * 3 + axis];
+                    table[row + 1 + axis] = corner;
+                    table[row + 4 + axis] = positions[indices[i * 3 + 1] * 3 + axis] - corner;
+                    table[row + 7 + axis] = positions[indices[i * 3 + 2] * 3 + axis] - corner;
+                }
+            }
+            this._triangles = new Uint32Array(table.buffer);
+        }
+        return this._triangles;
+    }
+
+    /** Distance of the mesh's farthest vertex from its origin. @internal */
+    _reach(): number {
+        const positions = this._positions;
+        if (!positions) {
+            return 0;
+        }
+        if (this._farthest === undefined) {
+            let squared = 0;
+            for (let i = 0; i < positions.length; i += 3) {
+                squared = Math.max(squared, positions[i] ** 2 + positions[i + 1] ** 2 + positions[i + 2] ** 2);
+            }
+            this._farthest = Math.sqrt(squared);
+        }
+        return this._farthest;
     }
 
     /** Places a new particle on the surface and sets its velocity along the triangle's front-face normal. */

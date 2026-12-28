@@ -250,6 +250,23 @@ describe('behavior fusion', () => {
         runPlan(behaviors, particles, DELTA);
         expect(particles[0].size.x).toBeCloseTo(particles[0].startSize.x, 6);
     });
+
+    it('gives particles alive when a random range is swapped in its middle, as the separate path does', () => {
+        const results = [runPlan, runSeparately].map((run) => {
+            const turn = new RotationOverLife(new ConstantValue(1));
+            const behaviors: Behavior[] = [new ColorOverLife(new Gradient()), turn];
+            const particles = makePool(2);
+            for (const p of particles) for (const b of behaviors) b.initialize(p, system);
+            const range = new IntervalValue(2, 4);
+            range.startGen([]);
+            turn.angularVelocity = range;
+            run(behaviors, particles, DELTA);
+            return snapshot(particles);
+        });
+        expect(results[0]).toEqual(results[1]);
+        expect(results[0][15]).toBeCloseTo(3 * DELTA);
+    });
+
     it('keeps FrameOverLife with non-bezier generators fused and updating uvTile', () => {
         const build = (): Behavior[] => [new ColorOverLife(new Gradient()), new FrameOverLife(new ConstantValue(2))];
         const fusedBehaviors = build();

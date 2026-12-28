@@ -190,12 +190,18 @@ export class LimitSpeedOverLife implements Behavior {
             speed.x.refreshTable?.();
             speed.y.refreshTable?.();
             speed.z.refreshTable?.();
-            if (this.ps !== undefined && this._convertsSpace()) {
-                this._frame.refresh(this.ps);
-            }
+            this.followEmitter();
         } else {
             speed.refreshTable?.();
         }
+    }
+
+    followEmitter(): boolean {
+        const converts = this.ps !== undefined && this._convertsSpace();
+        if (converts) {
+            this._frame.refresh(this.ps!);
+        }
+        return converts;
     }
 
     clone(): Behavior {

@@ -7,6 +7,21 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.38.0] — 2026-12-28
+
+Released with babylon.quarks 1.5.0.
+
+### Added
+
+- **Renderer module: Camera offset**, babylon.quarks' `ParticleSystem.cameraOffset`: how much nearer
+  to the camera, or farther when negative, the particles are drawn.
+
+### Changed
+
+- Effects are saved as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
+- The peer dependency on babylon.quarks is `~1.5.0`. A narrower peer is a minor, so a project
+  that depends on the editor with `^0.37.0` stays on 0.37 with babylon.quarks 1.4.
+
 ## [0.37.0] — 2026-12-16
 
 Released with babylon.quarks 1.4.0.

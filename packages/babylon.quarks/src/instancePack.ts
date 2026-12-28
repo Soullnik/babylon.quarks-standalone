@@ -1,4 +1,5 @@
 import {Buffer} from '@babylonjs/core/Buffers/buffer';
+import type {DataBuffer} from '@babylonjs/core/Buffers/dataBuffer';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {PrefixViews} from './prefixViews';
 
@@ -110,29 +111,14 @@ export class InstancePack {
     }
 
     private build(capacity: number, layout: readonly InstanceAttribute[]): void {
-        let stride = 0;
-        for (const attribute of layout) {
-            stride += attribute[1];
-        }
+        const stride = instanceStride(layout);
         this.capacity = capacity;
         this.layout = layout;
         this.stride = stride;
         this.array = new Float32Array(capacity * stride);
         // The views do not own the buffer they read, so the one replaced goes here.
         this.buffer?.dispose();
-        const buffer = new Buffer(this.mesh.getEngine(), this.array, true, stride, false, true);
-        let offset = 0;
-        for (const [kind, size, views] of layout) {
-            if (views) {
-                for (const [viewKind, viewOffset, viewSize] of views) {
-                    this.mesh.setVerticesBuffer(buffer.createVertexBuffer(viewKind, offset + viewOffset, viewSize));
-                }
-            } else {
-                this.mesh.setVerticesBuffer(buffer.createVertexBuffer(kind, offset, size));
-            }
-            offset += size;
-        }
-        this.buffer = buffer;
+        this.buffer = bindInstances(this.mesh, this.array, layout);
     }
 
     /**
@@ -198,6 +184,31 @@ function pack(
                 }
             }
     }
+}
+
+/** Floats an instance of `layout` takes. */
+export function instanceStride(layout: readonly InstanceAttribute[]): number {
+    return layout.reduce((sum, [, size]) => sum + size, 0);
+}
+
+/**
+ * Has `mesh` read its instances from `source`, laid out by `layout`: an array, which the returned
+ * buffer uploads, or a buffer already on the GPU, which it only looks into.
+ */
+export function bindInstances(
+    mesh: Mesh,
+    source: Float32Array | DataBuffer,
+    layout: readonly InstanceAttribute[]
+): Buffer {
+    const buffer = new Buffer(mesh.getEngine(), source, true, instanceStride(layout), false, true);
+    let offset = 0;
+    for (const [kind, size, views] of layout) {
+        for (const [viewKind, viewOffset, viewSize] of views ?? [[kind, 0, size]]) {
+            mesh.setVerticesBuffer(buffer.createVertexBuffer(viewKind, offset + viewOffset, viewSize));
+        }
+        offset += size;
+    }
+    return buffer;
 }
 
 /** Whether two instance layouts lay out the same attributes alike. */

@@ -205,10 +205,11 @@
         <aside class="panel">
             <h1>Particle benchmark</h1>
             <p class="note">
-                Compares <code>babylon.quarks</code> (batched) against Babylon's built-in CPU and GPU particle systems
-                on an equivalent scenario: cone emitters, additive billboards, color fade over a 2s lifetime. CPU frame
-                ms is the most comparable metric; FPS is vsync-capped. Append <code>?engine=webgpu</code> to the URL to
-                run on WebGPU.
+                Compares <code>babylon.quarks</code>, simulated on the CPU (batched) and on the GPU, against Babylon's
+                built-in CPU and GPU particle systems on an equivalent scenario: cone emitters, additive billboards,
+                color fade over a 2s lifetime. CPU frame ms is the most comparable metric between CPU backends; a GPU
+                backend's own work is not in it, and shows in the FPS, which is vsync-capped. Append
+                <code>?engine=webgpu</code> to the URL to run on WebGPU, which the GPU simulation needs.
             </p>
             <div class="field">
                 <label for="backend-select">Backend</label>

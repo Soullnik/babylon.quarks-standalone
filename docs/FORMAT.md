@@ -5,7 +5,7 @@ three.js object layout the format grew from, with quarks' own entries inside it.
 
 ```jsonc
 {
-  "metadata": {"version": 4.5, "type": "Object3D", "generator": "babylon.quarks", "quarksFormat": 4},
+  "metadata": {"version": 4.5, "type": "Object3D", "generator": "babylon.quarks", "quarksFormat": 5},
   "geometries": [],   // QuarksGeometry (inline arrays), BufferGeometry, PlaneGeometry, SphereGeometry
   "materials": [],    // QuarksMaterial for particle systems, MeshBasicMaterial for mesh nodes
   "textures": [],     // a texture: its image and sampler state
@@ -38,6 +38,7 @@ changelog.
 | 2 | 0.29 | `scalingMode` defaults to `'local'` with Unity's meaning. A system in an older file reads as `'hierarchy'`, which keeps its look. |
 | 3 | 1.0 | Nothing is written for three.quarks: no `ps.version`, and the start and emission curves and `behaviors` only when they differ from their defaults. A prefab's clip track is `'clip'`; an older file's `'three'` track reads as `'clip'`. babylon.quarks 0.30 reads these files as they are meant, after a newer-format warning; 0.29 also skips a prefab's clip tracks, and 0.28 reads Scaling Mode with its older meaning. |
 | 4 | 1.2 | Adds the `mask` surface layer to a material entry, `gradientMap.offset`, the `bind` of the surface layers and of a `TextureUV` (parameters read from a particle's custom data), and the `CustomData` behavior. Nothing a format-3 file says changes meaning, so there is no upgrade step. babylon.quarks 1.1 and 1.0 read these files after a newer-format warning, without the fields and the behavior they do not know. |
+| 5 | 1.5 | Adds a system's `cameraOffset`. Nothing a format-4 file says changes meaning, so there is no upgrade step. babylon.quarks 1.2 to 1.4 read these files after a newer-format warning and draw the particles where they are. |
 
 What older writers produced is checked against real files in `packages/babylon.quarks/test/fixtures`:
 effects written by three.quarks, by the Unity exporter, and by each published babylon.quarks from
@@ -49,7 +50,7 @@ snapshot holds, and each release's save must load as the file it was written fro
 `packages/babylon.quarks/schema/effect.schema.json` is a JSON Schema (draft 2020-12) of the
 files this release writes, shipped in the package as `babylon.quarks/schema/effect.schema.json`
 and published at its `$id`,
-<https://soullnik.github.io/babylon.quarks-standalone/schema/effect-4.schema.json>. A file can
+<https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json>. A file can
 name it in a top-level `$schema` for an editor's completion and checks; the loader ignores it.
 
 The schema describes what a current writer produces, not everything the loader accepts: a file of

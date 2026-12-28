@@ -1,7 +1,15 @@
 import type {Vector2Like, Vector3Like} from 'quarks.core';
 import {ConstantValue, FunctionValueGenerator, ValueGenerator} from 'quarks.core';
 import type {MeshLighting, RenderAlignment, RenderFace, SortMode} from '../batchSettings';
-import type {BurstParameters, CullingMode, RingBufferMode, RotationAxis, ScalingMode, StopAction} from './types';
+import type {
+    BurstParameters,
+    CullingMode,
+    RingBufferMode,
+    RotationAxis,
+    ScalingMode,
+    SimulationTarget,
+    StopAction,
+} from './types';
 
 // Normalisers shared by the ParticleSystem constructor, its setters and its JSON reader, so a
 // value read from a file and one set in code end up the same.
@@ -63,6 +71,11 @@ export function validRotationAxis(axis: unknown): RotationAxis {
     return axis === 'emission' ? axis : 'z';
 }
 
+/** `target` if it is one of the simulation targets, else undefined, which takes the renderer's. */
+export function validSimulationTarget(target: unknown): SimulationTarget | undefined {
+    return target === 'cpu' || target === 'gpu' || target === 'auto' ? target : undefined;
+}
+
 /** `count` as a whole number of particles, or undefined (no limit) when it is unset, NaN or negative. */
 export function validMaxParticles(count: unknown): number | undefined {
     return typeof count === 'number' && count >= 0 && count < Infinity ? Math.floor(count) : undefined;
@@ -115,9 +128,9 @@ export function validMaterialColor(color: unknown): readonly [number, number, nu
     return r === 1 && g === 1 && b === 1 && a === 1 ? WHITE_MATERIAL_COLOR : [r, g, b, a];
 }
 
-/** A sorting fudge: a finite number, else 0. */
-export function validSortingFudge(fudge: unknown): number {
-    return typeof fudge === 'number' && Number.isFinite(fudge) ? fudge : 0;
+/** A distance either way, as a sorting fudge: a finite number, else 0. */
+export function finiteOr0(distance: unknown): number {
+    return typeof distance === 'number' && Number.isFinite(distance) ? distance : 0;
 }
 
 /** A material colour scale: a finite number of at least 0, else 1. */

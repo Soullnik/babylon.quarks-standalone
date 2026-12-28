@@ -720,6 +720,30 @@ describe('a custom behavior that keeps its own slot', () => {
         expect(new Set(read).size).toBe(5);
     });
 
+    test('may add a behavior while a particle is born, which the next emission starts with', () => {
+        const added = new RotationOverLife(new IntervalValue(1, 9));
+        let adds = false;
+        const adding = Object.assign(new Tag(), {
+            initialize: () => {
+                if (adds) system.addBehavior(added);
+                adds = false;
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing({behaviors: [sized(new IntervalValue(1, 3)), adding]});
+        const sizes = () => system.particles.slice(0, 3).map(({size}) => size.x);
+        const before = sizes();
+        expect(new Set(before).size).toBe(3);
+        adds = true;
+        for (let i = 0; i < 2; i++) {
+            system.emitParticles(1);
+            steps(system, 1);
+            expect(sizes()).toEqual(before);
+        }
+        const turns = system.particles.slice(0, 5).map((p) => (p as SpriteParticle).angularVelocity);
+        expect(turns.slice(0, 4)).toEqual([5, 5, 5, 5]);
+        expect(turns[4]).not.toBe(5);
+    });
+
     test('may emit from its own system while a particle is born', () => {
         let extra = 0;
         const nesting = Object.assign(new Tag(), {

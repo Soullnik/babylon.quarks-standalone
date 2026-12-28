@@ -1,6 +1,7 @@
 import {ColorGeneratorFromJSON, FunctionColorGenerator} from '../functions';
 import type {ColorGeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {tintByStartColor} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -24,13 +25,8 @@ export class ColorOverLife implements Behavior {
     }
 
     update(particle: Particle, delta: number): void {
-        const color = particle.color;
-        const startColor = particle.startColor;
-        this.color.genColor(particle.memory, color, stepEndLife(particle, delta));
-        color.x *= startColor.x;
-        color.y *= startColor.y;
-        color.z *= startColor.z;
-        color.w *= startColor.w;
+        this.color.genColor(particle.memory, particle.color, stepEndLife(particle, delta));
+        tintByStartColor(particle);
     }
 
     updateAll(particles: Array<Particle>, count: number, delta: number): void {
@@ -42,13 +38,8 @@ export class ColorOverLife implements Behavior {
             if (particle.age >= particle.life) {
                 continue;
             }
-            const color = particle.color;
-            const startColor = particle.startColor;
-            generator.genColor(particle.memory, color, stepEndLife(particle, delta));
-            color.x *= startColor.x;
-            color.y *= startColor.y;
-            color.z *= startColor.z;
-            color.w *= startColor.w;
+            generator.genColor(particle.memory, particle.color, stepEndLife(particle, delta));
+            tintByStartColor(particle);
         }
     }
 

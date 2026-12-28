@@ -76,6 +76,11 @@ for a local-space system, and the world for a `worldSpace` system. To work in an
 the emitter's frame from `system.emitter.matrixWorld`. Keep `system` from `initialize`, and
 read the matrix in `frameUpdate`, because the emitter can move.
 
+An effect played by a `SharedEffect` has its emitter in many places in one step. For a behavior that
+reads the emitter's frame, define **`followEmitter()`** too: read the frame there, call it from
+`frameUpdate`, and return `true`. The system then calls it for each play before it updates the
+particles of that play. Without it, all of them go by the place of one play.
+
 ### Performance and the compiled pass
 
 The renderer compiles runs of built-in behaviors into one loop over the particle columns. A custom
@@ -95,6 +100,19 @@ no method set on the instance, is compiled:
 The renderer treats a custom behavior as able to change any particle value, including size and
 colour. So it copies those values for the renderer every step while the behavior is on the system.
 That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
+
+### GPU simulation
+
+Custom behaviors, emitter shapes and value generators run on the CPU. A system told to simulate on
+the GPU (`simulationTarget`) stays on the CPU while it has one, and `simulationFallbackReasons`
+names it; the other systems of the scene still run on the GPU. A generator counts where it gives a
+start value or is part of a behavior. One that drives the emission (a rate, a burst's count, the
+start delay) or a shape's arc speed does not, as those are worked out on the CPU either way. There is
+nothing to do for this in your code. A subclass of a built-in counts as custom too. To change what a built-in shape or
+generator does, subclass it: a method set on an instance is noticed on behaviors only.
+
+On the GPU `system.particles` is empty. Code that reads the particles from outside the system should
+ask for `simulationTarget: 'cpu'`, or check `system.activeSimulationTarget`.
 
 ## An emitter shape
 
@@ -133,6 +151,13 @@ export class LineEmitter implements EmitterShape {
   playback reproduce your shape.
 - The optional `reset()` runs when the system restarts, for a shape that keeps state across
   particles (one that walks a path, for example).
+- A shape that starts particles along an arc or a line in one of the `EmitterMode`s extends
+  `ArcShape`, as the round shapes do: `arcPoint(emissionState)` says where the next one starts.
+- A shape that keeps state across particles serves every play of a `SharedEffect` at once. To start
+  each play at the shape's start, keep the place in `emissionState.shapeProgress.value` whenever
+  `shapeProgress` is set, and in the shape's own field when it is not. If the place moves with time,
+  define `advance(emissionState, system, delta)` too, which moves the former as `update` does the
+  latter; a generator that moves it rolls into `shapeProgress.memory`.
 - An optional `transform` (a `ShapeTransform`) moves, rotates and scales the shape, like the
   Shape module's Position, Rotation and Scale. Call `this.transform?.apply(particle)` at the end of
   `initialize` if you support it, and write it with `ShapeTransform.toShapeJSON`.

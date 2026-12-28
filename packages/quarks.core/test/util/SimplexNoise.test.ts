@@ -26,4 +26,14 @@ describe('SimplexNoise', function () {
             expect(io[0]).toBe(9);
         }
     });
+
+    test('its permutation holds every byte once, and is the field', function () {
+        const noise = new SimplexNoise(3);
+        const permutation = noise._permutation;
+        expect(permutation).toHaveLength(256);
+        expect([...permutation].sort((a, b) => a - b)).toEqual(Array.from({length: 256}, (_, i) => i));
+        expect(noise._permutation).toBe(permutation);
+        expect([...new SimplexNoise(3)._permutation]).toEqual([...permutation]);
+        expect([...new SimplexNoise(4)._permutation]).not.toEqual([...permutation]);
+    });
 });

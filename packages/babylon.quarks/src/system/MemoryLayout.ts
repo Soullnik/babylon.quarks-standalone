@@ -16,9 +16,9 @@ type StoreBackedParticle = Particle & {storeIndex: number};
  */
 export class MemoryLayout {
     /** The behaviors the particles alive are laid out for. */
-    private behaviors: Behavior[] = [];
+    private behaviors: ReadonlyArray<Behavior> = [];
     /** The first slot of each of {@link behaviors}, then the end of the last one's. */
-    private starts: number[] = [0];
+    private starts: ReadonlyArray<number> = [0];
     /** The {@link starts} of the particle being born. */
     private readonly claimed: number[] = [];
     /** The old slot of what goes into each new one, or -1 for one that was not rolled. */
@@ -30,15 +30,13 @@ export class MemoryLayout {
     constructor(private readonly system: ParticleSystem) {}
 
     /**
-     * Runs the behaviors' `initialize` on the first particle of an emission, whose start values
-     * have claimed their slots, and moves what the first `living` particles hold if the behaviors
-     * claim other slots than for the last emission. Once per emission, as the behaviors do not
-     * change within one.
+     * Runs `initialize` of the first `count` of `behaviors` on the first particle of an emission,
+     * whose start values have claimed their slots, and moves what the first `living` particles hold
+     * if the behaviors claim other slots than for the last emission. Once per emission, as each has
+     * the behaviors it began with to its end.
      */
-    initialize(particle: Particle, living: number): void {
+    initialize(particle: Particle, behaviors: ReadonlyArray<Behavior>, count: number, living: number): void {
         const {system, claimed, claiming} = this;
-        const behaviors = system.behaviors;
-        const count = behaviors.length;
         const memory = particle.memory;
         this.claiming = true;
         try {
@@ -57,29 +55,54 @@ export class MemoryLayout {
         }
         claimed.length = count + 1;
         claimed[count] = memory.length;
-        if (!this.isCurrent()) {
-            this.settle(particle, living);
+        if (!this.isLaidOut(behaviors, claimed)) {
+            this.settle(behaviors.slice(0, count), claimed.slice(), living, particle);
         }
     }
 
-    /** Whether the slots claimed are those of the layout. */
-    private isCurrent(): boolean {
-        const {starts, claimed, behaviors} = this;
-        const after = this.system.behaviors;
-        if (starts.length !== claimed.length) {
+    /** The same layout for particles that are to be born apart from these, see {@link follow}. */
+    copy(): MemoryLayout {
+        const copy = new MemoryLayout(this.system);
+        copy.behaviors = this.behaviors;
+        copy.starts = this.starts;
+        return copy;
+    }
+
+    /**
+     * Moves what the first `living` particles hold to where `apart`, a {@link copy}, has it by now:
+     * the generators read the slots they claimed for the last particle born, and that one was born
+     * there.
+     */
+    follow(apart: MemoryLayout, living: number): void {
+        if (!this.isLaidOut(apart.behaviors, apart.starts)) {
+            this.settle(apart.behaviors, apart.starts, living);
+        }
+    }
+
+    /** Whether the layout is that of `behaviors` with their slots at `starts`. */
+    private isLaidOut(behaviors: ReadonlyArray<Behavior>, starts: ReadonlyArray<number>): boolean {
+        if (starts.length !== this.starts.length) {
             return false;
         }
         for (let j = 0; j < starts.length; j++) {
-            if (starts[j] !== claimed[j] || behaviors[j] !== after[j]) {
+            if (starts[j] !== this.starts[j] || (j < starts.length - 1 && behaviors[j] !== this.behaviors[j])) {
                 return false;
             }
         }
         return true;
     }
 
-    /** Takes the slots `newborn` claimed as the layout, and gives it to the first `living` particles. */
-    private settle(newborn: Particle, living: number): void {
-        const {particles, store, behaviors} = this.system;
+    /**
+     * Takes `behaviors` with their slots at `starts` as the layout, and gives it to the first
+     * `living` particles, but for the `newborn` that claimed them.
+     */
+    private settle(
+        behaviors: ReadonlyArray<Behavior>,
+        starts: ReadonlyArray<number>,
+        living: number,
+        newborn?: Particle
+    ): void {
+        const {particles, store} = this.system;
         // How far any of them may hold something: some may hold more than the layout has.
         let held = 0;
         for (let i = 0; i < living; i++) {
@@ -87,9 +110,9 @@ export class MemoryLayout {
                 held = Math.max(held, particles[i].memory.length);
             }
         }
-        this.planMoves(behaviors, held);
-        this.behaviors = behaviors.slice();
-        this.starts = this.claimed.slice();
+        this.planMoves(behaviors, starts, held);
+        this.behaviors = behaviors;
+        this.starts = starts;
         // An unrolled slot past what they hold needs nothing: memory that ends before it holds none.
         if (!this.moves.some((from, to) => from !== to && (from !== -1 || to < held))) {
             return;
@@ -104,9 +127,9 @@ export class MemoryLayout {
         }
     }
 
-    /** Works out {@link moves} to the slots claimed by `after`, for particles holding `held` slots at most. */
-    private planMoves(after: ReadonlyArray<Behavior>, held: number): void {
-        const {behaviors: before, starts, claimed, moves} = this;
+    /** Works out {@link moves} to the slots `after` has at `claimed`, for particles holding `held` at most. */
+    private planMoves(after: ReadonlyArray<Behavior>, claimed: ReadonlyArray<number>, held: number): void {
+        const {behaviors: before, starts, moves} = this;
         const count = after.length;
         moves.length = 0;
         // The start values' slots, read at birth alone, stay as they are.

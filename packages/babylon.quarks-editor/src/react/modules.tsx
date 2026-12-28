@@ -1843,6 +1843,9 @@ export function RendererModule({
                     onChange={(v) => binding.apply((s) => (s.applyImageProcessing = v))}
                 />
             </Row>
+            <Row label="Camera offset">
+                <NumberField value={system.cameraOffset} onChange={(v) => binding.apply((s) => (s.cameraOffset = v))} />
+            </Row>
             <Row label="Soft particles">
                 <CheckboxField
                     value={system.softParticles}

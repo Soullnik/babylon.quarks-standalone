@@ -164,6 +164,24 @@ describe('ApplyCollision planes', () => {
         expect(particle.velocity.toArray()).toEqual([1, -4, 0]);
     });
 
+    it.each([
+        ['replaced by none', (behavior: ApplyCollision) => (behavior.planes = [])],
+        ['taken out of the list', (behavior: ApplyCollision) => (behavior.planes.length = 0)],
+    ])('leaves planes behind that are %s, and asks the resolver again', (_name, empty) => {
+        const system = systemAt(true);
+        for (const stepsBefore of [0, 5]) {
+            const behavior = new ApplyCollision(floor, 0, {planes: [{...ground, position: new Vector3(0, 3, 0)}]});
+            const particle = falling(6);
+            particle.velocity.set(0, 0, 0);
+            drop(behavior, system, particle, stepsBefore);
+            empty(behavior);
+            drop(behavior, system, particle, 90);
+            // Through the plane, down to the resolver's floor.
+            expect(particle.position.y).toBeLessThan(1);
+            expect(particle.position.y).toBeGreaterThan(-1);
+        }
+    });
+
     it('writes only the settings that differ from the defaults and reads them back', () => {
         expect(new ApplyCollision(undefined, 1).toJSON()).toEqual({type: 'ApplyCollision', bounce: 1});
         const behavior = new ApplyCollision(undefined, 0.5, {
