@@ -33,6 +33,8 @@ export class PlayEmission implements EmissionState {
     readonly frame = new Matrix4();
     /** As `ParticleSystem.emitterVelocity`, of this play. */
     readonly velocity = new Vector3();
+    /** Its live particles, while a step's behaviors run; see {@link gatherParticles}. */
+    readonly particles: Particle[] = [];
     private readonly motion = new EmitterMotion();
     private readonly position = new Vector3();
     private stood = false;
@@ -41,8 +43,8 @@ export class PlayEmission implements EmissionState {
     /** @param placed - Where the play has the system's emitter. */
     constructor(readonly placed: EmitterMatrix) {}
 
-    /** Starts over for `play`, first emitting once `delay` seconds are over. */
-    begin(play: ParticlePlay, delay: number): void {
+    /** Starts over for `play`, first emitting once `delay` seconds are over, or never unless it `emits`. */
+    begin(play: ParticlePlay, delay: number, emits: boolean): void {
         this.play = play;
         this.burstIndex = 0;
         this.burstWaveIndex = 0;
@@ -54,7 +56,7 @@ export class PlayEmission implements EmissionState {
         this.waitEmiting = 0;
         this.travelDistance = 0;
         this.previousWorldPos = undefined;
-        this.ended = false;
+        this.ended = !emits;
         this.delayLeft = delay > 0 ? delay : 0;
         this.motion.forget();
         this.velocity.set(0, 0, 0);
@@ -102,6 +104,23 @@ export class PlayEmission implements EmissionState {
         this.motion.endFrame();
         this.frame.copy(this.placed.matrix);
     }
+}
+
+/** Puts each of the first `count` of `particles` in the {@link PlayEmission.particles} of its play. */
+export function gatherParticles(plays: readonly PlayEmission[], particles: readonly Particle[], count: number): number {
+    for (let p = 0; p < plays.length; p++) {
+        plays[p].particles.length = 0;
+    }
+    let of = plays[0];
+    for (let i = 0; i < count; i++) {
+        const particle = particles[i];
+        // Those of a play are mostly born together and stay side by side.
+        for (let p = 0; of.play !== particle.play && p < plays.length; p++) {
+            of = plays[p];
+        }
+        of.particles.push(particle);
+    }
+    return plays.length;
 }
 
 /** Counts a particle that dies or is dropped out of the play it was emitted for. */

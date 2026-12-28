@@ -4,6 +4,9 @@ import {Quaternion, Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    ApplyCollision,
+    ApplyForce,
+    type Behavior,
     ConeEmitter,
     ConstantValue,
     Vector3 as CoreVector3,
@@ -11,8 +14,14 @@ import {
     ForceOverLife,
     InheritVelocity,
     IntervalValue,
+    type IParticleSystem,
+    LimitSpeedOverLife,
+    OrbitOverLife,
+    type Particle,
     setRandomSource,
     SubParticleEmitMode,
+    Vector3Function,
+    VelocityOverLife,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import type {EffectPlacement} from '../src/effectPlacement';
@@ -24,6 +33,36 @@ import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
 
 const FRAME = 1 / 60;
+
+/** Pulls particles of a local-space system towards the world's origin, of a world-space one towards the emitter. */
+class TowardsEmitter implements Behavior {
+    type = 'TowardsEmitter';
+    private system?: IParticleSystem;
+    private readonly to = new CoreVector3();
+    initialize(_particle: Particle, system: IParticleSystem): void {
+        this.system = system;
+    }
+    frameUpdate(): void {
+        this.followEmitter();
+    }
+    followEmitter(): boolean {
+        if (this.system !== undefined) {
+            const {elements} = this.system.emitter.matrixWorld;
+            this.to.set(elements[12], elements[13], elements[14]);
+        }
+        return true;
+    }
+    update(particle: Particle, delta: number): void {
+        particle.position.lerp(this.to, delta * 3);
+    }
+    toJSON() {
+        return {type: this.type};
+    }
+    clone(): Behavior {
+        return new TowardsEmitter();
+    }
+    reset(): void {}
+}
 
 type Settings = Partial<ConstructorParameters<typeof ParticleSystem>[0]>;
 
@@ -543,21 +582,91 @@ describe('SharedEffect', () => {
         expect(places(stage).every(([x]) => x === 10)).toBe(true);
     });
 
-    it('converts by the frame of a play turned as the others, wherever it stands', () => {
-        const system = spark({startSpeed: new ConstantValue(0), startLife: new ConstantValue(1)});
-        system.addBehavior(
-            new ForceOverLife(new ConstantValue(0), new ConstantValue(-60), new ConstantValue(0), 'world')
-        );
-        const shared = share(system);
-        const rotation = new Vector3(Math.PI / 2, 0, 0);
-        shared.play({position: new Vector3(0, 0, 0), rotation});
-        shared.play({position: new Vector3(10, 0, 0), rotation});
-        stage.run(10);
-        const [first, second] = places(stage);
-        expect(first[1]).toBeLessThan(-0.5);
-        expect(first[2]).toBeCloseTo(0);
-        expect(second[1]).toBeCloseTo(first[1]);
-    });
+    const zero = new ConstantValue(0);
+    const one = new ConstantValue(1);
+    const spaces: Array<[string, Settings]> = [
+        ['local space', {scalingMode: 'hierarchy'}],
+        ['world space', {scalingMode: 'hierarchy', worldSpace: true}],
+        ['world space, its own scale', {scalingMode: 'local', worldSpace: true}],
+    ];
+    const byEmitter: Array<[string, () => Behavior]> = [
+        ['a world force', () => new ForceOverLife(one, new ConstantValue(-20), zero, 'world')],
+        ['a local force', () => new ForceOverLife(one, new ConstantValue(-20), zero, 'local')],
+        ['gravity', () => new ForceOverLife(zero, new ConstantValue(-20), zero, 'world', false, false)],
+        ['a wind', () => new ApplyForce(new CoreVector3(1, 0, 2), new ConstantValue(9), 'world')],
+        ['a wind of its own', () => new ApplyForce(new CoreVector3(1, 0, 2), new ConstantValue(9), 'local', false)],
+        ['a world velocity', () => new VelocityOverLife(one, one, zero, zero, zero, zero, 'world', one)],
+        [
+            'orbital velocity',
+            () =>
+                new VelocityOverLife(zero, one, zero, one, new ConstantValue(4), zero, 'local', one, {
+                    x: 1,
+                    y: 0,
+                    z: 0,
+                }),
+        ],
+        ['a local orbit', () => new OrbitOverLife(new ConstantValue(5), {x: 0, y: 1, z: 1}, 'local')],
+        ['a world orbit', () => new OrbitOverLife(new ConstantValue(5), {x: 0, y: 1, z: 1}, 'world')],
+        ['limits per axis', () => new LimitSpeedOverLife(new Vector3Function(one, one, one), 0.3, 'local')],
+        ['world limits per axis', () => new LimitSpeedOverLife(new Vector3Function(one, one, one), 0.3, 'world')],
+        [
+            'a floor',
+            () =>
+                new ApplyCollision(undefined, 0.5, {
+                    planes: [{position: {x: 0, y: 0, z: 0.3}, normal: {x: 0, y: 0.6, z: -0.8}}],
+                }),
+        ],
+        ['velocity handed on', () => new InheritVelocity(one, 'current')],
+        ['velocity handed on at birth', () => new InheritVelocity(one, 'initial')],
+        // Alone it is a pass of its own, with an update for each particle.
+        ['a behavior of another kind', () => new TowardsEmitter()],
+    ];
+
+    it.each(
+        spaces.flatMap(([space, settings]) => byEmitter.map(([name, make]) => [name, space, settings, make] as const))
+    )(
+        'moves particles by %s as a copy for each play does, however turned and scaled (%s)',
+        (_name, _space, settings, make) => {
+            const placements: EffectPlacement[] = [
+                {position: new Vector3(0, 0, 0)},
+                {position: new Vector3(5, 1, 0), rotation: new Vector3(0.4, 1, 0.2)},
+                {position: new Vector3(-5, 0, 2), rotation: new Vector3(0, 2.5, 0), scaling: new Vector3(2, 2, 2)},
+            ];
+            const films = [true, false].map((asCopies) => {
+                const at = makeStage();
+                const system = makeSystem(at.scene, {emissionOverTime: new ConstantValue(20), ...settings});
+                system.addBehavior(make());
+                const effect = makeEffect(at, system);
+                const pool = new EffectPool(effect, {renderer: at.renderer});
+                const shared = asCopies ? undefined : new SharedEffect(effect);
+                effect.setEnabled(false);
+                const roots: TransformNode[] = [];
+                const frames: number[][][] = [];
+                for (let i = 0; i < 24; i++) {
+                    // One after another, so that their particles are of different ages.
+                    if (i % 4 === 0 && roots.length < placements.length) {
+                        const place = placements[roots.length];
+                        roots.push(shared?.play(place).root ?? pool.acquire(place)!);
+                    }
+                    roots.forEach((root, r) => (root.position.x += 0.02 * (r + 1)));
+                    at.run(1);
+                    frames.push(drawn(at));
+                }
+                return frames;
+            });
+            const [copied, shared] = films;
+            expect(copied[copied.length - 1].length).toBeGreaterThan(10);
+            copied.forEach((rows, frame) => {
+                // Copies draw in batches or an order of their own, so each row takes the one like it.
+                const left = [...shared[frame]];
+                const missing = rows.find((row) => {
+                    const like = left.findIndex((other) => other.every((n, c) => Math.abs(n - row[c]) < 3e-3));
+                    return like < 0 || left.splice(like, 1).length === 0;
+                });
+                expect({frame, missing, left: left.length}).toEqual({frame, missing: undefined, left: 0});
+            });
+        }
+    );
 
     it('ends a play whose node, or a parent of it, is disposed, whenever it is', () => {
         const parent = new TransformNode('figure', stage.scene);

@@ -8,7 +8,7 @@ import {PlayEmission} from './PlayEmission';
 
 /**
  * What one play of a `SharedEffect` stands on: nodes placed to each other as the effect's root and
- * its emitters are, and what each system emits there. Taken again for a later play.
+ * its emitters are, and the part each system has in the play. Taken again for a later one.
  * @internal
  */
 export class PlayStand {
@@ -19,7 +19,6 @@ export class PlayStand {
     /** Of the world matrix of {@link root} the emissions were last brought to. */
     private flag = -1;
 
-    /** @param systems - Those that emit for the play. */
     constructor(effect: TransformNode, systems: ReadonlySet<ParticleSystem>) {
         this.root = new TransformNode(`${effect.name}.play`, effect.getScene());
         this.root.doNotSerialize = true;
@@ -66,7 +65,7 @@ export class PlayStand {
         }
     }
 
-    /** Copies `node` and what is under it, as far as systems that emit for the play are there. */
+    /** Copies `node` and what is under it, as far as there are `systems` there. */
     private copyUnder(node: Node, parent: TransformNode, systems: ReadonlySet<ParticleSystem>): void {
         if (!(node instanceof TransformNode)) {
             return;

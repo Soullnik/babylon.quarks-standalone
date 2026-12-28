@@ -65,9 +65,8 @@ export interface EffectPlay {
  *   plays share one ring. A ring never lets go of its particles: {@link EffectPlay.stop} and
  *   {@link EffectPlay.clear} its play.
  * - `prewarm` is not run, and a system is never culled (`cullingMode`), as it may be in many places.
- * - A behavior that converts between world and local space (a world-space force on local-space
- *   particles, say) does so by the frame of the latest play: exact while the plays are turned and
- *   scaled alike, wherever they stand.
+ * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
+ *   built-in ones do; else it goes by where the latest play has it.
  * - A play under a mirroring scale draws its meshes unmirrored, as a sub emitter does.
  * - A system with a `seed` draws every play from one sequence, which starts over with a play that
  *   starts while no other runs.
@@ -78,9 +77,7 @@ export interface EffectPlay {
  */
 export class SharedEffect {
     private readonly renderer: BatchedRenderer;
-    private readonly systems: ParticleSystem[] = [];
-    /** Those of {@link systems} that emit for themselves, and so for the plays. */
-    private readonly driven: ReadonlySet<ParticleSystem>;
+    private readonly systems = new Set<ParticleSystem>();
     private readonly rest: RestTransform;
     private readonly wasEnabled: boolean;
     private readonly formerParent: Node | null;
@@ -102,24 +99,24 @@ export class SharedEffect {
      */
     constructor(private readonly effect: TransformNode) {
         QuarksUtil.runOnAllParticleEmitters(effect, (emitter) => {
-            this.systems.push(emitter.system as unknown as ParticleSystem);
+            this.systems.add(emitter.system as unknown as ParticleSystem);
         });
-        const renderer = this.systems[0]?._renderer;
-        if (renderer === undefined || this.systems.some((system) => system._renderer !== renderer)) {
+        const systems = [...this.systems];
+        const renderer = systems[0]?._renderer;
+        if (renderer === undefined || systems.some((system) => system._renderer !== renderer)) {
             throw new Error('SharedEffect: every system of the effect must be in one renderer first');
         }
-        if (this.systems.some((system) => system._isShared)) {
+        if (systems.some((system) => system._isShared)) {
             throw new Error('SharedEffect: the effect is shared already');
         }
         this.renderer = renderer;
-        this.driven = new Set(this.systems.filter((system) => !system.onlyUsedByOther));
         this.rest = restTransformOf(effect);
         this.wasEnabled = effect.isEnabled(false);
         this.formerParent = effect.parent;
         effect.setEnabled(false);
         // Under a node that is disabled every play would stand still.
         effect.parent = null;
-        for (const system of this.driven) {
+        for (const system of this.systems) {
             system._share();
         }
         renderer._addFramePart(this.framePart);
@@ -147,7 +144,7 @@ export class SharedEffect {
                 system.restart();
             }
         }
-        const stand = this.spare.pop() ?? new PlayStand(this.effect, this.driven);
+        const stand = this.spare.pop() ?? new PlayStand(this.effect, this.systems);
         placeEffect(stand.root, placement, this.rest);
         const play = new SharedPlay(stand, this.clearPlay);
         for (const {system, emission} of stand.layers) {
@@ -183,7 +180,7 @@ export class SharedEffect {
             root.dispose();
         }
         this.renderer._removeFramePart(this.framePart);
-        for (const system of this.driven) {
+        for (const system of this.systems) {
             system._unshare();
         }
         this.effect.onDisposeObservable.removeCallback(this.onEffectDisposed);

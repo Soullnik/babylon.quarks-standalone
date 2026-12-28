@@ -50,9 +50,10 @@ export class EmissionController {
         private readonly spawner: ParticleSpawner
     ) {}
 
-    /** What the generators rolled for `state`: a play of a shared effect rolls its own. */
+    /** What the generators rolled for `state`: a play of a shared effect has its own, for sub emissions too. */
     private memoryOf(state: EmissionState): GeneratorMemory {
-        return state instanceof PlayEmission ? state.memory : this.memory;
+        const part = state instanceof PlayEmission ? state : this.system._partIn(state.play);
+        return part?.memory ?? this.memory;
     }
 
     /**

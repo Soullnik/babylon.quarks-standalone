@@ -66,6 +66,7 @@ import {
     RingBufferStep,
     runBehaviorSteps,
     snapshotPreviousState,
+    type PlayParts,
 } from './system/integrate';
 import {liveAtlas, MaterialOverrides, ParticleMaterialSource, resolveMaterialSettings} from './system/materialResolve';
 import {
@@ -94,7 +95,7 @@ import {
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
-import type {PlayEmission} from './system/PlayEmission';
+import {gatherParticles, type PlayEmission} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -374,6 +375,7 @@ export class ParticleSystem implements IParticleSystem {
     private readonly motion = new EmitterMotion();
     /** What it emits in place of its own emission while a `SharedEffect` plays it, else null. */
     private plays: PlayEmission[] | null = null;
+    private playParts?: PlayParts;
     /** Makes the newborn particles, see {@link ParticleSpawner}. */
     private readonly spawner = new ParticleSpawner(this);
     /** Decides how many particles each step owes, see {@link EmissionController}. */
@@ -2007,7 +2009,8 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Rolls `emission` for a play about to start; {@link _addPlay} starts it. @internal */
     _rollPlay(emission: PlayEmission, play: ParticlePlay): void {
-        emission.begin(play, this.rollGenerators(emission.memory));
+        // A sub emitter's target emits for its parents' particles alone, by what it rolls here.
+        emission.begin(play, this.rollGenerators(emission.memory), !this.onlyUsedByOther);
     }
 
     /** @internal */
@@ -2043,6 +2046,11 @@ export class ParticleSystem implements IParticleSystem {
      */
     get _ownFrames(): boolean {
         return this.onlyUsedByOther || this.plays !== null;
+    }
+
+    /** The system's part in `play`. @internal */
+    _partIn(play: ParticlePlay | undefined): PlayEmission | undefined {
+        return play && this.plays?.find((emission) => emission.play === play);
     }
 
     /** Puts the emitter where the play of `emission` has it. */
@@ -2250,6 +2258,23 @@ export class ParticleSystem implements IParticleSystem {
         if (plays.length > 0) {
             this.standIn(plays[plays.length - 1]);
         }
+    }
+
+    /** The live particles by play, for the behaviors that go by where the emitter is; none for a single play. */
+    private gatherPlays(): PlayParts | undefined {
+        const plays = this.plays;
+        if (plays === null || plays.length < 2) {
+            return undefined;
+        }
+        return (this.playParts ??= {
+            sort: (count) => gatherParticles(this.plays!, this.particles, count),
+            enter: (index) => {
+                const emission = this.plays![index];
+                this.standIn(emission);
+                this.motionScale = this.measureMotionScale(emission.placed.matrix);
+                return emission.particles;
+            },
+        });
     }
 
     /** Runs the steps a system missed while culled, as many as fit before `deadline`. */
@@ -2507,7 +2532,7 @@ export class ParticleSystem implements IParticleSystem {
         );
 
         this.emitterShape.update(this, delta);
-        runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store);
+        runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store, this.gatherPlays());
 
         const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;
         // Read again: a behavior (a sub emitter aimed at this system) may have spawned more.

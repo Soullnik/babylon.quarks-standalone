@@ -244,6 +244,11 @@ export class ParticleSpawner {
         // particles and the way it sends them.
         const forPlay = emissionState instanceof PlayEmission ? emissionState : undefined;
         const shapeScale = system.scalingMode === 'shape' ? system.emitter.shapeScale : undefined;
+        // A play's is there in world space too, where a mesh, a swept or a pinned trail turns with it.
+        const frame =
+            !worldSpace && system.onlyUsedByOther
+                ? matrix
+                : (forPlay?.frame ?? system._partIn(emissionState.play)?.frame);
         const particles = system.particles;
         const maxParticles = system.maxParticles;
         // A ring buffer replaces the oldest particles of a full system (see `ringBufferMode`).
@@ -409,9 +414,7 @@ export class ParticleSpawner {
             }
 
             // A reused particle object still holds the frame of the one before it.
-            // A play's is there in world space too, where a mesh, a swept or a pinned trail turns with it.
-            particle.parentMatrix =
-                forPlay !== undefined ? forPlay.frame : !worldSpace && system.onlyUsedByOther ? matrix : undefined;
+            particle.parentMatrix = frame;
             if (emissionState.play !== undefined) {
                 particle.play = emissionState.play;
                 particle.play.alive++;
