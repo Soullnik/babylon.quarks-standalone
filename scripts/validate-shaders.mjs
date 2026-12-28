@@ -1,29 +1,37 @@
 /**
  * Compiles every shader variant the library can emit (`shaderVariants()`), in
  * GLSL and in WGSL, through Babylon's own shader processing and a real browser
- * shader compiler.
+ * shader compiler, and the compute kernels that simulate particles on the GPU.
  *
  * Serve the examples first (`npm run dev -w examples`, or a preview of the
  * built examples, which is what CI does), then `node scripts/validate-shaders.mjs`.
  * Needs a Chromium: Playwright's own, the headless shell included, or one
- * named in `CHROMIUM_PATH`. No GPU is needed; Chromium's SwiftShader compiles
- * GLSL (through ANGLE) and WGSL like any other adapter, which is how this runs
- * in CI.
+ * named in `CHROMIUM_CHANNEL` (`msedge`, `chrome`) or `CHROMIUM_PATH`. No GPU
+ * is needed; Chromium's SwiftShader compiles GLSL (through ANGLE) and WGSL like
+ * any other adapter, which is how this runs in CI. Playwright's own Chromium has
+ * no WebGPU adapter on Windows, where wgsl and compute need `msedge`.
  *
- *   --lang=glsl,wgsl   the languages to compile (default both)
+ *   --lang=glsl,wgsl,compute   the languages to compile (default all three)
  *
  * GLSL compiles and links on the WebGL2 engine in the page itself, so a
  * mismatch between a vertex and a fragment shader is caught there. WGSL takes
  * two pages on purpose: creating a WebGPUEngine can take the WebGPU instance
  * down with it on software adapters, so the page that produces Babylon's
  * processed WGSL is not the page that compiles it.
+ *
+ * A compute kernel is also made into a pipeline, on a device with the limits
+ * every WebGPU device has, and is given the buffers it declares. That is where
+ * a workgroup too large shows, and a buffer the kernel does not use, which
+ * the layout made from its source then has no place for.
  */
 import {chromium} from 'playwright';
 import {examplesBase} from './examplesBase.mjs';
 const EXE = process.env.CHROMIUM_PATH;
 const PORT = process.env.EXAMPLES_PORT ?? '3010';
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
-const LANGUAGES = (arg('lang') ?? 'glsl,wgsl').split(',').filter((l) => l === 'glsl' || l === 'wgsl');
+const LANGUAGES = (arg('lang') ?? 'glsl,wgsl,compute')
+    .split(',')
+    .filter((l) => l === 'glsl' || l === 'wgsl' || l === 'compute');
 /** Variants compiled at once. Each compile is a round trip to the GPU process; one at a time takes ten minutes. */
 const CHUNK = 64;
 /** A page normally finishes in a minute or two; a wedged GPU process would otherwise hold the run for ever. */
@@ -38,10 +46,11 @@ const browser = await chromium.launch({
         '--ignore-gpu-blocklist',
         '--enable-unsafe-webgpu',
     ],
+    ...(process.env.CHROMIUM_CHANNEL ? {channel: process.env.CHROMIUM_CHANNEL} : {}),
     ...(EXE ? {executablePath: EXE} : {}),
 });
 
-/** Phase 1: Babylon builds every variant in `language`; GLSL is compiled there and then. */
+/** Phase 1: the page builds every program in `language`; GLSL is compiled there and then. */
 async function produce(language) {
     const page = await browser.newPage();
     const logs = [];
@@ -64,11 +73,11 @@ async function produce(language) {
     return sources.cases;
 }
 
-/** Phase 2 (WGSL): a page with no engine in it, so the WGSL compiler is alive. */
-async function compileWGSL(cases) {
+/** Phase 2 (WGSL and compute): a page with no engine in it, so the WGSL compiler is alive. */
+async function compileWGSL(language, cases) {
     const compiler = await browser.newPage();
     // Any secure-context page will do; WebGPU needs one, about:blank does not count.
-    await compiler.goto(base);
+    await compiler.goto(`${base}robots.txt`);
     const compiled = await Promise.race([
         compiler.evaluate(
             async ({cases, chunk}) => {
@@ -82,9 +91,40 @@ async function compileWGSL(cases) {
                 device.lost.then((info) => {
                     lost = info.message || info.reason || 'device lost';
                 });
+                /** Whatever a kernel binds; larger than any of the structures it declares. */
+                const buffer = device.createBuffer({size: 65536, usage: GPUBufferUsage.STORAGE});
+                const compileKernel = async ({name, compute: code}) => {
+                    // The scopes are a stack every compile shares: nothing is awaited while they are open.
+                    device.pushErrorScope('internal');
+                    device.pushErrorScope('validation');
+                    const module = device.createShaderModule({code});
+                    const pipeline = device.createComputePipeline({
+                        layout: 'auto',
+                        compute: {module, entryPoint: 'main'},
+                    });
+                    const bindings = Array.from(code.matchAll(/@binding\((\d+)\)/g), (match) => Number(match[1]));
+                    if (bindings.length > 0) {
+                        device.createBindGroup({
+                            layout: pipeline.getBindGroupLayout(0),
+                            entries: bindings.map((binding) => ({binding, resource: {buffer}})),
+                        });
+                    }
+                    const scopes = [device.popErrorScope(), device.popErrorScope()];
+                    const {messages} = await module.getCompilationInfo();
+                    const [invalid, internal] = await Promise.all(scopes);
+                    // An error of the source fails all that follows it too, and says the most.
+                    const source = messages.find((m) => m.type === 'error');
+                    const error = source
+                        ? `line ${source.lineNum}: ${source.message.trim()}`
+                        : (invalid ?? internal)?.message;
+                    return {name, ok: error === undefined, error};
+                };
                 const compile = async (c) => {
                     if (c.error) {
                         return {name: c.name, ok: false, error: c.error};
+                    }
+                    if (c.compute !== undefined) {
+                        return compileKernel(c).catch((e) => ({name: c.name, ok: false, error: String(e)}));
                     }
                     const stages = [
                         ['vertex', c.vertex],
@@ -117,12 +157,12 @@ async function compileWGSL(cases) {
                     out.push(...(await Promise.all(cases.slice(i, i + chunk).map(compile))));
                 }
                 await new Promise((resolve) => setTimeout(resolve, 0)); // let a pending `lost` settle
-                return {out, lost};
+                return {out, lost, adapter: `${adapter.info.vendor} ${adapter.info.architecture}`};
             },
             {cases, chunk: CHUNK}
         ),
         new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(`WGSL compilation took over ${PAGE_TIMEOUT}ms`)), PAGE_TIMEOUT)
+            setTimeout(() => reject(new Error(`${language}: compilation took over ${PAGE_TIMEOUT}ms`)), PAGE_TIMEOUT)
         ),
     ]).catch(async (e) => {
         console.log(String(e.message ?? e));
@@ -131,52 +171,62 @@ async function compileWGSL(cases) {
     });
     await compiler.close();
     if (compiled === null) {
-        console.log('no WebGPU adapter: the browser was started without WebGPU, or its software adapter is missing');
+        console.log(
+            `${language}: no WebGPU adapter: the browser was started without WebGPU, or its software adapter is missing` +
+                (process.platform === 'win32'
+                    ? " (as in Playwright's own on Windows: use CHROMIUM_CHANNEL=msedge)"
+                    : '')
+        );
+        await browser.close();
         process.exit(1);
     }
     if (compiled.lost !== null) {
         console.log(`WebGPU device lost during compilation, so the results mean nothing: ${compiled.lost}`);
+        await browser.close();
         process.exit(1);
     }
+    console.log(`${language}: compiled on the adapter "${compiled.adapter.trim()}"`);
     return compiled.out;
 }
 
 /**
- * Checks one language's results: the self-test must have failed, something real must have
+ * Checks one language's results: every self-test must have failed, something real must have
  * compiled, and nothing real may have failed. Returns whether the language passed.
  */
 function report(language, results) {
-    // The self-test is invalid source on purpose: if it ever compiles, the harness is
-    // not compiling anything and no other result means a thing.
-    const selfTest = results.find((r) => r.name.startsWith('SELF-TEST'));
-    const real = results.filter((r) => r !== selfTest);
+    // A self-test is invalid on purpose: if it ever compiles, the harness is not checking
+    // what it is there for and no other result means a thing.
+    const selfTests = results.filter((r) => r.name.startsWith('SELF-TEST'));
+    const passed = selfTests.filter((r) => r.ok);
+    const real = results.filter((r) => !selfTests.includes(r));
     const bad = real.filter((r) => !r.ok);
-    const harnessOk = selfTest !== undefined && !selfTest.ok && real.length > 0;
+    const harnessOk = selfTests.length > 0 && passed.length === 0 && real.length > 0;
+    const programs = language === 'compute' ? 'compute kernels' : 'shader variants';
     console.log(
-        selfTest === undefined
+        selfTests.length === 0
             ? `${language}: HARNESS BROKEN: no self-test result`
-            : selfTest.ok
-              ? `${language}: HARNESS BROKEN: self-test compiled`
-              : `${language}: harness self-test failed to compile, as it must`
+            : passed.length > 0
+              ? `${language}: HARNESS BROKEN: compiled ${passed.map((r) => r.name).join(', ')}`
+              : `${language}: ${selfTests.length} harness self-test(s) failed to compile, as they must`
     );
     if (real.length === 0) {
-        console.log(`${language}: HARNESS BROKEN: no shader variants to compile`);
+        console.log(`${language}: HARNESS BROKEN: no ${programs} to compile`);
     }
-    console.log(`${language}: ${real.length - bad.length}/${real.length} shader variants compiled`);
+    console.log(`${language}: ${real.length - bad.length}/${real.length} ${programs} compiled`);
     for (const r of bad) console.log(`FAIL ${language} ${r.name}\n     ${String(r.error).slice(0, 400)}`);
     return bad.length === 0 && harnessOk;
 }
 
 let ok = LANGUAGES.length > 0;
 if (!ok) {
-    console.log('--lang names no language: use glsl, wgsl or glsl,wgsl');
+    console.log('--lang names no language: use glsl, wgsl, compute or several of them with commas');
 }
 for (const language of LANGUAGES) {
     const cases = await produce(language);
     const results =
         language === 'glsl'
             ? cases.map((c) => ({name: c.name, ok: !c.error, error: c.error}))
-            : await compileWGSL(cases);
+            : await compileWGSL(language, cases);
     ok = report(language, results) && ok;
 }
 await browser.close();

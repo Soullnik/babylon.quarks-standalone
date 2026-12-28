@@ -30,6 +30,7 @@
         "dev": "npm run examples",
         "validate:shaders": "node ./scripts/validate-shaders.mjs",
         "validate:wgsl": "node ./scripts/validate-shaders.mjs --lang=wgsl",
+        "validate:gpu": "node ./scripts/gpu-parity.mjs",
         "check:demos": "tsx ./scripts/demo-smoke.mts",
         "check:smoothness": "tsx ./scripts/smoothness-sweep.mts",
         "check:allocations": "node --expose-gc --max-semi-space-size=128 --min-semi-space-size=128 --import tsx ./scripts/allocation-check.mts",

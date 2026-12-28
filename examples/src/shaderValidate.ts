@@ -1,118 +1,520 @@
 /**
- * Compiles every shader program the library can produce (`shaderVariants()`),
- * in the language the page is asked for, on a real engine. Babylon does its own
- * shader processing and then hands the result to the browser's compiler, so
- * anything that reaches here has been validated by the same path a real frame
- * would take.
+ * Builds every shader program the library can produce, in the language the page is asked for, for
+ * the runner to compile (see `scripts/validate-shaders.mjs`).
  *
- * `?lang=glsl` builds every variant on a WebGL2 engine, which compiles and links
- * each program itself: the result is final. `?lang=wgsl` builds them on a
- * WebGPU engine, which does not report compile errors, so the page hands the
- * WGSL Babylon produced to the Playwright runner, which compiles it in a page of
- * its own (see `scripts/validate-shaders.mjs`).
+ * `?lang=glsl` and `?lang=wgsl` build the render programs (`shaderVariants()`) on a real engine.
+ * Babylon does its own shader processing and then hands the result to the browser's compiler, so
+ * anything that reaches here has been validated by the same path a real frame would take. A WebGL2
+ * engine compiles and links each program itself: its result is final. A WebGPU engine does not
+ * report compile errors, so the page hands the WGSL Babylon produced to the runner, which compiles
+ * it in a page of its own.
+ *
+ * `?lang=compute` writes the compute kernels that simulate particles on the GPU, for a matrix of
+ * systems that has every piece of code a kernel is put together from. A kernel is written from a
+ * system's settings, so there is no list of them to read: a behavior or a shape no system here has
+ * is reported as a failure. No engine runs them, and the runner compiles them as it does the WGSL.
  *
  * Reports into window.__shaderSources for the runner to read.
  */
 import type {AbstractEngine} from '@babylonjs/core/Engines/abstractEngine';
 import {Engine} from '@babylonjs/core/Engines/engine';
+import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {ShaderStore} from '@babylonjs/core/Engines/shaderStore';
 import '@babylonjs/core/Engines/WebGPU/Extensions/index';
 import {WebGPUEngine} from '@babylonjs/core/Engines/webgpuEngine';
 import type {Effect} from '@babylonjs/core/Materials/effect';
 import {ShaderLanguage} from '@babylonjs/core/Materials/shaderLanguage';
+import {CreateBox} from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import {Scene} from '@babylonjs/core/scene';
-import {shaderVariants, type ShaderProgram} from 'babylon.quarks';
+import {
+    ApplyCollision,
+    ApplyForce,
+    AxisAngleGenerator,
+    type Behavior,
+    BehaviorTypes,
+    Bezier,
+    BoxEmitFrom,
+    BoxEmitter,
+    ChangeEmitDirection,
+    CircleEmitter,
+    ColorBySpeed,
+    type ColorGenerator,
+    ColorOverLength,
+    ColorOverLife,
+    ColorRange,
+    ConeEmitFrom,
+    ConeEmitter,
+    ConstantColor,
+    ConstantValue,
+    CustomData,
+    DonutEmitter,
+    EdgeEmitter,
+    EmitSubParticleSystem,
+    EmitterMode,
+    type EmitterShape,
+    EmitterShapes,
+    EulerGenerator,
+    ForceOverLife,
+    FrameOverLife,
+    type FunctionColorGenerator,
+    type FunctionValueGenerator,
+    Gradient,
+    GravityForce,
+    GridEmitter,
+    GridSampling,
+    HemisphereEmitter,
+    InheritVelocity,
+    IntervalValue,
+    LimitSpeedOverLife,
+    MeshSurfaceEmitter,
+    Noise,
+    OrbitOverLife,
+    ParticleSystem,
+    type ParticleSystemParameters,
+    PiecewiseBezier,
+    PointEmitter,
+    RandomBetweenCurves,
+    RandomColor,
+    RandomColorBetweenGradient,
+    RandomizeDirection,
+    RandomQuatGenerator,
+    RectangleEmitter,
+    RenderMode,
+    Rotation3DOverLife,
+    RotationBySpeed,
+    type RotationGenerator,
+    RotationOverLife,
+    type ShaderProgram,
+    shaderVariants,
+    ShapeTransform,
+    SizeBySpeed,
+    SizeOverLife,
+    SpeedOverLife,
+    SphereEmitter,
+    TurbulenceField,
+    type ValueGenerator,
+    Vector3Function,
+    VelocityOverLife,
+    WidthOverLength,
+} from 'babylon.quarks';
+import {COPY_SOURCE, MEASURE_SOURCE} from '../../packages/babylon.quarks/src/gpu/utilityKernels';
+import {PARITY_CASES} from './gpuParityCases';
 
 type Report = {
     name: string;
-    vertex: string;
-    fragment: string;
-    /** Set when Babylon could not produce or (GLSL) compile the program. */
+    vertex?: string;
+    fragment?: string;
+    /** The kernel, in place of the two stages of a render program. */
+    compute?: string;
+    /** Set when the program could not be produced or (GLSL) compiled. */
     error?: string;
     /** True when the engine compiled and linked the program itself, so no second pass is needed. */
     compiled: boolean;
 };
 
-const language = new URLSearchParams(location.search).get('lang') === 'glsl' ? 'glsl' : 'wgsl';
-const canvas = document.getElementById('c') as HTMLCanvasElement;
-let engine: AbstractEngine;
-if (language === 'wgsl') {
-    const webgpu = new WebGPUEngine(canvas);
-    await webgpu.initAsync();
-    engine = webgpu;
-} else {
-    engine = new Engine(canvas, false, {disableWebGL2Support: false});
-}
-// The shaders compile against a scene's engine state.
-new Scene(engine);
-
 type Case = {name: string; program: ShaderProgram};
 
-// Self-test: deliberately invalid source. If this reports ok, the harness is not
-// actually compiling anything and every other result is meaningless.
-const broken: ShaderProgram = {
-    ...shaderVariants()[0].program,
-    name: 'quarksSelfTest',
-    vertex: {
-        glsl: 'attribute vec3 position;\nvoid main() { this is not glsl }',
-        wgsl: '@vertex\nfn main(input: VertexInputs) -> FragmentInputs { this is not wgsl }',
-    },
-};
-const cases: Case[] = [{name: 'SELF-TEST (must fail)', program: broken}, ...shaderVariants()];
-
-const results: Report[] = [];
-for (const [i, c] of cases.entries()) {
-    const name = `probe${i}`;
-    const store = language === 'wgsl' ? ShaderStore.ShadersStoreWGSL : ShaderStore.ShadersStore;
-    store[name + 'VertexShader'] = c.program.vertex[language];
-    store[name + 'FragmentShader'] = c.program.fragment[language];
-    let failed = '';
-    try {
-        // createEffect rather than ShaderMaterial: the material only builds its
-        // effect when something asks it to draw. On WebGPU a shader module is
-        // created without throwing, so Babylon reports ready for source that
-        // does not compile; the runner compiles the produced WGSL itself.
-        const effect: Effect = engine.createEffect(
-            {vertex: name, fragment: name},
-            {
-                attributes: c.program.attributes,
-                uniformsNames: c.program.uniforms,
-                samplers: c.program.samplers,
-                defines: c.program.defines.map((d) => `#define ${d}`).join('\n'),
-                shaderLanguage: language === 'wgsl' ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
-                fallbacks: null,
-                onCompiled: null,
-                onError: (_effect, errors) => {
-                    failed = errors || 'compile error';
-                },
-            },
-            engine
-        );
-
-        const deadline = Date.now() + 20000;
-        const done = () =>
-            failed !== '' ||
-            (language === 'wgsl' ? !!effect.vertexSourceCode : effect.isReady() || !!effect.getCompilationError());
-        while (!done() && Date.now() < deadline) {
-            await new Promise((r) => setTimeout(r, language === 'wgsl' ? 25 : 0));
-        }
-        const error = failed || effect.getCompilationError() || undefined;
-        results.push({
-            name: c.name,
-            vertex: effect.vertexSourceCode,
-            fragment: effect.fragmentSourceCode,
-            error: error ?? (done() ? undefined : 'Babylon produced no source in time'),
-            compiled: language === 'glsl',
-        });
-        if (language === 'glsl') {
-            effect.dispose();
-        }
-    } catch (e) {
-        results.push({name: c.name, vertex: '', fragment: '', error: String(e), compiled: language === 'glsl'});
+async function renderPrograms(language: 'glsl' | 'wgsl'): Promise<Report[]> {
+    const canvas = document.getElementById('c') as HTMLCanvasElement;
+    let engine: AbstractEngine;
+    if (language === 'wgsl') {
+        const webgpu = new WebGPUEngine(canvas);
+        await webgpu.initAsync();
+        engine = webgpu;
+    } else {
+        engine = new Engine(canvas, false, {disableWebGL2Support: false});
     }
+    // The shaders compile against a scene's engine state.
+    new Scene(engine);
+
+    // Self-test: deliberately invalid source. If this reports ok, the harness is not
+    // actually compiling anything and every other result is meaningless.
+    const broken: ShaderProgram = {
+        ...shaderVariants()[0].program,
+        name: 'quarksSelfTest',
+        vertex: {
+            glsl: 'attribute vec3 position;\nvoid main() { this is not glsl }',
+            wgsl: '@vertex\nfn main(input: VertexInputs) -> FragmentInputs { this is not wgsl }',
+        },
+    };
+    const cases: Case[] = [{name: 'SELF-TEST (must fail)', program: broken}, ...shaderVariants()];
+
+    const results: Report[] = [];
+    for (const [i, c] of cases.entries()) {
+        const name = `probe${i}`;
+        const store = language === 'wgsl' ? ShaderStore.ShadersStoreWGSL : ShaderStore.ShadersStore;
+        store[name + 'VertexShader'] = c.program.vertex[language];
+        store[name + 'FragmentShader'] = c.program.fragment[language];
+        let failed = '';
+        try {
+            // createEffect rather than ShaderMaterial: the material only builds its
+            // effect when something asks it to draw. On WebGPU a shader module is
+            // created without throwing, so Babylon reports ready for source that
+            // does not compile; the runner compiles the produced WGSL itself.
+            const effect: Effect = engine.createEffect(
+                {vertex: name, fragment: name},
+                {
+                    attributes: c.program.attributes,
+                    uniformsNames: c.program.uniforms,
+                    samplers: c.program.samplers,
+                    defines: c.program.defines.map((d) => `#define ${d}`).join('\n'),
+                    shaderLanguage: language === 'wgsl' ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+                    fallbacks: null,
+                    onCompiled: null,
+                    onError: (_effect, errors) => {
+                        failed = errors || 'compile error';
+                    },
+                },
+                engine
+            );
+
+            const deadline = Date.now() + 20000;
+            const done = () =>
+                failed !== '' ||
+                (language === 'wgsl' ? !!effect.vertexSourceCode : effect.isReady() || !!effect.getCompilationError());
+            while (!done() && Date.now() < deadline) {
+                await new Promise((r) => setTimeout(r, language === 'wgsl' ? 25 : 0));
+            }
+            const error = failed || effect.getCompilationError() || undefined;
+            results.push({
+                name: c.name,
+                vertex: effect.vertexSourceCode,
+                fragment: effect.fragmentSourceCode,
+                error: error ?? (done() ? undefined : 'Babylon produced no source in time'),
+                compiled: language === 'glsl',
+            });
+            if (language === 'glsl') {
+                effect.dispose();
+            }
+        } catch (e) {
+            results.push({name: c.name, vertex: '', fragment: '', error: String(e), compiled: language === 'glsl'});
+        }
+    }
+    return results;
 }
 
-(window as unknown as {__shaderSources: {language: string; cases: Report[]}}).__shaderSources = {
-    language,
-    cases: results,
+/** Kernels each of which only one of the runner's checks refuses: if one passes, that check does not work. */
+const BROKEN_KERNELS = {
+    'SELF-TEST source (must fail)': '@compute @workgroup_size(1) fn main() { this is not wgsl }',
+    // Valid WGSL, over the default limits of a device.
+    'SELF-TEST pipeline (must fail)': '@compute @workgroup_size(4096) fn main() {}',
+    // Declares a buffer it does not read, which the pipeline's layout then has no place for.
+    'SELF-TEST binding (must fail)':
+        '@group(0) @binding(0) var<storage> unread: array<u32>;\n@compute @workgroup_size(1) fn main() {}',
 };
+
+/** Stock behaviors that keep a system on the CPU, whatever else it has. */
+const CPU_BEHAVIORS = new Set(['ApplySequences']);
+
+type AnyValue = FunctionValueGenerator | ValueGenerator;
+type AnyColor = FunctionColorGenerator | ColorGenerator;
+type Settings = Partial<ParticleSystemParameters>;
+
+const UP = {x: 0, y: 1, z: 0};
+const WHITE = {r: 1, g: 1, b: 1, a: 1};
+const curve = () => new PiecewiseBezier([[new Bezier(0, 1, 2, 3), 0]]);
+const gradient = () => new Gradient([[{r: 1, g: 1, b: 1}, 0]], [[1, 0]]);
+const speeds = () => new IntervalValue(0, 4);
+
+/** Every kind of generator of a number, of a colour and of a turn: the code around them differs by it. */
+const VALUES: ReadonlyArray<() => AnyValue> = [
+    () => new ConstantValue(1),
+    () => new IntervalValue(1, 2),
+    curve,
+    () => new RandomBetweenCurves(curve(), curve()),
+];
+const COLORS: ReadonlyArray<() => AnyColor> = [
+    () => new ConstantColor(WHITE),
+    () => new ColorRange(WHITE, WHITE),
+    () => new RandomColor(WHITE, WHITE),
+    gradient,
+    () => new RandomColorBetweenGradient(gradient(), gradient()),
+];
+const TURNS: ReadonlyArray<(value: () => AnyValue) => RotationGenerator> = [
+    (value) => new AxisAngleGenerator(UP, value()),
+    () => new RandomQuatGenerator(),
+    ...(['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'] as const).map(
+        (order) => (value: () => AnyValue) => new EulerGenerator(value(), value(), value(), order)
+    ),
+];
+
+/** Every behavior in each form its code takes, its generators the ones `kind` comes round to. */
+function everyBehavior(kind: number): Behavior[] {
+    const value = VALUES[kind % VALUES.length];
+    const color = COLORS[kind % COLORS.length];
+    const turn = () => TURNS[kind % TURNS.length](value);
+    const axes = () => new Vector3Function(value(), value(), value());
+    const none = () => new ConstantValue(0);
+    const plane = {position: {x: 0, y: -1, z: 0}, normal: UP};
+    return [
+        ...(['local', 'world'] as const).flatMap((space) => [
+            new ApplyForce(UP, value() as ValueGenerator, space),
+            new ApplyForce(UP, value() as ValueGenerator, space, false),
+            new ForceOverLife(value(), value(), value(), space),
+            new ForceOverLife(value(), value(), value(), space, true),
+            new VelocityOverLife(value(), value(), value(), value(), value(), value(), space, value(), UP),
+            new VelocityOverLife(value(), none(), none(), none(), none(), none(), space),
+            new OrbitOverLife(value(), UP, space),
+            new LimitSpeedOverLife(axes(), 0.5, space),
+        ]),
+        new VelocityOverLife(none(), none(), none(), none(), none(), none(), 'local', value()),
+        new VelocityOverLife(none(), none(), none(), value()),
+        new VelocityOverLife(none(), none(), none(), none(), value()),
+        new VelocityOverLife(none(), none(), none(), none(), none(), value()),
+        new GravityForce(UP, 1),
+        new LimitSpeedOverLife(value(), 0.5),
+        new InheritVelocity(value(), 'initial'),
+        new InheritVelocity(value(), 'current'),
+        new ChangeEmitDirection(value() as ValueGenerator),
+        new RandomizeDirection(0.5),
+        new TurbulenceField(UP, 2, UP, UP),
+        new Noise(value(), value(), value(), none()),
+        new Noise(value(), value(), none(), value()),
+        new Noise(value(), value(), value(), value(), value(), curve()),
+        new RotationOverLife(value()),
+        new RotationBySpeed(value(), speeds()),
+        new Rotation3DOverLife(turn()),
+        new Rotation3DOverLife(turn(), {integration: 'angles'}),
+        new ColorOverLife(color() as FunctionColorGenerator),
+        new ColorBySpeed(color() as FunctionColorGenerator, speeds()),
+        new SizeOverLife(value() as FunctionValueGenerator),
+        new SizeOverLife(axes()),
+        new SizeBySpeed(value() as FunctionValueGenerator, speeds()),
+        new SizeBySpeed(axes(), speeds()),
+        // After a behavior that sizes the particles and before ones that step them, which it may end.
+        new ApplyCollision(undefined, 0.5, {planes: [plane, plane], lifetimeLoss: 0.5}),
+        new ApplyCollision(undefined, 0.5),
+        new SpeedOverLife(value() as FunctionValueGenerator),
+        new FrameOverLife(value()),
+        new FrameOverLife(value(), {startFrame: speeds()}),
+        new FrameOverLife(value(), {startFrame: speeds(), frameCount: 8, cycles: 2}),
+        new FrameOverLife(value(), {fps: 24, startFrame: speeds()}),
+        new FrameOverLife(value(), {fps: 24, frameCount: 8, loop: true}),
+        new FrameOverLife(value(), {fps: 24, frameCount: 8, loop: false}),
+        new FrameOverLife(value(), {fps: 24, frameCount: 8, random: true}),
+        new FrameOverLife(value(), {rowLength: 4, rowCount: 4, row: 1}),
+        new FrameOverLife(value(), {rowLength: 4, rowCount: 4, randomRow: true}),
+        new CustomData({custom1: {x: value(), y: value(), z: value(), w: value()}}),
+        new CustomData({custom1: {x: value()}, custom2: {w: value()}}),
+        // These do nothing to the particles of a system the GPU runs.
+        new ColorOverLength(gradient()),
+        new WidthOverLength(curve()),
+        new EmitSubParticleSystem(null as never, false, undefined),
+    ];
+}
+
+/** One behavior for each thing an instance is drawn from: how it moves, turns, looks and what it carries. */
+const drawnBehaviors = (): Behavior[] => [
+    new VelocityOverLife(curve()),
+    new RotationOverLife(curve()),
+    new SpeedOverLife(curve()),
+    new SizeOverLife(curve()),
+    new ColorOverLife(gradient()),
+    new FrameOverLife(curve()),
+    new CustomData({custom1: {x: curve()}, custom2: {w: curve()}}),
+];
+
+/** Every shape in each form its code takes. */
+function everyShape(scene: Scene): Array<[name: string, shape: EmitterShape]> {
+    const mesh = CreateBox('surface', {}, scene);
+    const placed = () => new ShapeTransform(UP, {x: 0, y: 0, z: 0, w: 1}, {x: 1, y: 2, z: 3});
+    const modes = valuesOf(EmitterMode);
+    const shapes: Array<[string, EmitterShape]> = [];
+    for (const transform of [undefined, placed()]) {
+        const where = transform ? ', transformed' : '';
+        for (const mode of modes) {
+            for (const shape of [
+                new SphereEmitter({transform, mode}),
+                new HemisphereEmitter({transform, mode}),
+                new CircleEmitter({transform, mode}),
+                new DonutEmitter({transform, mode}),
+                new EdgeEmitter({transform, mode}),
+                new RectangleEmitter({transform, mode}),
+            ]) {
+                shapes.push([`${shape.type}, ${EmitterMode[mode]}${where}`, shape]);
+            }
+            for (const emitFrom of valuesOf(ConeEmitFrom)) {
+                const cone = new ConeEmitter({transform, mode, emitFrom});
+                shapes.push([`cone from ${ConeEmitFrom[emitFrom]}, ${EmitterMode[mode]}${where}`, cone]);
+            }
+        }
+        for (const emitFrom of valuesOf(BoxEmitFrom)) {
+            shapes.push([`box from ${BoxEmitFrom[emitFrom]}${where}`, new BoxEmitter({transform, emitFrom})]);
+        }
+        for (const sampling of valuesOf(GridSampling)) {
+            shapes.push([`grid, ${GridSampling[sampling]}${where}`, new GridEmitter({transform, sampling})]);
+        }
+        shapes.push(
+            [`mesh surface${where}`, new MeshSurfaceEmitter(mesh, undefined, transform)],
+            [`mesh surface without a mesh${where}`, new MeshSurfaceEmitter(undefined, undefined, transform)]
+        );
+    }
+    return [...shapes, ['point', new PointEmitter()]];
+}
+
+/** The values of a numeric enum. */
+function valuesOf<T extends number>(type: Record<string, string | T>): T[] {
+    return Object.values(type).filter((value): value is T => typeof value === 'number');
+}
+
+/** The systems the kernels are written for, each made when it is its turn. */
+function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settings]> {
+    for (const {name, parameters} of PARITY_CASES) {
+        yield [name, parameters(scene)];
+    }
+
+    const spaces = [false, true];
+    const placeOf = (renderMode: RenderMode, worldSpace: boolean) =>
+        `${RenderMode[renderMode]}, ${worldSpace ? 'world' : 'local'} space`;
+
+    // What each render setup writes.
+    for (const renderMode of valuesOf(RenderMode)) {
+        if (renderMode === RenderMode.Trail) {
+            // Simulated on the CPU.
+            continue;
+        }
+        for (const worldSpace of spaces) {
+            for (const renderAlignment of ['view', 'world', 'local', 'simulation'] as const) {
+                for (const scalingMode of ['local', 'hierarchy', 'shape'] as const) {
+                    for (const ringBufferMode of ['disabled', 'pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+                        yield [
+                            `${placeOf(renderMode, worldSpace)}, renderAlignment ${renderAlignment}, ` +
+                                `scalingMode ${scalingMode}, ringBufferMode ${ringBufferMode}`,
+                            {
+                                renderMode,
+                                worldSpace,
+                                renderAlignment,
+                                scalingMode,
+                                ringBufferMode,
+                                maxParticles: 100,
+                                alignToDirection: true,
+                                rotationAxis: 'emission',
+                                flip: {x: 0.5, y: 0.5} as never,
+                                // Has the instances carry the custom data.
+                                mask: {texture: null, offset: {x: {customData: 'custom1.x'}}} as never,
+                                behaviors: drawnBehaviors(),
+                            },
+                        ];
+                    }
+                }
+            }
+        }
+    }
+
+    // What each behavior writes, by how the particles turn and are drawn and by the space they are
+    // in: on its own, where it can lean on no other's code, and with all the others, whose names it
+    // has to get along with. The last of them to set a size, a colour or a frame is the one that does.
+    let kind = 0;
+    for (const renderMode of [RenderMode.BillBoard, RenderMode.StretchedBillBoard, RenderMode.Mesh]) {
+        for (const worldSpace of spaces) {
+            const place = placeOf(renderMode, worldSpace);
+            for (const [i, behavior] of everyBehavior(kind).entries()) {
+                yield [`${behavior.type} (${i}), ${place}`, {renderMode, worldSpace, behaviors: [behavior]}];
+            }
+            const behaviors = everyBehavior(kind);
+            yield [
+                `every behavior${worldSpace ? '' : ', backwards'}, ${place}`,
+                {renderMode, worldSpace, behaviors: worldSpace ? behaviors : behaviors.reverse()},
+            ];
+            kind++;
+        }
+    }
+    for (const [k, turn] of TURNS.entries()) {
+        for (const integration of ['turn', 'angles'] as const) {
+            yield [
+                `Rotation3DOverLife of turn ${k}, integration ${integration}`,
+                {renderMode: RenderMode.Mesh, behaviors: [new Rotation3DOverLife(turn(curve), {integration})]},
+            ];
+        }
+    }
+
+    // What a newborn starts as.
+    for (const [name, shape] of everyShape(scene)) {
+        yield [`shape ${name}`, {shape}];
+    }
+    for (const renderMode of [RenderMode.BillBoard, RenderMode.Mesh]) {
+        for (const [k, turn] of TURNS.entries()) {
+            yield [
+                `startRotation ${k}, ${RenderMode[renderMode]}`,
+                {renderMode, startRotation: turn(VALUES[k % VALUES.length])},
+            ];
+        }
+        for (const [k, value] of VALUES.entries()) {
+            yield [
+                `start values ${k}, ${RenderMode[renderMode]}`,
+                {
+                    renderMode,
+                    startLife: value(),
+                    startSpeed: value(),
+                    startRotation: value(),
+                    startTileIndex: value() as ValueGenerator,
+                    startSize: new Vector3Function(value(), value(), value()),
+                    startColor: COLORS[k](),
+                },
+            ];
+        }
+    }
+    yield ['sub emitter', {onlyUsedByOther: true, worldSpace: true}];
+}
+
+/** What the page reads of a system's insides. */
+type SystemInside = {
+    _simulation: {
+        current(): {program: {emitSource: string; updateSource: string}} | undefined;
+        reasons: readonly string[];
+    };
+};
+
+function computeKernels(): Report[] {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    // A system writes its kernels for an engine with compute shaders; nothing here is dispatched on it.
+    Object.defineProperty(engine, 'isWebGPU', {value: true});
+    engine.getCaps().supportComputeShaders = true;
+
+    const results: Report[] = [];
+    const add = (name: string, compute: string) => results.push({name, compute, compiled: false});
+    const fail = (name: string, error: string) => results.push({name, error, compiled: false});
+    for (const [name, source] of Object.entries(BROKEN_KERNELS)) {
+        add(name, source);
+    }
+    add('copy', COPY_SOURCE);
+    add('measure', MEASURE_SOURCE);
+
+    const seen = new Set<string>();
+    const covered = new Set<string>();
+    for (const [name, settings] of kernelSystems(scene)) {
+        try {
+            const system = new ParticleSystem({...settings, scene, simulationTarget: 'gpu'});
+            const inside = (system as unknown as SystemInside)._simulation;
+            const program = inside.current()?.program;
+            if (program === undefined) {
+                fail(name, `simulated on the CPU: ${inside.reasons.join('; ')}`);
+            } else {
+                system.behaviors.forEach(({type}) => covered.add(type));
+                covered.add(system.emitterShape.type);
+                for (const kernel of ['emit', 'update'] as const) {
+                    const source = program[`${kernel}Source`];
+                    if (!seen.has(source)) {
+                        seen.add(source);
+                        add(`${kernel}: ${name}`, source);
+                    }
+                }
+            }
+            system.dispose();
+        } catch (e) {
+            fail(name, e instanceof Error ? (e.stack ?? e.message) : String(e));
+        }
+    }
+    for (const type of [...Object.keys(BehaviorTypes), ...Object.keys(EmitterShapes)]) {
+        if (!covered.has(type) && !CPU_BEHAVIORS.has(type)) {
+            fail(type, 'no system in shaderValidate.ts has it, so none of its code was compiled');
+        }
+    }
+    return results;
+}
+
+const asked = new URLSearchParams(location.search).get('lang');
+const language = asked === 'glsl' || asked === 'compute' ? asked : 'wgsl';
+const cases = language === 'compute' ? computeKernels() : await renderPrograms(language);
+(window as unknown as {__shaderSources: {language: string; cases: Report[]}}).__shaderSources = {language, cases};

@@ -368,6 +368,17 @@ export const demoManifest: DemoManifestEntry[] = [
         captureAt: 3,
     },
     {
+        key: 'GpuSimulationDemo',
+        name: 'GPU Simulation',
+        module: 'gpuSimulation',
+        section: 'features',
+        category: 'Performance',
+        description:
+            "A spiral galaxy of 300,000 stars simulated in compute shaders (simulationTarget: 'gpu'), up to a million from the panel: two streams carried out from the core and round it by VelocityOverLife, wound into arms and broken up into filaments by a TurbulenceField, coloured over life from core to rim, with gas, dust lanes and bright stars in the same stream. Compute shaders take WebGPU (?engine=webgpu, or the button in the panel); on WebGL the same systems run on the CPU with 6,000 stars.",
+        tags: ['simulationTarget', 'activeSimulationTarget', 'VelocityOverLife', 'TurbulenceField'],
+        captureAt: 3,
+    },
+    {
         key: 'CullingDemo',
         name: 'Culling and Layers',
         module: 'culling',
