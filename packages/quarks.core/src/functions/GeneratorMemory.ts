@@ -46,7 +46,9 @@
  *
  * The slots of the generators after it shift for the particles born from then
  * on. With the first of them the host moves what the particles alive hold to the
- * slots it claimed, so that one index stays right for all of them.
+ * slots it claimed, so that one index stays right for all of them. A built-in
+ * generator that no behavior claims a slot for any more goes back to an
+ * `indexCount` of -1: were it put back, its old slot would be another's.
  *
  * ## Invariants
  *

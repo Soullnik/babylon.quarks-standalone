@@ -632,7 +632,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 // The step's turn is kept for the renderer, which draws a fraction
                 // of it when the frame falls between steps.
                 body: `if (quat_${k} && angles_${k}) {
-                        const pm = p.memory, as = b${k}._angleSlot;
+                        const pm = p.memory, as = b${k}._angles.indexCount;
                         if (!deps.isRolled(pm, as, 3)) b${k}._turn(p, t, delta);
                         else {
                             ${scalarValue(`ex${k}`, 'rx', 't')}

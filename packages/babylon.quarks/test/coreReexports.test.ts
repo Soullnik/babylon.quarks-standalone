@@ -52,6 +52,9 @@ const INTERNAL_MATH = new Set([
     // Internal to the renderer: whether a behavior runs a built-in's own code.
     'stockBehaviorType',
     'runsUpdateAll',
+    // Internal to the spawner: how a behavior uses the particles' generator memory.
+    'claimsAsStock',
+    'logClaims',
 ]);
 
 describe('quarks.core re-exports', () => {

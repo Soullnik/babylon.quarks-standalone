@@ -1,7 +1,8 @@
 import type {GeneratorMemory} from './GeneratorMemory';
 
-// What the random generators share: how one tells a particle that was never rolled for it, and what
-// that particle gets. See GeneratorMemory.ts. Not exported from the package.
+// What the random generators share: how one tells a particle that was never rolled for it, what that
+// particle gets, and how a system learns whose the slots of a particle's memory are. See
+// GeneratorMemory.ts. All the package exports of it is what a renderer needs to log the claims.
 //
 // The generators spell the read out, `roll >= 0 && roll <= 1 ? roll : 0.5`, with MIDWAY as a literal
 // and no call: either boxes the number, for every particle and frame. The constant does so once a
@@ -57,4 +58,53 @@ export function isBorn(memory: object): boolean {
 export function isRolled(memory: GeneratorMemory, slot: number, count = 1): boolean {
     const last = slot + count - 1;
     return slot >= 0 && last < memory.length && memory[slot] !== undefined && memory[last] !== undefined;
+}
+
+/**
+ * What keeps a number or more for each particle in the particles' memories: a generator its roll, a
+ * behavior what it adds up. One index for all of them, the first slot it claimed for the last
+ * particle born; -1 before any.
+ * @internal
+ */
+export interface SlotHolder {
+    indexCount: number;
+}
+
+/**
+ * The slots claimed in the memory of a particle that is being born, one after the other: the first
+ * {@link count} entries of each array say who claimed, from which slot on, and how many.
+ * @internal
+ */
+export interface ClaimLog {
+    memory: object | undefined;
+    count: number;
+    readonly holders: SlotHolder[];
+    readonly slots: number[];
+    readonly sizes: number[];
+}
+
+let log: ClaimLog | undefined;
+
+/**
+ * Has the claims on the memory of `next` written to it from now on, until the next call. Returns
+ * the log that was written to until now, to go back to: a birth in one system can set off one in
+ * another.
+ * @internal
+ */
+export function logClaims(next: ClaimLog | undefined): ClaimLog | undefined {
+    const previous = log;
+    log = next;
+    return previous;
+}
+
+/** Claims the next `size` slots of `memory` for `holder`, which is to push as many numbers. */
+export function claimSlots(memory: GeneratorMemory, holder: SlotHolder, size = 1): void {
+    const slot = memory.length;
+    holder.indexCount = slot;
+    if (log !== undefined && log.memory === memory) {
+        const i = log.count++;
+        log.holders[i] = holder;
+        log.slots[i] = slot;
+        log.sizes[i] = size;
+    }
 }

@@ -2,7 +2,7 @@ import {MathUtils} from '../math';
 import {random} from '../util/random';
 import type {IntervalValueJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
-import {isBorn, isRolled, MIDWAY} from './rolls';
+import {claimSlots, isBorn, isRolled, MIDWAY} from './rolls';
 import {ValueGenerator} from './ValueGenerator';
 
 /**
@@ -32,7 +32,7 @@ export class IntervalValue implements ValueGenerator {
     // GeneratorMemory.ts for the slot-allocation pattern.
     /** Rolls the particle's number into a new slot of `memory`. */
     startGen(memory: GeneratorMemory) {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 

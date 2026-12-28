@@ -6,7 +6,7 @@ import {random} from '../util/random';
 import {ColorGenerator} from './ColorGenerator';
 import type {ColorRangeJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
-import {isBorn, MIDWAY} from './rolls';
+import {claimSlots, isBorn, MIDWAY} from './rolls';
 
 export class ColorRange implements ColorGenerator {
     private _aValue: Vector4;
@@ -53,7 +53,7 @@ export class ColorRange implements ColorGenerator {
     indexCount = -1;
 
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 

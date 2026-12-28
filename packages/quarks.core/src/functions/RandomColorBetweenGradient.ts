@@ -4,7 +4,7 @@ import {FunctionColorGenerator} from './ColorGenerator';
 import type {RandomColorBetweenGradientJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {Gradient} from './Gradient';
-import {isBorn, MIDWAY} from './rolls';
+import {claimSlots, isBorn, MIDWAY} from './rolls';
 
 const tempColor: Vector4 = new Vector4();
 
@@ -19,8 +19,12 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
     public gradient2: Gradient;
     /** Always `'function'`: the colour changes over the life. */
     public type: 'function';
-    /** The {@link GeneratorMemory} slot of the mix; -1 until the first `startGen`. */
-    private indexCount = -1;
+    /**
+     * The {@link GeneratorMemory} slot of the mix; -1 until the first
+     * {@link RandomColorBetweenGradient.startGen}.
+     * @internal
+     */
+    indexCount = -1;
     constructor(gradient1: Gradient, gradient2: Gradient) {
         this.type = 'function';
         this.gradient1 = gradient1;
@@ -29,7 +33,7 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
 
     /** Rolls the particle's mix between the gradients into a new slot of `memory`. */
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 

@@ -2,7 +2,7 @@ import {Quaternion} from '../math';
 import {random} from '../util/random';
 import type {RandomQuatJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
-import {isBorn, isRolled} from './rolls';
+import {claimSlots, isBorn, isRolled} from './rolls';
 import {RotationGenerator} from './RotationGenerator';
 
 /**
@@ -28,7 +28,7 @@ export class RandomQuatGenerator implements RotationGenerator {
     // per spawn, and the numbers can be mirrored into the store's memory column.
     /** Rolls the particle's rotation into four new slots of `memory`. */
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this, 4);
         let x, y, z, u, v, w;
         do {
             x = random() * 2 - 1;

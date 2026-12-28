@@ -11,7 +11,9 @@ import {
     ColorRange,
     ConstantColor,
     ConstantValue,
+    createSeededRandom,
     CustomData,
+    EmissionState,
     EulerGenerator,
     ForceOverLife,
     FrameOverLife,
@@ -21,6 +23,7 @@ import {
     Gradient,
     InheritVelocity,
     IntervalValue,
+    IParticleSystem,
     LimitSpeedOverLife,
     Noise,
     OrbitOverLife,
@@ -531,18 +534,76 @@ describe.each(Object.keys(PASSES))('a list of behaviors changed while it plays, 
         expect(rolls(system)).toEqual(before.map((roll) => ({...roll, size: 1})));
     });
 
-    test('a setting turned random has its own behavior start from the middle, as its rolls cannot be told apart', () => {
-        const {system, own, before} = start();
+    test('a setting turned random starts from the middle, and leaves the rolls of those beside it', () => {
         const [, y, z] = threeRandom();
         const size3 = new Vector3Function(new ConstantValue(1), y, z);
-        own.size.size = size3;
-        goOn(system);
+        const system = playing(
+            {behaviors: [new SizeOverLife(size3), sped(new IntervalValue(1, 3))].map(PASSES[pass])},
+            5
+        );
+        const show = () => system.particles.slice(0, 5).map((p) => [...p.size.toArray(), p.speedModifier]);
+        const before = show();
         size3.x = new IntervalValue(1, 3);
         goOn(system);
-        const sizes = system.particles.slice(0, 5).map((p) => p.size.toArray());
-        sizes.forEach((size) => expectClose(size, [2, 0.5, 0.5]));
-        const size = expect.any(Number);
-        expect(rolls(system)).toEqual(before.map((roll) => ({...roll, size})));
+        expect(show()).toEqual(before.map(([, ...rest]) => [2, ...rest]));
+        size3.x = new ConstantValue(1);
+        goOn(system);
+        expect(show()).toEqual(before);
+    });
+
+    test('a range put back after a birth without it gives the middle', () => {
+        const {system, own, before} = start();
+        const {size} = own.size;
+        own.size.size = new ConstantValue(1) as Value as FunctionValueGenerator;
+        goOn(system);
+        own.size.size = size;
+        steps(system, 3);
+        const middle = before.map((roll) => ({...roll, size: 2}));
+        expect(rolls(system)).toEqual(middle);
+        goOn(system);
+        expect(rolls(system)).toEqual(middle);
+    });
+
+    test('one taken out for an emission alone leaves the others their rolls', () => {
+        const force = PASSES[pass](new ForceOverLife(...threeRandom(), 'world', true));
+        const behaviors = [force, ...Object.values(rolledBehaviors()).map(PASSES[pass])];
+        const system = playing({behaviors}, 5);
+        const before = rolls(system);
+        system.behaviors = behaviors.slice(1);
+        system.emitParticles(1);
+        system.behaviors = behaviors;
+        steps(system, 3);
+        expect(rolls(system)).toEqual(before);
+        // One that only reads gives the middle.
+        system.behaviors = behaviors.slice(2);
+        system.emitParticles(1);
+        system.behaviors = behaviors;
+        steps(system, 3);
+        const middle = before.map((roll) => ({...roll, size: 2}));
+        expect(rolls(system)).toEqual(middle);
+        goOn(system);
+        expect(rolls(system)).toEqual(middle);
+    });
+
+    test('one taken out within a step, with an emission there, leaves the others their rolls', () => {
+        const force = PASSES[pass](new ForceOverLife(...threeRandom(), 'world', true));
+        const own = Object.values(rolledBehaviors()).map(PASSES[pass]);
+        let ends = false;
+        const phase = Object.assign(new ApplyForce(new Vector3(0, 1, 0), new ConstantValue(0)), {
+            frameUpdate: () => {
+                if (ends) {
+                    ends = false;
+                    system.behaviors = system.behaviors.filter((behavior) => behavior !== force);
+                    system.emitParticles(1);
+                }
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing({behaviors: [phase, force, ...own]}, 5);
+        const before = rolls(system);
+        ends = true;
+        steps(system, 3);
+        expect(system.particleNum).toBe(6);
+        expect(rolls(system)).toEqual(before);
     });
 
     test('a particle moved to another row takes its rolls with it', () => {
@@ -585,6 +646,110 @@ describe.each(Object.keys(PASSES))('a list of behaviors changed while it plays, 
         expect(turned(changed)).toEqual(turned(untouched));
     });
 
+    test('a randomized force put back after a birth without it leaves the others their rolls', () => {
+        const {system, before} = start();
+        const force = PASSES[pass](new ForceOverLife(...threeRandom(), 'world', true));
+        system.behaviors.unshift(force);
+        goOn(system);
+        system.behaviors.shift();
+        goOn(system);
+        // The slots it rolled in are the others' now, and it rolls every step.
+        system.behaviors.push(force);
+        steps(system, 3);
+        expect(rolls(system)).toEqual(before);
+        goOn(system);
+        expect(rolls(system)).toEqual(before);
+    });
+
+    test('a component put back into a randomized force after a birth without it leaves the others their rolls', () => {
+        const {system, before} = start();
+        const force = new ForceOverLife(...threeRandom(), 'world', true);
+        const {z} = force;
+        system.behaviors.unshift(PASSES[pass](force));
+        goOn(system);
+        force.z = new ConstantValue(1);
+        goOn(system);
+        force.z = z;
+        steps(system, 3);
+        expect(rolls(system)).toEqual(before);
+        goOn(system);
+        expect(rolls(system)).toEqual(before);
+    });
+
+    describe('Rotation3DOverLife', () => {
+        const meshes = (rotation: Rotation3DOverLife) => {
+            const own = [new SizeOverLife(new Vector3Function(...threeRandom())), sped(new IntervalValue(1, 3))];
+            const behaviors = [rotation, ...own].map(PASSES[pass]);
+            const system = playing({behaviors, renderMode: RenderMode.Mesh}, 5);
+            const show = () => system.particles.slice(0, 5).map((p) => [...p.size.toArray(), p.speedModifier]);
+            const turned = () => system.particles.slice(0, 5).map((p) => (p.rotation as Quaternion).clone());
+            return {system, show, turned};
+        };
+        const oneRandom = () => new EulerGenerator(new IntervalValue(1, 2), new ConstantValue(1), new ConstantValue(1));
+
+        test('put back after a birth without it leaves the others their rolls', () => {
+            const rotation = new Rotation3DOverLife(oneRandom(), {integration: 'angles'});
+            const {system, show} = meshes(rotation);
+            const before = show();
+            system.behaviors.shift();
+            goOn(system);
+            system.behaviors.push(rotation);
+            steps(system, 3);
+            expect(show()).toEqual(before);
+            goOn(system);
+            expect(show()).toEqual(before);
+        });
+
+        test('put back to adding up angles after a birth that turned leaves the others their rolls', () => {
+            const rotation = new Rotation3DOverLife(oneRandom(), {integration: 'angles'});
+            const {system, show} = meshes(rotation);
+            const before = show();
+            rotation.integration = 'turn';
+            goOn(system);
+            rotation.integration = 'angles';
+            steps(system, 3);
+            expect(show()).toEqual(before);
+            goOn(system);
+            expect(show()).toEqual(before);
+        });
+
+        test('leaves the others their rolls once the system draws no meshes any more', () => {
+            const rotation = new Rotation3DOverLife(oneRandom(), {integration: 'angles'});
+            const {system, show, turned} = meshes(rotation);
+            const before = show();
+            system.renderMode = RenderMode.BillBoard;
+            goOn(system);
+            expect(show()).toEqual(before);
+            // One born meanwhile has no turn to go on with, back among meshes.
+            system.renderMode = RenderMode.Mesh;
+            const last = turned();
+            goOn(system);
+            expect(show()).toEqual(before);
+            turned().forEach((now, i) => expect(now.angleTo(last[i])).toBeGreaterThan(0));
+        });
+
+        test('takes nothing it kept for another kind of turn, though it took as many slots', () => {
+            // A roll and three angles, or the four numbers of a rotation.
+            const rotation = new Rotation3DOverLife(oneRandom(), {integration: 'angles'});
+            const {system, turned} = meshes(rotation);
+            steps(system, 20);
+            rotation.angularVelocity = new RandomQuatGenerator();
+            let before = turned();
+            system.emitParticles(1);
+            steps(system, 1);
+            // No turn, the middle of all.
+            turned().forEach((now, i) => expect(now.angleTo(before[i])).toBeLessThan(1e-3));
+            rotation.angularVelocity = oneRandom();
+            before = turned();
+            system.emitParticles(1);
+            steps(system, 1);
+            turned().forEach((now, i) => {
+                expect(now.angleTo(before[i])).toBeGreaterThan(0);
+                expect(now.angleTo(before[i])).toBeLessThan(0.08);
+            });
+        });
+    });
+
     test('FrameOverLife keeps each particle on its row', () => {
         const rows = () => new FrameOverLife(new ConstantValue(0), {rowLength: 4, rowCount: 8, randomRow: true});
         const system = playing({behaviors: [PASSES[pass](rows())]}, 5);
@@ -603,16 +768,16 @@ const threeRandom = (): [Value, Value, Value] => [
 ];
 
 describe('the only random behavior of a system', () => {
-    test('starts from the middle when one of its settings stops being random', () => {
+    test('goes on when one of its settings stops being random', () => {
         const size3 = new Vector3Function(...threeRandom());
-        const [y, z] = [new IntervalValue(1, 3), new IntervalValue(1, 3)];
-        Object.assign(size3, {y, z});
         const system = playing({behaviors: [new SizeOverLife(size3)]});
+        const sizes = system.particles.slice(0, 3).map((p) => p.size.toArray());
         size3.x = new ConstantValue(1);
         steps(system, 1);
         system.emitParticles(1);
         steps(system, 1);
-        system.particles.slice(0, 3).forEach((p) => expectClose(p.size.toArray(), [1, 2, 2]));
+        const after = system.particles.slice(0, 3).map((p) => p.size.toArray());
+        expect(after).toEqual(sizes.map(([, y, z]) => [1, y, z]));
 
         // A turn by angles goes on from where it was, rather than jump to sums read a slot aside.
         const rates = new EulerGenerator(new IntervalValue(1, 2), new ConstantValue(1), new ConstantValue(1), 'YXZ');
@@ -683,6 +848,22 @@ describe('a custom behavior that keeps its own slot', () => {
         }
     }
 
+    test('takes its rolls along to another system', () => {
+        const size = sized(new IntervalValue(1, 3));
+        const from = playing({behaviors: [sped(new IntervalValue(1, 3)), size]});
+        const to = playing({behaviors: []});
+        from.behaviors.pop();
+        to.behaviors.push(size);
+        to.emitParticles(3);
+        steps(to, 1);
+        const sizes = () => to.particles.slice(3, 6).map((p) => p.size.x);
+        const before = sizes();
+        expect(new Set(before).size).toBe(3);
+        from.emitParticles(1);
+        steps(to, 1);
+        expect(sizes()).toEqual(before);
+    });
+
     test('may claim it for some particles alone, as the last of the list', () => {
         const marked = new Varying((_particle, birth) => (birth < 2 ? 1 : 0));
         const system = playing({behaviors: [sized(new IntervalValue(1, 3)), marked]});
@@ -744,6 +925,246 @@ describe('a custom behavior that keeps its own slot', () => {
         expect(turns[4]).not.toBe(5);
     });
 
+    test('may put a behavior ahead of the others while a particle is born', () => {
+        const added = new RotationOverLife(new IntervalValue(1, 9));
+        let adds = false;
+        const adding = Object.assign(new Tag(), {
+            initialize: () => {
+                if (adds) system.behaviors.unshift(added);
+                adds = false;
+            },
+        }) as Behavior;
+        const own = [sized(new IntervalValue(1, 3)), adding, sped(new IntervalValue(1, 3))];
+        const system: ParticleSystem = playing({behaviors: own});
+        const show = (from: number, to: number) =>
+            system.particles.slice(from, to).map(({size, speedModifier}) => [size.x, speedModifier]);
+        const before = show(0, 3);
+        adds = true;
+        for (let i = 0; i < 2; i++) {
+            system.emitParticles(1);
+            steps(system, 1);
+            expect(show(0, 3)).toEqual(before);
+        }
+        // Those born then and after are rolled for each that was in the list at the start of the emission.
+        expect(new Set(show(0, 5).flat()).size).toBe(10);
+        const turns = system.particles.slice(0, 5).map((p) => (p as SpriteParticle).angularVelocity);
+        expect(turns.slice(0, 4)).toEqual([5, 5, 5, 5]);
+        expect(turns[4]).not.toBe(5);
+    });
+
+    test('may put a behavior ahead of the others while a particle is born, then emit from its own system', () => {
+        const added = new RotationOverLife(new IntervalValue(1, 9));
+        let extra = 0;
+        const nesting = Object.assign(new Tag(), {
+            initialize: () => {
+                if (extra > 0) {
+                    extra--;
+                    system.behaviors.unshift(added);
+                    system.emitParticles(1);
+                }
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing({behaviors: [sized(new IntervalValue(1, 3)), nesting]});
+        const sizes = () => system.particles.slice(0, system.particleNum).map(({size}) => size.x);
+        const before = sizes();
+        extra = 1;
+        system.emitParticles(1);
+        steps(system, 1);
+        const after = sizes();
+        expect(after.slice(0, 3)).toEqual(before);
+        expect(after).toHaveLength(5);
+        expect(new Set(after).size).toBe(5);
+        expect(after).not.toContain(2);
+    });
+
+    test('may emit from its own system while a particle is born, up to the most there may be', () => {
+        let emits = false;
+        const seen: number[] = [];
+        const nesting = Object.assign(new Tag(), {
+            initialize: () => {
+                if (emits) {
+                    emits = false;
+                    system.emitParticles(4, {startSize: 7});
+                    seen.push(system.particleNum);
+                }
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing({behaviors: [nesting], maxParticles: 6});
+        emits = true;
+        system.emitParticles(2);
+        // Born after those of the emission it is called in, in the room these leave.
+        expect(seen).toEqual([4]);
+        expect(system.particles.slice(0, system.particleNum).map((p) => p.startSize.x)).toEqual([1, 1, 1, 1, 1, 7]);
+    });
+
+    test('may run an emission of its own system while a particle is born, as a sub emitter would', () => {
+        let runs = false;
+        const state: EmissionState = {
+            isBursting: false,
+            burstParticleIndex: 0,
+            burstParticleCount: 0,
+            burstIndex: 0,
+            burstWaveIndex: 0,
+            time: 0.5,
+            waitEmiting: 2,
+            travelDistance: 0,
+        };
+        const nesting = Object.assign(new Tag(), {
+            initialize: () => {
+                if (runs) {
+                    runs = false;
+                    system.emit(STEP, state, system.emitter.matrixWorld);
+                }
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing({
+            behaviors: [sized(new IntervalValue(1, 3)), nesting, sped(new IntervalValue(1, 3))],
+        });
+        const show = () => system.particles.slice(0, system.particleNum).map((p) => [p.size.x, p.speedModifier]);
+        const before = show();
+        runs = true;
+        system.emitParticles(1);
+        steps(system, 1);
+        const after = show();
+        expect(after.slice(0, 3)).toEqual(before);
+        expect(after.length).toBeGreaterThan(4);
+        expect(new Set(after.flat()).size).toBe(after.length * 2);
+    });
+
+    test('may claim more for the one it emits then', () => {
+        let births = 0;
+        const nesting = Object.assign(new Tag(), {
+            initialize: () => {
+                if (++births === 4) system.emitParticles(1);
+            },
+        }) as Behavior;
+        const varying = new Varying(() => (births === 5 ? 1 : 0));
+        const system: ParticleSystem = playing({
+            behaviors: [varying, sized(new IntervalValue(1, 3)), nesting, sped(new IntervalValue(1, 3))],
+        });
+        const show = () => system.particles.slice(0, system.particleNum).map((p) => [p.size.x, p.speedModifier]);
+        const before = show();
+        system.emitParticles(1);
+        steps(system, 1);
+        const after = show();
+        expect(after.slice(0, 3)).toEqual(before);
+        expect(new Set(after.flat()).size).toBe(10);
+        expect(after.flat()).not.toContain(2);
+    });
+
+    test('may roll one range or another, whichever suits the particle', () => {
+        const [low, high] = [new IntervalValue(1, 2), new IntervalValue(11, 12)];
+        const rangeOf = (particle: Particle) => (particle.serial! % 2 ? low : high);
+        let serial = 0;
+        const choosing = Object.assign(new Tag(), {
+            initialize: (particle: Particle) => {
+                particle.serial = serial++;
+                rangeOf(particle).startGen(particle.memory);
+            },
+        }) as Behavior;
+        const system = playing({behaviors: [choosing, sized(new IntervalValue(1, 3))]}, 4);
+        const show = () => system.particles.slice(0, 4).map((p) => [rangeOf(p).genValue(p.memory), p.size.x]);
+        const before = show();
+        system.emitParticles(3);
+        steps(system, 1);
+        expect(show()).toEqual(before);
+        expect(new Set(before.flat()).size).toBe(8);
+    });
+
+    test('may roll for some particles alone, whatever the next one born does', () => {
+        const range = new IntervalValue(1, 3);
+        let births = 0;
+        const choosing = Object.assign(new Tag(), {
+            initialize: (particle: Particle) => {
+                if (births++ % 2 === 0) range.startGen(particle.memory);
+            },
+        }) as Behavior;
+        const system = playing({behaviors: [choosing, sized(new IntervalValue(1, 3))]});
+        const show = () => system.particles.slice(0, 3).map((p) => [range.genValue(p.memory), p.size.x]);
+        const before = show();
+        expect(before[1][0]).toBe(2);
+        expect(new Set(before.flat()).size).toBe(6);
+        // The fourth, for which it rolls nothing, moves the slots of the others.
+        system.behaviors.unshift(new ForceOverLife(...threeRandom()));
+        system.emitParticles(1);
+        steps(system, 1);
+        expect(show()).toEqual(before);
+    });
+
+    test('has the ranges it rolls give the middle once put back after a birth without it', () => {
+        const range = new IntervalValue(1, 3);
+        const own: number[] = [];
+        const custom = Object.assign(new Tag(), {
+            initialize: (particle: Particle) => range.startGen(particle.memory),
+            update: (particle: Particle) => own.push(range.genValue(particle.memory)),
+        }) as Behavior;
+        const system = playing({behaviors: [custom, sped(new IntervalValue(1, 3))]});
+        expect(new Set(own.slice(-3)).size).toBe(3);
+        system.behaviors.shift();
+        steps(system, 1);
+        system.emitParticles(1);
+        system.behaviors.push(custom);
+        steps(system, 1);
+        expect(own.slice(-4)).toEqual([2, 2, 2, 2]);
+        system.emitParticles(1);
+        steps(system, 1);
+        expect(own.slice(-5, -1)).toEqual([2, 2, 2, 2]);
+        expect(own[own.length - 1]).not.toBe(2);
+    });
+
+    test('keeps a number it rolled for itself, in a memory of its own, as it joins and comes back', () => {
+        class Gusty extends ForceOverLife {
+            readonly gust = new IntervalValue(1, 100);
+            readonly own: GeneratorMemory = [];
+        }
+        const gusty = new Gusty(...threeRandom());
+        gusty.gust.startGen(gusty.own);
+        const strength = gusty.gust.genValue(gusty.own);
+        const system = playing({behaviors: [sized(new IntervalValue(1, 3))]});
+        for (let i = 0; i < 2; i++) {
+            system.behaviors.unshift(gusty);
+            steps(system, 1);
+            system.emitParticles(1);
+            system.behaviors.shift();
+            system.emitParticles(1);
+        }
+        expect(gusty.gust.genValue(gusty.own)).toBe(strength);
+        expect(gusty.own).toHaveLength(1);
+    });
+
+    test('may emit from its own system while a particle is born, into a full ring buffer', () => {
+        let extra = 0;
+        const nesting = Object.assign(new Tag(), {
+            initialize: () => {
+                while (extra > 0) {
+                    extra--;
+                    system.emitParticles(1);
+                }
+            },
+        }) as Behavior;
+        const system: ParticleSystem = playing(
+            {
+                behaviors: [sized(new IntervalValue(1, 3)), nesting, sped(new IntervalValue(1, 3))],
+                maxParticles: 5,
+                ringBufferMode: 'pauseUntilReplaced',
+            },
+            5
+        );
+        const show = () => system.particles.slice(0, 5).map((p) => [p.size.x, p.speedModifier]);
+        const before = show();
+        system.behaviors.unshift(new ForceOverLife(...threeRandom()));
+        extra = 1;
+        system.emitParticles(1);
+        steps(system, 1);
+        expect(show().slice(2)).toEqual(before.slice(2));
+        // The two in place of the oldest, one born within the other, are not taken for older ones.
+        for (const {memory} of system.particles.slice(0, 2)) {
+            expect(memory).toHaveLength(5);
+            expect([...memory].every((roll) => typeof roll === 'number')).toBe(true);
+        }
+        expect(new Set(show().flat()).size).toBe(10);
+    });
+
     test('may emit from its own system while a particle is born', () => {
         let extra = 0;
         const nesting = Object.assign(new Tag(), {
@@ -797,22 +1218,143 @@ describe('what a change of slots costs', () => {
         expect(settle).toHaveBeenCalledTimes(1);
     });
 
-    test('a behavior that claims for some particles alone costs an emission once at most', () => {
-        const flip = {births: 0};
-        const varying: Behavior = {
-            type: 'my.Varying',
-            initialize: (particle: Particle) => {
-                if (flip.births++ % 2 === 0) particle.memory.push(1);
-            },
-            update: () => {},
-            frameUpdate: () => {},
-            reset: () => {},
-            toJSON: () => ({type: 'my.Varying'}),
-            clone: () => varying,
-        };
-        const system = playing({behaviors: [varying, sized(new IntervalValue(1, 3))]});
-        const settle = settled(system);
-        system.emitParticles(500);
-        expect(settle.mock.calls.length).toBeLessThanOrEqual(1);
+    /** A behavior that claims a slot for every other particle, on its own or as a kind of built-in. */
+    const VARYING: Record<string, () => Behavior> = {
+        'of its own': () => {
+            let births = 0;
+            const varying: Behavior = {
+                type: 'my.Varying',
+                initialize: (particle: Particle) => {
+                    if (births++ % 2 === 0) particle.memory.push(1);
+                },
+                update: () => {},
+                frameUpdate: () => {},
+                reset: () => {},
+                toJSON: () => ({type: 'my.Varying'}),
+                clone: () => varying,
+            };
+            return varying;
+        },
+        'extending a built-in': () => {
+            class Varying extends ApplyForce {
+                births = 0;
+                initialize(particle: Particle, system: IParticleSystem): void {
+                    if (this.births++ % 2 === 0) super.initialize(particle, system);
+                }
+            }
+            return new Varying(new Vector3(0, 1, 0), new IntervalValue(1, 2));
+        },
+    };
+
+    test.each(Object.keys(VARYING))(
+        'a behavior %s that claims for some particles alone costs an emission once',
+        (kind) => {
+            const system = playing({behaviors: [VARYING[kind](), sized(new IntervalValue(1, 3))]});
+            const settle = settled(system);
+            system.emitParticles(500);
+            for (let i = 0; i < 20; i++) system.emitParticles(1);
+            steps(system, 1);
+            expect(settle).not.toHaveBeenCalled();
+            const sizes = system.particles.slice(0, 523).map(({size}) => size.x);
+            expect(new Set(sizes).size).toBeGreaterThan(515);
+            // Nor is what it may claim lost with a change of the list, which costs one.
+            system.behaviors.push(sped(new IntervalValue(1, 3)));
+            for (let i = 0; i < 20; i++) system.emitParticles(1);
+            steps(system, 1);
+            expect(settle).toHaveBeenCalledTimes(1);
+            expect(system.particles.slice(0, 523).map(({size}) => size.x)).toEqual(sizes);
+        }
+    );
+
+    test('a generator two behaviors share goes on in the one that stays', () => {
+        const shared = new IntervalValue(1, 3);
+        const [size, speed] = [sized(shared), sped(shared)];
+        const system = playing({behaviors: [size, speed]});
+        const sizes = () => system.particles.slice(0, 3).map((p) => p.size.x);
+        const before = sizes();
+        expect(new Set(before).size).toBe(3);
+        system.behaviors.pop();
+        system.emitParticles(1);
+        steps(system, 1);
+        expect(sizes()).toEqual(before);
+        system.behaviors.push(speed);
+        system.emitParticles(1);
+        steps(system, 1);
+        expect(sizes()).toEqual(before);
     });
+});
+
+describe('any changes in any order', () => {
+    /**
+     * Behaviors with rolls of every kind, and what shows of those that stay as they were rolled. Each of
+     * another type: one takes the place, and the rolls, of one of its type that is gone.
+     */
+    const kit = () => {
+        const range = () => new IntervalValue(1, 3);
+        const shown = Array.from({length: 7}, range);
+        const custom = Object.assign(new ApplyForce(new Vector3(0, 0, 0), new ConstantValue(0)), {
+            initialize: (particle: Particle) => {
+                shown[5].startGen(particle.memory);
+                if (particle.serial! % 2) shown[6].startGen(particle.memory);
+            },
+        }) as Behavior;
+        const size3 = new Vector3Function(shown[0], shown[1], new ConstantValue(1));
+        const turn = new Rotation3DOverLife(new EulerGenerator(shown[2], range(), range()), {integration: 'angles'});
+        const speed = new SpeedOverLife(shown[3] as Value as FunctionValueGenerator);
+        const orbit = new OrbitOverLife(shown[4]);
+        const shaken = new ForceOverLife(range(), range(), range(), 'world', true);
+        return {shown, size3, turn, orbit, behaviors: [new SizeOverLife(size3), turn, speed, orbit, shaken, custom]};
+    };
+
+    test.each([{}, {maxParticles: 8, ringBufferMode: 'pauseUntilReplaced' as const}])(
+        'leave each particle its own rolls, or the middle, %p',
+        (settings) => {
+            for (let seed = 1; seed <= 60; seed++) {
+                const roll = createSeededRandom(seed);
+                const pick = (count: number) => Math.floor(roll() * count);
+                const {shown, size3, turn, orbit, behaviors} = kit();
+                const out = behaviors.splice(3);
+                const system = playing({behaviors, renderMode: RenderMode.Mesh, ...settings});
+                const rolled = new Map<number[], number[]>();
+                const births = new Map<Particle, number>();
+                const check = () => {
+                    for (const particle of system.particles.slice(0, system.particleNum)) {
+                        const values = shown.map((range) => range.genValue(particle.memory));
+                        if (births.get(particle) !== particle.serial) {
+                            births.set(particle, particle.serial!);
+                            rolled.set(particle.memory, values);
+                        }
+                        const own = rolled.get(particle.memory)!;
+                        const off = values.flatMap((value, i) => (value !== own[i] && value !== 2 ? [i] : []));
+                        expect({seed, off}).toEqual({seed, off: []});
+                    }
+                };
+                const constant = new ConstantValue(1);
+                const changes = [
+                    () =>
+                        system.behaviors.splice(
+                            pick(system.behaviors.length + 1),
+                            0,
+                            ...out.splice(pick(out.length), 1)
+                        ),
+                    () => out.push(...system.behaviors.splice(pick(system.behaviors.length), 1)),
+                    () => system.behaviors.sort(() => roll() - 0.5),
+                    () => (size3.x = size3.x === constant ? shown[0] : constant),
+                    () => (orbit.orbitSpeed = orbit.orbitSpeed === constant ? shown[4] : constant),
+                    () => (turn.integration = turn.integration === 'turn' ? 'angles' : 'turn'),
+                    () => (system.startSize = pick(2) ? new IntervalValue(1, 1) : constant),
+                    () => (system.particles[pick(system.particleNum)].age = settings.maxParticles ? 0 : 100),
+                    () => system.emitParticles(1 + pick(2)),
+                    () => system.emitParticles(1),
+                    () => steps(system, 1),
+                ];
+                check();
+                for (let i = 0; i < 60; i++) {
+                    if (system.particleNum === 0) system.emitParticles(2);
+                    changes[pick(changes.length)]();
+                    check();
+                }
+            }
+        }
+    );
 });

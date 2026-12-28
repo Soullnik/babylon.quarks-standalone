@@ -351,6 +351,23 @@ export interface CircleEmitterParameters {
     transform?: ShapeTransform;
 }
 
+// @internal
+export interface ClaimLog {
+    // (undocumented)
+    count: number;
+    // (undocumented)
+    readonly holders: SlotHolder[];
+    // (undocumented)
+    memory: object | undefined;
+    // (undocumented)
+    readonly sizes: number[];
+    // (undocumented)
+    readonly slots: number[];
+}
+
+// @internal
+export function claimsAsStock(behavior: Behavior): boolean;
+
 // @public
 export function clamp(value: number, min: number, max: number): number;
 
@@ -1509,6 +1526,9 @@ export interface LimitSpeedOverLifeJSON extends BehaviorJSON {
 // @public
 export function loadPlugin(plugin: Plugin_2): void;
 
+// @internal
+export function logClaims(next: ClaimLog | undefined): ClaimLog | undefined;
+
 // @public
 export function mapLinear(x: number, a1: number, a2: number, b1: number, b2: number): number;
 
@@ -2081,6 +2101,8 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
     genColor(memory: GeneratorMemory, color: Vector4, t: number): Vector4;
     gradient1: Gradient;
     gradient2: Gradient;
+    // @internal
+    indexCount: number;
     startGen(memory: GeneratorMemory): void;
     toJSON(): RandomColorBetweenGradientJSON;
     type: 'function';
@@ -2209,7 +2231,7 @@ export class Rotation3DOverLife implements Behavior {
     // @internal
     _addAngles(particle: Particle, t: number, delta: number): void;
     // @internal
-    _angleSlot: number;
+    readonly _angles: SlotHolder;
     // (undocumented)
     angularVelocity: RotationGenerator;
     // @internal
@@ -2474,6 +2496,12 @@ export class SizeOverLife implements Behavior {
 // @public
 export interface SizeOverLifeJSON extends BehaviorJSON {
     size: ValueGeneratorJSON | Vector3GeneratorJSON;
+}
+
+// @internal
+export interface SlotHolder {
+    // (undocumented)
+    indexCount: number;
 }
 
 // @public

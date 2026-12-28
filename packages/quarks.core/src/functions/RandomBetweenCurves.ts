@@ -4,7 +4,7 @@ import {Bezier} from './Bezier';
 import type {PiecewiseBezierJSON, RandomBetweenCurvesJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {PiecewiseBezier} from './PiecewiseBezier';
-import {isBorn, isRolled, MIDWAY} from './rolls';
+import {claimSlots, isBorn, isRolled, MIDWAY} from './rolls';
 import type {FunctionValueGenerator} from './ValueGenerator';
 
 /**
@@ -41,7 +41,7 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
 
     /** Rolls the particle's mix between the curves into a new slot of `memory`. */
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 
