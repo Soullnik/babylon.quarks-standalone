@@ -995,6 +995,23 @@ describe('SharedEffect', () => {
         }
     );
 
+    it('updates the shape itself too, for what no play emits and a subclass with an update of its own', () => {
+        class Growing extends CircleEmitter {
+            update(system: IParticleSystem, delta: number): void {
+                super.update(system, delta);
+                this.radius += delta;
+            }
+        }
+        const shape = new Growing({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: one});
+        const system = spark({startSpeed: zero, startLife: one, shape});
+        share(system).play(at(0));
+        stage.run(30);
+        expect(shape.radius).toBeCloseTo(1.5);
+        system.emitParticles(1);
+        const {x, y} = system.particles[system.particleNum - 1].position;
+        expect(Math.abs(Math.atan2(y, x))).toBeCloseTo(Math.PI);
+    });
+
     it.each(inOrder)('goes through %s for the sub emissions of each play alike', (_name, make) => {
         const steady = {startSpeed: zero, startLife: new ConstantValue(0.2)};
         const child = spark({...steady, emissionOverTime: new ConstantValue(40), shape: make(), renderOrder: 1});

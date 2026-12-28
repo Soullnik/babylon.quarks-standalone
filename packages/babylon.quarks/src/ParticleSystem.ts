@@ -2630,6 +2630,21 @@ export class ParticleSystem implements IParticleSystem {
         return this.paused ? 0 : this.clock.residual;
     }
 
+    private updateShape(delta: number): void {
+        if (this.plays === null || this.rng === undefined) {
+            this.emitterShape.update(this, delta);
+            return;
+        }
+        // This moves what no play emits, so the step of a play alone, on the play's own random
+        // generator, must not take a roll from that.
+        const previous = setRandomSource(this.rng);
+        try {
+            this.emitterShape.update(this, delta);
+        } finally {
+            setRandomSource(previous);
+        }
+    }
+
     /**
      * Advances emission, behaviors, motion and culling by one fixed timestep, on the system's own
      * random generator when it has a {@link seed}, with the emitter at `emitterMatrix`: the
@@ -2683,9 +2698,7 @@ export class ParticleSystem implements IParticleSystem {
             this.rebindParticles
         );
 
-        if (this.plays === null || this.emitterShape.advance === undefined) {
-            this.emitterShape.update(this, delta);
-        }
+        this.updateShape(delta);
         runBehaviorSteps(steps, behaviors, particles, particleCount, delta, store, this.gatherPlays());
 
         const onDied = this.events.has('particleDied') ? this.fireParticleDied : undefined;

@@ -53,8 +53,12 @@ and the package's version moves in lockstep with `quarks.core`.
     draw the innermost particles in another place: the one they were meant for.
 - The bounds of a local-space sub emitter's particles are measured where they are drawn, not around
   its own emitter, so they are no longer culled while in view or sorted by the wrong place.
-- An arc swept at a random speed (an `IntervalValue`) places particles after a restart too; from the
-  second run on they had no place at all, so an `EffectPool`'s copy drew them once.
+- An arc swept at a random speed rolls it again with each restart. An `IntervalValue` lost its roll
+  there, so from the second run on, the second use of an `EffectPool`'s copy say, the particles had
+  no place and were not drawn; a `RandomBetweenCurves` took the curve midway. A seeded system replays
+  its first run.
+- An `IntervalValue` set on a system while it plays gives the particles already alive the middle of
+  the range, as `RandomBetweenCurves` does, instead of `NaN`.
 
 ## [1.4.2] — 2026-12-27
 

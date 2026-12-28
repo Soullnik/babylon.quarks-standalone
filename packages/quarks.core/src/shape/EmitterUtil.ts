@@ -132,8 +132,9 @@ export interface EmitterShape {
     /**
      * Advances `emissionState.shapeProgress` as {@link update} does the shape's own state, for an
      * emission that goes through the shape by itself: each play of a `SharedEffect` starts at the
-     * shape's start, whatever else plays. Called once per step for each, in place of `update`. Without
-     * it a shape that changes with time goes on for a play from where it is for the others.
+     * shape's start, whatever else plays. Called once per step for each, besides `update` for the
+     * shape itself. Without it a shape that changes with time goes on for a play from where it is
+     * for the others.
      */
     advance?(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
     /** A copy of the shape with the same settings. */
