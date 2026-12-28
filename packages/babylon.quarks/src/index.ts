@@ -10,6 +10,7 @@ export {
     ApplyCollision,
     ApplyForce,
     ApplySequences,
+    ArcShape,
     AxisAngleGenerator,
     BehaviorFromJSON,
     BehaviorToJSON,

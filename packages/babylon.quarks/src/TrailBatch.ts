@@ -10,6 +10,7 @@ import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, Trai
 import {VFXBatchSettings} from './BatchedRenderer';
 import {LineOfSight} from './lineOfSight';
 import type {ParticleSystem} from './ParticleSystem';
+import {PointBox} from './PointBox';
 import {copyRange, PrefixViews} from './prefixViews';
 import {shaderProgram} from './shaderProgram';
 import {sheetCell} from './shaders/chunks/sheet';
@@ -410,6 +411,7 @@ export class TrailBatch extends VFXBatch {
 
     private readonly cutScratch_ = new TrailSamples();
     private readonly lineOfSight = new LineOfSight();
+    private readonly placed = new PointBox();
 
     /**
      * The curve through a trail's `count` samples, each segment drawn as
@@ -684,6 +686,7 @@ export class TrailBatch extends VFXBatch {
 
             const cameraOffset = (system as ParticleSystem).cameraOffset;
             const sight = cameraOffset && this.lineOfSight.look(this.scene) ? this.lineOfSight : undefined;
+            const placed = sight !== undefined ? this.placed.clear() : undefined;
 
             for (let j = 0; j < particleNum; j++) {
                 const particle = particles[j] as TrailParticle;
@@ -818,6 +821,7 @@ export class TrailBatch extends VFXBatch {
                 }
                 if (sight !== undefined) {
                     const distance = cameraOffset! * sight.scaleOf(particleMatrix ?? emitterMatrix);
+                    placed!.add(drawn.position, 0, drawnCount, Math.abs(distance));
                     sight.pull(drawn.position, 0, drawnCount, distance);
                 }
                 // The per-segment texture modes span the ribbon in samples: the recorded ones, plus
@@ -967,7 +971,7 @@ export class TrailBatch extends VFXBatch {
                 }
             }
             const followsEmitter = !samplesInWorld && !(system as ParticleSystem)._ownFrames;
-            this.measureSystemBounds(system as ParticleSystem, firstVertex, index, followsEmitter);
+            this.measureSystemBounds(system as ParticleSystem, firstVertex, index, followsEmitter, placed);
         }
         systemVertices[visibleSystems.length] = index;
         systemTriangles[visibleSystems.length] = triangles;
@@ -982,43 +986,28 @@ export class TrailBatch extends VFXBatch {
      * it, padded by the widest ribbon. The store only holds each trail's head,
      * so this is where a trail's extent is known. `followsEmitter`: the samples
      * are kept in the emitter's space, so the ribbon moves with it, and so do the
-     * bounds until the next measurement (one that culling skips).
+     * bounds until the next measurement (one that culling skips). `placed`: where the
+     * ribbon is, when its vertices are drawn away from there, as the system is sorted by it.
      */
     private measureSystemBounds(
         system: ParticleSystem,
         fromVertex: number,
         toVertex: number,
-        followsEmitter: boolean
+        followsEmitter: boolean,
+        placed: PointBox | undefined
     ): void {
         if (toVertex <= fromVertex || typeof system.setWorldBounds !== 'function') {
             return;
         }
-        const positions = this.positionBuffer;
-        let minX = Infinity;
-        let minY = Infinity;
-        let minZ = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        let maxZ = -Infinity;
         // Both of each pair: a swept ribbon's edges lie apart, a facing one's coincide.
-        for (let o = fromVertex * 3, end = toVertex * 3; o < end; o += 3) {
-            const x = positions[o];
-            const y = positions[o + 1];
-            const z = positions[o + 2];
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
-        }
+        const {min, max, reach} = placed ?? this.placed.clear().add(this.positionBuffer, fromVertex, toVertex, 0);
         const widths = this.sideWidthBuffer;
         let maxWidth = 0;
         for (let v = fromVertex; v < toVertex; v += 2) {
             const w = widths[v * 2 + 1];
             if (w > maxWidth) maxWidth = w;
         }
-        system.setWorldBounds(minX, minY, minZ, maxX, maxY, maxZ, maxWidth, followsEmitter);
+        system.setWorldBounds(min.x, min.y, min.z, max.x, max.y, max.z, maxWidth + reach, followsEmitter);
     }
 
     /**

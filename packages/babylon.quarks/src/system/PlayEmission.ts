@@ -20,6 +20,7 @@ export class PlayEmission implements EmissionState {
     time = 0;
     waitEmiting = 0;
     travelDistance = 0;
+    shapeProgress = 0;
     previousWorldPos?: Vector3;
     play?: ParticlePlay;
     /** Whether it emits nothing more. */
@@ -59,6 +60,7 @@ export class PlayEmission implements EmissionState {
         this.time = 0;
         this.waitEmiting = 0;
         this.travelDistance = 0;
+        this.shapeProgress = 0;
         this.previousWorldPos = undefined;
         this.ended = !emits;
         this.cold = emits;
@@ -100,20 +102,14 @@ export class PlayEmission implements EmissionState {
         this.frame.copy(this.motion.atStep(step));
     }
 
-    /**
-     * Whether it emits in this step of `delta` seconds: not once it has ended, nor before its start
-     * delay is over, to the nearest step.
-     */
-    due(delta: number): boolean {
-        if (this.ended) {
+    /** Whether its start delay, to the nearest step, still holds it back in this step of `delta` seconds. */
+    waits(delta: number): boolean {
+        if (this.delayLeft <= delta / 2) {
             return false;
         }
-        if (this.delayLeft > delta / 2) {
-            this.delayLeft -= delta;
-            // The way it goes meanwhile is owed no particles.
-            this.previousWorldPos = undefined;
-            return false;
-        }
+        this.delayLeft -= delta;
+        // The way it goes meanwhile is owed no particles.
+        this.previousWorldPos = undefined;
         return true;
     }
 

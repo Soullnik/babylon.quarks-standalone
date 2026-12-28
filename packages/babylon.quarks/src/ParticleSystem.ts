@@ -615,9 +615,10 @@ export class ParticleSystem implements IParticleSystem {
      * the distance scales with the emitter, as the particles' sizes do. Keeps a glow behind a
      * figure, or a flash in front of it, whichever way the camera turns, where a glow placed at the
      * figure is cut by it along a line. Only the picture moves: the simulation, sub emitters and the
-     * order among other systems go by where the particles are. Applies in every render mode, by the
-     * camera the scene draws first, and is taken in with each update: while nothing updates the
-     * renderer and the camera moves, call `BatchedRenderer.refreshBatches`. Default 0.
+     * order among other systems go by where the particles are. Applies in every render mode, to both
+     * ends of a beam, by the camera the scene draws first, and is taken in with each update: while
+     * nothing updates the renderer and the camera moves, call `BatchedRenderer.refreshBatches`.
+     * Default 0.
      */
     get cameraOffset(): number {
         return this.cameraOffsetValue;
@@ -1683,11 +1684,7 @@ export class ParticleSystem implements IParticleSystem {
     clear(): void {
         this.spawner.dropAfter(0);
         this.bounds.valid = false;
-        for (const behavior of this.behaviors) {
-            if (behavior instanceof EmitSubParticleSystem) {
-                behavior.clearEmissions();
-            }
-        }
+        this.dropSubEmissions();
     }
 
     /**
@@ -1972,8 +1969,13 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
         this.destroyed = true;
-        // Nothing updates a disposed system again, so its particles would never die.
+        // Nothing updates a disposed system again, so its particles would never die, and the plays
+        // of a `SharedEffect` would wait for them, its sub emissions and what it has yet to emit.
         this.spawner.dropAfter(0);
+        this.dropSubEmissions();
+        for (const emission of this.plays ?? []) {
+            emission.ended = true;
+        }
         if (this._renderer) this._renderer.deleteSystem(this);
         disposeEmitterForSystem(this.emitter);
         this.events.fire({type: 'destroy', particleSystem: this});
@@ -2028,7 +2030,7 @@ export class ParticleSystem implements IParticleSystem {
         emission.random = this.seedValue === undefined ? undefined : createSeededRandom(this.seedValue);
         const delay = this.rollGenerators(emission.memory, emission.random);
         // A sub emitter's target emits for its parents' particles alone, by what it rolls here.
-        emission.begin(play, this.prewarm && this.looping ? 0 : delay, !this.onlyUsedByOther);
+        emission.begin(play, this.prewarm && this.looping ? 0 : delay, !this.onlyUsedByOther && !this.destroyed);
     }
 
     /** @internal */
@@ -2050,6 +2052,11 @@ export class ParticleSystem implements IParticleSystem {
     _clearPlay(play: ParticlePlay): void {
         this.spawner.dropPlay(play);
         this.bounds.valid = false;
+        this.dropSubEmissions(play);
+    }
+
+    /** Drops the sub emissions its particles run, those of `play` or all. */
+    private dropSubEmissions(play?: ParticlePlay): void {
         for (const behavior of this.behaviors) {
             if (behavior instanceof EmitSubParticleSystem) {
                 behavior.clearEmissions(play);
@@ -2176,6 +2183,10 @@ export class ParticleSystem implements IParticleSystem {
 
         const plays = this.plays;
         if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.particleNum) {
+            if (plays !== null) {
+                // Those with nothing to emit, or nothing to emit into any more: no step ends them.
+                this.dropSubEmissions();
+            }
             // Finished; the stop action may still be waiting for the sub emitters' particles.
             this.applyStopAction();
             if (this.destroyed) return;
@@ -2278,27 +2289,53 @@ export class ParticleSystem implements IParticleSystem {
     private emitForPlays(plays: readonly PlayEmission[], delta: number): void {
         for (let p = 0; p < plays.length; p++) {
             const emission = plays[p];
-            if (!emission.due(delta)) {
+            if (emission.waits(delta)) {
                 continue;
             }
-            this.standIn(emission);
-            const {random} = emission;
-            if (random === undefined) {
-                this.emission.emit(delta, emission, emission.frame);
-            } else {
-                const previous = setRandomSource(random);
-                try {
-                    this.emission.emit(delta, emission, emission.frame);
-                } finally {
-                    setRandomSource(previous);
-                }
+            if (!emission.ended) {
+                this.emitForPlay(emission, delta);
             }
-            if (!this.emission.hasPendingEmission(emission)) {
-                emission.ended = true;
-            }
+            this.advanceShape(emission, delta);
         }
         if (plays.length > 0) {
             this.standIn(plays[plays.length - 1]);
+        }
+    }
+
+    private advanceShape(emission: PlayEmission, delta: number): void {
+        const {shapeProgress} = emission;
+        this.emitterShape.advance?.(emission, this, delta);
+        // A sub emitter's target of a copy runs only while it has particles: another play's keep
+        // this one running, and must not move the shape on for a play that has none yet.
+        if (emission.shapeProgress !== shapeProgress && this.onlyUsedByOther && !this.holdsAny(emission.play)) {
+            emission.shapeProgress = shapeProgress;
+        }
+    }
+
+    private holdsAny(play: ParticlePlay | undefined): boolean {
+        for (let i = 0; i < this.liveCount; i++) {
+            if (this.particles[i].play === play) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private emitForPlay(emission: PlayEmission, delta: number): void {
+        this.standIn(emission);
+        const {random} = emission;
+        if (random === undefined) {
+            this.emission.emit(delta, emission, emission.frame);
+        } else {
+            const previous = setRandomSource(random);
+            try {
+                this.emission.emit(delta, emission, emission.frame);
+            } finally {
+                setRandomSource(previous);
+            }
+        }
+        if (!this.emission.hasPendingEmission(emission)) {
+            emission.ended = true;
         }
     }
 
@@ -2424,7 +2461,7 @@ export class ParticleSystem implements IParticleSystem {
 
     /**
      * World-space axis-aligned bounds of everything this system draws, padded
-     * for particle size, into `min` and `max`. False when the system has no
+     * for particle size and {@link cameraOffset}, into `min` and `max`. False when the system has no
      * particles, or none have been measured yet; the caller should then treat
      * it as visible. Measured in full every few simulated steps and carried,
      * padded for the motion since, in between: conservative, and at most a
@@ -2434,6 +2471,15 @@ export class ParticleSystem implements IParticleSystem {
         if (!this.bounds.toWorld(min, max, this.emitter)) {
             return false;
         }
+        const pulled = this.cameraReach();
+        if (pulled > 0) {
+            min.x -= pulled;
+            min.y -= pulled;
+            min.z -= pulled;
+            max.x += pulled;
+            max.y += pulled;
+            max.z += pulled;
+        }
         if (this.rendererSettings.renderMode === RenderMode.Beam) {
             // The quads reach the beam's end, which moves on its own. Without
             // one a beam draws nothing beyond its particles.
@@ -2441,7 +2487,7 @@ export class ParticleSystem implements IParticleSystem {
             if (!this.getBeamEnd(end)) {
                 return true;
             }
-            const pad = this.bounds.worldPadding(this.emitter);
+            const pad = this.bounds.worldPadding(this.emitter) + pulled;
             min.x = Math.min(min.x, end.x - pad);
             min.y = Math.min(min.y, end.y - pad);
             min.z = Math.min(min.z, end.z - pad);
@@ -2450,6 +2496,20 @@ export class ParticleSystem implements IParticleSystem {
             max.z = Math.max(max.z, end.z + pad);
         }
         return true;
+    }
+
+    /** How far {@link cameraOffset} draws from bounds measured here; a renderer's own take it in. */
+    private cameraReach(): number {
+        const measuredHere =
+            this.rendererSettings.renderMode !== RenderMode.Trail && (this.worldSpace || !this._ownFrames);
+        if (this.cameraOffsetValue === 0 || !measuredHere) {
+            return 0;
+        }
+        let scale = meanScale(this.emitter.matrixWorld);
+        for (const {frame} of this.plays ?? []) {
+            scale = Math.max(scale, meanScale(frame));
+        }
+        return Math.abs(this.cameraOffsetValue) * scale;
     }
 
     /**
@@ -2534,7 +2594,8 @@ export class ParticleSystem implements IParticleSystem {
      * @internal
      */
     _setFramesBounds(min: Vector3Like, max: Vector3Like, scale: number): void {
-        this.bounds.setWorld(min.x, min.y, min.z, max.x, max.y, max.z, this.bounds.framePadding * scale);
+        const padding = (this.bounds.framePadding + Math.abs(this.cameraOffsetValue)) * scale;
+        this.bounds.setWorld(min.x, min.y, min.z, max.x, max.y, max.z, padding);
     }
 
     /** Length of one simulation step, in seconds. See {@link simulationResidual}. */
@@ -2786,7 +2847,23 @@ export class ParticleSystem implements IParticleSystem {
      * `EmitSubParticleSystem` on a sub emitter target with the parent particle's state and matrix.
      */
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void {
-        this.emission.emit(delta, emissionState, emitterMatrix);
+        const part = this._partIn(emissionState.play);
+        if (part === undefined) {
+            this.emission.emit(delta, emissionState, emitterMatrix);
+            return;
+        }
+        const {_standIn} = this.emitter;
+        const {emitterVelocity} = this;
+        this.standIn(part);
+        emissionState.shapeProgress = part.shapeProgress;
+        try {
+            this.emission.emit(delta, emissionState, emitterMatrix);
+        } finally {
+            part.shapeProgress = emissionState.shapeProgress;
+            emissionState.shapeProgress = undefined;
+            this.emitter._standIn = _standIn;
+            this.emitterVelocity = emitterVelocity;
+        }
     }
 
     /**

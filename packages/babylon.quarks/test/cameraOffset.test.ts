@@ -101,13 +101,57 @@ describe('camera offset', () => {
         }
     );
 
-    it("keeps a beam's end where it is aimed", () => {
-        const made = system({renderMode: RenderMode.Beam, cameraOffset: 1});
-        made.beamEnd = new Vector3(9, 0, 0);
+    it('draws both ends of a beam nearer, so that it keeps its line on screen', () => {
+        const made = system({renderMode: RenderMode.Beam});
+        const aim = new Vector3(9, 0, 0);
+        made.beamEnd = aim;
+        const ends = (): Vector3[] => {
+            const {velocityBuffer} = renderer.batches[0] as unknown as {velocityBuffer: Float32Array};
+            return drawn().map((start, i) => start.add(Vector3.FromArray(velocityBuffer, i * 4)));
+        };
         run(2);
-        const batch = renderer.batches[0] as unknown as {velocityBuffer: Float32Array};
-        const end = drawn()[0].add(Vector3.FromArray(batch.velocityBuffer));
-        expect(Vector3.Distance(end, new Vector3(9, 0, 0))).toBeLessThan(1e-4);
+        expectPoints(ends(), [aim, aim, aim]);
+        made.cameraOffset = 1;
+        renderer.refreshBatches();
+        expectPoints(ends(), [near(aim, 2), near(aim, 2), near(aim, 2)]);
+    });
+
+    it.each(
+        [RenderMode.BillBoard, RenderMode.Beam, RenderMode.Trail].flatMap((mode) => [
+            [RenderMode[mode], 'an emitter', mode, false] as const,
+            [RenderMode[mode], 'the plays of a shared effect', mode, true] as const,
+        ])
+    )('bounds what is drawn and sorts %s of %s by where they are', (_mode, _by, renderMode, shared) => {
+        const made = system({renderMode, texture: null, scalingMode: 'hierarchy'});
+        made.beamEnd = new Vector3(1, 2, 9);
+        if (shared) {
+            const root = new TransformNode('effect', scene);
+            made.emitter.parent = root;
+            const effect = new SharedEffect(root);
+            effect.play({position: Vector3.Zero(), scaling: new Vector3(3, 3, 3)});
+            effect.play({position: new Vector3(4, 0, 0)});
+        }
+        const bounds = (): {min: Vector3; max: Vector3} => {
+            const [min, max] = [new Vector3(), new Vector3()];
+            expect(made.getWorldBounds(min, max)).toBe(true);
+            return {min, max};
+        };
+        run(4);
+        const plain = bounds();
+        for (const offset of [4, -4]) {
+            made.cameraOffset = offset;
+            run(1);
+            made.pause();
+            renderer.refreshBatches();
+            const {min, max} = bounds();
+            for (const {x, y, z} of drawn()) {
+                expect([x >= min.x, y >= min.y, z >= min.z, x <= max.x, y <= max.y, z <= max.z]).not.toContain(false);
+            }
+            // The centre is what the system is sorted by; a step of its own motion moves it a little.
+            const moved = Vector3.Distance(min.add(max), plain.min.add(plain.max)) / 2;
+            expect(moved).toBeLessThan(0.5);
+            made.play();
+        }
     });
 
     it('goes by the camera as it is when a paused scene is refreshed', () => {

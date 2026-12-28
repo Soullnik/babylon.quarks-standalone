@@ -138,6 +138,12 @@ export class LineEmitter implements EmitterShape {
   playback reproduce your shape.
 - The optional `reset()` runs when the system restarts, for a shape that keeps state across
   particles (one that walks a path, for example).
+- A shape that starts particles along an arc or a line in one of the `EmitterMode`s extends
+  `ArcShape`, as the round shapes do: `arcPoint(emissionState)` says where the next one starts.
+- A shape that keeps state across particles serves every play of a `SharedEffect` at once. To start
+  each play at the shape's start, keep the place in `emissionState.shapeProgress` whenever that is
+  set, and in the shape's own field when it is not. If the place moves with time, define
+  `advance(emissionState, system, delta)` too, which moves the former as `update` does the latter.
 - An optional `transform` (a `ShapeTransform`) moves, rotates and scales the shape, like the
   Shape module's Position, Rotation and Scale. Call `this.transform?.apply(particle)` at the end of
   `initialize` if you support it, and write it with `ShapeTransform.toShapeJSON`.

@@ -1367,12 +1367,13 @@ export class SpriteBatch extends VFXBatch {
                     }
                 }
             }
-            const cameraOffset = (system as ParticleSystem).cameraOffset;
-            if (cameraOffset && this.lineOfSight_.look(this.scene)) {
+            const {cameraOffset} = system as ParticleSystem;
+            const pulls = Boolean(cameraOffset) && this.lineOfSight_.look(this.scene);
+            if (pulls) {
                 this.pullToCamera(system, firstIndex, index, cameraOffset, ownFrames);
             }
             if (isBeamRender && this.velocityBuffer) {
-                this.writeBeams(system as ParticleSystem, firstIndex, index - firstIndex);
+                this.writeBeams(system as ParticleSystem, firstIndex, index, pulls ? cameraOffset : 0);
             }
         }
 
@@ -1478,26 +1479,41 @@ export class SpriteBatch extends VFXBatch {
     }
 
     private readonly beamEnd_ = new Vector3();
+    private readonly drawnBeamEnd_ = new Float32Array(3);
 
     /**
-     * Writes, for the `count` instances from `first`, the world vector from
+     * Writes, for the instances from `first` up to `end`, the world vector from
      * each one's drawn position to the system's beam end into the velocity
      * buffer, which the stretched shader under `BEAM` lays the quad along. A
-     * beam without an end gets no length.
+     * beam without an end gets no length. `cameraOffset` draws the end nearer to
+     * the camera as it does the start, so the beam keeps its line on screen.
      */
-    private writeBeams(system: ParticleSystem, first: number, count: number): void {
+    private writeBeams(system: ParticleSystem, first: number, end: number, cameraOffset: number): void {
         const velocities = this.velocityBuffer!;
         const offsets = this.offsetBuffer;
-        const end = this.beamEnd_;
-        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(end);
-        for (let i = first; i < first + count; i++) {
+        const beamEnd = this.beamEnd_;
+        const drawnEnd = this.drawnBeamEnd_;
+        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(beamEnd);
+        for (let i = first; i < end; i++) {
             const o = i * 3;
             const v = i * 4;
-            velocities[v] = hasEnd ? end.x - offsets[o] : 0;
-            velocities[v + 1] = hasEnd ? end.y - offsets[o + 1] : 0;
-            velocities[v + 2] = hasEnd ? end.z - offsets[o + 2] : 0;
+            drawnEnd[0] = beamEnd.x;
+            drawnEnd[1] = beamEnd.y;
+            drawnEnd[2] = beamEnd.z;
+            if (cameraOffset !== 0) {
+                const scale = this.lineOfSight_.scaleOf(this.frameOf(system, i - first));
+                this.lineOfSight_.pull(drawnEnd, 0, 1, cameraOffset * scale);
+            }
+            velocities[v] = hasEnd ? drawnEnd[0] - offsets[o] : 0;
+            velocities[v + 1] = hasEnd ? drawnEnd[1] - offsets[o + 1] : 0;
+            velocities[v + 2] = hasEnd ? drawnEnd[2] - offsets[o + 2] : 0;
             velocities[v + 3] = 0;
         }
+    }
+
+    /** What carries a system's particle at `index`: a frame of its own, or the emitter's. */
+    private frameOf(system: IParticleSystem, index: number): Matrix4 {
+        return (system.particles[index] as SpriteParticle).parentMatrix ?? system.emitter.matrixWorld;
     }
 
     /** Draws a system's instances nearer to the camera by its {@link ParticleSystem.cameraOffset}. */
@@ -1509,14 +1525,12 @@ export class SpriteBatch extends VFXBatch {
         ownFrames: boolean
     ): void {
         const sight = this.lineOfSight_;
-        const emitterMatrix = system.emitter.matrixWorld;
         if (!ownFrames) {
-            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(emitterMatrix));
+            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(system.emitter.matrixWorld));
             return;
         }
         for (let i = first; i < end; i++) {
-            const frame = (system.particles[i - first] as SpriteParticle).parentMatrix ?? emitterMatrix;
-            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(frame));
+            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)));
         }
     }
 

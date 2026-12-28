@@ -1,4 +1,4 @@
-import {IParticleSystem} from '../IParticleSystem';
+import {EmissionState, IParticleSystem} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {random} from '../util/random';
 import {EmitterShape, ShapeJSON} from './EmitterUtil';
@@ -84,14 +84,19 @@ export class GridEmitter implements EmitterShape {
      * Starts `p` at the centre of a cell of the grid, picked by {@link GridEmitter.sampling},
      * heading along +z at its start speed.
      */
-    initialize(p: Particle) {
+    initialize(p: Particle, emissionState?: EmissionState) {
         const rows = Number.isFinite(this.row) ? Math.max(1, Math.floor(this.row)) : 1;
         const columns = Number.isFinite(this.column) ? Math.max(1, Math.floor(this.column)) : 1;
         let r: number;
         let c: number;
         if (this.sampling === GridSampling.Sequential) {
-            const cell = this.nextCell % (rows * columns);
-            this.nextCell = cell + 1;
+            const own = emissionState?.shapeProgress;
+            const cell = (own ?? this.nextCell) % (rows * columns);
+            if (own === undefined) {
+                this.nextCell = cell + 1;
+            } else {
+                emissionState!.shapeProgress = cell + 1;
+            }
             r = Math.floor(cell / columns);
             c = cell % columns;
         } else {

@@ -3,7 +3,7 @@ import {Observable} from '@babylonjs/core/Misc/observable';
 import type {Node} from '@babylonjs/core/node';
 import type {Particle, ParticlePlay} from 'quarks.core';
 import type {BatchedRenderer, FramePart} from './BatchedRenderer';
-import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from './effectPlacement';
+import {type EffectPlacement, type RestTransform, restTransformOf} from './effectPlacement';
 import type {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
 import {PlayStand} from './system/PlayStand';
@@ -20,7 +20,10 @@ export interface EffectPlay {
     readonly root: TransformNode;
     /** Whether the play emits nothing more and its last particle is gone. */
     readonly isFinished: boolean;
-    /** Fires once, when the play is finished. */
+    /**
+     * Fires once, when the play is finished: at the end of the renderer's update that ends it, or
+     * within the {@link stop}, {@link clear} or dispose that leaves nothing of it.
+     */
     readonly onFinishedObservable: Observable<EffectPlay>;
     /**
      * Ends the play's emission and lets its particles live out, as `ParticleSystem.endEmit`: the
@@ -65,19 +68,26 @@ export interface EffectPlay {
  * ```
  *
  * What is set on a system holds for every play: its tint, `emissionMultiplier`, playback speed,
- * pause. Plays that differ in those need a `SharedEffect` each. Besides:
+ * `beamEnd`, pause. Plays that differ in those need a `SharedEffect` each. A play is told of by its
+ * {@link EffectPlay}, not by the systems: they emit nothing of their own, so their `finished` and
+ * `emitEnd` events, `stopAction` and `endEmit` are not a play's, and no play has what
+ * `emitParticles` adds. Besides:
  *
  * - `maxParticles` is each play's, except in a ring buffer system (`ringBufferMode`), where the
  *   plays share one ring. A ring never lets go of its particles, {@link EffectPlay.stop} and
  *   {@link EffectPlay.clear} its play, and it is not prewarmed.
  * - A system is never culled (`cullingMode`), as it may be in many places.
+ * - A system that stands still, paused or under a disabled node of the effect, keeps the plays from
+ *   finishing, as it does a copy.
+ * - What a system draws for all its plays is sorted among the scene's transparent objects as one.
  * - A custom behavior that goes by where the emitter is implements `Behavior.followEmitter`, as the
- *   built-in ones do; else it goes by where the latest play has it.
+ *   built-in ones do, and a custom shape that changes with time `EmitterShape.advance`; else they
+ *   go by the latest play. The time of an `ApplySequences` is one for all plays.
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles
  *   live, sub emissions among it, all the plays draw from one sequence, which starts over with a
  *   play that starts while no other runs.
- * - The effect's own node places nothing meanwhile, and meshes in the effect are not shown for each
- *   play.
+ * - The effect's own node places nothing meanwhile, those under it each play as it starts, and
+ *   meshes in the effect are not shown for each play.
  *
  * While nothing plays, the effect is disabled and costs a frame nothing.
  */
@@ -88,7 +98,7 @@ export class SharedEffect {
     private readonly wasEnabled: boolean;
     private readonly formerParent: Node | null;
     private readonly spare: PlayStand[] = [];
-    /** Asked for since the renderer's last update, which starts all the systems of each in one step. */
+    /** Asked for since the renderer's last update; the next one starts all the systems of each in one step. */
     private readonly starting: SharedPlay[] = [];
     private readonly playing: SharedPlay[] = [];
     /** What was asked for during the renderer's update that takes particles out from under a step. */
@@ -149,14 +159,16 @@ export class SharedEffect {
             throw new Error('SharedEffect.play: the effect has been disposed');
         }
         if (this.activeCount === 0) {
-            // From the start again: the behaviors' clocks, a sweeping shape, a seed.
+            // From the start again: the behaviors' clocks, a custom shape, a seed.
             for (const system of this.systems) {
+                const {paused} = system;
                 system.restart();
+                system.paused = paused;
             }
         }
-        const stand = this.spare.pop() ?? new PlayStand(this.effect, this.systems);
-        placeEffect(stand.root, placement ?? {}, this.rest);
-        const play = new SharedPlay(stand, this.systems, this.clearPlay);
+        const stand = this.takeStand();
+        stand.place(placement ?? {}, this.rest);
+        const play = new SharedPlay(stand, this.systems, this.clearPlay, this.settle);
         for (const {system, emission} of stand.layers) {
             system._rollPlay(emission, play);
         }
@@ -183,13 +195,22 @@ export class SharedEffect {
         }
     }
 
-    private giveBack(): void {
-        for (const play of [...this.starting, ...this.playing]) {
-            play.stop();
-            play.clear();
-            this.finish(play);
+    /** A stand left by an earlier play, unless its node was disposed since, or a new one. */
+    private takeStand(): PlayStand {
+        let stand = this.spare.pop();
+        while (stand?.root.isDisposed()) {
+            stand = this.spare.pop();
         }
-        for (const {root} of this.spare) {
+        return stand ?? new PlayStand(this.effect, this.systems);
+    }
+
+    private giveBack(): void {
+        const plays = [...this.starting.splice(0), ...this.playing.splice(0)];
+        for (const play of plays) {
+            play.end();
+            this.spare.push(play.stand);
+        }
+        for (const {root} of this.spare.splice(0)) {
             root.dispose();
         }
         this.renderer._removeFramePart(this.framePart);
@@ -200,6 +221,10 @@ export class SharedEffect {
         if (!this.effect.isDisposed()) {
             this.effect.parent = this.formerParent?.isDisposed() ? null : this.formerParent;
             this.effect.setEnabled(this.wasEnabled);
+        }
+        // Last: a listener may throw, by asking for another play, say.
+        for (const play of plays) {
+            play.announceEnd();
         }
     }
 
@@ -225,17 +250,25 @@ export class SharedEffect {
         },
         afterSteps: () => {
             this.updating = false;
-            for (const act of this.deferred) {
-                act();
+            if (this.deferred.length > 0) {
+                for (const act of this.deferred.splice(0)) {
+                    act();
+                }
             }
-            this.deferred.length = 0;
             for (let i = this.playing.length - 1; i >= 0; i--) {
-                const play = this.playing[i];
-                if (play !== undefined && play.alive === 0 && play.stand.ended) {
-                    this.finish(play);
+                // A listener may have ended others.
+                if (i < this.playing.length) {
+                    this.settle(this.playing[i]);
                 }
             }
         },
+    };
+
+    /** Finishes `play` if nothing of it is left; while an update runs, that is left to its end. */
+    private readonly settle = (play: SharedPlay): void => {
+        if (!this.updating && !play.isFinished && play.alive === 0 && play.stand.ended) {
+            this.finish(play);
+        }
     };
 
     private finish(play: SharedPlay): void {
@@ -256,7 +289,8 @@ export class SharedEffect {
             stand.root.parent = null;
             this.spare.push(stand);
         }
-        play.finish();
+        play.end();
+        play.announceEnd();
     }
 
     private readonly clearPlay = (play: SharedPlay, filter?: (system: ParticleSystem) => boolean): void => {
@@ -269,6 +303,7 @@ export class SharedEffect {
                 system._clearPlay(play);
             }
         }
+        this.settle(play);
     };
 }
 
@@ -281,7 +316,8 @@ class SharedPlay implements EffectPlay, ParticlePlay {
     constructor(
         readonly stand: PlayStand,
         private readonly systems: Iterable<ParticleSystem>,
-        private readonly clearPlay: (play: SharedPlay, filter?: (system: ParticleSystem) => boolean) => void
+        private readonly clearPlay: (play: SharedPlay, filter?: (system: ParticleSystem) => boolean) => void,
+        private readonly settle: (play: SharedPlay) => void
     ) {
         this.root = stand.root;
         this.root.onDisposeObservable.addOnce(this.onRootDisposed);
@@ -290,6 +326,7 @@ class SharedPlay implements EffectPlay, ParticlePlay {
     stop(): void {
         if (!this.isFinished) {
             this.stand.end();
+            this.settle(this);
         }
     }
 
@@ -310,14 +347,17 @@ class SharedPlay implements EffectPlay, ParticlePlay {
         }
     }
 
-    finish(): void {
+    end(): void {
         this.isFinished = true;
         this.root.onDisposeObservable.removeCallback(this.onRootDisposed);
+    }
+
+    announceEnd(): void {
         this.onFinishedObservable.notifyObservers(this);
         this.onFinishedObservable.clear();
     }
 
-    /** With its node gone the play is over by the end of the renderer's next update. */
+    /** With its node gone the play is over: at once, or by the end of the update that runs. */
     private readonly onRootDisposed = (): void => {
         this.stop();
         this.clear();

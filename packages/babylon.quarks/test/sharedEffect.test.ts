@@ -7,12 +7,19 @@ import {
     ApplyCollision,
     ApplyForce,
     type Behavior,
+    Bezier,
+    CircleEmitter,
     ConeEmitter,
     ConstantValue,
     Vector3 as CoreVector3,
+    EdgeEmitter,
     EmitSubParticleSystem,
+    EmitterMode,
+    type EmitterShape,
     EulerGenerator,
     ForceOverLife,
+    GridEmitter,
+    GridSampling,
     InheritVelocity,
     IntervalValue,
     type IParticleSystem,
@@ -20,6 +27,7 @@ import {
     Noise,
     OrbitOverLife,
     type Particle,
+    PiecewiseBezier,
     setRandomSource,
     SubParticleEmitMode,
     TurbulenceField,
@@ -895,47 +903,142 @@ describe('SharedEffect', () => {
     )(
         'moves particles by %s as a copy for each play does, however turned and scaled (%s)',
         (_name, _space, settings, make) => {
-            const placements: EffectPlacement[] = [
-                {position: new Vector3(0, 0, 0)},
-                {position: new Vector3(5, 1, 0), rotation: new Vector3(0.4, 1, 0.2)},
-                {position: new Vector3(-5, 0, 2), rotation: new Vector3(0, 2.5, 0), scaling: new Vector3(2, 2, 2)},
-            ];
-            const films = [true, false].map((asCopies) => {
-                const at = makeStage();
-                const system = makeSystem(at.scene, {emissionOverTime: new ConstantValue(20), ...settings});
+            expectPlaysLikeCopies((scene) => {
+                const system = makeSystem(scene, {emissionOverTime: new ConstantValue(20), ...settings});
                 system.addBehavior(make());
-                const effect = makeEffect(at, system);
-                const pool = new EffectPool(effect, {renderer: at.renderer});
-                const shared = asCopies ? undefined : new SharedEffect(effect);
-                effect.setEnabled(false);
-                const roots: TransformNode[] = [];
-                const frames: number[][][] = [];
-                for (let i = 0; i < 24; i++) {
-                    // Those placed in an earlier frame: a copy takes no notice of a move before its first update.
-                    roots.forEach((root, r) => (root.position.x += 0.02 * (r + 1)));
-                    // One after another, so that their particles are of different ages.
-                    if (i % 4 === 0 && roots.length < placements.length) {
-                        const place = placements[roots.length];
-                        roots.push(shared?.play(place).root ?? pool.acquire(place)!);
-                    }
-                    at.run(1);
-                    frames.push(drawn(at));
-                }
-                return frames;
-            });
-            const [copied, shared] = films;
-            expect(copied[copied.length - 1].length).toBeGreaterThan(10);
-            copied.forEach((rows, frame) => {
-                // Copies draw in batches or an order of their own, so each row takes the one like it.
-                const left = [...shared[frame]];
-                const missing = rows.find((row) => {
-                    const like = left.findIndex((other) => other.every((n, c) => Math.abs(n - row[c]) < 3e-3));
-                    return like < 0 || left.splice(like, 1).length === 0;
-                });
-                expect({frame, missing, left: left.length}).toEqual({frame, missing: undefined, left: 0});
+                return [system];
             });
         }
     );
+
+    /** Plays of a shared effect, one started while another runs, against as many copies. */
+    function expectPlaysLikeCopies(systems: (scene: Scene) => ParticleSystem[]): void {
+        const placements: EffectPlacement[] = [
+            {position: new Vector3(0, 0, 0)},
+            {position: new Vector3(5, 1, 0), rotation: new Vector3(0.4, 1, 0.2)},
+            {position: new Vector3(-5, 0, 2), rotation: new Vector3(0, 2.5, 0), scaling: new Vector3(2, 2, 2)},
+        ];
+        const films = [true, false].map((asCopies) => {
+            const at = makeStage();
+            const effect = makeEffect(at, ...systems(at.scene));
+            const pool = new EffectPool(effect, {renderer: at.renderer});
+            const shared = asCopies ? undefined : new SharedEffect(effect);
+            effect.setEnabled(false);
+            const roots: TransformNode[] = [];
+            const frames: number[][][] = [];
+            for (let i = 0; i < 24; i++) {
+                // Those placed in an earlier frame: a copy takes no notice of a move before its first update.
+                roots.forEach((root, r) => (root.position.x += 0.02 * (r + 1)));
+                // One after another, so that their particles are of different ages.
+                if (i % 4 === 0 && roots.length < placements.length) {
+                    const place = placements[roots.length];
+                    roots.push(shared?.play(place).root ?? pool.acquire(place)!);
+                }
+                at.run(1);
+                frames.push(drawn(at));
+            }
+            return frames;
+        });
+        const [copied, shared] = films;
+        expect(copied[copied.length - 1].length).toBeGreaterThan(10);
+        copied.forEach((rows, frame) => {
+            // Copies draw in batches or an order of their own, so each row takes the one like it.
+            const left = [...shared[frame]];
+            const missing = rows.find((row) => {
+                const like = left.findIndex((other) => other.every((n, c) => Math.abs(n - row[c]) < 3e-3));
+                return like < 0 || left.splice(like, 1).length === 0;
+            });
+            expect({frame, missing, left: left.length}).toEqual({frame, missing: undefined, left: 0});
+        });
+    }
+
+    const rising = (): PiecewiseBezier => new PiecewiseBezier([[new Bezier(0, 4 / 3, 8 / 3, 4), 0]]);
+    const inOrder: Array<[string, () => EmitterShape]> = [
+        ['a swept circle', () => new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: one})],
+        [
+            'an edge swept there and back, ever faster',
+            () => new EdgeEmitter({radius: 1, mode: EmitterMode.PingPong, speed: rising()}),
+        ],
+        [
+            'a grid filled cell by cell',
+            () => new GridEmitter({width: 2, height: 2, column: 3, row: 3, sampling: GridSampling.Sequential}),
+        ],
+    ];
+
+    it.each(inOrder)('goes through %s from its start for each play, as a copy does', (_name, make) => {
+        expectPlaysLikeCopies((scene) => [
+            makeSystem(scene, {
+                startSpeed: zero,
+                startLife: one,
+                startDelay: new ConstantValue(0.05),
+                emissionOverTime: new ConstantValue(30),
+                shape: make(),
+            }),
+        ]);
+    });
+
+    it.each(inOrder)('goes through %s for the sub emissions of each play alike', (_name, make) => {
+        const steady = {startSpeed: zero, startLife: new ConstantValue(0.2)};
+        const child = spark({...steady, emissionOverTime: new ConstantValue(40), shape: make(), renderOrder: 1});
+        const parent = spark({...steady, startDelay: new ConstantValue(0.1), emissionOverTime: new ConstantValue(8)});
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+        const shared = share(parent, child);
+        const films = [0, 1].map(() => [] as string[][]);
+        const plays: EffectPlay[] = [];
+        for (let i = 0; i < 40; i++) {
+            if (i === 0 || i === 9) {
+                plays.push(shared.play(at(plays.length * 10)));
+            }
+            stage.run(1);
+            plays.forEach((play, p) => films[p].push(aliveIn(play)));
+        }
+        expect(Math.max(...films[0].map((particles) => particles.length))).toBeGreaterThan(8);
+        expect(films[1]).toEqual(films[0].slice(0, 31));
+    });
+
+    it('starts sub emissions where, and as fast as, their own play goes', () => {
+        expectPlaysLikeCopies((scene) => {
+            const ring = new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Burst});
+            const child = makeSystem(scene, {
+                scalingMode: 'shape',
+                worldSpace: true,
+                startSpeed: zero,
+                emissionBursts: [{time: 0, count: new ConstantValue(4), cycle: 1, interval: 0, probability: 1}],
+                shape: ring,
+            });
+            child.addBehavior(new InheritVelocity(one, 'initial'));
+            const parent = makeSystem(scene, {emissionOverTime: new ConstantValue(20)});
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+            return [parent, child];
+        });
+    });
+
+    it.each<[string, (parent: ParticleSystem, child: ParticleSystem) => void]>([
+        ['have nothing to emit', (_parent, child) => (child.emissionBursts = [])],
+        ['lose the system they emit into', (_parent, child) => child.dispose()],
+        ['lose the system that runs them', (parent) => parent.dispose()],
+    ])('finishes a play whose sub emissions %s', (_name, change) => {
+        for (const mode of [SubParticleEmitMode.Birth, SubParticleEmitMode.Death]) {
+            stage = makeStage();
+            const child = spark({emissionBursts: [{...spark().emissionBursts[0], time: 0.4}], renderOrder: 1});
+            const parent = spark({startLife: new ConstantValue(0.1), looping: true, emissionOverTime: one});
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, mode));
+            const shared = share(parent, child);
+            const play = shared.play();
+            stage.run(8);
+            change(parent, child);
+            if (!parent.isDisposed) {
+                play.stop();
+            }
+            stage.run(60);
+            expect([play.isFinished, shared.activeCount]).toEqual([true, 0]);
+            // A system that is gone keeps no later play either.
+            const later = shared.play();
+            later.stop();
+            stage.run(60);
+            expect(later.isFinished).toBe(true);
+        }
+    });
 
     it('ends a play whose node, or a parent of it, is disposed, whenever it is', () => {
         const parent = new TransformNode('figure', stage.scene);
@@ -957,6 +1060,105 @@ describe('SharedEffect', () => {
         expect(kept.isFinished).toBe(false);
         // Nodes that are gone are not stood on again.
         expect(shared.play().root.isDisposed()).toBe(false);
+    });
+
+    it('finishes a play at once when what leaves nothing of it is outside an update', () => {
+        const system = spark({looping: true, startLife: one});
+        const shared = share(system);
+        const [cleared, disposed, unstarted, stopped] = [0, 1, 2, 3].map((x) => {
+            if (x === 2) {
+                stage.run(3);
+            }
+            return shared.play(at(x));
+        });
+        const over: EffectPlay[] = [];
+        for (const play of [cleared, disposed, unstarted, stopped]) {
+            play.onFinishedObservable.add((finished) => over.push(finished));
+        }
+        cleared.stop();
+        expect(over).toEqual([]);
+        cleared.clear();
+        disposed.root.dispose();
+        unstarted.stop();
+        expect(over).toEqual([cleared, disposed, unstarted]);
+        expect([shared.activeCount, system.particleNum]).toEqual([1, 0]);
+        // As a tab does that lies hidden, with the renderer never updated: nothing piles up.
+        const nodes = stage.scene.transformNodes.length;
+        for (let i = 0; i < 5; i++) {
+            const play = shared.play(at(i));
+            play.stop();
+            play.clear();
+        }
+        expect(stage.scene.transformNodes).toHaveLength(nodes);
+    });
+
+    it('gives everything back before it tells of the plays it drops, whatever a listener does', () => {
+        const system = spark({looping: true});
+        const shared = share(system);
+        const plays = [0, 1, 2].map((x) => shared.play(at(x)));
+        plays[0].onFinishedObservable.add(() => shared.play(at(5)));
+        stage.run(3);
+        expect(() => shared.dispose()).toThrow('disposed');
+        expect(plays.map((play) => play.isFinished)).toEqual([true, true, true]);
+        const effect = stage.scene.getTransformNodeByName('effect')!;
+        expect([system._isShared, system.particleNum, effect.isEnabled()]).toEqual([false, 0, true]);
+        expect(() => shared.dispose()).not.toThrow();
+    });
+
+    it('runs what waited for the end of an update once, though a listener throws', () => {
+        const long = spark({looping: true});
+        const short = spark({startLife: new ConstantValue(0.05), renderOrder: 1});
+        const shared = share(long, short);
+        shared.play().onFinishedObservable.add(() => shared.play());
+        short.addEventListener('particleDied', () => shared.dispose());
+        expect(() => stage.run(10)).toThrow('disposed');
+        expect(() => stage.run(10)).not.toThrow();
+        expect(long._isShared).toBe(false);
+    });
+
+    it('stands no play on a node disposed since its last one', () => {
+        const system = spark({startLife: new ConstantValue(0.05)});
+        const shared = share(system);
+        shared.play(at(3)).onFinishedObservable.add((play) => play.root.dispose());
+        stage.run(10);
+        const play = shared.play(at(7));
+        expect(play.root.isDisposed()).toBe(false);
+        stage.run(1);
+        expect(places(stage)[0][0]).toBe(7);
+    });
+
+    it('leaves a paused system paused', () => {
+        const system = spark();
+        const shared = share(system);
+        system.pause();
+        shared.play();
+        stage.run(3);
+        expect([system.paused, system.particleNum]).toEqual([true, 0]);
+        system.play();
+        stage.run(3);
+        expect(system.particleNum).toBe(1);
+    });
+
+    it('takes in how the effect is put together as each play starts, and its scaling mode at once', () => {
+        const system = spark({startLife: one, startSpeed: zero, scalingMode: 'local'});
+        const shared = share(system);
+        shared.play(at(0));
+        stage.run(70);
+        expect(shared.activeCount).toBe(0);
+        system.emitter.position.x = 5;
+        // One stands where the first did, the other anew.
+        shared.play(at(0));
+        shared.play({position: new Vector3(10, 0, 0), scaling: new Vector3(3, 3, 3)});
+        stage.run(1);
+        expect(places(stage).map(([x]) => x)).toEqual([5, 25]);
+        const sizes = (): number[] =>
+            drawn(stage)
+                .sort((a, b) => a[0] - b[0])
+                .map((row) => row[3]);
+        expect(sizes()).toEqual([1, 1]);
+        system.scalingMode = 'hierarchy';
+        stage.run(1);
+        expect(sizes()).toEqual([1, 3]);
     });
 
     it('gives the effect back as it was when disposed', () => {

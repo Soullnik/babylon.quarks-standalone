@@ -127,11 +127,15 @@ export interface EmitterShape {
     initialize(particle: Particle, emissionState: EmissionState): void;
     /** The shape's JSON. */
     toJSON(): ShapeJSON;
-    /**
-     * Advances the shape's own state (its arc sweep) by `delta` seconds; called once per step
-     * before emission.
-     */
+    /** Advances the shape's own state (its arc sweep) by `delta` seconds; called once per step. */
     update(system: IParticleSystem, delta: number): void;
+    /**
+     * Advances `emissionState.shapeProgress` as {@link update} does the shape's own state, for an
+     * emission that goes through the shape by itself: each play of a `SharedEffect` starts at the
+     * shape's start, whatever else plays. Called once per step for each. Without it a shape that
+     * changes with time goes on for a play from where it is for the others.
+     */
+    advance?(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
     /** A copy of the shape with the same settings. */
     clone(): EmitterShape;
     /**

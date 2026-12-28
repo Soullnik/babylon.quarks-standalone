@@ -5,10 +5,11 @@ import {
     ValueGenerator,
     ValueGeneratorFromJSON,
 } from '../functions';
-import {EmissionState, IParticleSystem} from '../IParticleSystem';
+import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {shellRadius} from '../util/MathUtil';
-import {EmitterMode, EmitterShape, getValueFromEmitterMode, ShapeJSON} from './EmitterUtil';
+import {ArcShape} from './ArcShape';
+import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
 /**
  * Interface representing the parameters for a circle emitter.
@@ -54,7 +55,7 @@ export interface CircleEmitterParameters {
 /**
  * a particle emitter that emits particles from a circle.
  */
-export class CircleEmitter implements EmitterShape {
+export class CircleEmitter extends ArcShape implements EmitterShape {
     /** Always `'circle'`. */
     type = 'circle';
     /** Radius of the circle. */
@@ -82,14 +83,8 @@ export class CircleEmitter implements EmitterShape {
     memory: GeneratorMemory;
     transform?: ShapeTransform;
 
-    private currentValue = 0;
-
-    reset(): void {
-        this.currentValue = 0;
-        this.memory.length = 0;
-    }
-
     constructor(parameters: CircleEmitterParameters = {}) {
+        super();
         this.radius = parameters.radius ?? 10;
         this.arc = parameters.arc ?? 2.0 * Math.PI;
         this.thickness = parameters.thickness ?? 1;
@@ -100,15 +95,9 @@ export class CircleEmitter implements EmitterShape {
         this.transform = parameters.transform;
     }
 
-    /** Advances the arc sweep by `delta` seconds in the `Loop` and `PingPong` modes. */
-    update(system: IParticleSystem, delta: number): void {
-        if (EmitterMode.Random === this.mode) return;
-        this.currentValue += this.speed.genValue(this.memory, system.emissionState.time / system.duration) * delta;
-    }
-
     /** Starts `p` on the circle, heading straight out at its start speed. */
     initialize(p: Particle, emissionState: EmissionState) {
-        const u = getValueFromEmitterMode(this.mode, this.currentValue, this.spread, emissionState);
+        const u = this.arcPoint(emissionState);
         const r = shellRadius(this.thickness, 2);
         const theta = u * this.arc;
         p.position.x = Math.cos(theta);

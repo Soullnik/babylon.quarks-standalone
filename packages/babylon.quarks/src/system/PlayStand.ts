@@ -1,10 +1,18 @@
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Node} from '@babylonjs/core/node';
-import {placeEffect, restTransformOf} from '../effectPlacement';
+import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from '../effectPlacement';
 import {ParticleEmitter} from '../ParticleEmitter';
 import type {ParticleSystem} from '../ParticleSystem';
 import {EmitterMatrix} from './emitterMatrix';
 import {PlayEmission} from './PlayEmission';
+import type {ScalingMode} from './types';
+
+interface Layer {
+    readonly system: ParticleSystem;
+    readonly emission: PlayEmission;
+    /** The scaling mode {@link emission} was last brought along in. */
+    mode?: ScalingMode;
+}
 
 /**
  * What one play of a `SharedEffect` stands on: nodes placed to each other as the effect's root and
@@ -13,9 +21,9 @@ import {PlayEmission} from './PlayEmission';
  */
 export class PlayStand {
     readonly root: TransformNode;
-    readonly layers: Array<{readonly system: ParticleSystem; readonly emission: PlayEmission}> = [];
-    /** The nodes under {@link root}, parents first. */
-    private readonly nodes: TransformNode[] = [];
+    readonly layers: Layer[] = [];
+    /** The nodes under {@link root}, parents first, each with the effect's `own` that it stands for. */
+    private readonly nodes: Array<{readonly node: TransformNode; readonly own: TransformNode}> = [];
     /** Of the world matrix of {@link root} the emissions were last brought to. */
     private flag = -1;
 
@@ -28,10 +36,19 @@ export class PlayStand {
         }
     }
 
+    /** Puts the root at `place`, from `rest`, and the nodes under it where the effect has its own now. */
+    place(place: EffectPlacement, rest: RestTransform): void {
+        placeEffect(this.root, place, rest);
+        for (const {node, own} of this.nodes) {
+            node.scalingDeterminant = own.scalingDeterminant;
+            placeEffect(node, {parent: node.parent}, restTransformOf(own));
+        }
+    }
+
     /** Brings the emissions to where the root, just placed, is. */
     start(): void {
         this.root.computeWorldMatrix(true);
-        for (const node of this.nodes) {
+        for (const {node} of this.nodes) {
             node.computeWorldMatrix(true);
         }
         this.flag = -1;
@@ -46,13 +63,16 @@ export class PlayStand {
         }
     }
 
-    /** Brings the emissions along when the root has moved. */
+    /** Brings along the emissions that the root, moved, or a scaling mode, changed, puts elsewhere. */
     follow(): void {
         const flag = this.root.getWorldMatrix().updateFlag;
-        if (flag !== this.flag) {
-            this.flag = flag;
-            for (const {system, emission} of this.layers) {
-                emission.follow(system.scalingMode);
+        const moved = flag !== this.flag;
+        this.flag = flag;
+        for (const layer of this.layers) {
+            const {scalingMode} = layer.system;
+            if (moved || scalingMode !== layer.mode) {
+                layer.mode = scalingMode;
+                layer.emission.follow(scalingMode);
             }
         }
     }
@@ -80,10 +100,9 @@ export class PlayStand {
         }
         const copy = new TransformNode(node.name, node.getScene());
         copy.doNotSerialize = true;
-        copy.scalingDeterminant = node.scalingDeterminant;
-        placeEffect(copy, {parent}, restTransformOf(node));
+        copy.parent = parent;
         const layers = this.layers.length;
-        const index = this.nodes.push(copy) - 1;
+        const index = this.nodes.push({node: copy, own: node}) - 1;
         this.copyLayer(node, copy, systems);
         for (const child of node.getChildren()) {
             this.copyUnder(child, copy, systems);

@@ -48,6 +48,12 @@ export interface EmissionState {
     inherit?: number;
     /** What the emission belongs to, when one system emits for several; see {@link Particle.play}. */
     play?: ParticlePlay;
+    /**
+     * How far through its shape the emission has got, when it keeps count of that itself: arcs swept
+     * by an `ArcShape`, or cells filled of a `Sequential` grid. Unset, the shape keeps count, for all
+     * the system emits.
+     */
+    shapeProgress?: number;
 }
 
 /** One of the plays of an effect a system emits for at once, when its host has it do so. */

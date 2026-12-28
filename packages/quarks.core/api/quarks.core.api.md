@@ -142,6 +142,18 @@ export interface ApplySequencesJSON extends BehaviorJSON {
 }
 
 // @public
+export abstract class ArcShape {
+    advance(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
+    protected arcPoint(emissionState: EmissionState): number;
+    abstract memory: GeneratorMemory;
+    abstract mode: EmitterMode;
+    reset(): void;
+    abstract speed: ValueGenerator | FunctionValueGenerator;
+    abstract spread: number;
+    update(system: IParticleSystem, delta: number): void;
+}
+
+// @public
 export class AxisAngleGenerator implements RotationGenerator {
     constructor(axis: Vector3Like, angle: FunctionValueGenerator | ValueGenerator);
     // (undocumented)
@@ -308,7 +320,7 @@ export interface ChangeEmitDirectionJSON extends BehaviorJSON {
 }
 
 // @public
-export class CircleEmitter implements EmitterShape {
+export class CircleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: CircleEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -317,8 +329,6 @@ export class CircleEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -326,7 +336,6 @@ export class CircleEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -516,7 +525,7 @@ export enum ConeEmitFrom {
 }
 
 // @public
-export class ConeEmitter implements EmitterShape {
+export class ConeEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: ConeEmitterParameters);
     angle: number;
     arc: number;
@@ -528,8 +537,6 @@ export class ConeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -537,7 +544,6 @@ export class ConeEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -712,7 +718,7 @@ export function degToRad(degrees: number): number;
 export function denormalize(value: number, array: number[]): number;
 
 // @public
-export class DonutEmitter implements EmitterShape {
+export class DonutEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: DonutEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -722,8 +728,6 @@ export class DonutEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -731,7 +735,6 @@ export class DonutEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -747,7 +750,7 @@ export interface DonutEmitterParameters {
 }
 
 // @public
-export class EdgeEmitter implements EmitterShape {
+export class EdgeEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: EdgeEmitterParameters);
     clone(): EmitterShape;
     static fromJSON(json: ShapeJSON): EdgeEmitter;
@@ -755,15 +758,12 @@ export class EdgeEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     toJSON(): ShapeJSON;
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -787,6 +787,7 @@ export interface EmissionState {
     particle?: Particle;
     play?: ParticlePlay;
     previousWorldPos?: Vector3;
+    shapeProgress?: number;
     time: number;
     travelDistance: number;
     waitEmiting: number;
@@ -869,6 +870,7 @@ export enum EmitterMode {
 
 // @public
 export interface EmitterShape {
+    advance?(emissionState: EmissionState, system: IParticleSystem, delta: number): void;
     clone(): EmitterShape;
     initialize(particle: Particle, emissionState: EmissionState): void;
     reset?(): void;
@@ -1230,7 +1232,7 @@ export class GridEmitter implements EmitterShape {
     column: number;
     static fromJSON(json: ShapeJSON): GridEmitter;
     height: number;
-    initialize(p: Particle): void;
+    initialize(p: Particle, emissionState?: EmissionState): void;
     reset(): void;
     row: number;
     sampling: GridSampling;
@@ -1259,7 +1261,7 @@ export enum GridSampling {
 }
 
 // @public
-export class HemisphereEmitter implements EmitterShape {
+export class HemisphereEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: HemisphereEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -1268,8 +1270,6 @@ export class HemisphereEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -1277,7 +1277,6 @@ export class HemisphereEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
@@ -2140,7 +2139,7 @@ export function readFormat<T>(options: FormatReadOptions, read: () => T): T;
 export function readFormatPart<T>(segment: string, read: () => T): T;
 
 // @public
-export class RectangleEmitter implements EmitterShape {
+export class RectangleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: RectangleEmitterParameters);
     clone(): EmitterShape;
     static fromJSON(json: ShapeJSON): RectangleEmitter;
@@ -2148,8 +2147,6 @@ export class RectangleEmitter implements EmitterShape {
     initialize(p: Particle, emissionState: EmissionState): void;
     memory: GeneratorMemory;
     mode: EmitterMode;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -2157,7 +2154,6 @@ export class RectangleEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
     width: number;
 }
 
@@ -2492,7 +2488,7 @@ export interface SpeedOverLifeJSON extends BehaviorJSON {
 }
 
 // @public
-export class SphereEmitter implements EmitterShape {
+export class SphereEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: SphereEmitterParameters);
     arc: number;
     clone(): EmitterShape;
@@ -2501,8 +2497,6 @@ export class SphereEmitter implements EmitterShape {
     memory: GeneratorMemory;
     mode: EmitterMode;
     radius: number;
-    // (undocumented)
-    reset(): void;
     speed: ValueGenerator | FunctionValueGenerator;
     spread: number;
     thickness: number;
@@ -2510,7 +2504,6 @@ export class SphereEmitter implements EmitterShape {
     // (undocumented)
     transform?: ShapeTransform;
     type: string;
-    update(system: IParticleSystem, delta: number): void;
 }
 
 // @public
