@@ -44,7 +44,7 @@ export class SimulationHost {
      * takes a new start after it, or another target in between.
      */
     private broken = false;
-    /** The system had played on the CPU before it moved to {@link simulation}. */
+    /** The system had particles on the CPU, or was done, before it moved to {@link simulation}. */
     private playedBefore = false;
     /** The emission as a call left it that starting over is not to undo, or undefined after none. */
     private replaysFrom: EmissionState | undefined;
@@ -290,13 +290,16 @@ export class SimulationHost {
     /** Runs the system on the GPU from here on. */
     private move(simulation: GpuSimulation): void {
         const {system} = this;
-        this.playedBefore =
-            system.time > 0 || system.finishedEventFired || system.isEmitEnded || system.particleNum > 0;
+        this.playedBefore = system.finishedEventFired || system.isEmitEnded || system.particleNum > 0;
         this.replaysFrom = undefined;
         this.next = undefined;
         this.reasons = NONE;
         this.tells = false;
         this.simulation = simulation;
+        if (system.time > 0) {
+            // It had begun, with nothing to see yet: only what it does from here on is played again.
+            this.steered();
+        }
         system._unseenEmits.clear();
         this.moved();
     }

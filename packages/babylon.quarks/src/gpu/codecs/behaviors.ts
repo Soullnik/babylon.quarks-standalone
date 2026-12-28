@@ -792,25 +792,31 @@ p.turn = next;
 ${last} = turned - vec4f(0.0, 0.0, 0.0, 1.0);`);
 }
 
+/** A look's colour from a gradient's, a vector expression; none of a channel below 0, as `tintByStartColor` has it. */
+const tint = (color: string) => `color = max(${color} * p.startColor, vec4f(0.0));`;
+
+/** A look's size from a curve's, a vector expression; none where it is below 0, as `scaleStartSize` has it. */
+const scale = (size: string) => `size = p.startSize * max(${size}, vec3f(0.0));`;
+
 function colorOverLife(behavior: ColorOverLife, {program}: CodecContext): void {
-    program.color = `color = ${colorCode(program, program.update, () => behavior.color)('t')} * p.startColor;`;
+    program.color = tint(colorCode(program, program.update, () => behavior.color)('t'));
 }
 
 function colorBySpeed(behavior: ColorBySpeed, context: CodecContext): void {
     const fraction = drawnSpeedFraction(context, behavior);
     const color = colorCode(context.program, context.program.update, () => behavior.color);
-    context.program.color = `color = ${color(fraction)} * p.startColor;`;
+    context.program.color = tint(color(fraction));
 }
 
 function sizeOverLife(behavior: SizeOverLife, {program}: CodecContext): void {
-    program.size = `size = p.startSize * ${sizeCode(program, program.update, () => behavior.size)('t')};`;
+    program.size = scale(sizeCode(program, program.update, () => behavior.size)('t'));
     program.growth = () => largestOverLife(behavior.size);
 }
 
 function sizeBySpeed(behavior: SizeBySpeed, context: CodecContext): void {
     const fraction = drawnSpeedFraction(context, behavior);
     const size = sizeCode(context.program, context.program.update, () => behavior.size);
-    context.program.size = `let fraction = ${fraction};\nsize = p.startSize * ${size('fraction')};`;
+    context.program.size = `let fraction = ${fraction};\n${scale(size('fraction'))}`;
     context.program.growth = () => largestOverLife(behavior.size);
 }
 

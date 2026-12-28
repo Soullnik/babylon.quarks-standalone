@@ -119,6 +119,9 @@ p.position = way * (${radius} * ${radius2(context, shape)});`;
 /** Cosine of the widest tilt a cone's volume is laid out at; ConeEmitter's MIN_VOLUME_COS. */
 const MIN_VOLUME_COS = 0.017452406437283376;
 
+/** The cone's half angle, as it is used: ConeEmitter holds it within a quarter turn. */
+const opening = ({angle}: ConeEmitter) => Math.min(Math.max(angle, 0), Math.PI / 2);
+
 const volumeLength = ({length}: ConeEmitter) => (Number.isFinite(length) ? Math.max(0, length) : 0);
 
 function cone(shape: ConeEmitter, context: ShapeContext): string {
@@ -128,7 +131,7 @@ function cone(shape: ConeEmitter, context: ShapeContext): string {
     const code = [around(context, shape)];
     const radius = number(context, () => Math.max(0, shape.radius));
     // The slope of the outermost direction: a square of it still fits a 32-bit float at 90 degrees.
-    const slope = number(context, () => Math.tan(Math.min(Math.max(shape.angle, 0), Math.PI / 2)));
+    const slope = number(context, () => Math.tan(opening(shape)));
     code.push(`let reach = ${radius2(context, shape)};
 let lean = reach * ${slope};
 let straight = 1.0 / sqrt(1.0 + lean * lean);
@@ -327,7 +330,7 @@ const SHAPES: ReadonlyArray<[new (...args: never[]) => EmitterShape, ShapeCodec<
             reach: (shape: ConeEmitter) =>
                 byRadius(shape) +
                 (shape.emitFrom === ConeEmitFrom.Volume
-                    ? volumeLength(shape) / Math.max(Math.cos(shape.angle), MIN_VOLUME_COS)
+                    ? volumeLength(shape) / Math.max(Math.cos(opening(shape)), MIN_VOLUME_COS)
                     : 0),
         },
     ],

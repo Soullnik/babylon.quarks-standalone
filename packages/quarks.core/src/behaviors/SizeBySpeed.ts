@@ -7,6 +7,7 @@ import {
 } from '../functions';
 import type {IntervalValueJSON, ValueGeneratorJSON, Vector3GeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {scaleStartSize} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {speedFraction} from './speedFraction';
 
@@ -43,11 +44,11 @@ export class SizeBySpeed implements Behavior {
     update(particle: Particle): void {
         const t = speedFraction(particle, this.speedRange);
         if (this.size instanceof Vector3Function) {
-            this.size.genValue(particle.memory, particle.size, t).multiply(particle.startSize);
+            const scale = this.size.genValue(particle.memory, particle.size, t);
+            scaleStartSize(particle, scale.x, scale.y, scale.z);
         } else {
-            particle.size
-                .copy(particle.startSize)
-                .multiplyScalar((this.size as FunctionValueGenerator).genValue(particle.memory, t));
+            const scale = (this.size as FunctionValueGenerator).genValue(particle.memory, t);
+            scaleStartSize(particle, scale, scale, scale);
         }
     }
 

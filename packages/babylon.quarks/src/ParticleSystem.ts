@@ -439,18 +439,20 @@ export class ParticleSystem implements IParticleSystem {
      * Can be changed at any time; the particles alive when the system moves are dropped. Behaviors,
      * shapes and generators can be swapped and edited there as on the CPU, and the particles alive
      * go on with the new ones; only a ring buffer that starts or ends (see
-     * {@link RingBufferMode}) drops them. Other types than before compile new shaders, for which the
-     * particles stand still for a few frames, or are out of sight if a render setting changed what is
-     * drawn of each. To change one every frame, edit it in place rather than replace it: a new object
+     * {@link RingBufferMode}) drops them, or an edit that has each take more memory when the system
+     * is too large for the GPU's buffers then. Other types than before compile new shaders, for which
+     * the particles stand still for a few frames, or are out of sight if a render setting changed what
+     * is drawn of each. To change one every frame, edit it in place rather than replace it: a new object
      * has the shaders written, if not compiled, again. A speed of `VelocityOverLife` or an amount of
      * `Noise` that leaves 0 compiles others too, so animate it from a tiny value.
      *
      * While the first shaders compile the system runs unseen, for about a second at most; then it
      * stands still until they are there, and emits nothing, not from {@link emitParticles} or a
      * parent system either. A prewarmed system does so from the start. Should they not compile, it
-     * plays on the CPU: anew when nothing of it had been seen, but for what {@link clear},
-     * {@link endEmit} or a set {@link time} did to it meanwhile.
-     * {@link BatchedRenderer.warmUp} compiles them ahead.
+     * plays on the CPU: anew when nothing of it had been seen or, if {@link clear},
+     * {@link endEmit} or a set {@link time} changed it meanwhile, on from there without the
+     * particles of its own emission; what {@link emitParticles} had given it since the last
+     * {@link clear} is emitted again. {@link BatchedRenderer.warmUp} compiles them ahead.
      *
      * It is a choice of the host, not a part of the effect, and is not saved in the effect JSON;
      * `clone()` copies it.

@@ -130,7 +130,10 @@ describe('the turn of the last step, which the renderer carries a particle on al
         run(system);
         expect(turnOf(system)).toBeGreaterThan(0.02);
         system.clear();
+        // Nor does a behavior set the newborn's.
+        system.behaviors = [force()];
         system.emitParticles(1);
+        expect(system.particleNum).toBe(1);
         expect(turnOf(system)).toBe(0);
         system.dispose();
     });

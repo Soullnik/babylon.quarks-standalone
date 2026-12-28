@@ -29,7 +29,8 @@ and the package's version moves in lockstep with `quarks.core`.
     over. On the GPU its settings, curves and behaviors can be edited while it plays, as on the CPU,
     and the particles alive go on with the new ones, except that switching a ring buffer on or off,
     by `ringBufferMode` or by giving or taking away `maxParticles`, drops them, as does an edit that
-    brings something a GPU cannot do. An edit that needs another shader has them stand still for the
+    brings something a GPU cannot do, or has each particle take more memory when the system is too
+    large for the device's buffers then. An edit that needs another shader has them stand still for the
     few frames it compiles; a render setting that changes what is drawn of each has them out of sight
     for as long.
   - On the GPU `particles` is empty and `particleNum` still exact, except that a particle ended early
@@ -70,6 +71,19 @@ and the package's version moves in lockstep with `quarks.core`.
   drifted away from where the noise puts it. Each now has its own, and a `Noise` that is replaced by
   another while the system plays hands it on, so the particles do not jump. Nor do those born while a
   `Noise` was out of the list when it is put back.
+
+- **A size or colour curve that dips below 0 is 0 there.** `SizeOverLife`, `SizeBySpeed`,
+  `ColorOverLife` and `ColorBySpeed` wrote what the curve said. A size on the other side of 0 than the
+  start size turned the sprite inside out, or swapped the edges of a swept trail, and a colour below 0
+  darkened an HDR target; for a sprite only on a frame that ended exactly on a simulation step, as it
+  was cut at 0 between two.
+
+- **A size below 0 that is meant is drawn between two simulation steps too.** A particle mirrored by a
+  negative start size, or by a behavior of your own, was only drawn on frames that ended exactly on a
+  step, once any behavior set its size.
+
+- **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
+  particles went on hitting the last ones and a physics resolver was never asked.
 
 - **A stretched billboard with `OrbitOverLife` points and stretches along its way round.** The
   compiled pass that runs the behaviors turned the particle without adding the turn to its

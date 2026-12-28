@@ -420,20 +420,32 @@ export class GpuSimulation {
         const {program} = this;
         const {particleWords, instanceWords} = program;
         const most = this.mostSlots(device);
-        if (kept !== undefined && this.slots.size > most) {
-            // Each takes more now than the device has for as many.
-            kept.particles.dispose();
-            if (kept.instances !== undefined) {
-                this.disposeInstances(kept.instances);
+        if (kept !== undefined && !program.ring && this.slots.size > most) {
+            // Each takes more now, and the device has room for fewer; fitRing() sees to a ring buffer.
+            // Only free slots can go: which particles of a run still live is known on the GPU alone.
+            this.slots.expire(this.committedSteps - 1);
+            if (!this.slots.shrink(most)) {
+                if (this.live > 0) {
+                    console.warn(
+                        `[babylon.quarks] "${this.system.emitter.name}" was edited so that each particle takes more ` +
+                            `memory. This GPU's buffers now have ${most} places, and its ${this.live} particles are ` +
+                            'spread over more: they are dropped. Request larger limits from the engine, or set ' +
+                            'maxParticles.'
+                    );
+                }
+                kept.particles.dispose();
+                if (kept.instances !== undefined) {
+                    this.disposeInstances(kept.instances);
+                }
+                kept = undefined;
+                this.clear();
             }
-            kept = undefined;
-            this.clear();
         }
         if (kept === undefined) {
             const wanted = Math.min(Math.max(MIN_CAPACITY, Math.ceil(this.expected)), MOST_AT_START);
             this.slots = new SlotAllocator(Math.max(1, Math.min(wanted, program.ring ? this.ringLimit(most) : most)));
         }
-        const capacity = this.slots.size;
+        const capacity = Math.min(this.slots.size, most);
         const emitBindings: Record<string, number> = {particles: BINDINGS.particles, frame: BINDINGS.frame};
         const updateBindings: Record<string, number> = {...emitBindings, instances: BINDINGS.instances};
         if (program.emitReadsTables) {
@@ -1029,8 +1041,8 @@ export class GpuSimulation {
         if (!this.warnedFull) {
             this.warnedFull = true;
             console.warn(
-                `[babylon.quarks] "${this.system.emitter.name}" has ${capacity} particles, as many as this GPU's ` +
-                    `buffers hold; ${
+                `[babylon.quarks] "${this.system.emitter.name}" takes all ${capacity} places that this GPU's buffers ` +
+                    `have for its particles; ${
                         this.program.ring
                             ? 'the oldest are replaced sooner than maxParticles says'
                             : 'more are not spawned'
@@ -1058,6 +1070,10 @@ export class GpuSimulation {
         const most = this.mostSlots(resources.device);
         if (most < this.system.maxParticles! && this.ringLive >= most) {
             this.warnFull(most);
+        }
+        if (this.ringLive > most) {
+            // Counted before the device was known, or as many as fitted before an edit: also with
+            // maxParticles lowered since, which the count follows on the next step only.
             this.system.liveCount = this.ringLive = most;
         }
         const {waiting, ringSlots: held} = this;

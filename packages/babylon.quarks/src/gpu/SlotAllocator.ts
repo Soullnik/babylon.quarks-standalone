@@ -57,6 +57,23 @@ export class SlotAllocator {
         this.release(start, capacity - start);
     }
 
+    /** Takes the slots from `capacity` on off the buffer. False, with nothing changed, while one is in use. */
+    shrink(capacity: number): boolean {
+        const {end, free} = this;
+        if (end > capacity) {
+            return false;
+        }
+        if (capacity < this.capacity) {
+            // The free run at the end, which is there as the last slot is free.
+            free.length -= 2;
+            if (end < capacity) {
+                free.push(end, capacity);
+            }
+            this.capacity = capacity;
+        }
+        return true;
+    }
+
     /**
      * Takes up to `count` slots in one run, held until step `until`, and returns where the run
      * starts, with its length in {@link taken}. Fewer than asked for when the lowest free run is

@@ -240,6 +240,7 @@ export class ApplyCollision implements Behavior {
 
     frameUpdate(delta: number): void {
         if (this.planes.length === 0) {
+            this._simPlanes.length = 0;
             return;
         }
         if (this.ps !== undefined && this.ps.worldSpace) {

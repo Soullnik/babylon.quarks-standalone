@@ -3,9 +3,12 @@ import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyForce,
     AxisAngleGenerator,
+    Behavior,
     Bezier,
+    ColorOverLife,
     ConstantColor,
     ConstantValue,
+    Gradient,
     OrbitOverLife,
     PiecewiseBezier,
     PointEmitter,
@@ -14,6 +17,7 @@ import {
     RotationOverLife,
     SizeOverLife,
     TrailParticle,
+    Vector3Function,
     Vector4,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -254,6 +258,98 @@ describe('render-time smoothness', () => {
         const frozen = changes.filter((c) => c < 1e-6).length;
         expect(frozen).toBe(0);
         renderer.dispose();
+    });
+
+    /** The ways an instance's size and colour are written: whether in world space, and whether by a sub emitter. */
+    const PATHS: Array<[string, boolean, boolean]> = [
+        ['a system of its own in world space', true, false],
+        ['a system of its own in local space', false, false],
+        ['a sub emitter', false, true],
+    ];
+
+    /**
+     * Plays a system of one particle that lives 1 s, on frames that end on a step and on frames that
+     * end between two, and has `check` look at the size and the red drawn after so many seconds, or
+     * on every frame.
+     */
+    function drawnOverLife(
+        system: ParticleSystem,
+        sub: boolean,
+        check: (at: (life: number) => number[], drawn: number[][]) => void
+    ) {
+        const renderer = new BatchedRenderer('smoothness-below-zero', scene);
+        renderer.addSystem(system);
+        system.play();
+        const batch = renderer.batches[0] as unknown as {sizeBuffer: Float32Array; colorBuffer: Float32Array};
+        for (const delta of [1 / 60, 1 / 73, 1 / 144]) {
+            system.onlyUsedByOther = false;
+            system.restart();
+            const drawn: number[][] = [];
+            for (let time = 0; time < 1; time += delta) {
+                renderer.update(delta);
+                drawn.push([...batch.sizeBuffer.subarray(0, 3), batch.colorBuffer[0]]);
+                if (system.particleNum > 0) {
+                    // Written particle by particle from the next frame on.
+                    system.onlyUsedByOther = sub;
+                }
+            }
+            check((life) => drawn[Math.round(life / delta)].map((x) => x + 0), drawn);
+        }
+        renderer.dispose();
+    }
+
+    it.each(PATHS)(
+        'draws %s with no size and no colour below 0, whenever the frame falls',
+        (_name, worldSpace, sub) => {
+            const system = makeSystem(worldSpace);
+            system.startLife = new ConstantValue(1);
+            // Mirrored on purpose along x, which a particle does not take into world space.
+            system.startSize = new Vector3Function(new ConstantValue(-2), new ConstantValue(2), new ConstantValue(2));
+            const colour = new Gradient(
+                [
+                    [new QVector3(1, 1, 1), 0],
+                    [new QVector3(-1, 1, 1), 1],
+                ],
+                [[1, 0]]
+            );
+            system.behaviors.push(
+                new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, -1, 0), 0]])),
+                new ColorOverLife(colour)
+            );
+            drawnOverLife(system, sub, (at, drawn) => {
+                // Not on the frame either on which the last step points past 0.
+                expect(Math.min(...drawn.map(([, y, , red]) => Math.min(y, red)))).toBe(0);
+                expect(at(0.2)[1]).toBeGreaterThan(0.5);
+                expect(at(0.2)[0]).toBeCloseTo(at(0.2)[1] * (worldSpace ? 1 : -1), 5);
+                expect(at(0.75)).toEqual([0, 0, 0, 0]);
+            });
+        }
+    );
+
+    it.each(PATHS)('draws %s as a custom behavior has it, below 0 or not', (_name, worldSpace, sub) => {
+        const system = makeSystem(worldSpace);
+        system.startLife = new ConstantValue(1);
+        // A sheet that turns over: its start size says nothing of which way round it is.
+        const sheet: Behavior = {
+            type: 'Sheet',
+            initialize: () => {},
+            update: (particle) => {
+                particle.size.set(Math.cos(6 * particle.age), -1, 1);
+                particle.color.x = -0.5;
+            },
+            frameUpdate: () => {},
+            reset: () => {},
+            clone: () => sheet,
+            toJSON: () => ({type: 'Sheet'}),
+        };
+        system.behaviors.push(sheet);
+        drawnOverLife(system, sub, (at) => {
+            for (const life of [0.1, 0.5, 0.9]) {
+                const [x, y, z, red] = at(life);
+                expect(Math.abs(x - Math.cos(6 * life))).toBeLessThan(0.15);
+                expect([y, z, red]).toEqual([-1, 1, -0.5]);
+            }
+        });
     });
 
     it('does not flash startSize for newborns when residual is negative', () => {

@@ -197,12 +197,15 @@ they had been there from the start. If that takes longer than about a second, th
 until they have, and a prewarmed one does from the start: its clock and bursts wait, and what
 `emitParticles()` or a parent system would give it meanwhile is not emitted. `warmUp()` compiles them
 ahead with the other shaders and avoids both. Should they not compile at all, the system plays on the
-CPU, from its start if nothing of it had been seen.
+CPU, from its start if nothing of it had been seen. One that `endEmit()`, `clear()` or a set `time`
+changed meanwhile goes on from there instead, without the particles of its own emission; what
+`emitParticles()` had given it since the last `clear()` is emitted again.
 
 Everything about the system can be edited while it plays, and the particles alive go on with it, with
-two exceptions that drop them: a ring buffer that starts or ends (`ringBufferMode` turned on or off,
-or `maxParticles` set or cleared with one on), and an edit that brings something from the table below,
-which moves the system to the CPU.
+three exceptions that drop them: a ring buffer that starts or ends (`ringBufferMode` turned on or off,
+or `maxParticles` set or cleared with one on), an edit that brings something from the table below,
+which moves the system to the CPU, and one that has each particle take more memory when the system is
+too large for the device then ([a limit from the device](#what-differs)).
 
 Numbers and curves edited in place cost nothing. A behavior, shape or generator put in the place of
 another has the shaders written again, and a kind that was not there before has them compiled, which
@@ -289,8 +292,11 @@ not.
   it looks at the end of its life, where the CPU holds it as it looked just before the hit.
 - **A limit from the device.** A system holds as many particles as fit in one of the device's
   buffers: about a million with the default limits, more or fewer by how much its behaviors keep for
-  each. A full system logs a warning and spawns no more or, with a ring buffer, replaces its oldest
-  particles sooner than `maxParticles` says.
+  each. Particles born together keep their places until the last of them has died, so with lives of
+  different lengths fewer are alive than that. A full system logs a warning and spawns no more or, with
+  a ring buffer, replaces its oldest particles sooner than `maxParticles` says. A behavior added to one
+  that is, or shortly before was, nearly full can leave fewer places than its particles are spread
+  over: a ring buffer keeps its newest, any other system starts over empty, with a warning.
   `new WebGPUEngine(canvas, {setMaximumLimits: true})` asks for all the adapter has.
 
 The [GPU Simulation demo](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html?engine=webgpu#GpuSimulationDemo) is a galaxy of 300,000 stars; the [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html?engine=webgpu) compares both targets with Babylon's own particle systems.
