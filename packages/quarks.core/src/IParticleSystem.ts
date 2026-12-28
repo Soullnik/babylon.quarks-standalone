@@ -46,6 +46,14 @@ export interface EmissionState {
     particle?: Particle;
     /** Bit mask of the parent's properties the spawned particles take, see `SubEmitterInheritMask`. */
     inherit?: number;
+    /** What the emission belongs to, when one system emits for several; see {@link Particle.play}. */
+    play?: ParticlePlay;
+}
+
+/** One of the plays of an effect a system emits for at once, when its host has it do so. */
+export interface ParticlePlay {
+    /** Its particles alive and its sub emissions with more to come, which add and take themselves away. */
+    alive: number;
 }
 
 /** A texture or geometry a renderer stores in {@link JsonMetaData}; its shape is the renderer's. */

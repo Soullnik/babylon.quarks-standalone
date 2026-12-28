@@ -1,4 +1,4 @@
-import {EmissionState, IEmitter, IParticleSystem} from '../IParticleSystem';
+import {EmissionState, IEmitter, IParticleSystem, ParticlePlay} from '../IParticleSystem';
 import {Matrix4, Quaternion, Vector3} from '../math';
 import {Particle, SpriteParticle} from '../Particle';
 import {ONE_VEC3, Z_VEC3} from '../util/MathUtil';
@@ -40,6 +40,8 @@ interface SubEmissionState extends EmissionState {
      * the next particle, but the emission stays where it died and inherits what it was.
      */
     ghost?: SpriteParticle;
+    /** Whether it is counted in the `alive` of its play. */
+    counted: boolean;
 }
 
 /** A parent particle property sub emitted particles can take over (Unity's sub emitter Inherit). */
@@ -246,6 +248,8 @@ export class EmitSubParticleSystem implements Behavior {
                       serial: undefined,
                       endsWithParent: false,
                       previousWorldPos: undefined,
+                      play: undefined,
+                      counted: false,
                   };
         state.burstParticleCount = 0;
         state.burstParticleIndex = 0;
@@ -255,6 +259,8 @@ export class EmitSubParticleSystem implements Behavior {
         state.time = 0;
         state.waitEmiting = 0;
         state.travelDistance = 0;
+        state.play = particle.play;
+        this.countInPlay(state, true);
         if (this.mode === SubParticleEmitMode.Death) {
             state.particle = EmitSubParticleSystem.copyInto((state.ghost ??= new SpriteParticle()), particle);
             state.serial = undefined;
@@ -315,9 +321,19 @@ export class EmitSubParticleSystem implements Behavior {
                 subEmissionState.particle = undefined;
             }
             target.emit(delta, subEmissionState, subEmissionState.matrix);
+            if (subEmissionState.play !== undefined) {
+                this.countInPlay(subEmissionState, target.hasPendingEmission(subEmissionState));
+            }
         }
         if (this.endingFrames.size > 0) {
             this.endCarried();
+        }
+    }
+
+    private countInPlay(state: SubEmissionState, pending: boolean): void {
+        if (state.play !== undefined && state.counted !== pending) {
+            state.counted = pending;
+            state.play.alive += pending ? 1 : -1;
         }
     }
 
@@ -325,6 +341,8 @@ export class EmitSubParticleSystem implements Behavior {
     private finishEmission(index: number): void {
         const finished = this.subEmissions[index];
         finished.particle = undefined;
+        this.countInPlay(finished, false);
+        finished.play = undefined;
         // Local-space particles of the child share this matrix so that they follow the parent; the
         // ones that outlive the emission keep it where the parent last was, and the next emission
         // gets a matrix of its own.
@@ -408,15 +426,15 @@ export class EmitSubParticleSystem implements Behavior {
     /**
      * Drops the emissions still running, as when the parent system restarts or stops: a Death
      * emission would otherwise keep emitting where a particle of the last play died.
+     *
+     * @param play - Only those of this play's particles, see {@link Particle.play}; all by default.
      */
-    clearEmissions(): void {
-        for (const state of this.subEmissions) {
-            state.particle = undefined;
-            // As finishEmission: what the emission laid keeps the frame, the next one gets another.
-            state.matrix = new Matrix4();
-            this.spareEmissions.push(state);
+    clearEmissions(play?: ParticlePlay): void {
+        for (let i = this.subEmissions.length - 1; i >= 0; i--) {
+            if (play === undefined || this.subEmissions[i].play === play) {
+                this.finishEmission(i);
+            }
         }
-        this.subEmissions.length = 0;
     }
 
     /** Copies what a sub emission reads from its parent: where it is, how it moves and what it inherits. */
@@ -476,7 +494,8 @@ export class EmitSubParticleSystem implements Behavior {
             m.compose(particle.position, rotation, ONE_VEC3);
         }
         if (!this.particleSystem.worldSpace) {
-            m.multiplyMatrices(this.particleSystem.emitter.matrixWorld, m);
+            // A parent sub emitted itself, or of a shared effect's play, lives in a frame of its own.
+            m.multiplyMatrices(particle.parentMatrix ?? this.particleSystem.emitter.matrixWorld, m);
         }
     }
 }

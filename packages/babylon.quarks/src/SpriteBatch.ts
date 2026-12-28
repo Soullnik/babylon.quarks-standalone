@@ -943,6 +943,9 @@ export class SpriteBatch extends VFXBatch {
             const scale = this.vector3_;
             const systemWorldSpace = system.worldSpace;
             const emitterMatrix = system.emitter.matrixWorld;
+            // Particles only carry their own parent transform when the system
+            // emits through another one, or for the plays of a shared effect.
+            const ownFrames = (system as ParticleSystem)._ownFrames === true;
             // Whether a mesh's rotation is measured in the emitter's axes (see RenderAlignment):
             // always for 'local', and for 'simulation' when the system simulates in local space.
             // 'world' and 'view' write the particle's own turn; the shader turns 'view' to the camera.
@@ -978,7 +981,7 @@ export class SpriteBatch extends VFXBatch {
             const mirrorsMeshes =
                 isMeshRender &&
                 turnsWithEmitter &&
-                system.onlyUsedByOther !== true &&
+                !ownFrames &&
                 (system.emitter as {mirrored?: boolean}).mirrored === true;
             const absScaleX = Math.abs(scale.x);
             const absScaleY = Math.abs(scale.y);
@@ -1018,10 +1021,9 @@ export class SpriteBatch extends VFXBatch {
             // transform can be copied as one range instead of gathered.
             const store = system.store;
             const copiedColor = store !== undefined;
-            // Particles only carry their own parent transform when the system
-            // emits through another one; otherwise the whole range shares the
+            // Without a frame of their own to be laid by, the whole range shares the
             // emitter's matrix and can be transformed in place after the copy.
-            const sharedTransform = store !== undefined && system.onlyUsedByOther !== true;
+            const sharedTransform = store !== undefined && (!ownFrames || (systemWorldSpace && !turnsWithEmitter));
             // The simulation runs on a fixed step that the display does not
             // share, so the last step is usually in the past by the time the
             // frame is drawn. Continuing the motion that step produced puts each
@@ -1318,6 +1320,9 @@ export class SpriteBatch extends VFXBatch {
                         this.velocityBuffer[vi + 2] = vel.z * speedFactor;
                         this.velocityBuffer[vi + 3] = lengthFactor;
                     }
+                }
+                if (ownFrames && !systemWorldSpace) {
+                    this.measureOwnFrames(system as ParticleSystem, firstIndex, index);
                 }
             }
 
@@ -1690,6 +1695,35 @@ export class SpriteBatch extends VFXBatch {
                 target[o + k] = m[k];
             }
         }
+    }
+
+    /**
+     * Records the world box of the particles just written from instance `first` to `end`, each
+     * brought there by a frame of its own: the store holds them each in its frame, so their system
+     * cannot.
+     */
+    private measureOwnFrames(system: ParticleSystem, first: number, end: number): void {
+        const {particles} = system;
+        const offsets = this.offsetBuffer;
+        const min = this.boundsMin_.set(Infinity, Infinity, Infinity);
+        const max = this.boundsMax_.set(-Infinity, -Infinity, -Infinity);
+        let scale = 0;
+        let last: Matrix4 | null = null;
+        for (let i = first, o = first * 3; i < end; i++, o += 3) {
+            min.x = Math.min(min.x, offsets[o]);
+            min.y = Math.min(min.y, offsets[o + 1]);
+            min.z = Math.min(min.z, offsets[o + 2]);
+            max.x = Math.max(max.x, offsets[o]);
+            max.y = Math.max(max.y, offsets[o + 1]);
+            max.z = Math.max(max.z, offsets[o + 2]);
+            const frame = particles[i - first].parentMatrix ?? system.emitter.matrixWorld;
+            if (frame !== last) {
+                last = frame;
+                const axes = this.frameScale(frame);
+                scale = Math.max(scale, axes.x, axes.y, axes.z);
+            }
+        }
+        system._setFramesBounds(min, max, scale);
     }
 
     /** The unsigned lengths of a parent frame's axes, as an emitter's scale is read. */

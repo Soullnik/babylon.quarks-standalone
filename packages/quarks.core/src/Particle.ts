@@ -1,5 +1,5 @@
 import {GeneratorMemory} from './functions';
-import {EmissionState} from './IParticleSystem';
+import {EmissionState, ParticlePlay} from './IParticleSystem';
 import {Matrix4, Quaternion, QuaternionView, Vector3, Vector3View, Vector4, Vector4View} from './math';
 import {ParticleStore} from './ParticleStore';
 
@@ -131,6 +131,11 @@ export interface Particle extends IParticle {
      */
     parentMatrix?: Matrix4;
     /**
+     * What the particle was emitted for, when one system emits for several plays of an effect at
+     * once, until it dies; a sub emission hands its parent's on.
+     */
+    play?: ParticlePlay;
+    /**
      * Initial speed of the particle.
      * @type {number}
      */
@@ -254,6 +259,8 @@ export class SpriteParticle implements Particle {
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;
+    /** See {@link Particle.play}. */
+    play?: ParticlePlay;
     /** See {@link Particle.serial}. */
     serial?: number;
     /**
@@ -590,6 +597,8 @@ export class TrailParticle implements Particle {
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;
+    /** See {@link Particle.play}. */
+    play?: ParticlePlay;
     /** See {@link Particle.serial}. */
     serial?: number;
     /**

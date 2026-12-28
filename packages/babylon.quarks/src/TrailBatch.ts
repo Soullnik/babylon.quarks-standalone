@@ -957,7 +957,8 @@ export class TrailBatch extends VFXBatch {
                     colors[o + 3] *= tint.a;
                 }
             }
-            this.measureSystemBounds(system as ParticleSystem, firstVertex, index, !samplesInWorld);
+            const followsEmitter = !samplesInWorld && !(system as ParticleSystem)._ownFrames;
+            this.measureSystemBounds(system as ParticleSystem, firstVertex, index, followsEmitter);
         }
         systemVertices[visibleSystems.length] = index;
         systemTriangles[visibleSystems.length] = triangles;

@@ -16,14 +16,15 @@ import {
     EmitterShape,
     FunctionColorGenerator,
     FunctionValueGenerator,
+    GeneratorMemory,
     IParticleSystem,
     Matrix3,
     Matrix4,
     Particle,
+    ParticlePlay,
     ParticleStore,
     ParticleSystemEvent,
     ParticleSystemEventType,
-    Quaternion,
     RandomSource,
     readFormatPart,
     RendererEmitterSettings,
@@ -45,6 +46,7 @@ import {disposeEmitterForSystem, ParticleEmitter} from './ParticleEmitter';
 import {BehaviorPlan} from './system/BehaviorPlan';
 import {BoundsTracker} from './system/BoundsTracker';
 import {burstInterval, burstWaveCount, EmissionController} from './system/EmissionController';
+import {EmitterMotion} from './system/EmitterMotion';
 import {EventDispatcher} from './system/EventDispatcher';
 import {
     DEFAULT_INDICES,
@@ -92,6 +94,7 @@ import {
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
+import type {PlayEmission} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -155,17 +158,6 @@ export type {
     ScalingMode,
     StopAction,
 } from './system/types';
-
-// Scratch for the per-step emitter matrix of a frame that interpolates, see `update`.
-const fromPosition = new Vector3();
-const fromRotation = new Quaternion();
-const fromScale = new Vector3();
-const toPosition = new Vector3();
-const toRotation = new Quaternion();
-const toScale = new Vector3();
-const stepPosition = new Vector3();
-const stepRotation = new Quaternion();
-const stepScale = new Vector3();
 
 /**
  * A particle system, the counterpart of a Unity Shuriken system or a Niagara emitter: it spawns
@@ -379,10 +371,9 @@ export class ParticleSystem implements IParticleSystem {
     private readonly clock = new SimulationClock();
     private previousEmitterPos?: Vector3;
     private tempEmitterPos: Vector3 = new Vector3();
-    /** The emitter matrix the last simulated step used, to interpolate from; see {@link update}. */
-    private previousEmitterMatrix?: Matrix4;
-    /** The emitter matrix handed to each step of a frame, moved along the emitter's path. */
-    private readonly stepMatrix = new Matrix4();
+    private readonly motion = new EmitterMotion();
+    /** What it emits in place of its own emission while a `SharedEffect` plays it, else null. */
+    private plays: PlayEmission[] | null = null;
     /** Makes the newborn particles, see {@link ParticleSpawner}. */
     private readonly spawner = new ParticleSpawner(this);
     /** Decides how many particles each step owes, see {@link EmissionController}. */
@@ -444,7 +435,7 @@ export class ParticleSystem implements IParticleSystem {
      * {@link endEmit} and whose last particle has died.
      */
     isFinished(): boolean {
-        if (this.particleNum > 0 || this.hasPendingSubEmission()) {
+        if (this.particleNum > 0 || this.plays !== null || this.hasPendingSubEmission()) {
             return false;
         }
         // A sub emitter target emits nothing of its own: empty is finished,
@@ -1655,7 +1646,7 @@ export class ParticleSystem implements IParticleSystem {
         }
         this.paused = false;
         // A move made while paused is a placement, not motion to spread the next frame over.
-        this.previousEmitterMatrix = undefined;
+        this.motion.forget();
     }
 
     /** Clears every particle, rewinds to the start ({@link restart}) and pauses until {@link play}. */
@@ -1671,7 +1662,7 @@ export class ParticleSystem implements IParticleSystem {
      * particles stay, and `particleDied` is not fired.
      */
     clear(): void {
-        this.liveCount = 0;
+        this.spawner.dropAfter(0);
         this.bounds.valid = false;
         for (const behavior of this.behaviors) {
             if (behavior instanceof EmitSubParticleSystem) {
@@ -1963,7 +1954,7 @@ export class ParticleSystem implements IParticleSystem {
         }
         this.destroyed = true;
         // Nothing updates a disposed system again, so its particles would never die.
-        this.liveCount = 0;
+        this.spawner.dropAfter(0);
         if (this._renderer) this._renderer.deleteSystem(this);
         disposeEmitterForSystem(this.emitter);
         this.events.fire({type: 'destroy', particleSystem: this});
@@ -1976,15 +1967,88 @@ export class ParticleSystem implements IParticleSystem {
      * them on its own generator, so a restart replays the same rates, counts and delay.
      */
     private initSystemGenerators(): void {
+        // A play rolls its own; the system's would shift a seeded one.
+        this.clock.setStartDelay(this.plays === null ? this.rollGenerators() : 0);
+    }
+
+    private rollGenerators(memory?: GeneratorMemory): number {
         const rng = this.rng;
         const previous = rng === undefined ? undefined : setRandomSource(rng);
         try {
-            this.clock.setStartDelay(this.emission.rollGenerators());
+            return this.emission.rollGenerators(memory);
         } finally {
             if (rng !== undefined) {
                 setRandomSource(previous ?? null);
             }
         }
+    }
+
+    /**
+     * Has a `SharedEffect` drive the system: it emits for the plays it is given and not for itself.
+     * @internal
+     */
+    _share(): void {
+        this.plays = [];
+        this.restart();
+    }
+
+    /** Gives the system back to its own emission, at its start. @internal */
+    _unshare(): void {
+        this.plays = null;
+        this.emitter._standIn = null;
+        this.emitterVelocity = new Vector3();
+        this.restart();
+    }
+
+    /** Whether a `SharedEffect` drives the system. @internal */
+    get _isShared(): boolean {
+        return this.plays !== null;
+    }
+
+    /** Rolls `emission` for a play about to start; {@link _addPlay} starts it. @internal */
+    _rollPlay(emission: PlayEmission, play: ParticlePlay): void {
+        emission.begin(play, this.rollGenerators(emission.memory));
+    }
+
+    /** @internal */
+    _addPlay(emission: PlayEmission): void {
+        this.plays!.push(emission);
+        this.standIn(emission);
+    }
+
+    /** @internal */
+    _removePlay(emission: PlayEmission): void {
+        const plays = this.plays!;
+        plays.splice(plays.indexOf(emission), 1);
+        if (plays.length > 0) {
+            this.standIn(plays[plays.length - 1]);
+        }
+    }
+
+    /** Removes the particles and the running sub emissions of `play`, as {@link clear} does all. @internal */
+    _clearPlay(play: ParticlePlay): void {
+        this.spawner.dropPlay(play);
+        this.bounds.valid = false;
+        for (const behavior of this.behaviors) {
+            if (behavior instanceof EmitSubParticleSystem) {
+                behavior.clearEmissions(play);
+            }
+        }
+    }
+
+    /**
+     * Whether particles are carried each by a frame of its own (`Particle.parentMatrix`), a parent
+     * particle's or a play's, rather than all by the emitter's.
+     * @internal
+     */
+    get _ownFrames(): boolean {
+        return this.onlyUsedByOther || this.plays !== null;
+    }
+
+    /** Puts the emitter where the play of `emission` has it. */
+    private standIn(emission: PlayEmission): void {
+        this.emitter._standIn = emission.placed;
+        this.emitterVelocity = emission.velocity;
     }
 
     /**
@@ -1996,9 +2060,8 @@ export class ParticleSystem implements IParticleSystem {
         if (this.destroyed) {
             return;
         }
-        this.emission.memory.length = 0;
         this.paused = false;
-        this.liveCount = 0;
+        this.spawner.dropAfter(0);
         this.bounds.valid = false;
         this.clock.reset();
         if (this.seedValue !== undefined) {
@@ -2029,7 +2092,7 @@ export class ParticleSystem implements IParticleSystem {
         this.prewarmed = false;
         this.initSystemGenerators();
         this.previousEmitterPos = undefined;
-        this.previousEmitterMatrix = undefined;
+        this.motion.forget();
         this.emitterVelocity.set(0, 0, 0);
     }
 
@@ -2060,14 +2123,14 @@ export class ParticleSystem implements IParticleSystem {
             }
             // Where the emitter goes while out of view is not motion to spread the frame of its
             // return over: that frame starts from wherever it is then.
-            this.previousEmitterMatrix = undefined;
+            this.motion.forget();
             return;
         }
         if (this.clock.owesCatchUp) {
             this.catchUp(catchUpDeadline ?? performance.now() + ParticleSystem.catchUpBudgetMs);
             if (this.paused || this.destroyed) return;
             // The caught-up steps ran where the emitter is now; so does this frame.
-            (this.previousEmitterMatrix ??= new Matrix4()).copy(this.emitter.matrixWorld);
+            this.motion.startAt(this.emitter.matrixWorld);
         }
 
         if (this.firstTimeUpdate) {
@@ -2075,7 +2138,8 @@ export class ParticleSystem implements IParticleSystem {
             this.emitter.computeWorldMatrix(true);
         }
 
-        if (!this.looping && this.finishedEventFired && this.particleNum === 0) {
+        const plays = this.plays;
+        if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.particleNum) {
             // Finished; the stop action may still be waiting for the sub emitters' particles.
             this.applyStopAction();
             if (this.destroyed) return;
@@ -2088,7 +2152,7 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
 
-        if (this.looping && this.prewarm && !this.prewarmed) {
+        if (this.looping && this.prewarm && !this.prewarmed && plays === null) {
             this.runPrewarm();
             if (this.paused || this.destroyed) return;
         }
@@ -2096,6 +2160,11 @@ export class ParticleSystem implements IParticleSystem {
         if (this.neededToUpdateRender) {
             if (this._renderer) this._renderer.updateSystem(this);
             this.neededToUpdateRender = false;
+        }
+
+        if (plays !== null) {
+            this.stepPlays(plays, delta, this.clock.accrue(delta, speed), stepDeadline);
+            return;
         }
 
         const emitterElements = this.emitter.matrixWorld.elements;
@@ -2115,46 +2184,71 @@ export class ParticleSystem implements IParticleSystem {
 
         const stepsToRun = this.clock.accrue(delta, speed);
         if (stepsToRun === 0) return;
-        // A frame that runs several steps hands each of them the emitter where it was that far
-        // along the frame, between the matrix of the last simulated step and the current one
-        // (position, rotation and scale apart, as Niagara's interpolated spawning does): spawns
-        // land along the emitter's path and world-space trail samples follow it, instead of all
-        // sitting at the frame's end. A single step, the first frame after play, restart, a
-        // catch-up or a spell out of view, and a still emitter use the current matrix as it is.
         // A node disabled and moved while disabled is not seen here; place it with `restart()`.
-        const current = this.emitter.matrixWorld;
-        const previous = this.previousEmitterMatrix;
-        const interpolate = stepsToRun > 1 && previous !== undefined && !previous.equals(current);
-        if (interpolate) {
-            previous.decompose(fromPosition, fromRotation, fromScale);
-            current.decompose(toPosition, toRotation, toScale);
-        }
-        let stepped = current;
+        this.motion.beginFrame(this.emitter.matrixWorld, stepsToRun);
         for (let i = 0; i < stepsToRun; i++) {
-            // The last step takes the current matrix itself, shear and all: decompose/compose
-            // only approximates a sheared matrix, and the step a still emitter's frame ends on
-            // must match a single-step frame exactly.
-            if (interpolate && i + 1 < stepsToRun) {
-                const t = (i + 1) / stepsToRun;
-                stepPosition.copy(fromPosition).lerp(toPosition, t);
-                stepRotation.copy(fromRotation).slerp(toRotation, t);
-                stepScale.copy(fromScale).lerp(toScale, t);
-                stepped = this.stepMatrix.compose(stepPosition, stepRotation, stepScale);
-            } else {
-                stepped = current;
-            }
-            this.simulateStep(SIMULATION_STEP, stepped);
-            // A listener (finished, particleDied) may have stopped, paused or disposed the system
-            // mid-frame; the remaining steps would emit into a stopped system.
-            if (this.paused || this.destroyed) break;
-            if (stepDeadline !== Infinity && i + 1 < stepsToRun && performance.now() >= stepDeadline) {
-                // Over the frame's simulation budget: the remaining steps' time
-                // was taken off the clock without being simulated.
-                break;
-            }
+            this.simulateStep(SIMULATION_STEP, this.motion.atStep(i));
+            if (this.stopsAfter(i, stepsToRun, stepDeadline)) break;
         }
         if (!this.destroyed) {
-            (this.previousEmitterMatrix ??= new Matrix4()).copy(stepped);
+            this.motion.endFrame();
+        }
+    }
+
+    /** Whether the frame's step `step` is the last it runs of `steps`. */
+    private stopsAfter(step: number, steps: number, deadline: number): boolean {
+        // A listener (finished, particleDied) may have stopped, paused or disposed the system
+        // mid-frame; the remaining steps would emit into a stopped system.
+        if (this.paused || this.destroyed) return true;
+        // Over the frame's simulation budget: the remaining steps' time was taken off the clock
+        // without being simulated.
+        return deadline !== Infinity && step + 1 < steps && performance.now() >= deadline;
+    }
+
+    /** Whether no play has a particle here, or one to come. */
+    private playsRest(plays: readonly PlayEmission[]): boolean {
+        if (this.particleNum > 0) {
+            return false;
+        }
+        for (let i = 0; i < plays.length; i++) {
+            if (!plays[i].ended) {
+                return false;
+            }
+        }
+        return !this.hasPendingSubEmission();
+    }
+
+    /** The frame's `steps`, with each play where it is at each of them. */
+    private stepPlays(plays: readonly PlayEmission[], delta: number, steps: number, deadline: number): void {
+        for (let p = 0; p < plays.length; p++) {
+            plays[p].beginFrame(delta, steps);
+        }
+        for (let i = 0; i < steps; i++) {
+            for (let p = 0; p < plays.length; p++) {
+                plays[p].toStep(i);
+            }
+            this.simulateStep(SIMULATION_STEP);
+            if (this.stopsAfter(i, steps, deadline)) break;
+        }
+        for (let p = 0; steps > 0 && p < plays.length; p++) {
+            plays[p].endFrame();
+        }
+    }
+
+    private emitForPlays(plays: readonly PlayEmission[], delta: number): void {
+        for (let p = 0; p < plays.length; p++) {
+            const emission = plays[p];
+            if (!emission.due(delta)) {
+                continue;
+            }
+            this.standIn(emission);
+            this.emission.emit(delta, emission, emission.frame);
+            if (!this.emission.hasPendingEmission(emission)) {
+                emission.ended = true;
+            }
+        }
+        if (plays.length > 0) {
+            this.standIn(plays[plays.length - 1]);
         }
     }
 
@@ -2326,6 +2420,15 @@ export class ParticleSystem implements IParticleSystem {
         this.bounds.setWorld(minX, minY, minZ, maxX, maxY, maxZ, padding, followsEmitter ? this.emitter : undefined);
     }
 
+    /**
+     * Records the box a renderer measured, in world space, of particles carried each by a frame of
+     * its own, the largest of them scaled by `scale`; see {@link _ownFrames}.
+     * @internal
+     */
+    _setFramesBounds(min: Vector3Like, max: Vector3Like, scale: number): void {
+        this.bounds.setWorld(min.x, min.y, min.z, max.x, max.y, max.z, this.bounds.framePadding * scale);
+    }
+
     /** Length of one simulation step, in seconds. See {@link simulationResidual}. */
     get simulationStep(): number {
         return SIMULATION_STEP;
@@ -2374,7 +2477,9 @@ export class ParticleSystem implements IParticleSystem {
         if (this.destroyed) return;
         this.spawner.fitRing();
         this.motionScale = this.measureMotionScale(emitterMatrix);
-        if (!this.onlyUsedByOther) {
+        if (this.plays !== null) {
+            this.emitForPlays(this.plays, delta);
+        } else if (!this.onlyUsedByOther) {
             this.emission.emit(delta, this.emissionState, emitterMatrix);
         }
 

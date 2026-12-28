@@ -13,6 +13,7 @@ import type {VFXBatchSettings} from '../BatchedRenderer';
 import {copyPrefix} from '../prefixViews';
 import {trailLifetime, trailMinVertexDistance} from '../trailSettings';
 import type {BoundsTracker} from './BoundsTracker';
+import {leavePlay} from './PlayEmission';
 import {SIMULATION_STEP} from './SimulationClock';
 
 // The passes of one simulation step after emission: the snapshot the renderer extrapolates
@@ -34,6 +35,8 @@ export interface BoundsSettings {
     rendererEmitterSettings: RendererEmitterSettings;
     /** Whether the positions are in world space already. */
     worldSpace: boolean;
+    /** Whether particles are carried each by a frame of its own, see `Particle.parentMatrix`. */
+    _ownFrames: boolean;
 }
 
 const tempV = new Vector3();
@@ -143,6 +146,7 @@ function retire(particles: Particle[], store: ParticleStore, i: number, last: nu
         survivor.setStoreIndex(i);
         (particle as StoreBackedParticle).setStoreIndex(last);
     }
+    leavePlay(particle);
     return particle;
 }
 
@@ -345,7 +349,8 @@ export function integrateSprites(
         settings.rendererSettings,
         settings.rendererEmitterSettings,
         settings.worldSpace,
-        SIMULATION_STEP
+        SIMULATION_STEP,
+        settings._ownFrames && !settings.worldSpace
     );
     return liveParticleCount;
 }
@@ -414,7 +419,7 @@ export function moveTrails(
             if ((particle as TrailParticle).localPosition) {
                 particle.position.copy((particle as TrailParticle).localPosition!);
                 if (worldSpace) {
-                    particle.position.applyMatrix4(emitterMatrix);
+                    particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
                 }
             } else {
                 particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);

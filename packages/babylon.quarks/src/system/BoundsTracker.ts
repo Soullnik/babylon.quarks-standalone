@@ -85,6 +85,8 @@ export class BoundsTracker {
     readonly max = new Vector3();
     /** How far a particle's quad, mesh or stretch can reach past its position, in simulation units. */
     padding = 0;
+    /** {@link padding} of particles that live each in a frame of its own, in the frame's units. */
+    framePadding = 0;
     valid = false;
     /** Steps since the last full measurement; between them the bounds are carried and padded. */
     private stepsSince = 0;
@@ -107,6 +109,9 @@ export class BoundsTracker {
      * for how the system draws. Trails are measured by their renderer instead, since their ribbons
      * live outside the store; see {@link setWorld}.
      * @param step - The simulation step in seconds, which the renderer moves particles along their velocity by.
+     * @param inFrames - The particles live each in a frame of its own, so no box holds them here:
+     *   only {@link framePadding} is kept, and the renderer, which brings each to the world,
+     *   measures the box.
      */
     store(
         count: number,
@@ -122,7 +127,8 @@ export class BoundsTracker {
         settings: VFXBatchSettings,
         emitterSettings: RendererEmitterSettings,
         worldSpace: boolean,
-        step: number
+        step: number,
+        inFrames = false
     ): void {
         if (count === 0) {
             this.valid = false;
@@ -152,6 +158,10 @@ export class BoundsTracker {
             const pivot = settings.pivot;
             const pivotReach = pivot === undefined ? 0 : Math.abs(pivot.x) + Math.abs(pivot.y) + Math.abs(pivot.z);
             padding += maxSize * (0.75 + pivotReach);
+        }
+        if (inFrames) {
+            this.framePadding = padding;
+            return;
         }
         this.min.set(minX, minY, minZ);
         this.max.set(maxX, maxY, maxZ);

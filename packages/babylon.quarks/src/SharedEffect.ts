@@ -1,0 +1,303 @@
+import type {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import {Observable} from '@babylonjs/core/Misc/observable';
+import type {Node} from '@babylonjs/core/node';
+import type {ParticlePlay} from 'quarks.core';
+import type {BatchedRenderer, FramePart} from './BatchedRenderer';
+import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from './effectPlacement';
+import type {ParticleSystem} from './ParticleSystem';
+import {QuarksUtil} from './QuarksUtil';
+import {PlayStand} from './system/PlayStand';
+
+/** One play of a {@link SharedEffect}, from {@link SharedEffect.play}. */
+export interface EffectPlay {
+    /**
+     * Where the effect plays: move, turn, scale or parent it, and what the play emits, and its
+     * local-space particles, go with it, as they do with an effect's root. Disposing it, or a node
+     * it is under, drops the play at once. Its enabled state is not read: the particles of every
+     * play are drawn together. Once the play is finished the node goes to a later one, so let go
+     * of it.
+     */
+    readonly root: TransformNode;
+    /** Whether the play emits nothing more and its last particle is gone. */
+    readonly isFinished: boolean;
+    /** Fires once, when the play is finished. */
+    readonly onFinishedObservable: Observable<EffectPlay>;
+    /**
+     * Ends the play's emission and lets its particles live out, as `ParticleSystem.endEmit`: the
+     * way to end a looping effect.
+     */
+    stop(): void;
+    /**
+     * Removes the play's particles at once and nothing else, as `ParticleSystem.clear`: what it
+     * still has to emit goes on. After {@link stop} the play is over with it. Called while the
+     * renderer updates, from a `particleDied` listener say, it waits for the end of the update.
+     *
+     * @param filter - Only the particles of the systems it is true for; all by default.
+     */
+    clear(filter?: (system: ParticleSystem) => boolean): void;
+}
+
+/**
+ * Plays one effect in many places at once: a burning patch on each of nine tiles, a torch on each
+ * wall, a hit on everyone a blast reaches. Where an {@link EffectPool} gives each play a copy of
+ * the effect, here the effect's own systems emit for every play, so nine plays step and fill as
+ * many systems as one does, and cost little more than their particles.
+ *
+ * Unity does it by hand, with `Emit(EmitParams)` on one system placed anew for each hit; Niagara
+ * with a Data Channel that one system reads its spawns from. Here each {@link play} is a whole play
+ * of the effect, with a node to stand on: it starts from the beginning at its own time, runs the
+ * start delays, bursts, rates and sub emitters, moves with its node, and is finished when its own
+ * last particle is.
+ *
+ * ```ts
+ * const fire = await new QuarksLoader(scene).load('fire.json');
+ * QuarksUtil.addToBatchRenderer(fire, renderer);
+ * const shared = new SharedEffect(fire);
+ * for (const tile of tiles) {
+ *     shared.play({position: tile.position});
+ * }
+ * ```
+ *
+ * What is set on a system holds for every play: its tint, `emissionMultiplier`, playback speed,
+ * pause. Plays that differ in those need a `SharedEffect` each. Besides:
+ *
+ * - `maxParticles` is each play's, except in a ring buffer system (`ringBufferMode`), where the
+ *   plays share one ring. A ring never lets go of its particles: {@link EffectPlay.stop} and
+ *   {@link EffectPlay.clear} its play.
+ * - `prewarm` is not run, and a system is never culled (`cullingMode`), as it may be in many places.
+ * - A behavior that converts between world and local space (a world-space force on local-space
+ *   particles, say) does so by the frame of the latest play: exact while the plays are turned and
+ *   scaled alike, wherever they stand.
+ * - A play under a mirroring scale draws its meshes unmirrored, as a sub emitter does.
+ * - A system with a `seed` draws every play from one sequence, which starts over with a play that
+ *   starts while no other runs.
+ * - The effect's own node places nothing meanwhile, and meshes in the effect are not shown for each
+ *   play.
+ *
+ * While nothing plays, the effect is disabled and costs a frame nothing.
+ */
+export class SharedEffect {
+    private readonly renderer: BatchedRenderer;
+    private readonly systems: ParticleSystem[] = [];
+    /** Those of {@link systems} that emit for themselves, and so for the plays. */
+    private readonly driven: ReadonlySet<ParticleSystem>;
+    private readonly rest: RestTransform;
+    private readonly wasEnabled: boolean;
+    private readonly formerParent: Node | null;
+    private readonly spare: PlayStand[] = [];
+    /** Asked for since the renderer's last update, which starts all the systems of each in one step. */
+    private readonly starting: SharedPlay[] = [];
+    private readonly playing: SharedPlay[] = [];
+    /** What was asked for during the renderer's update that takes particles out from under a step. */
+    private readonly deferred: Array<() => void> = [];
+    private updating = false;
+    private disposed = false;
+
+    /**
+     * @param effect - The root of the effect to play. Its systems must be in a renderer already
+     *   (`QuarksUtil.addToBatchRenderer`). A copy an {@link EffectPool} gave will do: it stays out
+     *   of the pool while it is shared; dispose the `SharedEffect`, then release the copy.
+     * @throws Error when the root has no system, or one that is in no renderer, in another than the
+     *   rest, or shared already.
+     */
+    constructor(private readonly effect: TransformNode) {
+        QuarksUtil.runOnAllParticleEmitters(effect, (emitter) => {
+            this.systems.push(emitter.system as unknown as ParticleSystem);
+        });
+        const renderer = this.systems[0]?._renderer;
+        if (renderer === undefined || this.systems.some((system) => system._renderer !== renderer)) {
+            throw new Error('SharedEffect: every system of the effect must be in one renderer first');
+        }
+        if (this.systems.some((system) => system._isShared)) {
+            throw new Error('SharedEffect: the effect is shared already');
+        }
+        this.renderer = renderer;
+        this.driven = new Set(this.systems.filter((system) => !system.onlyUsedByOther));
+        this.rest = restTransformOf(effect);
+        this.wasEnabled = effect.isEnabled(false);
+        this.formerParent = effect.parent;
+        effect.setEnabled(false);
+        // Under a node that is disabled every play would stand still.
+        effect.parent = null;
+        for (const system of this.driven) {
+            system._share();
+        }
+        renderer._addFramePart(this.framePart);
+        effect.onDisposeObservable.addOnce(this.onEffectDisposed);
+    }
+
+    /** Plays not finished yet. */
+    get activeCount(): number {
+        return this.playing.length + this.starting.length;
+    }
+
+    /**
+     * Starts the effect at `placement`, from its beginning, with the renderer's next update. Parts
+     * left out are the effect root's own, as they were when the `SharedEffect` was made.
+     *
+     * @throws Error when the `SharedEffect`, or its effect, is disposed.
+     */
+    play(placement: EffectPlacement = {}): EffectPlay {
+        if (this.disposed) {
+            throw new Error('SharedEffect.play: the effect has been disposed');
+        }
+        if (this.activeCount === 0) {
+            // From the start again: the behaviors' clocks, a sweeping shape, a seed.
+            for (const system of this.systems) {
+                system.restart();
+            }
+        }
+        const stand = this.spare.pop() ?? new PlayStand(this.effect, this.driven);
+        placeEffect(stand.root, placement, this.rest);
+        const play = new SharedPlay(stand, this.clearPlay);
+        for (const {system, emission} of stand.layers) {
+            system._rollPlay(emission, play);
+        }
+        this.starting.push(play);
+        return play;
+    }
+
+    /**
+     * Drops every play, particles and all, and gives the effect back as it was: where it stood, at
+     * its start, emitting for itself. Disposing the effect does it too.
+     */
+    dispose(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.disposed = true;
+        if (this.updating) {
+            this.deferred.push(() => this.giveBack());
+        } else {
+            this.giveBack();
+        }
+    }
+
+    private giveBack(): void {
+        for (const play of [...this.starting, ...this.playing]) {
+            play.stop();
+            play.clear();
+            this.finish(play);
+        }
+        for (const {root} of this.spare) {
+            root.dispose();
+        }
+        this.renderer._removeFramePart(this.framePart);
+        for (const system of this.driven) {
+            system._unshare();
+        }
+        this.effect.onDisposeObservable.removeCallback(this.onEffectDisposed);
+        if (!this.effect.isDisposed()) {
+            this.effect.parent = this.formerParent?.isDisposed() ? null : this.formerParent;
+            this.effect.setEnabled(this.wasEnabled);
+        }
+    }
+
+    private readonly onEffectDisposed = (): void => this.dispose();
+
+    private readonly framePart: FramePart = {
+        beforeSteps: () => {
+            this.updating = true;
+            for (const play of this.starting) {
+                play.stand.start();
+                for (const {system, emission} of play.stand.layers) {
+                    system._addPlay(emission);
+                }
+                this.playing.push(play);
+            }
+            if (this.starting.length > 0) {
+                this.starting.length = 0;
+                this.effect.setEnabled(true);
+            }
+            for (const play of this.playing) {
+                play.stand.follow();
+            }
+        },
+        afterSteps: () => {
+            this.updating = false;
+            for (const act of this.deferred) {
+                act();
+            }
+            this.deferred.length = 0;
+            for (let i = this.playing.length - 1; i >= 0; i--) {
+                const play = this.playing[i];
+                if (play !== undefined && play.alive === 0 && play.stand.ended) {
+                    this.finish(play);
+                }
+            }
+        },
+    };
+
+    private finish(play: SharedPlay): void {
+        const {stand} = play;
+        const started = this.playing.indexOf(play);
+        if (started === -1) {
+            this.starting.splice(this.starting.indexOf(play), 1);
+        } else {
+            this.playing.splice(started, 1);
+            for (const {system, emission} of stand.layers) {
+                system._removePlay(emission);
+            }
+            if (this.playing.length === 0 && !this.effect.isDisposed()) {
+                this.effect.setEnabled(false);
+            }
+        }
+        if (!stand.root.isDisposed()) {
+            stand.root.parent = null;
+            this.spare.push(stand);
+        }
+        play.finish();
+    }
+
+    private readonly clearPlay = (play: SharedPlay, filter?: (system: ParticleSystem) => boolean): void => {
+        if (this.updating) {
+            this.deferred.push(() => play.clear(filter));
+            return;
+        }
+        for (const system of this.systems) {
+            if (filter === undefined || filter(system)) {
+                system._clearPlay(play);
+            }
+        }
+    };
+}
+
+class SharedPlay implements EffectPlay, ParticlePlay {
+    readonly root: TransformNode;
+    readonly onFinishedObservable = new Observable<EffectPlay>();
+    isFinished = false;
+    alive = 0;
+
+    constructor(
+        readonly stand: PlayStand,
+        private readonly clearPlay: (play: SharedPlay, filter?: (system: ParticleSystem) => boolean) => void
+    ) {
+        this.root = stand.root;
+        this.root.onDisposeObservable.addOnce(this.onRootDisposed);
+    }
+
+    stop(): void {
+        if (!this.isFinished) {
+            this.stand.end();
+        }
+    }
+
+    clear(filter?: (system: ParticleSystem) => boolean): void {
+        if (!this.isFinished) {
+            this.clearPlay(this, filter);
+        }
+    }
+
+    finish(): void {
+        this.isFinished = true;
+        this.root.onDisposeObservable.removeCallback(this.onRootDisposed);
+        this.onFinishedObservable.notifyObservers(this);
+        this.onFinishedObservable.clear();
+    }
+
+    /** With its node gone the play is over by the end of the renderer's next update. */
+    private readonly onRootDisposed = (): void => {
+        this.stop();
+        this.clear();
+    };
+}

@@ -221,6 +221,14 @@ export interface AdaptivePerformanceState extends AdaptivePerformanceOptions {
     lastFrameCpuMs: number;
 }
 
+/** Something with a part in each {@link BatchedRenderer.update}. @internal */
+export interface FramePart {
+    /** Before the systems step, and before it is settled which of them do. */
+    beforeSteps(): void;
+    /** After they have, before the batches are filled. */
+    afterSteps(): void;
+}
+
 /** A system the renderer steps. */
 interface SystemSlot extends UpdateSlot {
     /** The emitter {@link awake} is kept for. */
@@ -270,6 +278,7 @@ export class BatchedRenderer extends TransformNode {
     private readonly slotOf = new Map<IParticleSystem, SystemSlot>();
     private systemsAdded = 0;
     private readonly updateOrder = new UpdateOrder(this.slotOf);
+    private readonly frameParts = new Set<FramePart>();
     /** Consecutive frames each batch has held no system, parallel to `batches`. */
     private batchEmptyFrames: Array<number> = [];
     /**
@@ -900,6 +909,16 @@ export class BatchedRenderer extends TransformNode {
         this.lastAppliedQuality = quality;
     }
 
+    /** @internal */
+    _addFramePart(part: FramePart): void {
+        this.frameParts.add(part);
+    }
+
+    /** @internal */
+    _removeFramePart(part: FramePart): void {
+        this.frameParts.delete(part);
+    }
+
     /** @internal Called when a system's behaviors change, which can add a sub emitter. */
     _invalidateUpdateOrder(system: IParticleSystem): void {
         const slot = this.slotOf.get(system);
@@ -920,6 +939,9 @@ export class BatchedRenderer extends TransformNode {
         if (adaptiveState.enabled) {
             this.applyAdaptiveQuality();
         }
+        for (const part of this.frameParts) {
+            part.beforeSteps();
+        }
         this.updateOrder.settle();
         const cameraCount = this.cullingEnabled ? this.collectCameras() : 0;
         const budgetStart =
@@ -932,15 +954,18 @@ export class BatchedRenderer extends TransformNode {
         for (let slot = this.updateOrder.first(); slot; slot = this.updateOrder.after(slot)) {
             const system = slot.system as ParticleSystem;
             // A system no camera sees pauses, by its own choice. One that
-            // only serves as a sub emitter target follows its parent; one that
-            // draws nothing has nothing to be seen.
+            // only serves as a sub emitter target follows its parent, a shared
+            // one its plays; one that draws nothing has nothing to be seen.
             system.culled =
                 cameraCount > 0 &&
                 system.cullingMode !== 'always' &&
-                system.onlyUsedByOther !== true &&
+                !system._ownFrames &&
                 system.rendererEnabled &&
                 !this.isSystemInView(system);
             system.update(delta, stepDeadline, catchUpDeadline);
+        }
+        for (const part of this.frameParts) {
+            part.afterSteps();
         }
         this.refreshBatches();
         if (!adaptiveState.enabled) {

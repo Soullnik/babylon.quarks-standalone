@@ -1,0 +1,114 @@
+import type {EmissionState, GeneratorMemory, Particle, ParticlePlay} from 'quarks.core';
+import {Matrix4, Vector3} from 'quarks.core';
+import type {EmitterMatrix} from './emitterMatrix';
+import {EmitterMotion} from './EmitterMotion';
+import type {ScalingMode} from './types';
+
+/**
+ * What a system emits for one play of a `SharedEffect`: the emission it would run at its own
+ * emitter, as an effect started where the play stands runs it. Taken again for a later play once
+ * nothing of the last one is alive.
+ * @internal
+ */
+export class PlayEmission implements EmissionState {
+    burstIndex = 0;
+    burstWaveIndex = 0;
+    readonly burstWaves: number[] = [];
+    burstParticleIndex = 0;
+    burstParticleCount = 0;
+    isBursting = false;
+    time = 0;
+    waitEmiting = 0;
+    travelDistance = 0;
+    previousWorldPos?: Vector3;
+    play?: ParticlePlay;
+    /** Whether it emits nothing more. */
+    ended = true;
+    /** What the system-level generators rolled for this play, see `EmissionController.memory`. */
+    readonly memory: GeneratorMemory = [];
+    /**
+     * Where the system emits from for this play, and what carries the particles that live in its
+     * space: while a step runs, where the play is at that step, else where it is now.
+     */
+    readonly frame = new Matrix4();
+    /** As `ParticleSystem.emitterVelocity`, of this play. */
+    readonly velocity = new Vector3();
+    private readonly motion = new EmitterMotion();
+    private readonly position = new Vector3();
+    private stood = false;
+    private delayLeft = 0;
+
+    /** @param placed - Where the play has the system's emitter. */
+    constructor(readonly placed: EmitterMatrix) {}
+
+    /** Starts over for `play`, first emitting once `delay` seconds are over. */
+    begin(play: ParticlePlay, delay: number): void {
+        this.play = play;
+        this.burstIndex = 0;
+        this.burstWaveIndex = 0;
+        this.burstWaves.length = 0;
+        this.burstParticleIndex = 0;
+        this.burstParticleCount = 0;
+        this.isBursting = false;
+        this.time = 0;
+        this.waitEmiting = 0;
+        this.travelDistance = 0;
+        this.previousWorldPos = undefined;
+        this.ended = false;
+        this.delayLeft = delay > 0 ? delay : 0;
+        this.motion.forget();
+        this.velocity.set(0, 0, 0);
+        this.stood = false;
+    }
+
+    /** Takes where the play is now. */
+    follow(mode: ScalingMode): void {
+        this.frame.copy(this.placed.refresh(mode));
+    }
+
+    /** Before the steps of a frame `seconds` long. */
+    beginFrame(seconds: number, steps: number): void {
+        const matrix = this.placed.matrix;
+        const e = matrix.elements;
+        if (this.stood && seconds > 0) {
+            this.velocity.set(e[12], e[13], e[14]).sub(this.position).divideScalar(seconds);
+        }
+        this.position.set(e[12], e[13], e[14]);
+        this.stood = true;
+        this.motion.beginFrame(matrix, steps);
+    }
+
+    /** Puts {@link frame} where the play is at the frame's step `step`, counted from 0. */
+    toStep(step: number): void {
+        this.frame.copy(this.motion.atStep(step));
+    }
+
+    /**
+     * Whether it emits in this step of `delta` seconds: not once it has ended, nor before its start
+     * delay is over, to the nearest step.
+     */
+    due(delta: number): boolean {
+        if (this.ended) {
+            return false;
+        }
+        if (this.delayLeft > delta / 2) {
+            this.delayLeft -= delta;
+            return false;
+        }
+        return true;
+    }
+
+    endFrame(): void {
+        this.motion.endFrame();
+        this.frame.copy(this.placed.matrix);
+    }
+}
+
+/** Counts a particle that dies or is dropped out of the play it was emitted for. */
+export function leavePlay(particle: Particle): void {
+    const play = particle.play;
+    if (play !== undefined) {
+        play.alive--;
+        particle.play = undefined;
+    }
+}
