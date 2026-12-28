@@ -336,6 +336,8 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     materialColorScale?: number;
     /** How far the system sorts behind or in front of others, see {@link ParticleSystem.sortingFudge}. Default 0. */
     sortingFudge?: number;
+    /** How much nearer to the camera the particles are drawn, see {@link ParticleSystem.cameraOffset}. Default 0. */
+    cameraOffset?: number;
     /** See {@link ParticleSystem.softFarFade}. Default 1. */
     softFarFade?: number;
     /** See {@link ParticleSystem.softNearFade}. Default 0. */
@@ -541,6 +543,8 @@ export interface ParticleSystemJSONParameters {
     materialColorScale?: number;
     /** Written only when not 0. */
     sortingFudge?: number;
+    /** Written only when not 0. */
+    cameraOffset?: number;
     /** See {@link ParticleSystem.softFarFade}. */
     softFarFade?: number;
     /** See {@link ParticleSystem.softNearFade}. */

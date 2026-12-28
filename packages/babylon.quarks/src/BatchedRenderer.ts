@@ -15,6 +15,7 @@ import {batchLookupKey, batchSettingsEqual, shaderKeyEqual, storedBatchSettings}
 import type {StoredBatchSettings} from './batchSettings';
 import {DrawOrder} from './drawOrder';
 import {envAtlasPending} from './envAtlas';
+import {firstCamera} from './lineOfSight';
 import type {ParticleEmitter} from './ParticleEmitter';
 import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
@@ -990,11 +991,13 @@ export class BatchedRenderer extends TransformNode {
 
     private readonly drawOrder = new DrawOrder();
 
-    /** Rebuild instance buffers from current particle state without advancing simulation. */
+    /**
+     * Fills the batches again from the particles as they are, without advancing the simulation: for a
+     * paused scene whose camera moves, which sorting and {@link ParticleSystem.cameraOffset} go by.
+     */
     refreshBatches(): void {
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
-        const scene = this.getScene();
-        const camera = scene.activeCameras?.[0] ?? scene.activeCamera;
+        const camera = firstCamera(this.getScene());
         if (camera) {
             this.drawOrder.order(this.batchList, camera.globalPosition);
         }

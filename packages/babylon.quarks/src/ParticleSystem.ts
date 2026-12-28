@@ -42,6 +42,7 @@ import {
 import {BatchedRenderer, VFXBatchSettings} from './BatchedRenderer';
 import {ensureEnvAtlasFromCube, getCachedEnvAtlas} from './envAtlas';
 import {ensureTriangleIndices} from './geometryUtil';
+import {meanScale} from './lineOfSight';
 import {disposeEmitterForSystem, ParticleEmitter} from './ParticleEmitter';
 import {BehaviorPlan} from './system/BehaviorPlan';
 import {BoundsTracker} from './system/BoundsTracker';
@@ -71,6 +72,7 @@ import {
 import {liveAtlas, MaterialOverrides, ParticleMaterialSource, resolveMaterialSettings} from './system/materialResolve';
 import {
     DEFAULT_SOFT_FAR_FADE,
+    finiteOr0,
     nonZeroFlip,
     nonZeroPivot,
     normalizeBurst,
@@ -88,7 +90,6 @@ import {
     validRotationAxis,
     validScalingMode,
     validSoftFade,
-    validSortingFudge,
     validSortMode,
     validStopAction,
     validTileCount,
@@ -602,9 +603,29 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     set sortingFudge(fudge: number) {
-        this.rendererSettings.sortingFudge = validSortingFudge(fudge);
+        this.rendererSettings.sortingFudge = finiteOr0(fudge);
         this.neededToUpdateRender = true;
     }
+
+    /**
+     * How much nearer to the camera than it is each particle is drawn, along the line between them,
+     * as by Unreal Niagara's Camera Offset; negative draws it farther away. In the emitter's units:
+     * the distance scales with the emitter, as the particles' sizes do. Keeps a glow behind a
+     * figure, or a flash in front of it, whichever way the camera turns, where a glow placed at the
+     * figure is cut by it along a line. Only the picture moves: the simulation, sub emitters and the
+     * order among other systems go by where the particles are. Applies in every render mode, by the
+     * camera the scene draws first, and is taken in with each update: while nothing updates the
+     * renderer and the camera moves, call `BatchedRenderer.refreshBatches`. Default 0.
+     */
+    get cameraOffset(): number {
+        return this.cameraOffsetValue;
+    }
+
+    set cameraOffset(offset: number) {
+        this.cameraOffsetValue = finiteOr0(offset);
+    }
+
+    private cameraOffsetValue = 0;
 
     /**
      * What {@link materialColor} is multiplied by, alpha included, once it is in the shader's
@@ -855,14 +876,7 @@ export class ParticleSystem implements IParticleSystem {
 
     /** The mean scale of the emitter's matrix for a world-space system, else 1. */
     private measureMotionScale(emitterMatrix: Matrix4): number {
-        if (!this.worldSpace) {
-            return 1;
-        }
-        const e = emitterMatrix.elements;
-        const sx = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
-        const sy = Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]);
-        const sz = Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
-        return (sx + sy + sz) / 3;
+        return this.worldSpace ? meanScale(emitterMatrix) : 1;
     }
 
     /**
@@ -1460,7 +1474,7 @@ export class ParticleSystem implements IParticleSystem {
             particleColor: parameters.particleColor !== false,
             materialColor: validMaterialColor(parameters.materialColor),
             materialColorScale: validMaterialColorScale(parameters.materialColorScale),
-            sortingFudge: validSortingFudge(parameters.sortingFudge),
+            sortingFudge: finiteOr0(parameters.sortingFudge),
             softNearFade: validSoftFade(parameters.softNearFade, 0),
             softFarFade: validSoftFade(parameters.softFarFade, DEFAULT_SOFT_FAR_FADE),
             materialBlendMode: parameters.blendMode ?? Constants.ALPHA_ADD,
@@ -1509,6 +1523,7 @@ export class ParticleSystem implements IParticleSystem {
         });
         this.neededToUpdateRender = true;
 
+        this.cameraOffset = parameters.cameraOffset ?? 0;
         this.particles = [];
         this.startTileIndex = parameters.startTileIndex || new ConstantValue(0);
         this.emitter = new ParticleEmitter(this, parameters.scene);

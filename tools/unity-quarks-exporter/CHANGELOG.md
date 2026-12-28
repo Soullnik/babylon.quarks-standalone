@@ -4,6 +4,11 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- Files are written as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
+  Their content is unchanged; format 5 only adds a field the exporter does not write.
+
 ## [1.4.2] — 2026-12-27
 
 ### Changed

@@ -8,6 +8,7 @@ import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
+import {LineOfSight} from './lineOfSight';
 import type {ParticleSystem} from './ParticleSystem';
 import {copyRange, PrefixViews} from './prefixViews';
 import {shaderProgram} from './shaderProgram';
@@ -408,6 +409,7 @@ export class TrailBatch extends VFXBatch {
     }
 
     private readonly cutScratch_ = new TrailSamples();
+    private readonly lineOfSight = new LineOfSight();
 
     /**
      * The curve through a trail's `count` samples, each segment drawn as
@@ -680,6 +682,9 @@ export class TrailBatch extends VFXBatch {
             // With a minimum vertex distance the last recorded segment is not one step of travel.
             const samplesFollow = trailMinVertexDistance(trailSettings) > 0;
 
+            const cameraOffset = (system as ParticleSystem).cameraOffset;
+            const sight = cameraOffset && this.lineOfSight.look(this.scene) ? this.lineOfSight : undefined;
+
             for (let j = 0; j < particleNum; j++) {
                 const particle = particles[j] as TrailParticle;
                 const particleHistoryLength = particle.historyCount;
@@ -810,6 +815,10 @@ export class TrailBatch extends VFXBatch {
                 }
                 if (pullBack) {
                     this.cutLastSegment(drawn, drawnCount, perSegment, keep, swept);
+                }
+                if (sight !== undefined) {
+                    const distance = cameraOffset! * sight.scaleOf(particleMatrix ?? emitterMatrix);
+                    sight.pull(drawn.position, 0, drawnCount, distance);
                 }
                 // The per-segment texture modes span the ribbon in samples: the recorded ones, plus
                 // the part of a step the tip runs ahead or the head was drawn back, so a sample's U

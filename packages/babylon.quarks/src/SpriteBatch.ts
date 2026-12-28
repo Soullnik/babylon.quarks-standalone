@@ -22,6 +22,7 @@ import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} fr
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
+import {firstCamera, LineOfSight} from './lineOfSight';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
 import {copyPrefix, copyRange} from './prefixViews';
@@ -508,7 +509,7 @@ export class SpriteBatch extends VFXBatch {
         let ey = 0;
         let ez = 0;
         if (mode === 'distance') {
-            const camera = this.scene.activeCameras?.[0] ?? this.scene.activeCamera;
+            const camera = firstCamera(this.scene);
             if (!camera) {
                 return;
             }
@@ -883,6 +884,7 @@ export class SpriteBatch extends VFXBatch {
     private quaternion6_ = new Quaternion();
     private rotationMat_ = new Matrix3();
     private rotationMat2_ = new Matrix3();
+    private readonly lineOfSight_ = new LineOfSight();
     /** Slot 0 holds the zero-alpha instance since the batch last went empty. */
     private clearedInstanceUploaded = false;
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
@@ -1360,6 +1362,10 @@ export class SpriteBatch extends VFXBatch {
                     sizes[o] = -sizes[o];
                 }
             }
+            const cameraOffset = (system as ParticleSystem).cameraOffset;
+            if (cameraOffset && this.lineOfSight_.look(this.scene)) {
+                this.pullToCamera(system, firstIndex, index, cameraOffset, ownFrames);
+            }
             if (isBeamRender && this.velocityBuffer) {
                 this.writeBeams(system as ParticleSystem, firstIndex, index - firstIndex);
             }
@@ -1486,6 +1492,26 @@ export class SpriteBatch extends VFXBatch {
             velocities[v + 1] = hasEnd ? end.y - offsets[o + 1] : 0;
             velocities[v + 2] = hasEnd ? end.z - offsets[o + 2] : 0;
             velocities[v + 3] = 0;
+        }
+    }
+
+    /** Draws a system's instances nearer to the camera by its {@link ParticleSystem.cameraOffset}. */
+    private pullToCamera(
+        system: IParticleSystem,
+        first: number,
+        end: number,
+        offset: number,
+        ownFrames: boolean
+    ): void {
+        const sight = this.lineOfSight_;
+        const emitterMatrix = system.emitter.matrixWorld;
+        if (!ownFrames) {
+            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(emitterMatrix));
+            return;
+        }
+        for (let i = first; i < end; i++) {
+            const frame = (system.particles[i - first] as SpriteParticle).parentMatrix ?? emitterMatrix;
+            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(frame));
         }
     }
 

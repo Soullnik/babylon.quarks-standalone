@@ -115,6 +115,7 @@ const PARAMETERS: {[K in keyof Required<ParticleSystemParameters>]: Parameter<K>
     materialColor: () => ({r: 0.5, g: 0.25, b: 1, a: 0.75}),
     materialColorScale: () => 2,
     sortingFudge: () => -12.5,
+    cameraOffset: () => -1.5,
     softFarFade: () => 3,
     softNearFade: () => 0.5,
     renderOrder: () => 5,

@@ -1,6 +1,6 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-4.schema.json",
+    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json",
     "title": "babylon.quarks effect, format 4",
     "description": "An effect file as babylon.quarks writes it with serializeEffect, format 4 (metadata.quarksFormat). Files of older formats, and three.quarks files, still load but need not validate. Behaviors and emitter shapes are extensible through plugins, so only their type is checked. See docs/FORMAT.md.",
     "type": "object",
@@ -28,7 +28,7 @@
                     "description": "The tool that wrote the file."
                 },
                 "quarksFormat": {
-                    "const": 4
+                    "const": 5
                 }
             }
         },
@@ -756,6 +756,10 @@
                 },
                 "sortingFudge": {
                     "type": "number"
+                },
+                "cameraOffset": {
+                    "type": "number",
+                    "description": "How much nearer to the camera each particle is drawn, in the emitter's units; negative is farther."
                 },
                 "softParticles": {
                     "type": "boolean"

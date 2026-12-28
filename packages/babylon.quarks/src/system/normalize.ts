@@ -115,9 +115,9 @@ export function validMaterialColor(color: unknown): readonly [number, number, nu
     return r === 1 && g === 1 && b === 1 && a === 1 ? WHITE_MATERIAL_COLOR : [r, g, b, a];
 }
 
-/** A sorting fudge: a finite number, else 0. */
-export function validSortingFudge(fudge: unknown): number {
-    return typeof fudge === 'number' && Number.isFinite(fudge) ? fudge : 0;
+/** A distance either way, as a sorting fudge: a finite number, else 0. */
+export function finiteOr0(distance: unknown): number {
+    return typeof distance === 'number' && Number.isFinite(distance) ? distance : 0;
 }
 
 /** A material colour scale: a finite number of at least 0, else 1. */

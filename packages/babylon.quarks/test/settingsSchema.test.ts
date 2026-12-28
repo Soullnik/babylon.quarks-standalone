@@ -65,6 +65,7 @@ const HANDLED_BY: Record<keyof ParticleSystemParameters, 'table' | 'elsewhere'> 
     materialColor: 'table',
     materialColorScale: 'table',
     sortingFudge: 'table',
+    cameraOffset: 'table',
     softFarFade: 'table',
     softNearFade: 'table',
     renderOrder: 'table',

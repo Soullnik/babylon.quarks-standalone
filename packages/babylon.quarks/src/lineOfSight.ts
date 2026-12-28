@@ -1,0 +1,73 @@
+import {Camera} from '@babylonjs/core/Cameras/camera';
+import {Vector3} from '@babylonjs/core/Maths/math.vector';
+import type {Scene} from '@babylonjs/core/scene';
+import type {Matrix4} from 'quarks.core';
+
+/** The mean length of the axes of `matrix`: what a distance given in its units is multiplied by. */
+export function meanScale({elements: e}: Matrix4): number {
+    const x = Math.sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]);
+    const y = Math.sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]);
+    const z = Math.sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10]);
+    return (x + y + z) / 3;
+}
+
+/** The camera the scene draws first: what transparent systems and instances are sorted from. */
+export function firstCamera(scene: Scene): Camera | null {
+    return scene.activeCameras?.[0] ?? scene.activeCamera;
+}
+
+/** The line from a point to the camera, along which `ParticleSystem.cameraOffset` moves what is drawn. */
+export class LineOfSight {
+    private readonly eye = new Vector3();
+    /** The way back to an orthographic camera, the same from everywhere. */
+    private readonly back = new Vector3();
+    private parallel = false;
+    private readonly scales = new Map<Matrix4, number>();
+
+    /** Takes in where the camera is; false without one. */
+    look(scene: Scene): boolean {
+        const camera = firstCamera(scene);
+        if (!camera) {
+            return false;
+        }
+        this.eye.copyFrom(camera.globalPosition);
+        this.parallel = camera.mode === Camera.ORTHOGRAPHIC_CAMERA;
+        if (this.parallel) {
+            const {m} = camera.getViewMatrix();
+            this.back.set(m[2], m[6], m[10]).scaleInPlace(scene.useRightHandedSystem ? 1 : -1);
+        }
+        this.scales.clear();
+        return true;
+    }
+
+    /** {@link meanScale}, read once for all that share a frame. */
+    scaleOf(frame: Matrix4): number {
+        let scale = this.scales.get(frame);
+        if (scale === undefined) {
+            scale = meanScale(frame);
+            this.scales.set(frame, scale);
+        }
+        return scale;
+    }
+
+    /** Moves the points in `points`, from the `first`th up to the `end`th, nearer to the camera by `distance`. */
+    pull(points: Float32Array, first: number, end: number, distance: number): void {
+        const {eye, back, parallel} = this;
+        for (let o = first * 3; o < end * 3; o += 3) {
+            let x = back.x;
+            let y = back.y;
+            let z = back.z;
+            let k = distance;
+            if (!parallel) {
+                x = eye.x - points[o];
+                y = eye.y - points[o + 1];
+                z = eye.z - points[o + 2];
+                const length = Math.sqrt(x * x + y * y + z * z);
+                k = length > 0 ? distance / length : 0;
+            }
+            points[o] += x * k;
+            points[o + 1] += y * k;
+            points[o + 2] += z * k;
+        }
+    }
+}
