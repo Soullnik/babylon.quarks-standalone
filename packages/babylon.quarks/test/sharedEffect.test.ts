@@ -1282,12 +1282,16 @@ describe('SharedEffect', () => {
             step.mockRestore();
             return count;
         };
-        expect([steps(long), steps(short)]).toEqual([0, 0]);
+        const hooks = (): number => stage.renderer['frameParts'].size;
+        expect([steps(long), steps(short), hooks()]).toEqual([0, 0, 0]);
         shared.play();
+        expect(hooks()).toBe(1);
         stage.run(5);
         expect([steps(long), steps(short)]).toEqual([5, 0]);
         // One that starts while the first plays wakes it.
         shared.play();
         expect(steps(short)).toBeGreaterThan(0);
+        stage.run(70);
+        expect([shared.activeCount, hooks()]).toEqual([0, 0]);
     });
 });

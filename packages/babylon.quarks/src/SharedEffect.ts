@@ -135,7 +135,6 @@ export class SharedEffect {
         for (const system of this.systems) {
             system._share();
         }
-        renderer._addFramePart(this.framePart);
         effect.onDisposeObservable.addOnce(this.onEffectDisposed);
     }
 
@@ -176,6 +175,7 @@ export class SharedEffect {
             stand.startHere();
         }
         this.starting.push(play);
+        this.renderer._addFramePart(this.framePart);
         return play;
     }
 
@@ -260,6 +260,9 @@ export class SharedEffect {
                 if (i < this.playing.length) {
                     this.settle(this.playing[i]);
                 }
+            }
+            if (this.activeCount === 0) {
+                this.renderer._removeFramePart(this.framePart);
             }
         },
     };
