@@ -129,8 +129,8 @@ and the package's version moves in lockstep with `quarks.core`.
   that was never started, read from the memory of a particle already born, gives the middle rather
   than roll.
 - `ParticleSystem.emitParticles` called while a particle of the same system is born, from the
-  `initialize` of a behavior, has its particles born once those of that emission are. Born in the
-  middle of it, they could take the system past its `maxParticles`.
+  `initialize` of a behavior, no longer takes the system past its `maxParticles`: what it emits
+  leaves the rest of that emission less room.
 - **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
   dissolved came back whole for a moment before it died: its frames ran past the last one of the
   sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15

@@ -1819,9 +1819,7 @@ export class ParticleSystem implements IParticleSystem {
      * where they start until it plays; a disposed one emits nothing. A system paused off screen
      * looks again whether it is seen, and one that catches up first runs the time it owes, so the
      * new particles start at age 0. Called while the system steps, from its `particleDied`
-     * listener, the particles are born once the step has ended, where the emitter was at the call;
-     * called while a particle of this system is born, from a behavior's `initialize`, once those of
-     * that emission are.
+     * listener, the particles are born once the step has ended, where the emitter was at the call.
      * A system simulated on the GPU emits nothing while it stands still for its shaders, see
      * {@link simulationTarget}.
      *
@@ -1834,14 +1832,12 @@ export class ParticleSystem implements IParticleSystem {
         }
         const whole = Math.floor(count);
         this.emitter.computeWorldMatrix(true);
-        if (this._integrating || this.spawner.isBearing) {
+        if (this._integrating) {
             // The pass removing the dead holds the live count and the store's arrays: a row added
-            // now would be dropped when it writes the count back. An emission has counted the room
-            // there is, and its generators are at the particle being born.
+            // now would be dropped when it writes the count back.
             const matrix = this.emitter.matrixWorld;
             const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
-            const queue = this._integrating ? this.deferredEmits : (this.birthEmits ??= new EmitQueue());
-            queue.add(whole, matrix, overrides);
+            this.deferredEmits.add(whole, matrix, overrides);
             return;
         }
         if (this.clock.owesCatchUp) {
@@ -1886,16 +1882,6 @@ export class ParticleSystem implements IParticleSystem {
         this._unseenEmits.flush(this.spawnQueued);
     }
 
-    /** Makes the {@link emitParticles} calls made while the particles of an emission were born. @internal */
-    _emitAfterBirths(): void {
-        const queue = this.birthEmits;
-        if (queue !== undefined) {
-            // One of its own for what those have to emit in turn.
-            this.birthEmits = undefined;
-            queue.flush(this.spawnQueued);
-        }
-    }
-
     /** Whether a step is removing the dead, see {@link emitParticles}. @internal */
     _integrating = false;
 
@@ -1904,9 +1890,6 @@ export class ParticleSystem implements IParticleSystem {
 
     /** {@link emitParticles} calls made while a step removed the dead, for its end. */
     private readonly deferredEmits = new EmitQueue();
-
-    /** The ones made while a particle was born. */
-    private birthEmits: EmitQueue | undefined;
 
     /** The ones of this play that wait for kernels which may turn out not to compile. @internal */
     readonly _unseenEmits = new EmitQueue();

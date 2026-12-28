@@ -60,7 +60,7 @@ export class IntervalValue implements ValueGenerator {
             this.startGen(memory);
         }
         const roll = memory[this.indexCount];
-        return MathUtils.lerp(this.a, this.b, roll >= 0 && roll <= 1 ? roll : 0.5);
+        return MathUtils.lerp(this.a, this.b, roll > -Infinity ? roll : 0.5);
     }
 
     /** Always `'value'`. */

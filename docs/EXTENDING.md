@@ -224,6 +224,7 @@ of behaviors changes, the system moves what the particles alive hold to the slot
 claims. That costs a pass over the particles alive, once per change. Claim the same number for every
 particle where you can. Where a behavior claims fewer for some than for others, the system leaves
 the rest `undefined` on those, so that the behaviors after it find theirs in one place on all.
+A generator of your own that keeps slots does so on the same terms.
 
 The slots of a behavior that is out of the list while a particle is born go to others. The built-in
 generators are told, and give the middle once it is back. A slot the behavior or a generator of your

@@ -90,8 +90,8 @@ export class ParticleSpawner {
 
     /** Where the behaviors keep their rolls in the memory of the particles alive. */
     private memoryLayout: MemoryLayout;
-    /** Whether particles are being born, on the CPU. */
-    isBearing = false;
+    /** How many times {@link spawn} was called, for one to tell that another ran within it. */
+    private spawns = 0;
 
     /** Swaps rows `a` and `b`: the particle objects and their store rows. */
     private swapRows(a: number, b: number): void {
@@ -279,15 +279,12 @@ export class ParticleSpawner {
             gpu.spawn(count, emissionState, matrix, overrides);
             return;
         }
-        const within = this.isBearing;
-        this.isBearing = true;
+        const {memoryLayout} = this;
+        memoryLayout.begin();
         try {
             this.bear(count, emissionState, matrix, overrides);
         } finally {
-            this.isBearing = within;
-        }
-        if (!within) {
-            system._emitAfterBirths();
+            memoryLayout.end();
         }
     }
 
@@ -299,7 +296,7 @@ export class ParticleSpawner {
         // decompose writes tempQ, so no separate setFromRotationMatrix is needed.
         matrix.decompose(translation, tempQ, scale);
         const linear = tempM3.setFromMatrix4(matrix);
-        const behaviors = this.memoryLayout.begin();
+        const {memoryLayout} = this;
         const renderMode = system.rendererSettings.renderMode;
         const isTrailMode = renderMode === RenderMode.Trail;
         const isSpriteMode = !isTrailMode;
@@ -345,7 +342,18 @@ export class ParticleSpawner {
             count = Math.min(count, ring ? maxParticles : this.roomFor(count, maxParticles, emissionState.play));
         }
 
+        let spawns = ++this.spawns;
         for (let i = 0; i < count; i++) {
+            if (this.spawns !== spawns) {
+                // A behavior emitted as the last one was born, and took of the room.
+                spawns = this.spawns;
+                if (maxParticles !== undefined && !ring) {
+                    count = i + Math.min(count - i, this.roomFor(count - i, maxParticles, emissionState.play));
+                }
+                if (i === count) {
+                    break;
+                }
+            }
             emissionState.burstParticleIndex = i;
             let particle: Particle;
             if (ring && system.particleNum >= maxParticles) {
@@ -369,6 +377,7 @@ export class ParticleSpawner {
                 particle = particles[system.particleNum - 1];
             }
             particle.reset();
+            memoryLayout.expect(particle);
             particle.serial = (particle.serial ?? 0) + 1;
             particle.speedModifier = 1;
             // Parent EmitSub can refill an onlyUsedByOther system after it had
@@ -528,8 +537,8 @@ export class ParticleSpawner {
                 const row = (particle as StoreBackedParticle).storeIndex * ParticleStore.CUSTOM_DATA_STRIDE;
                 customData.fill(0, row, row + ParticleStore.CUSTOM_DATA_STRIDE);
             }
-            Noise._forget(particle, behaviors);
-            this.memoryLayout.initialize(particle, behaviors, i === 0);
+            Noise._forget(particle, system.behaviors);
+            memoryLayout.initialize(particle, i === 0);
             // Every generator has claimed its slot by now; give the compiled
             // behavior passes a column copy of the samples.
             system.store.recordMemory((particle as StoreBackedParticle).storeIndex, particle.memory);

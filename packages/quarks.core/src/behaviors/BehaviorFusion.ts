@@ -137,7 +137,7 @@ function speedFractionOf(k: number): string {
 function rollOr(n: string): string {
     return `if (!(r >= 0 && r <= 1)) {
                 r = ${n}_slot >= 0 ? p.memory[${n}_slot] : ${MIDWAY};
-                if (!(r >= 0 && r <= 1)) r = ${MIDWAY};
+                if (!(r > -Infinity)) r = ${MIDWAY};
             }`;
 }
 

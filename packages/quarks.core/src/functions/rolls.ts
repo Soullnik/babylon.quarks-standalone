@@ -4,7 +4,7 @@ import type {GeneratorMemory} from './GeneratorMemory';
 // particle gets, and how a system learns whose the slots of a particle's memory are. See
 // GeneratorMemory.ts. All the package exports of it is what a renderer needs to log the claims.
 //
-// The generators spell the read out, `roll >= 0 && roll <= 1 ? roll : 0.5`, with MIDWAY as a literal
+// The generators spell the read out, `roll > -Infinity ? roll : 0.5`, with MIDWAY as a literal
 // and no call: either boxes the number, for every particle and frame. The constant does so once a
 // bundler such as esbuild has turned it into a `var`, which `npm run check:allocations`, running the
 // sources, does not see.

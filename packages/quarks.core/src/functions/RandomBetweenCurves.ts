@@ -77,7 +77,7 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
             return a + span * MIDWAY;
         }
         const mix = memory[this.indexCount];
-        return a + span * (mix >= 0 && mix <= 1 ? mix : 0.5);
+        return a + span * (mix > -Infinity ? mix : 0.5);
     }
 
     /** The JSON form, `{type: 'RandomBetweenCurves', curve1, curve2}`. */

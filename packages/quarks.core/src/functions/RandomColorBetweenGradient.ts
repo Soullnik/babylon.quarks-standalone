@@ -54,7 +54,7 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
             return color.lerp(tempColor, MIDWAY);
         }
         const roll = memory[this.indexCount];
-        return color.lerp(tempColor, roll >= 0 && roll <= 1 ? roll : 0.5);
+        return color.lerp(tempColor, roll > -Infinity ? roll : 0.5);
     }
 
     /** The JSON form, `{type: 'RandomColorBetweenGradient', gradient1, gradient2}`. */

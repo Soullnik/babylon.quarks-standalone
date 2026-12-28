@@ -71,7 +71,7 @@ export class ColorRange implements ColorGenerator {
             this.startGen(memory);
         }
         const roll = memory[this.indexCount];
-        return color.copy(this.a).lerp(this.b, roll >= 0 && roll <= 1 ? roll : 0.5);
+        return color.copy(this.a).lerp(this.b, roll > -Infinity ? roll : 0.5);
     }
 
     type: 'value';

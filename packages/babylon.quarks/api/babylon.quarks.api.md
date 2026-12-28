@@ -2257,8 +2257,6 @@ export class ParticleSystem implements IParticleSystem {
     emissionOverTime: ValueGenerator | FunctionValueGenerator;
     readonly emissionState: EmissionState;
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void;
-    // @internal
-    _emitAfterBirths(): void;
     emitParticles(count: number, params?: EmitParams): void;
     emitter: ParticleEmitter;
     emitterShape: EmitterShape;
