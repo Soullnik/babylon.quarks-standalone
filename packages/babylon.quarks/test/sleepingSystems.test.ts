@@ -501,6 +501,37 @@ describe('systems whose emitters are disabled', () => {
         before.dispose();
     });
 
+    it('leave their batch out of the frame until one is enabled, added or removed', () => {
+        const parked = system();
+        const other = system(RenderMode.Mesh);
+        renderer.addSystem(parked);
+        renderer.addSystem(other);
+        run(1);
+        const batch = renderer.batches[0];
+        const looks = jest.spyOn(batch, 'enabledSystems');
+        const looksIn = (frames: number): number => {
+            looks.mockClear();
+            run(frames);
+            return looks.mock.calls.length;
+        };
+        expect(looksIn(1)).toBeGreaterThan(0);
+
+        parked.emitter.setEnabled(false);
+        looksIn(SETTLED);
+        expect(looksIn(10)).toBe(0);
+
+        parked.emitter.setEnabled(true);
+        expect(looksIn(1)).toBeGreaterThan(0);
+        expect(batch.mesh.isVisible).toBe(true);
+
+        parked.emitter.setEnabled(false);
+        looksIn(SETTLED);
+        renderer.deleteSystem(parked);
+        looksIn(200);
+        expect(renderer.batches).not.toContain(batch);
+        expect(renderer.systemToBatchIndex.get(other)).toBe(0);
+    });
+
     it('do not make a batch at rest hold a system removed from it', () => {
         const stays = system();
         const gone = system(RenderMode.BillBoard, 0);
