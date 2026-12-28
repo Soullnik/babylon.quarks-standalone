@@ -77,9 +77,14 @@ export class InheritVelocity implements Behavior {
     }
 
     frameUpdate(delta: number): void {
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
         if (this.ps && !this.ps.worldSpace) {
             this.decomposeInverse(this.ps);
         }
+        return this.mode === 'current';
     }
 
     update(particle: Particle, delta: number): void {

@@ -6,6 +6,7 @@ import {
     Matrix3,
     Matrix4,
     Particle,
+    ParticlePlay,
     ParticleStore,
     Quaternion,
     random,
@@ -20,6 +21,7 @@ import {
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+import {leavePlay, PlayEmission} from './PlayEmission';
 
 /**
  * Start values that replace what the system's generators roll, for every particle of one
@@ -127,8 +129,85 @@ export class ParticleSpawner {
         }
         // Oldest first from the cursor: the survivors start `count - max` rows after it.
         this.rotateRows((this.ringCursor + count - max) % count, count);
-        system.liveCount = max;
         this.ringCursor = 0;
+        this.dropAfter(max);
+    }
+
+    /** Removes the live particles from row `count` on, with no death. */
+    dropAfter(count: number): void {
+        const {particles, liveCount} = this.system;
+        for (let i = count; i < liveCount; i++) {
+            leavePlay(particles[i]);
+        }
+        this.system.liveCount = Math.min(count, liveCount);
+    }
+
+    /** Removes the live particles emitted for `play`, with no death; the others keep their order. */
+    dropPlay(play: ParticlePlay): void {
+        const system = this.system;
+        const particles = system.particles;
+        const count = system.liveCount;
+        if (system.ringBufferActive) {
+            this.rotateRows(this.ringCursor % Math.max(1, count), count);
+            this.ringCursor = 0;
+        }
+        let kept = 0;
+        for (let i = 0; i < count; i++) {
+            if (particles[i].play !== play) {
+                if (kept !== i) {
+                    this.swapRows(kept, i);
+                }
+                kept++;
+            }
+        }
+        this.dropAfter(kept);
+    }
+
+    /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
+    runApart(during: () => void): void {
+        const system = this.system;
+        const pool = system as {store: ParticleStore; particles: Particle[]};
+        const {store, particles} = pool;
+        const {liveCount} = system;
+        const apart = new ParticleStore(0);
+        const born: Particle[] = [];
+        pool.store = apart;
+        pool.particles = born;
+        system.liveCount = 0;
+        try {
+            during();
+        } finally {
+            const bornCount = system.liveCount;
+            pool.store = store;
+            pool.particles = particles;
+            system.liveCount = liveCount;
+            this.takeIn(apart, born, bornCount);
+        }
+    }
+
+    /** Puts the first `count` of `particles`, in the rows of `from`, behind the live ones. */
+    private takeIn(from: ParticleStore, particles: readonly Particle[], count: number): void {
+        const system = this.system;
+        const {store} = system;
+        if (store.keepColumnsOf(from)) {
+            this.rebind();
+        }
+        for (let i = 0; i < count; i++) {
+            const particle = particles[i];
+            const row = system.liveCount++;
+            if (store.ensureCapacity(row + 1)) {
+                this.rebind();
+            }
+            store.copyRow(from, i, row);
+            store.recordMemory(row, particle.memory);
+            (particle as SpriteParticle | TrailParticle).moveTo(store, row);
+            const dead = system.particles[row];
+            if (dead !== undefined) {
+                // Its row is the newborn's now, which a sub emission of its last life would go on by.
+                dead.serial = (dead.serial ?? 0) + 1;
+            }
+            system.particles[row] = particle;
+        }
     }
 
     /** Points every particle at the store's columns again, after any were replaced. */
@@ -152,6 +231,21 @@ export class ParticleSpawner {
         system.particles.push(
             isTrailMode ? new TrailParticle(system.store, index) : new SpriteParticle(system.store, index)
         );
+    }
+
+    /** How many of `count` more particles a system of at most `max`, or `play` in it, has room for. */
+    private roomFor(count: number, max: number, play: ParticlePlay | undefined): number {
+        const {particles, liveCount} = this.system;
+        let taken = liveCount;
+        if (play !== undefined && taken + count > max) {
+            taken = 0;
+            for (let i = 0; i < liveCount; i++) {
+                if (particles[i].play === play) {
+                    taken++;
+                }
+            }
+        }
+        return Math.max(0, max - taken);
     }
 
     /**
@@ -195,7 +289,13 @@ export class ParticleSpawner {
         // The emitter's matrix carries the scale the scaling mode applies (see
         // `ParticleEmitter.matrixWorld`); 'shape' scales the shape alone, here: where it starts
         // particles and the way it sends them.
+        const forPlay = emissionState instanceof PlayEmission ? emissionState : undefined;
         const shapeScale = system.scalingMode === 'shape' ? system.emitter.shapeScale : undefined;
+        // A play's is there in world space too, where a mesh, a swept or a pinned trail turns with it.
+        const frame =
+            !worldSpace && system.onlyUsedByOther
+                ? matrix
+                : (forPlay?.frame ?? system._partIn(emissionState.play)?.frame);
         const particles = system.particles;
         const maxParticles = system.maxParticles;
         // A ring buffer replaces the oldest particles of a full system (see `ringBufferMode`).
@@ -203,9 +303,7 @@ export class ParticleSpawner {
         if (maxParticles !== undefined) {
             // Like Unity, a full system skips the particles it has no room for rather than
             // queueing them; a ring buffer replaces at most every particle once.
-            count = ring
-                ? Math.min(count, maxParticles)
-                : Math.min(count, Math.max(0, maxParticles - system.particleNum));
+            count = Math.min(count, ring ? maxParticles : this.roomFor(count, maxParticles, emissionState.play));
         }
 
         for (let i = 0; i < count; i++) {
@@ -217,6 +315,7 @@ export class ParticleSpawner {
                 }
                 particle = particles[this.ringCursor];
                 this.ringCursor = (this.ringCursor + 1) % system.particleNum;
+                leavePlay(particle);
             } else {
                 if (ring && this.ringCursor !== 0) {
                     // A ring that wrapped and was given room (a higher limit): put its oldest at
@@ -362,7 +461,11 @@ export class ParticleSpawner {
             }
 
             // A reused particle object still holds the frame of the one before it.
-            particle.parentMatrix = !worldSpace && system.onlyUsedByOther ? matrix : undefined;
+            particle.parentMatrix = frame;
+            if (emissionState.play !== undefined) {
+                particle.play = emissionState.play;
+                particle.play.alive++;
+            }
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);
                 particle.startSize.multiply(scale).abs();

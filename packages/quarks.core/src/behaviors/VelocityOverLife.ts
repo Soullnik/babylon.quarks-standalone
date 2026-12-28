@@ -167,6 +167,10 @@ export class VelocityOverLife implements Behavior {
     }
 
     frameUpdate(delta: number): void {
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
         if (this.ps) {
             this.ps.emitter.matrixWorld.decompose(this._tempEmitterPos, this._tempQ, this._tempScale);
             this._tempQInv.copy(this._tempQ).invert();
@@ -182,6 +186,7 @@ export class VelocityOverLife implements Behavior {
                 this._center.multiply(this._tempScale).applyQuaternion(this._tempQ).add(this._tempEmitterPos);
             }
         }
+        return this.ps !== undefined && (this.ps.worldSpace || this.space === 'world');
     }
 
     update(particle: Particle, delta: number): void {

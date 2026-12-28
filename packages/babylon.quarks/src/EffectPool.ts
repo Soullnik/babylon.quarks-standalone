@@ -1,7 +1,8 @@
-import {Quaternion, Vector3} from '@babylonjs/core/Maths/math.vector';
+import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Node} from '@babylonjs/core/node';
 import {BatchedRenderer} from './BatchedRenderer';
+import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from './effectPlacement';
 import {disposeEffect} from './effectResources';
 import {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
@@ -22,34 +23,9 @@ export interface EffectPoolOptions {
     maxSize?: number;
 }
 
-/**
- * Where {@link EffectPool.acquire} puts a copy. Each part left out is the template's own, as the
- * copy was made, so nothing carries over from the copy's previous use.
- */
-export interface EffectPlacement {
-    /** Local position under {@link parent}. */
-    position?: Vector3;
-    /** Local rotation as Euler angles in radians; ignored when {@link rotationQuaternion} is set. */
-    rotation?: Vector3;
-    /** Local rotation as a quaternion, for a direction: a hit normal, a muzzle's facing. */
-    rotationQuaternion?: Quaternion;
-    /** Local scale. */
-    scaling?: Vector3;
-    /** The node the copy is parented to; none (world space) by default. */
-    parent?: Node | null;
-}
-
 /** A count of copies: rounded down, and 0 for a negative or NaN one. */
 function toCount(count: number): number {
     return count > 0 ? Math.floor(count) : 0;
-}
-
-/** The local transform a copy is put back to on every acquire. */
-interface RestTransform {
-    position: Vector3;
-    rotation: Vector3;
-    rotationQuaternion: Quaternion | null;
-    scaling: Vector3;
 }
 
 /**
@@ -197,7 +173,7 @@ export class EffectPool {
             placement === undefined || typeof (placement as Vector3).x === 'number'
                 ? {position: placement as Vector3 | undefined, parent}
                 : (placement as EffectPlacement);
-        this.placeCopy(copy, place);
+        placeEffect(copy, place, this.restOf.get(copy)!);
         copy.setEnabled(true);
         this.playing.add(copy);
         QuarksUtil.restart(copy);
@@ -257,38 +233,13 @@ export class EffectPool {
             systems.push(system);
         });
         this.systemsOf.set(copy, systems);
-        this.restOf.set(copy, {
-            position: copy.position.clone(),
-            rotation: copy.rotation.clone(),
-            rotationQuaternion: copy.rotationQuaternion?.clone() ?? null,
-            scaling: copy.scaling.clone(),
-        });
+        this.restOf.set(copy, restTransformOf(copy));
         QuarksUtil.addToBatchRenderer(copy, this.options.renderer);
         copy.setEnabled(false);
         copy.parent = null;
         // A copy disposed from outside, or with a parent it was placed under, is let go of.
         copy.onDisposeObservable.addOnce(() => this.forget(copy));
         return copy;
-    }
-
-    /** Puts the copy back to the template's transform, then applies `place`. */
-    private placeCopy(copy: TransformNode, place: EffectPlacement): void {
-        const rest = this.restOf.get(copy)!;
-        copy.parent = place.parent ?? null;
-        // By components: Babylon's copyFrom reads private fields, which a vector from elsewhere lacks.
-        const position = place.position ?? rest.position;
-        const scaling = place.scaling ?? rest.scaling;
-        copy.position.copyFromFloats(position.x, position.y, position.z);
-        copy.scaling.copyFromFloats(scaling.x, scaling.y, scaling.z);
-        if (place.rotationQuaternion !== undefined) {
-            copy.rotationQuaternion = place.rotationQuaternion.clone();
-        } else if (place.rotation !== undefined) {
-            copy.rotationQuaternion = null;
-            copy.rotation.copyFromFloats(place.rotation.x, place.rotation.y, place.rotation.z);
-        } else {
-            copy.rotationQuaternion = rest.rotationQuaternion?.clone() ?? null;
-            copy.rotation.copyFrom(rest.rotation);
-        }
     }
 
     /** Drops every trace of a copy, which was or is being disposed. */

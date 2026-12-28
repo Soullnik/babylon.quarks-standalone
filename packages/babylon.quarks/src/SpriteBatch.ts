@@ -22,6 +22,7 @@ import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} fr
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
+import {firstCamera, LineOfSight} from './lineOfSight';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
 import {copyPrefix, copyRange} from './prefixViews';
@@ -508,7 +509,7 @@ export class SpriteBatch extends VFXBatch {
         let ey = 0;
         let ez = 0;
         if (mode === 'distance') {
-            const camera = this.scene.activeCameras?.[0] ?? this.scene.activeCamera;
+            const camera = firstCamera(this.scene);
             if (!camera) {
                 return;
             }
@@ -883,6 +884,7 @@ export class SpriteBatch extends VFXBatch {
     private quaternion6_ = new Quaternion();
     private rotationMat_ = new Matrix3();
     private rotationMat2_ = new Matrix3();
+    private readonly lineOfSight_ = new LineOfSight();
     /** Slot 0 holds the zero-alpha instance since the batch last went empty. */
     private clearedInstanceUploaded = false;
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
@@ -943,6 +945,9 @@ export class SpriteBatch extends VFXBatch {
             const scale = this.vector3_;
             const systemWorldSpace = system.worldSpace;
             const emitterMatrix = system.emitter.matrixWorld;
+            // Particles only carry their own parent transform when the system
+            // emits through another one, or for the plays of a shared effect.
+            const ownFrames = (system as ParticleSystem)._ownFrames === true;
             // Whether a mesh's rotation is measured in the emitter's axes (see RenderAlignment):
             // always for 'local', and for 'simulation' when the system simulates in local space.
             // 'world' and 'view' write the particle's own turn; the shader turns 'view' to the camera.
@@ -974,12 +979,12 @@ export class SpriteBatch extends VFXBatch {
             // a spin turns the other way on screen (measured in Unity 6). The emitter's turn comes
             // from `decompose`, which leaves the mirror on the X scale: the particle's turn is
             // mirrored along X (mirrorTurn) and the X size made negative. Particles that carry
-            // their own parent transform are laid by that instead.
+            // their own parent transform are laid by that instead: mirrored in a play that is, not
+            // by a parent particle's.
+            const turnsMeshes = isMeshRender && turnsWithEmitter;
             const mirrorsMeshes =
-                isMeshRender &&
-                turnsWithEmitter &&
-                system.onlyUsedByOther !== true &&
-                (system.emitter as {mirrored?: boolean}).mirrored === true;
+                turnsMeshes && !ownFrames && (system.emitter as {mirrored?: boolean}).mirrored === true;
+            const mirroredFrames = turnsMeshes && ownFrames ? (system as ParticleSystem)._mirroredFrames() : null;
             const absScaleX = Math.abs(scale.x);
             const absScaleY = Math.abs(scale.y);
             const absScaleZ = Math.abs(scale.z);
@@ -1018,10 +1023,9 @@ export class SpriteBatch extends VFXBatch {
             // transform can be copied as one range instead of gathered.
             const store = system.store;
             const copiedColor = store !== undefined;
-            // Particles only carry their own parent transform when the system
-            // emits through another one; otherwise the whole range shares the
+            // Without a frame of their own to be laid by, the whole range shares the
             // emitter's matrix and can be transformed in place after the copy.
-            const sharedTransform = store !== undefined && system.onlyUsedByOther !== true;
+            const sharedTransform = store !== undefined && (!ownFrames || (systemWorldSpace && !turnsWithEmitter));
             // The simulation runs on a fixed step that the display does not
             // share, so the last step is usually in the past by the time the
             // frame is drawn. Continuing the motion that step produced puts each
@@ -1193,7 +1197,7 @@ export class SpriteBatch extends VFXBatch {
                                 .copy(own)
                                 .multiply(SpriteBatch.partialTurn(step, stepFraction, this.quaternion5_));
                         }
-                        if (mirrorsMeshes) {
+                        if (mirrorsMeshes || mirroredFrames?.includes(particle.parentMatrix)) {
                             own = SpriteBatch.mirrorTurn(own, this.quaternion6_);
                         }
                         let q: Quaternion;
@@ -1319,6 +1323,9 @@ export class SpriteBatch extends VFXBatch {
                         this.velocityBuffer[vi + 3] = lengthFactor;
                     }
                 }
+                if (ownFrames && !systemWorldSpace) {
+                    this.measureOwnFrames(system as ParticleSystem, firstIndex, index);
+                }
             }
 
             if (isMeshRender) {
@@ -1349,14 +1356,24 @@ export class SpriteBatch extends VFXBatch {
                     SpriteBatch.applyFlipFromParticles(this.sizeBuffer, firstIndex * 3, particles, particleNum);
                 }
             }
-            if (mirrorsMeshes) {
+            if (mirrorsMeshes || mirroredFrames !== null) {
                 const sizes = this.sizeBuffer;
-                for (let o = firstIndex * 3; o < index * 3; o += 3) {
-                    sizes[o] = -sizes[o];
+                for (let i = firstIndex; i < index; i++) {
+                    if (
+                        mirrorsMeshes ||
+                        mirroredFrames!.includes((particles[i - firstIndex] as SpriteParticle).parentMatrix)
+                    ) {
+                        sizes[i * 3] = -sizes[i * 3];
+                    }
                 }
             }
+            const {cameraOffset} = system as ParticleSystem;
+            const pulls = Boolean(cameraOffset) && this.lineOfSight_.look(this.scene);
+            if (pulls) {
+                this.pullToCamera(system, firstIndex, index, cameraOffset, ownFrames);
+            }
             if (isBeamRender && this.velocityBuffer) {
-                this.writeBeams(system as ParticleSystem, firstIndex, index - firstIndex);
+                this.writeBeams(system as ParticleSystem, firstIndex, index, pulls ? cameraOffset : 0);
             }
         }
 
@@ -1462,25 +1479,58 @@ export class SpriteBatch extends VFXBatch {
     }
 
     private readonly beamEnd_ = new Vector3();
+    private readonly drawnBeamEnd_ = new Float32Array(3);
 
     /**
-     * Writes, for the `count` instances from `first`, the world vector from
+     * Writes, for the instances from `first` up to `end`, the world vector from
      * each one's drawn position to the system's beam end into the velocity
      * buffer, which the stretched shader under `BEAM` lays the quad along. A
-     * beam without an end gets no length.
+     * beam without an end gets no length. `cameraOffset` draws the end nearer to
+     * the camera as it does the start, so the beam keeps its line on screen.
      */
-    private writeBeams(system: ParticleSystem, first: number, count: number): void {
+    private writeBeams(system: ParticleSystem, first: number, end: number, cameraOffset: number): void {
         const velocities = this.velocityBuffer!;
         const offsets = this.offsetBuffer;
-        const end = this.beamEnd_;
-        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(end);
-        for (let i = first; i < first + count; i++) {
+        const beamEnd = this.beamEnd_;
+        const drawnEnd = this.drawnBeamEnd_;
+        const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(beamEnd);
+        for (let i = first; i < end; i++) {
             const o = i * 3;
             const v = i * 4;
-            velocities[v] = hasEnd ? end.x - offsets[o] : 0;
-            velocities[v + 1] = hasEnd ? end.y - offsets[o + 1] : 0;
-            velocities[v + 2] = hasEnd ? end.z - offsets[o + 2] : 0;
+            drawnEnd[0] = beamEnd.x;
+            drawnEnd[1] = beamEnd.y;
+            drawnEnd[2] = beamEnd.z;
+            if (cameraOffset !== 0) {
+                const scale = this.lineOfSight_.scaleOf(this.frameOf(system, i - first));
+                this.lineOfSight_.pull(drawnEnd, 0, 1, cameraOffset * scale);
+            }
+            velocities[v] = hasEnd ? drawnEnd[0] - offsets[o] : 0;
+            velocities[v + 1] = hasEnd ? drawnEnd[1] - offsets[o + 1] : 0;
+            velocities[v + 2] = hasEnd ? drawnEnd[2] - offsets[o + 2] : 0;
             velocities[v + 3] = 0;
+        }
+    }
+
+    /** What carries a system's particle at `index`: a frame of its own, or the emitter's. */
+    private frameOf(system: IParticleSystem, index: number): Matrix4 {
+        return (system.particles[index] as SpriteParticle).parentMatrix ?? system.emitter.matrixWorld;
+    }
+
+    /** Draws a system's instances nearer to the camera by its {@link ParticleSystem.cameraOffset}. */
+    private pullToCamera(
+        system: IParticleSystem,
+        first: number,
+        end: number,
+        offset: number,
+        ownFrames: boolean
+    ): void {
+        const sight = this.lineOfSight_;
+        if (!ownFrames) {
+            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(system.emitter.matrixWorld));
+            return;
+        }
+        for (let i = first; i < end; i++) {
+            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)));
         }
     }
 
@@ -1690,6 +1740,35 @@ export class SpriteBatch extends VFXBatch {
                 target[o + k] = m[k];
             }
         }
+    }
+
+    /**
+     * Records the world box of the particles just written from instance `first` to `end`, each
+     * brought there by a frame of its own: the store holds them each in its frame, so their system
+     * cannot.
+     */
+    private measureOwnFrames(system: ParticleSystem, first: number, end: number): void {
+        const {particles} = system;
+        const offsets = this.offsetBuffer;
+        const min = this.boundsMin_.set(Infinity, Infinity, Infinity);
+        const max = this.boundsMax_.set(-Infinity, -Infinity, -Infinity);
+        let scale = 0;
+        let last: Matrix4 | null = null;
+        for (let i = first, o = first * 3; i < end; i++, o += 3) {
+            min.x = Math.min(min.x, offsets[o]);
+            min.y = Math.min(min.y, offsets[o + 1]);
+            min.z = Math.min(min.z, offsets[o + 2]);
+            max.x = Math.max(max.x, offsets[o]);
+            max.y = Math.max(max.y, offsets[o + 1]);
+            max.z = Math.max(max.z, offsets[o + 2]);
+            const frame = particles[i - first].parentMatrix ?? system.emitter.matrixWorld;
+            if (frame !== last) {
+                last = frame;
+                const axes = this.frameScale(frame);
+                scale = Math.max(scale, axes.x, axes.y, axes.z);
+            }
+        }
+        system._setFramesBounds(min, max, scale);
     }
 
     /** The unsigned lengths of a parent frame's axes, as an emitter's scale is read. */

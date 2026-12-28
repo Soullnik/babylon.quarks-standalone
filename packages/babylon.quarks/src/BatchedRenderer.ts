@@ -15,6 +15,8 @@ import {batchLookupKey, batchSettingsEqual, shaderKeyEqual, storedBatchSettings}
 import type {StoredBatchSettings} from './batchSettings';
 import {DrawOrder} from './drawOrder';
 import {envAtlasPending} from './envAtlas';
+import {firstCamera} from './lineOfSight';
+import {OrderedSubset} from './orderedSubset';
 import type {ParticleEmitter} from './ParticleEmitter';
 import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
@@ -221,6 +223,14 @@ export interface AdaptivePerformanceState extends AdaptivePerformanceOptions {
     lastFrameCpuMs: number;
 }
 
+/** Something with a part in each {@link BatchedRenderer.update}. @internal */
+export interface FramePart {
+    /** Before the systems step, and before it is settled which of them do. */
+    beforeSteps(): void;
+    /** After they have, before the batches are filled. */
+    afterSteps(): void;
+}
+
 /** A system the renderer steps. */
 interface SystemSlot extends UpdateSlot {
     /** The emitter {@link awake} is kept for. */
@@ -270,8 +280,13 @@ export class BatchedRenderer extends TransformNode {
     private readonly slotOf = new Map<IParticleSystem, SystemSlot>();
     private systemsAdded = 0;
     private readonly updateOrder = new UpdateOrder(this.slotOf);
-    /** Consecutive frames each batch has held no system, parallel to `batches`. */
-    private batchEmptyFrames: Array<number> = [];
+    private readonly frameParts = new Set<FramePart>();
+    private batchesMade = 0;
+    /**
+     * The batches a frame has to look at: those with an emitter enabled, with a last fill to take
+     * off the screen, or with no system left. The others wait for {@link setAwake} or a new system.
+     */
+    private readonly runningBatches = new OrderedSubset<VFXBatch>((a, b) => a._made - b._made);
     /**
      * How long an empty batch is kept before it is disposed. Systems that toggle
      * a setting back and forth reuse the batch within this window instead of
@@ -478,7 +493,11 @@ export class BatchedRenderer extends TransformNode {
         // Even when that is no news: the system may have joined its batch in between, before the calls came.
         const batchIndex = this.batchIndexOf.get(slot.system);
         if (batchIndex !== undefined) {
-            this.batchList[batchIndex].setSystemEnabled(slot.system, awake);
+            const batch = this.batchList[batchIndex];
+            batch.setSystemEnabled(slot.system, awake);
+            if (awake) {
+                this.runningBatches.set(batch, true);
+            }
         }
     }
 
@@ -504,7 +523,9 @@ export class BatchedRenderer extends TransformNode {
         }
         const system = particleSystem as IParticleSystem;
         const index = this.batchIndexFor(particleSystem.getRendererSettings());
-        this.batchList[index].addSystem(system);
+        const batch = this.batchList[index];
+        batch.addSystem(system);
+        this.runningBatches.set(batch, true);
         this.batchIndexOf.set(system, index);
     }
 
@@ -535,8 +556,9 @@ export class BatchedRenderer extends TransformNode {
         batch.attachTo(this);
         batch.attachPrograms(this.programs);
         batch.applyMeshLighting(this.meshLighting);
+        batch._made = this.batchesMade++;
         this.batchList.push(batch);
-        this.batchEmptyFrames.push(0);
+        this.runningBatches.set(batch, true);
         const key = batchLookupKey(stored);
         const alike = this.batchesByKey.get(key);
         if (alike) {
@@ -743,7 +765,9 @@ export class BatchedRenderer extends TransformNode {
         if (batchIndex === undefined) {
             return false;
         }
-        this.batchList[batchIndex].removeSystem(system);
+        const batch = this.batchList[batchIndex];
+        batch.removeSystem(system);
+        this.runningBatches.set(batch, true);
         this.batchIndexOf.delete(system);
         return true;
     }
@@ -900,6 +924,16 @@ export class BatchedRenderer extends TransformNode {
         this.lastAppliedQuality = quality;
     }
 
+    /** @internal */
+    _addFramePart(part: FramePart): void {
+        this.frameParts.add(part);
+    }
+
+    /** @internal */
+    _removeFramePart(part: FramePart): void {
+        this.frameParts.delete(part);
+    }
+
     /** @internal Called when a system's behaviors change, which can add a sub emitter. */
     _invalidateUpdateOrder(system: IParticleSystem): void {
         const slot = this.slotOf.get(system);
@@ -920,6 +954,9 @@ export class BatchedRenderer extends TransformNode {
         if (adaptiveState.enabled) {
             this.applyAdaptiveQuality();
         }
+        for (const part of this.frameParts) {
+            part.beforeSteps();
+        }
         this.updateOrder.settle();
         const cameraCount = this.cullingEnabled ? this.collectCameras() : 0;
         const budgetStart =
@@ -932,15 +969,18 @@ export class BatchedRenderer extends TransformNode {
         for (let slot = this.updateOrder.first(); slot; slot = this.updateOrder.after(slot)) {
             const system = slot.system as ParticleSystem;
             // A system no camera sees pauses, by its own choice. One that
-            // only serves as a sub emitter target follows its parent; one that
-            // draws nothing has nothing to be seen.
+            // only serves as a sub emitter target follows its parent, a shared
+            // one its plays; one that draws nothing has nothing to be seen.
             system.culled =
                 cameraCount > 0 &&
                 system.cullingMode !== 'always' &&
-                system.onlyUsedByOther !== true &&
+                !system._ownFrames &&
                 system.rendererEnabled &&
                 !this.isSystemInView(system);
             system.update(delta, stepDeadline, catchUpDeadline);
+        }
+        for (const part of this.frameParts) {
+            part.afterSteps();
         }
         this.refreshBatches();
         if (!adaptiveState.enabled) {
@@ -965,30 +1005,32 @@ export class BatchedRenderer extends TransformNode {
 
     private readonly drawOrder = new DrawOrder();
 
-    /** Rebuild instance buffers from current particle state without advancing simulation. */
+    /**
+     * Fills the batches again from the particles as they are, without advancing the simulation: for a
+     * paused scene whose camera moves, which sorting and {@link ParticleSystem.cameraOffset} go by.
+     */
     refreshBatches(): void {
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
-        const scene = this.getScene();
-        const camera = scene.activeCameras?.[0] ?? scene.activeCamera;
+        const running = this.runningBatches;
+        const camera = firstCamera(this.getScene());
         if (camera) {
-            this.drawOrder.order(this.batchList, camera.globalPosition);
+            this.drawOrder.order(running.items, camera.globalPosition);
         }
-        const emptyFrames = this.batchEmptyFrames;
-        for (let i = 0; i < this.batchList.length; i++) {
-            const batch = this.batchList[i];
+        // By `after`, as a fill may call out to the application, which may add and remove systems.
+        for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
             batch.time = this.elapsed;
             if (batch.systems.size > 0) {
-                emptyFrames[i] = 0;
+                batch._emptyFrames = 0;
                 batch.settleLoads();
                 if (batch.enabledSystems().length > 0 || !batch.isSettled()) {
                     batch.update();
                 } else {
                     batch.rest();
+                    running.set(batch, false);
                 }
                 continue;
             }
-            const framesEmpty = (emptyFrames[i] ?? 0) + 1;
-            emptyFrames[i] = framesEmpty;
+            const framesEmpty = ++batch._emptyFrames;
             if (framesEmpty === 1) {
                 // One last update clears the instance data left on screen.
                 batch.update();
@@ -997,18 +1039,17 @@ export class BatchedRenderer extends TransformNode {
                 // Nothing has used these settings for a while: give the mesh,
                 // material and GPU buffers back instead of re-uploading empty
                 // instance data forever.
-                this.removeBatch(i);
-                i--;
+                this.removeBatch(batch);
             }
         }
     }
 
-    /** Disposes the batch at `index` and repairs the system→batch mapping. */
-    private removeBatch(index: number): void {
-        const batch = this.batchList[index];
+    /** Disposes `batch` and repairs the system→batch mapping. */
+    private removeBatch(batch: VFXBatch): void {
+        const index = this.batchList.indexOf(batch);
         batch.dispose();
         this.batchList.splice(index, 1);
-        this.batchEmptyFrames.splice(index, 1);
+        this.runningBatches.set(batch, false);
         const key = batchLookupKey(batch.settings);
         const alike = this.batchesByKey.get(key)!;
         if (alike.length === 1) {
@@ -1077,7 +1118,7 @@ export class BatchedRenderer extends TransformNode {
             batch.dispose();
         }
         this.batchList.length = 0;
-        this.batchEmptyFrames.length = 0;
+        this.runningBatches.items.length = 0;
         this.batchesByKey.clear();
         for (const [system, slot] of this.slotOf) {
             if ((system as ParticleSystem)._renderer === this) {

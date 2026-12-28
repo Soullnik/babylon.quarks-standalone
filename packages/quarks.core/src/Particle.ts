@@ -1,5 +1,5 @@
 import {GeneratorMemory} from './functions';
-import {EmissionState} from './IParticleSystem';
+import {EmissionState, ParticlePlay} from './IParticleSystem';
 import {Matrix4, Quaternion, QuaternionView, Vector3, Vector3View, Vector4, Vector4View} from './math';
 import {ParticleStore} from './ParticleStore';
 
@@ -131,6 +131,11 @@ export interface Particle extends IParticle {
      */
     parentMatrix?: Matrix4;
     /**
+     * What the particle was emitted for, when one system emits for several plays of an effect at
+     * once, until it dies; a sub emission hands its parent's on.
+     */
+    play?: ParticlePlay;
+    /**
      * Initial speed of the particle.
      * @type {number}
      */
@@ -246,7 +251,7 @@ export class NodeParticle implements IParticle {
  */
 export class SpriteParticle implements Particle {
     /** Column storage backing this particle's vector attributes. */
-    readonly store: ParticleStore;
+    store: ParticleStore;
     /** Row this particle occupies in {@link store}. */
     storeIndex: number;
     /**
@@ -254,6 +259,8 @@ export class SpriteParticle implements Particle {
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;
+    /** See {@link Particle.play}. */
+    play?: ParticlePlay;
     /** See {@link Particle.serial}. */
     serial?: number;
     /**
@@ -512,6 +519,12 @@ export class SpriteParticle implements Particle {
         this.speedModifier = 1;
     }
 
+    /** Moves this particle to row `index` of `store`, which the caller has filled. */
+    moveTo(store: ParticleStore, index: number): void {
+        this.store = store;
+        this.setStoreIndex(index);
+    }
+
     /**
      * Moves this particle onto a different store row. The caller is responsible
      * for having moved the row contents too.
@@ -582,7 +595,7 @@ const EMPTY_HISTORY = new Float32Array(0);
  */
 export class TrailParticle implements Particle {
     /** Column storage backing this particle's vector attributes. */
-    readonly store: ParticleStore;
+    store: ParticleStore;
     /** Row this particle occupies in {@link store}. */
     storeIndex: number;
     /**
@@ -590,6 +603,8 @@ export class TrailParticle implements Particle {
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;
+    /** See {@link Particle.play}. */
+    play?: ParticlePlay;
     /** See {@link Particle.serial}. */
     serial?: number;
     /**
@@ -785,6 +800,12 @@ export class TrailParticle implements Particle {
         this.startSize.set(1, 1, 1);
         this.life = 1;
         this.speedModifier = 1;
+    }
+
+    /** Moves this particle to row `index` of `store`, which the caller has filled. */
+    moveTo(store: ParticleStore, index: number): void {
+        this.store = store;
+        this.setStoreIndex(index);
     }
 
     /**

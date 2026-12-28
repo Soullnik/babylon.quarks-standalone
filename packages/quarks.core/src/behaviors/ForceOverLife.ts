@@ -191,14 +191,19 @@ export class ForceOverLife implements Behavior {
         this.x.refreshTable?.();
         this.y.refreshTable?.();
         this.z.refreshTable?.();
-        // The frame is only read when the force needs converting.
+        this.followEmitter();
+    }
+
+    followEmitter(): boolean {
         const system = this.ps;
-        if (
-            system !== undefined &&
-            EmitterFrame.forceReadsFrame(this.space, system.worldSpace, this.scaleWithEmitter)
-        ) {
+        if (system === undefined) {
+            return false;
+        }
+        // The frame is only read when the force needs converting.
+        if (EmitterFrame.forceReadsFrame(this.space, system.worldSpace, this.scaleWithEmitter)) {
             this._frame.refresh(system);
         }
+        return EmitterFrame.forceGoesByFrame(this.space, system.worldSpace, this.scaleWithEmitter);
     }
 
     clone(): Behavior {

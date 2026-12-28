@@ -6,8 +6,61 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.5.0] — 2026-12-28
+
+### Added
+
+- **`SharedEffect`: one effect playing in many places at once.** Fire on each of nine tiles, a torch
+  on each wall, a hit on everyone a blast reaches: `new SharedEffect(effect).play({position})` starts
+  the effect there from its beginning and returns the play. Its `root` node carries it, `stop()` ends
+  its emission, `clear()` removes its particles, `forEachParticle` reads them, and
+  `onFinishedObservable` fires when nothing of it is left. An `EffectPool` gives each play a copy
+  of the effect with systems of its own to step, sort and fill; here the effect's own systems emit
+  for every play, so nine plays cost as many systems as one. Every play runs its own prewarm, start
+  delay, bursts, rates, arc sweep, seed, sub emitters and `maxParticles`, and is drawn as a copy
+  placed there would be, turned, scaled or mirrored. Its way counts from its placement, so a
+  projectile trails from the muzzle, where a copy leaves out what it flew before its first update.
+  What the plays share is what is set on a system: its tint, playback speed and pause; the systems
+  are not culled, and the plays of an effect with `ApplySequences` must not overlap. Unity places one
+  system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo sets 25
+  tiles on fire with the four systems of one.
+- **`ParticleSystem.cameraOffset`: draws each particle nearer to the camera** along its line of sight,
+  or farther when negative, as Niagara's Camera Offset does: a glow that stays behind a character
+  whichever way the camera turns. In the emitter's units, so it scales with the effect. It works in
+  every render mode, to both ends of a beam, splits no batch and moves neither the simulation nor
+  collisions, nor the order the system is drawn in among others. Saved only when set
+  (`cameraOffset`), with a field in the editor's Renderer module.
+- **`Behavior.followEmitter`**, optional, for a custom behavior that goes by where the emitter is, so
+  that it can follow each play of a `SharedEffect`; the built-in ones do. A behavior without it works
+  as before.
+- **`ArcShape`**, the base of the shapes that start particles along an arc (circle, cone, donut, edge,
+  hemisphere, rectangle, sphere), for a custom one like them. `EmissionState.shapeProgress` and the
+  optional `EmitterShape.advance` let a shape that goes through its points in order start each play
+  of a `SharedEffect` from the first.
+
+### Changed
+
+- **Effect files are written as format 5**, for `cameraOffset`. Files of format 4 and older load and
+  look as they did. babylon.quarks 1.2 to 1.4 read a format-5 file after a newer-format warning,
+  without the offset. The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
+- A frame passes over the batches whose systems are all parked, so a scene that keeps many effects
+  ready (`EffectPool`, `SharedEffect`) no longer pays for each of their materials.
+
 ### Fixed
 
+- **A sub emitter of a local-space sub emitter starts where its parent particle is drawn.** The second
+  emission took the particle's place in the frame of its own system's emitter instead of the frame
+  the first emission gave it, so it started somewhere else whenever the two differed.
+  - **Breaking for a look:** effects that nest sub emitters, with a local-space one in the middle, may
+    draw the innermost particles in another place: the one they were meant for.
+- The bounds of a local-space sub emitter's particles are measured where they are drawn, not around
+  its own emitter, so they are no longer culled while in view or sorted by the wrong place.
+- An arc swept at a random speed rolls it again with each restart. An `IntervalValue` lost its roll
+  there, so from the second run on, the second use of an `EffectPool`'s copy say, the particles had
+  no place and were not drawn; a `RandomBetweenCurves` took the curve midway. A seeded system replays
+  its first run.
+- An `IntervalValue` set on a system while it plays gives the particles already alive the middle of
+  the range, as `RandomBetweenCurves` does, instead of `NaN`.
 - **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
   dissolved came back whole for a moment before it died: its frames ran past the last one of the
   sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15

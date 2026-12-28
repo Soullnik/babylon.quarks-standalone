@@ -14,4 +14,11 @@ describe('IntervalValue', () => {
         expect(intervalValue.a).toBe(0);
         expect(intervalValue.b).toBe(1);
     });
+
+    test('gives a particle that was never rolled for it the middle of the range, not NaN', () => {
+        const generator = new IntervalValue(2, 4);
+        generator.startGen([]);
+        // A particle alive before the setting was replaced has no slot for it.
+        expect(generator.genValue([])).toBe(3);
+    });
 });
