@@ -116,6 +116,8 @@ function createFire({scene, addEffect}: DemoContext): TransformNode {
         ...kenneySheet('puffs'),
         startTileIndex: new IntervalValue(0, 25),
         blendMode: Constants.ALPHA_COMBINE,
+        // Unsorted, a puff that dies gives its place to the last one drawn, which jumps behind the others.
+        sortMode: 'oldestInFront',
         renderOrder: 2,
     });
     smoke.emitter.position.y = 0.8;
