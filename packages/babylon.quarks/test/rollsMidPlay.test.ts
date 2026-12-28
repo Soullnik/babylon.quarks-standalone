@@ -1198,6 +1198,94 @@ describe('a custom behavior that keeps its own slot', () => {
         expect(show()).toEqual(before);
     });
 
+    /** A generator of an application, which keeps its roll in a slot by itself. */
+    class Peaked implements ValueGenerator {
+        readonly type = 'value';
+        slot = -1;
+        startGen(memory: GeneratorMemory): void {
+            this.slot = memory.length;
+            memory.push((random() + random()) / 2);
+        }
+        genValue(memory: GeneratorMemory): number {
+            return 1 + 2 * (memory[this.slot] ?? 0.5);
+        }
+        toJSON(): never {
+            throw new Error('not written');
+        }
+        clone(): Peaked {
+            return new Peaked();
+        }
+    }
+
+    test.each([
+        ['is taken out', (system: ParticleSystem) => system.behaviors.pop()],
+        [
+            'is random no more',
+            (system: ParticleSystem) =>
+                ((system.behaviors[1] as RotationOverLife).angularVelocity = new ConstantValue(1)),
+        ],
+    ])('is not given what the last one had rolled, which %s before it joins', (_name, edit) => {
+        for (const alone of [true, false]) {
+            const random = sized(new IntervalValue(1, 3));
+            const system = playing({behaviors: [random, new RotationOverLife(new IntervalValue(1, 9))]});
+            const sizes = () => system.particles.slice(0, 3).map(({size}) => size.x);
+            const before = sizes();
+            edit(system);
+            system.emitParticles(1);
+            let slot = -1;
+            const orbiting = Object.assign(new Tag(), {
+                initialize: ({memory}: Particle) => {
+                    slot = memory.length;
+                    (memory as unknown[]).push({axis: 1});
+                },
+            }) as Behavior;
+            const speed = sped(new Peaked());
+            if (!alone) system.behaviors.push(new FrameOverLife(new IntervalValue(1, 3) as never));
+            system.behaviors.push(orbiting, speed);
+            system.emitParticles(1);
+            steps(system, 1);
+            const held = system.particles.slice(0, 5).map(({memory}) => (memory as unknown[])[slot]);
+            expect(held).toEqual([undefined, undefined, undefined, undefined, {axis: 1}]);
+            expect(system.particles.slice(0, 4).map((p) => p.speedModifier)).toEqual([2, 2, 2, 2]);
+            expect(sizes()).toEqual(before);
+        }
+    });
+
+    test('leaves the rolls of the others alone as ranges it took the place of are back', () => {
+        const range = () => new IntervalValue(1, 3);
+        const three = () => new Vector3Function(range(), range(), range());
+        const [sizes, speed] = [three(), sped(range())];
+        const size = new SizeOverLife(sizes);
+        const system = playing({behaviors: [size, speed]});
+        const show = (p: Particle) => [p.size.x, p.size.y, p.size.z];
+        const before = system.particles.slice(0, 3).map(show);
+        size.size = new Peaked() as Value as FunctionValueGenerator;
+        system.emitParticles(1);
+        size.size = sizes;
+        steps(system, 1);
+        // Their own again, or the middle.
+        system.particles
+            .slice(0, 3)
+            .forEach((p, i) => show(p).forEach((value, axis) => expect([before[i][axis], 2]).toContain(value)));
+
+        // One that writes to its slots as well as it reads them.
+        const euler = new EulerGenerator(range(), range(), range());
+        const turn = new Rotation3DOverLife(euler, {integration: 'angles'});
+        const turning = playing({
+            renderMode: RenderMode.Mesh,
+            behaviors: [turn, sped(range()), new SizeOverLife(three())],
+        });
+        const others = () => turning.particles.slice(0, 3).map((p) => [p.speedModifier, ...show(p)]);
+        const own = others();
+        turn.angularVelocity = new AxisAngleGenerator(new Vector3(0, 1, 0), new Peaked());
+        turning.emitParticles(1);
+        turn.angularVelocity = euler;
+        steps(turning, 60);
+        turning.emitParticles(1);
+        steps(turning, 1);
+        expect(others()).toEqual(own);
+    });
+
     test('may keep itself from going on for ever by a flag as it emits, and set what it emits', () => {
         for (const maxParticles of [undefined, 50]) {
             let busy = false;

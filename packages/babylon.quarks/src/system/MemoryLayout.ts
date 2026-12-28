@@ -360,8 +360,8 @@ export class MemoryLayout {
                 }
             }
         });
-        // Nothing is past the end of a layout but what an application put there itself, for a behavior or
-        // a generator that joined since and has slots of its own now.
+        // Nothing is past the end of a layout but what an application put there itself since, for a behavior
+        // or a generator that joined and has slots of its own now.
         let extra = before.end;
         for (const {start, end, claims, fixed} of after.parts) {
             for (let slot = start; slot < end && !fixed && extra < held; slot++) {
@@ -373,8 +373,10 @@ export class MemoryLayout {
                 }
             }
         }
+        // What a shorter layout has no slot for goes, or it would be taken for something put there since.
+        const isCut = after.end < before.end && after.end < held;
         // An unrolled slot past what they hold needs nothing: memory that ends before it holds none.
-        return moves.some((from, to) => from !== to && (from !== -1 || to < held));
+        return isCut || moves.some((from, to) => from !== to && (from !== -1 || to < held));
     }
 
     /**
@@ -453,9 +455,10 @@ function note(claims: Claim[], holder: SlotHolder, at: number, size: number): vo
 
 /**
  * Adds to `part` those who claimed slots of the same behavior for other particles, in `other`: the
- * last ones for each slot.
+ * last ones for each slot, of the slots it has. Any past them are of the next behavior.
  */
 function addClaims(part: Part, other: Part): void {
+    const slots = part.end - part.start;
     const own = new Set<SlotHolder>();
     const there: number[] = [];
     for (const {holder, at} of part.claims) {
@@ -465,7 +468,7 @@ function addClaims(part: Part, other: Part): void {
     for (let i = other.claims.length - 1; i >= 0; i--) {
         const {holder, at, size} = other.claims[i];
         const count = there[at] ?? 0;
-        if (!own.has(holder) && count < HOLDERS_PER_SLOT) {
+        if (at + size <= slots && !own.has(holder) && count < HOLDERS_PER_SLOT) {
             there[at] = count + 1;
             part.claims.unshift({holder, at, size});
         }
