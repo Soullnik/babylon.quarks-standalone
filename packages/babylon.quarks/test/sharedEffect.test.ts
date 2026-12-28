@@ -422,6 +422,39 @@ describe('SharedEffect', () => {
         expect(carried.root.parent).toBe(parent);
     });
 
+    it('starts a play where its node is by its first step, as a copy does', () => {
+        const trails = [true, false].map((asCopy) => {
+            const at = makeStage();
+            const effect = makeEffect(
+                at,
+                makeSystem(at.scene, {
+                    worldSpace: true,
+                    startSpeed: new ConstantValue(0),
+                    startLife: new ConstantValue(1),
+                    emissionBursts: [],
+                    emissionOverDistance: new ConstantValue(10),
+                })
+            );
+            const place: EffectPlacement = {position: new Vector3(4, 0, 0)};
+            const root = asCopy
+                ? new EffectPool(effect, {renderer: at.renderer}).acquire(place)!
+                : new SharedEffect(effect).play(place).root;
+            effect.setEnabled(false);
+            for (let i = 0; i < 4; i++) {
+                root.position.x += 0.5;
+                // The first step comes in the frame it is placed in, before a render.
+                if (i === 0) {
+                    at.renderer.update(FRAME);
+                } else {
+                    at.run(1);
+                }
+            }
+            return places(at);
+        });
+        expect(trails[0].length).toBeGreaterThan(10);
+        expect(trails[1]).toEqual(trails[0]);
+    });
+
     it('finishes each play with its own last particle and parks the effect after the last', () => {
         const system = spark();
         const shared = share(system);
