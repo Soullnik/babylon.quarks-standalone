@@ -20,7 +20,7 @@ import {
 import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
-import {joinFrozenDraws} from './frozenScene';
+import {disposeDrawMesh, joinFrozenDraws} from './frozenScene';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
 import {firstCamera, LineOfSight} from './lineOfSight';
@@ -373,7 +373,7 @@ export class SpriteBatch extends VFXBatch {
 
     private disposeRuns(): void {
         for (const run of this.runs) {
-            run.mesh.dispose(false, false);
+            disposeDrawMesh(run.mesh);
             run.dispose();
         }
         this.runs.length = 0;

@@ -3,6 +3,7 @@ import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {RenderTargetTexture} from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
+import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Scene, ScenePerformancePriority} from '@babylonjs/core/scene';
@@ -52,6 +53,8 @@ class Stage {
     readonly renderer: BatchedRenderer;
     /** The indices and the instances of each draw of an effect, but for a {@link LONE_QUAD}. */
     readonly frames: string[][] = [];
+    /** How often each frame drew the level. */
+    readonly levels: number[] = [];
 
     constructor(private readonly kind: Freeze) {
         this.camera.setTarget(BVector3.Zero());
@@ -120,8 +123,42 @@ class Stage {
                 .filter(([, , indices]) => indices !== levelIndices)
                 .map(([, , indices, instances]) => `${indices} indices x ${instances ?? 1}`);
             this.frames.push(drawn.filter((draw) => draw !== LONE_QUAD));
+            this.levels.push(draws.mock.calls.length - drawn.length);
         }
         draws.mockRestore();
+    }
+
+    /**
+     * Plays on with the camera turned away from the level, to another mesh, for longer than the
+     * batches of `systems`, which are gone, are kept, and says whether the level is drawn after.
+     */
+    keepsLevelAsGone(systems: ParticleSystem[]): boolean {
+        const other = this.level.clone('behind the camera');
+        other.position.z = -30;
+        this.camera.setTarget(other.position);
+        this.run(5);
+        systems.forEach((system) => this.remove(system));
+        this.run(LONG);
+        expect(this.renderer.batches).toHaveLength(0);
+        this.camera.setTarget(BVector3.Zero());
+        this.run(1);
+        return this.scene.getActiveMeshes().contains(this.level);
+    }
+
+    /** Adds a camera that sees `layerMask` alone, from where the first one is. */
+    view(layerMask: number): FreeCamera {
+        const camera = new FreeCamera('view', this.camera.position.clone(), this.scene);
+        camera.setTarget(BVector3.Zero());
+        camera.layerMask = layerMask;
+        return camera;
+    }
+
+    /** Adds a texture of the scene, drawn before it: of `meshes`, or of what is active when null. */
+    map(meshes: AbstractMesh[] | null): RenderTargetTexture {
+        const map = new RenderTargetTexture('map', 64, this.scene);
+        map.renderList = meshes;
+        this.scene.customRenderTargets.push(map);
+        return map;
     }
 
     /** How many draws a frame made, the last one unless given. */
@@ -149,6 +186,9 @@ function played(kind: Freeze, script: (stage: Stage) => void): Stage {
 /** Longer than a batch no system is left in is kept for the next. */
 const LONG = 130;
 
+/** The layer of an interface that is drawn by a camera of its own. */
+const INTERFACE = 0x10000000;
+
 const KINDS: Kind[] = ['sprites', 'trails', 'sprites on the GPU'];
 
 describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
@@ -157,6 +197,7 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
         const usual = played('not at all', script);
         const frozen = played(freeze, script);
         expect(frozen.frames).toEqual(usual.frames);
+        expect(frozen.levels).toEqual(usual.levels);
         usual.scene.dispose();
         return frozen;
     };
@@ -229,9 +270,53 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
             const stage = expectSame((t) => {
                 t.run(5);
                 t.freeze();
-                t.play(kind, {layerMask: 0x10000000});
+                t.play(kind, {layerMask: INTERFACE});
                 t.run(20);
                 expect(t.draws()).toBe(0);
+            });
+            stage.scene.dispose();
+        });
+
+        it.each([
+            ['before', (eye: Camera, other: Camera) => [eye, other]],
+            ['after', (eye: Camera, other: Camera) => [other, eye]],
+        ])('for the camera that sees them, %s one that does not', (_when, order) => {
+            const stage = expectSame((t) => {
+                t.scene.activeCameras = order(t.camera, t.view(INTERFACE));
+                // Babylon draws a mesh it keeps for each camera: this one is for both.
+                t.level.layerMask |= INTERFACE;
+                t.play(kind);
+                t.run(20);
+                t.freeze();
+                t.run(20);
+                expect(t.draws()).toBe(1);
+                t.play(kind, {blendMode: 2}, 3);
+                t.run(20);
+                expect(t.draws()).toBe(2);
+            });
+            stage.scene.dispose();
+        });
+
+        it('first played since, in the scene as in a map of all meshes', () => {
+            const stage = expectSame((t) => {
+                // Its list is all that counts, whatever its camera sees.
+                t.map(t.scene.meshes).activeCamera = t.view(INTERFACE);
+                t.run(5);
+                t.freeze();
+                t.play(kind);
+                t.run(20);
+                expect(t.draws()).toBe(2);
+            });
+            stage.scene.dispose();
+        });
+
+        it('that go while the level is out of view, and the level once it is back', () => {
+            const stage = played(freeze, (t) => {
+                const system = t.play(kind);
+                t.run(20);
+                t.freeze();
+                t.run(5);
+                expect(t.keepsLevelAsGone([system])).toBe(true);
             });
             stage.scene.dispose();
         });
@@ -289,6 +374,36 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
             });
             stage.scene.dispose();
         });
+
+        it('in the scene as in a map of it, once another system moves between two of them', () => {
+            const stage = played(freeze, (t) => {
+                t.map(null);
+                t.play(kind, {}, 4);
+                t.play(kind, {}, 0);
+                const fire = t.play('sprites', {blendMode: 2}, 6);
+                t.run(20);
+                t.freeze();
+                t.run(5);
+                expect(t.draws()).toBe(4);
+                fire.emitter.position.z = 2;
+                t.run(20);
+                expect(t.draws()).toBe(6);
+            });
+            stage.scene.dispose();
+        });
+
+        it('that go in two draws while the level is out of view, and the level once it is back', () => {
+            const stage = played(freeze, (t) => {
+                const systems = [t.play(kind, {}, 4), t.play(kind, {}, 0), t.play('sprites', {blendMode: 2}, 2)];
+                t.run(20);
+                t.freeze();
+                t.run(5);
+                expect(t.draws()).toBe(3);
+                expect(t.keepsLevelAsGone(systems)).toBe(true);
+            });
+            expect(stage.listed.draws).toBe(0);
+            stage.scene.dispose();
+        });
     });
 
     describe('trails', () => {
@@ -316,10 +431,8 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
             [
                 'a camera and a map',
                 2,
-                ({scene}) => {
-                    const map = new RenderTargetTexture('map', 64, scene);
-                    map.renderList = null;
-                    scene.customRenderTargets.push(map);
+                (t) => {
+                    t.map(null);
                 },
             ],
         ])('that outgrow their buffers, before %s', (_name, count, look) => {
@@ -351,9 +464,7 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
 
     it('a map without a list of its own that shows effects first played since', () => {
         const stage = expectSame((t) => {
-            const map = new RenderTargetTexture('map', 64, t.scene);
-            map.renderList = null;
-            t.scene.customRenderTargets.push(map);
+            t.map(null);
             t.run(5);
             t.freeze();
             t.play('sprites');
@@ -364,6 +475,23 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
         stage.scene.dispose();
     });
 });
+
+it.each<Freeze>(['not at all', 'its active meshes'])(
+    'a map of what is active is never without the level as an effect goes, in a scene that froze %s',
+    (freeze) => {
+        const stage = new Stage(freeze);
+        stage.map(null);
+        const system = stage.play('sprites');
+        stage.run(20);
+        stage.freeze();
+        stage.remove(system);
+        stage.run(LONG);
+        expect(stage.renderer.batches).toHaveLength(0);
+        // The first frame had no active meshes before it.
+        expect(stage.levels.slice(1).every((draws) => draws === 2)).toBe(true);
+        stage.scene.dispose();
+    }
+);
 
 describe('a scene that froze its active meshes', () => {
     it('before it had any still finds the level that comes with an effect', () => {
@@ -382,7 +510,7 @@ describe('a scene that froze its active meshes', () => {
         stage.scene.dispose();
     });
 
-    it('lists no effect while it has no camera', () => {
+    it('draws an effect first played while it had no camera', () => {
         const stage = new Stage('its active meshes');
         stage.run(5);
         stage.freeze();
@@ -392,11 +520,33 @@ describe('a scene that froze its active meshes', () => {
         for (let i = 0; i < 10; i++) {
             stage.renderer.update(STEP);
         }
-        expect(stage.listed).toEqual({meshes: 1, draws: 0});
         stage.scene.activeCamera = camera;
         stage.run(1);
         expect(stage.draws()).toBe(1);
         stage.scene.dispose();
+    });
+
+    it.each([false, true])('has its lists let go for other meshes as before when an effect went (%s)', (held) => {
+        const stage = new Stage('its active meshes');
+        const {scene} = stage;
+        const other = stage.level.clone('other');
+        const system = stage.play('sprites');
+        stage.run(20);
+        stage.freeze();
+        scene.blockfreeActiveMeshesAndRenderingGroups = held;
+        stage.run(5);
+        const mesh = stage.renderer.batches[0].mesh;
+        expect(scene.getActiveMeshes().contains(mesh)).toBe(true);
+        stage.remove(system);
+        stage.renderer.dispose();
+        expect(mesh.isDisposed()).toBe(true);
+        expect(scene.getActiveMeshes().contains(mesh)).toBe(false);
+        expect(stage.camera.getActiveMeshes().contains(mesh)).toBe(false);
+        expect(stage.listed).toEqual({meshes: 2, draws: 0});
+        expect(scene.blockfreeActiveMeshesAndRenderingGroups).toBe(held);
+        other.dispose();
+        expect(stage.listed.meshes).toBe(held ? 2 : 0);
+        scene.dispose();
     });
 
     it('lists no effect twice when its Babylon keeps the lists elsewhere', () => {

@@ -228,6 +228,12 @@ and the package's version moves in lockstep with `quarks.core`.
   their ribbons outgrew their first buffers, about 30 short ones; a system went missing, or stayed on
   screen, when others moved between it and the systems it is drawn with; and a renderer that was
   disabled still drew. Effects now play there as in any other scene.
+- **An effect that goes no longer takes the frozen level with it.** Two seconds after the last system
+  of a batch had left, the renderer disposed of the batch's mesh, and with any mesh that goes Babylon
+  forgets what it had active. A scene with `scene.freezeActiveMeshes()` then kept what the camera saw
+  just then, and the rest of the level was not drawn again. A texture in `scene.customRenderTargets`
+  without a `renderList` was blank for that frame in any scene, and is now only under the Aggressive
+  priority.
 - **`renderOrder` and `sortingFudge` are described as they work beside water and glass.** Their
   documentation said that systems are sorted among the scene's transparent meshes. Babylon draws a
   mesh without an `alphaIndex` of its own after every system, whatever either says, so particles in
