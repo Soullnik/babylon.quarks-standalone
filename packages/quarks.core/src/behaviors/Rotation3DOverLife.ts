@@ -1,5 +1,6 @@
 import {EulerGenerator, RotationGenerator, RotationGeneratorFromJSON} from '../functions';
 import type {RotationGeneratorJSON} from '../functions/FunctionJSON';
+import {claimSlots, isRolled, type SlotHolder} from '../functions/rolls';
 import {Euler, EulerOrder, Quaternion, QuaternionView} from '../math';
 import {Particle, SpriteParticle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -61,11 +62,11 @@ export class Rotation3DOverLife implements Behavior {
     /** See {@link Rotation3DOverLifeOptions.integration}. */
     integration: RotationIntegration;
     /**
-     * The first of the three memory slots holding a particle's Euler angles under `'angles'`
-     * integration, claimed in {@link initialize}; -1 before any particle claimed them.
+     * The three memory slots holding a particle's Euler angles under `'angles'` integration,
+     * claimed in {@link initialize}.
      * @internal
      */
-    _angleSlot = -1;
+    readonly _angles: SlotHolder = {indexCount: -1};
 
     /**
      * @param angularVelocity - The turn per second over the particle's life, as a rotation
@@ -107,7 +108,7 @@ export class Rotation3DOverLife implements Behavior {
                     (this.angularVelocity as EulerGenerator).euler.order,
                     false
                 );
-                this._angleSlot = memory.length;
+                claimSlots(memory, this._angles, 3);
                 memory.push(_euler.x, _euler.y, _euler.z);
             }
         }
@@ -125,12 +126,17 @@ export class Rotation3DOverLife implements Behavior {
     }
 
     /**
-     * One `'turn'` step of a particle that rotates by quaternion, at life fraction `t`.
+     * One `'turn'` step of a particle that rotates by quaternion, at life fraction `t`. One born
+     * while its system drew no meshes, which has an angle, is left as it is.
      * @internal
      */
     _turn(particle: Particle, t: number, delta: number): void {
+        const {rotation} = particle as SpriteParticle;
+        if (!(rotation instanceof Quaternion)) {
+            return;
+        }
         (this.angularVelocity as RotationGenerator).genValue(particle.memory, this.tempQuat, delta, t);
-        ((particle as SpriteParticle).rotation as Quaternion).multiply(this.tempQuat);
+        rotation.multiply(this.tempQuat);
         // This step's turn, kept for the renderer to draw a fraction of when
         // the frame falls between steps.
         const step = (particle as SpriteParticle).angularVelocity;
@@ -147,8 +153,8 @@ export class Rotation3DOverLife implements Behavior {
      */
     _addAngles(particle: Particle, t: number, delta: number): void {
         const memory = particle.memory;
-        const slot = this._angleSlot;
-        if (slot < 0 || memory.length < slot + 3) {
+        const slot = this._angles.indexCount;
+        if (!isRolled(memory, slot, 3)) {
             this._turn(particle, t, delta);
             return;
         }
@@ -188,7 +194,7 @@ export class Rotation3DOverLife implements Behavior {
         turns: Float32Array | Float64Array,
         a: number
     ): void {
-        const slot = this._angleSlot;
+        const slot = this._angles.indexCount;
         const euler = _euler;
         euler._x = memory[slot];
         euler._y = memory[slot + 1];

@@ -16,6 +16,7 @@ export * from './RandomBetweenCurves';
 export * from './RandomColor';
 export * from './RandomColorBetweenGradient';
 export * from './RandomQuatGenerator';
+export {logClaims, type ClaimLog, type SlotHolder} from './rolls';
 export * from './RotationGenerator';
 export * from './ValueGenerator';
 export * from './Vector3Function';

@@ -2,16 +2,31 @@ import {
     ApplyForce,
     Behavior,
     BehaviorJSON,
+    ClaimLog,
+    claimsAsStock,
     ColorOverLife,
+    ColorRange,
     ConstantValue,
+    EulerGenerator,
     Gradient,
+    IntervalValue,
     IParticleSystem,
+    logClaims,
     Particle,
     ParticleStore,
+    PiecewiseBezier,
     planBehaviorFusion,
+    Quaternion,
+    RandomBetweenCurves,
+    RandomColorBetweenGradient,
+    RandomQuatGenerator,
+    Rotation3DOverLife,
     runsUpdateAll,
+    SizeOverLife,
     SpriteParticle,
     stockBehaviorType,
+    Vector3Function,
+    Vector4,
 } from '../../src';
 
 /** A custom behavior that happens to use a built-in's type string. */
@@ -194,5 +209,55 @@ describe('runsUpdateAll', () => {
     it('is decided when the plan is built', () => {
         const steps = planBehaviorFusion([new Impostor(), new Tinted(gradient())]);
         expect(steps.map((step) => step.updateAll)).toEqual([false, false]);
+    });
+});
+
+describe('the slots a behavior claims of the generator memory', () => {
+    it('are those of a built-in unless its initialize is another', () => {
+        class Moody extends ColorOverLife {
+            initialize(): void {}
+        }
+        const patched = new ColorOverLife(gradient());
+        patched.initialize = () => {};
+        const stock = [new ColorOverLife(gradient()), new Named(gradient()), new Tinted(gradient())];
+        expect(stock.map(claimsAsStock)).toEqual([true, true, true]);
+        expect([new Moody(gradient()), patched, new Impostor()].map(claimsAsStock)).toEqual([false, false, false]);
+    });
+
+    it('are logged with who claimed them, for the memory asked about', () => {
+        const range = () => new IntervalValue(1, 3);
+        const color = new ColorRange(new Vector4(), new Vector4(1, 1, 1, 1));
+        const mix = new RandomColorBetweenGradient(gradient(), gradient());
+        const curves = new RandomBetweenCurves(new PiecewiseBezier(), new PiecewiseBezier());
+        const [x, y, z, a, quaternion] = [range(), range(), range(), range(), new RandomQuatGenerator()];
+        const turn = new Rotation3DOverLife(new EulerGenerator(a, curves, new ConstantValue(0)), {
+            integration: 'angles',
+        });
+        const behaviors: Behavior[] = [
+            new SizeOverLife(new Vector3Function(x, y, z)),
+            turn,
+            new ColorOverLife(color as unknown as ColorOverLife['color']),
+            new ColorOverLife(mix),
+            new Rotation3DOverLife(quaternion),
+        ];
+        const particle = new SpriteParticle(new ParticleStore(1), 0);
+        particle.rotation = new Quaternion();
+        const log: ClaimLog = {memory: particle.memory, count: 0, holders: [], slots: [], sizes: []};
+        expect(logClaims(log)).toBeUndefined();
+        for (const behavior of behaviors) {
+            behavior.initialize(particle, {} as IParticleSystem);
+        }
+        range().startGen([]);
+        expect(logClaims(undefined)).toBe(log);
+        range().startGen(particle.memory);
+        expect(log.count).toBe(9);
+        const holders = [x, y, z, a, curves, turn._angles, color, mix, quaternion];
+        expect(log.holders.map((holder) => holders.indexOf(holder as IntervalValue))).toEqual([
+            0, 1, 2, 3, 4, 5, 6, 7, 8,
+        ]);
+        expect(log.slots).toEqual([0, 1, 2, 3, 4, 5, 8, 9, 10]);
+        expect(log.slots).toEqual(holders.map(({indexCount}) => indexCount));
+        expect(log.sizes).toEqual([1, 1, 1, 1, 1, 3, 1, 1, 4]);
+        expect(particle.memory).toHaveLength(15);
     });
 });

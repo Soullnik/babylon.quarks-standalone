@@ -1,3 +1,5 @@
+import {endBirth} from './functions/rolls';
+
 /**
  * Column storage for the vector-valued particle attributes.
  *
@@ -139,8 +141,9 @@ export class ParticleStore {
      * fixed order, so a given slot holds the same generator's sample for every
      * particle, which lets a compiled behavior pass read a particle's random
      * sample from a column instead of through its `memory` array. Slots that
-     * hold something other than a number are NaN here; readers then fall back
-     * to the array. Empty until {@link recordMemory} sees the first spawn.
+     * hold something other than a number, or were not rolled for the particle,
+     * are NaN here; readers then fall back to the array. Empty until
+     * {@link recordMemory} sees the first spawn.
      */
     memory: Float64Array = new Float64Array(0);
     /** Values per row in {@link ParticleStore.memory}. */
@@ -295,11 +298,13 @@ export class ParticleStore {
     }
 
     /**
-     * Mirrors a freshly spawned particle's generator memory into the
-     * {@link ParticleStore.memory | memory} column, widening the column when this spawn used more
-     * slots than any before it.
+     * Mirrors a particle's generator memory into the {@link ParticleStore.memory | memory} column,
+     * widening the column when this spawn used more slots than any before it. Called when the
+     * particle is spawned, which ends its birth: a generator that has not rolled into its memory by
+     * now never will. Called again when the memory's slots were moved.
      */
     recordMemory(row: number, memory: ReadonlyArray<unknown>): void {
+        endBirth(memory);
         const slots = memory.length;
         let stride = this.memoryStride;
         if (slots > stride || this.memory.length < this.capacity * stride) {

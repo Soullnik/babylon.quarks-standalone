@@ -276,8 +276,10 @@ not.
   `Noise` added while the system plays leaves those alive out, an `'angles'` rotation added then turns
   them about their own axes, as `'turn'` does, a changed `flip`, or a `rotationAxis` taken from
   `'emission'` to `'z'`, leaves them as they are, and a look or a speed factor whose behavior is
-  removed stays as it was last. On the GPU all of this applies to them at once. Particles born since
-  look the same on either.
+  removed stays as it was last. A random range that joins the system then gives them the middle. One
+  set in place of another does until the next particle is born, then the same place in it as they
+  had. On the GPU all of this applies to them at once, and either range gives each of them a number
+  of its own. Particles born since look the same on either.
 - **A collision listed before a size behavior.** An `ApplyCollision` that stands before a
   `SizeOverLife` or `SizeBySpeed` takes the radius from the size the particle is drawn at, where the
   CPU takes the size of the step before and, on a newborn's first step, its start size. One born nearer

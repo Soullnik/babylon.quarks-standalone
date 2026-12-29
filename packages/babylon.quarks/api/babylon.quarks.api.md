@@ -713,7 +713,6 @@ export class ColorRange implements ColorGenerator {
     // (undocumented)
     clone(): ColorGenerator;
     static fromJSON(json: ColorRangeJSON): ColorRange;
-    // (undocumented)
     genColor(memory: GeneratorMemory, color: Vector4): Vector4;
     // @internal
     indexCount: number;
@@ -3057,6 +3056,8 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
     genColor(memory: GeneratorMemory, color: Vector4, t: number): Vector4;
     gradient1: Gradient;
     gradient2: Gradient;
+    // @internal
+    indexCount: number;
     startGen(memory: GeneratorMemory): void;
     toJSON(): RandomColorBetweenGradientJSON;
     type: 'function';
@@ -3210,8 +3211,10 @@ export class Rotation3DOverLife implements Behavior {
     constructor(angularVelocity: RotationGenerator, options?: Rotation3DOverLifeOptions);
     // @internal
     _addAngles(particle: Particle, t: number, delta: number): void;
+    // Warning: (ae-forgotten-export) The symbol "SlotHolder" needs to be exported by the entry point index.d.ts
+    //
     // @internal
-    _angleSlot: number;
+    readonly _angles: SlotHolder;
     // (undocumented)
     angularVelocity: RotationGenerator;
     // @internal

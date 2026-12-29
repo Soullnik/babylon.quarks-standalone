@@ -33,11 +33,29 @@
  * - **Composite** (`AxisAngleGenerator`, `Vector3Function`, `EulerGenerator`)
  *   — `startGen` forwards to children so each child claims its own slot.
  *
+ * ## Particles that were not rolled
+ *
+ * A generator can join a system whose particles are already alive, with a
+ * behavior added to it or in place of a setting. Those particles were never
+ * rolled for it, and `memory[indexCount]` is `undefined` on them. Every
+ * sample-once generator then gives the middle of its range (the value halfway,
+ * the halfway mix, no rotation) and leaves the memory alone: nothing is drawn,
+ * so a seeded system keeps its sequence. A generator read before `startGen` from
+ * memory that is no living particle's (an emitter shape's, or a particle's at
+ * its birth) rolls then.
+ *
+ * The slots of the generators after it shift for the particles born from then
+ * on. With the first of them the host moves what the particles alive hold to the
+ * slots it claimed, so that one index stays right for all of them. A built-in
+ * generator that no behavior claims a slot for any more goes back to an
+ * `indexCount` of -1: were it put back, its old slot would be another's.
+ *
  * ## Invariants
  *
  * - Every spawn must call `startGen` for the same set of generators in the
- *   same order. The slot index a generator captures during one particle's
- *   spawn must match what it reads for *that* particle on later frames.
+ *   same order, until the settings change. The slot index a generator captures
+ *   during one particle's spawn must match what it reads for *that* particle on
+ *   later frames.
  * - `indexCount` lives on the generator (shared across particles), not on
  *   memory. It is overwritten on every spawn; that is safe because each
  *   `genValue` call during a spawn happens before the next spawn's `startGen`.

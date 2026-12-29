@@ -4,6 +4,7 @@ import {Bezier} from './Bezier';
 import type {PiecewiseBezierJSON, RandomBetweenCurvesJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {PiecewiseBezier} from './PiecewiseBezier';
+import {claimSlots, isBorn, isRolled, MIDWAY} from './rolls';
 import type {FunctionValueGenerator} from './ValueGenerator';
 
 /**
@@ -40,7 +41,7 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
 
     /** Rolls the particle's mix between the curves into a new slot of `memory`. */
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 
@@ -50,7 +51,7 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
      */
     reroll(memory: GeneratorMemory): void {
         const slot = this.indexCount;
-        if (slot >= 0 && slot < memory.length) {
+        if (isRolled(memory, slot)) {
             memory[slot] = random();
         }
     }
@@ -62,18 +63,21 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
     }
 
     /**
-     * The particle's number at `t`; rolls its mix first if {@link RandomBetweenCurves.startGen}
-     * never has. A particle that was not rolled for this instance (one alive when the setting was
-     * replaced) takes the midway curve rather than a missing mix.
+     * The particle's number at `t`; rolls its mix first if {@link RandomBetweenCurves.startGen} has
+     * not. A particle that was born without a mix for this instance (one alive when its behavior
+     * was added, or the setting replaced) takes the midway curve.
      */
     genValue(memory: GeneratorMemory, t = 0): number {
-        if (this.indexCount === -1) {
+        if (this.indexCount === -1 && !isBorn(memory)) {
             this.startGen(memory);
         }
-        const rolled = memory[this.indexCount];
-        const mix = rolled === undefined ? 0.5 : rolled;
         const a = this.curve1.genValue(memory, t);
-        return a + (this.curve2.genValue(memory, t) - a) * mix;
+        const span = this.curve2.genValue(memory, t) - a;
+        if (this.indexCount === -1) {
+            return a + span * MIDWAY;
+        }
+        const mix = memory[this.indexCount];
+        return a + span * (mix > -Infinity ? mix : 0.5);
     }
 
     /** The JSON form, `{type: 'RandomBetweenCurves', curve1, curve2}`. */

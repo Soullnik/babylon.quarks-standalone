@@ -108,8 +108,35 @@ and the package's version moves in lockstep with `quarks.core`.
   there, so from the second run on, the second use of an `EffectPool`'s copy say, the particles had
   no place and were not drawn; a `RandomBetweenCurves` took the curve midway. A seeded system replays
   its first run.
-- An `IntervalValue` set on a system while it plays gives the particles already alive the middle of
-  the range, as `RandomBetweenCurves` does, instead of `NaN`.
+- **A behavior with a random range, added while a system plays, no longer breaks the particles
+  already alive.** A range is rolled at a particle's birth, so the ones born before had no roll, and
+  `IntervalValue`, `ColorRange`, `RandomColorBetweenGradient` and `RandomQuatGenerator` gave them
+  NaN: with `ApplyForce`, `SizeOverLife`, `ColorOverLife` and every other behavior that takes one,
+  they vanished. They now take the middle of the range (halfway between the numbers or the colours,
+  the two gradients in equal parts, no rotation), and the particles born after roll their own.
+  `RandomBetweenCurves` gave the middle already, but for one particle, which got a random mix; it
+  gets the middle too. On the GPU each of them has a number of its own.
+- **Changing the list of behaviors while a system plays leaves the particles alive their random
+  values.** A behavior put before others, taken out or moved, or a setting that became random or
+  stopped being so, had the behaviors after it read each other's from the next birth on: sizes,
+  speeds, spins and colours jumped. Each random range now keeps its own. One that was out of the
+  system when a particle was born gives the particles then alive the middle once it is back; on the
+  GPU it goes on with the numbers they had.
+- What a behavior or a generator of your own keeps in `particle.memory` moves along with that: read
+  it through the slot its last `initialize` or `startGen` took, not through one noted for each
+  particle. See [Extending](../../docs/EXTENDING.md).
+- A random range set in place of another on a behavior that plays gives the particles alive the
+  middle until the next one is born, then the same place in the new range as they had in the old
+  one. So does a copy put in place of a behavior, with the values they had. Most ranges gave NaN
+  until then. On the GPU a range set in place of another, or a copy, gives them another number of
+  their own at once.
+- A seeded system still replays the same. Only one that is given a random range while it plays can
+  play out differently than in 1.4.2, as nothing is drawn any more for the particles alive: a range
+  that was never started, read from the memory of a particle already born, gives the middle rather
+  than roll.
+- `ParticleSystem.emitParticles` called while a particle of the same system is born, from the
+  `initialize` of a behavior, no longer takes the system past its `maxParticles`: what it emits
+  leaves the rest of that emission less room.
 - **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
   dissolved came back whole for a moment before it died: its frames ran past the last one of the
   sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15

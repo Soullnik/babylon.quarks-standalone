@@ -7,6 +7,7 @@ import {
     PiecewiseBezier,
     Vector3Function,
 } from '../functions';
+import {isRolled, MIDWAY} from '../functions/rolls';
 import {Quaternion, Vector4View} from '../math';
 import {Particle} from '../Particle';
 import {ParticleStore} from '../ParticleStore';
@@ -85,6 +86,7 @@ const DEPS = {
     IntervalValue,
     ColorRange,
     getRandomSource,
+    isRolled,
 };
 
 interface Fragment {
@@ -127,6 +129,18 @@ function speedFractionOf(k: number): string {
         ts = ts < 0 ? 0 : ts > 1 ? 1 : ts;`;
 }
 
+/**
+ * Statements taking `r`, read from the memory column, from the particle's own memory when the
+ * column lacks it, and from neither for a particle that was not rolled for the generator set up as
+ * `n`: that one takes the middle, as in the generator's own read.
+ */
+function rollOr(n: string): string {
+    return `if (!(r >= 0 && r <= 1)) {
+                r = ${n}_slot >= 0 ? p.memory[${n}_slot] : ${MIDWAY};
+                if (!(r > -Infinity)) r = ${MIDWAY};
+            }`;
+}
+
 /** Statements that declare `out` and set it to the generator's value at `t`. */
 function scalarValue(n: string, out: string, t: string): string {
     return `let ${out};
@@ -146,10 +160,7 @@ function scalarValue(n: string, out: string, t: string): string {
             // [0, 1), so -1 marks a slot the column lacks, and a NaN in it (a row it never saw)
             // fails the test too. Not NaN as the mark: that boxes every sample read.
             let r = ${n}_col ? mem[row * ms + ${n}_slot] : -1;
-            if (!(r >= 0)) {
-                r = p.memory[${n}_slot];
-                if (r === undefined) r = 0.5;
-            }
+            ${rollOr(n)}
             ${out} = (1 - r) * ${n}_a + r * ${n}_b;
         } else ${out} = ${n}.genValue(p.memory, ${t});`;
 }
@@ -171,7 +182,7 @@ function reroll(n: string, k: number): string {
                     if (${n}_col) mem[row * ms + ${n}_slot] = r;
                 }`;
     return `if (${n}_iv) {
-            if (${n}_slot >= 0 && ${n}_slot < pm.length) {
+            if (deps.isRolled(pm, ${n}_slot)) {
                 if (native${k}) ${store(`seed${k} = (seed${k} + 0x6d2b79f5) | 0;
                     let z = seed${k};
                     z = Math.imul(z ^ (z >>> 15), z | 1);
@@ -238,7 +249,7 @@ function colorWrite(n: string, t: string): string {
             color[o4 + 3] = Math.max(Math.fround(a) * startColor[o4 + 3], 0);
         } else if (${n}_cr) {
             let r = ${n}_col ? mem[row * ms + ${n}_slot] : NaN;
-            if (r !== r) r = p.memory[${n}_slot];
+            ${rollOr(n)}
             color[o4] = Math.max(Math.fround(${n}_ax + (${n}_bx - ${n}_ax) * r) * startColor[o4], 0);
             color[o4 + 1] = Math.max(Math.fround(${n}_ay + (${n}_by - ${n}_ay) * r) * startColor[o4 + 1], 0);
             color[o4 + 2] = Math.max(Math.fround(${n}_az + (${n}_bz - ${n}_az) * r) * startColor[o4 + 2], 0);
@@ -621,8 +632,8 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 // The step's turn is kept for the renderer, which draws a fraction
                 // of it when the frame falls between steps.
                 body: `if (quat_${k} && angles_${k}) {
-                        const pm = p.memory, as = b${k}._angleSlot;
-                        if (as < 0 || pm.length < as + 3) b${k}._turn(p, t, delta);
+                        const pm = p.memory, as = b${k}._angles.indexCount;
+                        if (!deps.isRolled(pm, as, 3)) b${k}._turn(p, t, delta);
                         else {
                             ${scalarValue(`ex${k}`, 'rx', 't')}
                             ${scalarValue(`ey${k}`, 'ry', 't')}

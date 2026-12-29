@@ -2,6 +2,7 @@ import {MathUtils} from '../math';
 import {random} from '../util/random';
 import type {IntervalValueJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {claimSlots, isBorn, isRolled, MIDWAY} from './rolls';
 import {ValueGenerator} from './ValueGenerator';
 
 /**
@@ -31,29 +32,35 @@ export class IntervalValue implements ValueGenerator {
     // GeneratorMemory.ts for the slot-allocation pattern.
     /** Rolls the particle's number into a new slot of `memory`. */
     startGen(memory: GeneratorMemory) {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
 
-    /** Rolls the particle's number again, in the slot {@link IntervalValue.startGen} claimed. */
+    /**
+     * Rolls the particle's number again, in the slot {@link IntervalValue.startGen} claimed; a
+     * particle that was not rolled for this instance keeps the middle of the range.
+     */
     reroll(memory: GeneratorMemory): void {
         const slot = this.indexCount;
-        if (slot >= 0 && slot < memory.length) {
+        if (isRolled(memory, slot)) {
             memory[slot] = random();
         }
     }
 
     /**
-     * The particle's number; rolls it first if {@link IntervalValue.startGen} never has. A particle
-     * that was not rolled for this instance (one alive when the setting was replaced) takes the
-     * middle of the range rather than a missing roll.
+     * The particle's number; rolls it first if {@link IntervalValue.startGen} has not. A particle
+     * that was born without a roll for this instance (one alive when its behavior was added, or the
+     * setting replaced) takes the middle of the range.
      */
     genValue(memory: GeneratorMemory): number {
         if (this.indexCount === -1) {
+            if (isBorn(memory)) {
+                return MathUtils.lerp(this.a, this.b, MIDWAY);
+            }
             this.startGen(memory);
         }
-        const rolled = memory[this.indexCount];
-        return MathUtils.lerp(this.a, this.b, rolled === undefined ? 0.5 : rolled);
+        const roll = memory[this.indexCount];
+        return MathUtils.lerp(this.a, this.b, roll > -Infinity ? roll : 0.5);
     }
 
     /** Always `'value'`. */

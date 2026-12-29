@@ -1,4 +1,5 @@
 import {GeneratorMemory} from './functions';
+import {resetBirth} from './functions/rolls';
 import {EmissionState, ParticlePlay} from './IParticleSystem';
 import {Matrix4, Quaternion, QuaternionView, Vector3, Vector3View, Vector4, Vector4View} from './math';
 import {ParticleStore} from './ParticleStore';
@@ -231,6 +232,7 @@ export class NodeParticle implements IParticle {
      */
     reset() {
         this.memory.length = 0;
+        resetBirth(this.memory);
         this.position.set(0, 0, 0);
         this.velocity.set(0, 0, 0);
         this.age = 0;
@@ -580,6 +582,7 @@ export class SpriteParticle implements Particle {
     /** Clears the particle's generator memory before it is reused. */
     reset() {
         this.memory.length = 0;
+        resetBirth(this.memory);
     }
 
     memory = [];
@@ -1042,6 +1045,7 @@ export class TrailParticle implements Particle {
      */
     reset() {
         this.memory.length = 0;
+        resetBirth(this.memory);
         this.headWidthScale = 1;
         this.headColorScale.fill(1);
         this.resetHistory();

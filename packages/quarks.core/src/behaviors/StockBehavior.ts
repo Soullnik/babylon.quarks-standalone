@@ -122,3 +122,15 @@ export function runsUpdateAll(behavior: Behavior): boolean {
         Object.prototype.isPrototypeOf.call(updateOwner, updateAllOwner as object)
     );
 }
+
+/**
+ * Whether `behavior` claims slots of the particles' generator memory as a built-in does: the same
+ * for every particle, until one of its settings changes. One with an `initialize` of its own may
+ * claim more for some particles than for others, or for another generator.
+ *
+ * @internal
+ */
+export function claimsAsStock(behavior: Behavior): boolean {
+    const stock = Object.values(STOCK_BEHAVIORS).find((one) => behavior instanceof one);
+    return stock !== undefined && behavior.initialize === (stock.prototype as Behavior).initialize;
+}

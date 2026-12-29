@@ -53,7 +53,9 @@ import {
     Noise,
     OrbitOverLife,
     PiecewiseBezier,
+    RandomBetweenCurves,
     RandomizeDirection,
+    RandomQuatGenerator,
     Rotation3DOverLife,
     RotationBySpeed,
     RotationOverLife,
@@ -197,6 +199,14 @@ const behaviorCases: Array<[string, () => Behavior, RenderMode?]> = [
     ['ColorOverLength', () => new ColorOverLength(fade()), RenderMode.Trail],
 ];
 
+/** Generators that roll once per particle, read by the compiled pass or by their own `genValue`. */
+const randomCases: Array<[string, () => Behavior, RenderMode?]> = [
+    ['SizeOverLife, random', () => new SizeOverLife(new IntervalValue(1, 2) as never)],
+    ['SizeOverLife, between curves', () => new SizeOverLife(new RandomBetweenCurves(curve(), curve()))],
+    ['Rotation3DOverLife, random', () => new Rotation3DOverLife(new RandomQuatGenerator()), RenderMode.Mesh],
+    ['WidthOverLength, random', () => new WidthOverLength(new IntervalValue(1, 2) as never), RenderMode.Trail],
+];
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -242,7 +252,7 @@ function cases(): Case[] {
             behaviors: () => [],
             sortMode,
         })),
-        ...behaviorCases.map(([name, behavior, renderMode = RenderMode.BillBoard]) => ({
+        ...[...behaviorCases, ...randomCases].map(([name, behavior, renderMode = RenderMode.BillBoard]) => ({
             name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
             renderMode,
             behaviors: () => [behavior()],

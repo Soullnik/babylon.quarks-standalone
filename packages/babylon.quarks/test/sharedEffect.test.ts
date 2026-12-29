@@ -28,8 +28,11 @@ import {
     OrbitOverLife,
     type Particle,
     PiecewiseBezier,
+    PointEmitter,
     RotationOverLife,
     setRandomSource,
+    SizeOverLife,
+    SpeedOverLife,
     type SpriteParticle,
     SubParticleEmitMode,
     TurbulenceField,
@@ -591,7 +594,12 @@ describe('SharedEffect', () => {
 
     describe('the behaviors changed as a play is prewarmed', () => {
         /** Has one play run, changes the behaviors and starts another at once, or none. */
-        const change = (make: () => Behavior[], edit: (system: ParticleSystem) => void, another: boolean) => {
+        const change = (
+            make: () => Behavior[],
+            edit: (system: ParticleSystem) => void,
+            another: boolean,
+            settings: Settings = {}
+        ) => {
             stage = makeStage();
             const system = spark({
                 looping: true,
@@ -599,6 +607,7 @@ describe('SharedEffect', () => {
                 seed: 3,
                 startSpeed: new ConstantValue(0),
                 startLife: new ConstantValue(100),
+                ...settings,
             });
             for (const behavior of make()) system.addBehavior(behavior);
             const shared = share(system);
@@ -637,6 +646,91 @@ describe('SharedEffect', () => {
             );
             expect(edits).toBeGreaterThan(0);
             expect(listening.map(place)).toEqual(alone);
+        });
+
+        it('leave the particles of the others what they had rolled', () => {
+            const rolling = () => [
+                new SizeOverLife(new IntervalValue(1, 2) as never),
+                new RotationOverLife(new IntervalValue(1, 9)),
+            ];
+            const rolls = ({size, angularVelocity}: SpriteParticle) => [size.x, angularVelocity];
+            const read = (edit: (system: ParticleSystem) => void, another: boolean) =>
+                (change(rolling, edit, another, {emissionOverTime: new ConstantValue(60)}) as SpriteParticle[]).map(
+                    rolls
+                );
+            const unedited = read(() => {}, false);
+            const first = (system: ParticleSystem) =>
+                (system.behaviors = [new SpeedOverLife(new IntervalValue(1, 3) as never), ...system.behaviors]);
+            // Those born before the change; the ones after it roll one number more each.
+            const old = unedited.slice(0, 35);
+            expect(new Set(old.flat()).size).toBe(70);
+            expect(read(first, false).slice(0, 35)).toEqual(old);
+            expect(read(first, true).slice(0, 35)).toEqual(old);
+            // By a listener in the middle of the new play's warm-up, whose first ones live for a moment.
+            let edits = 0;
+            const listening = (system: ParticleSystem) => {
+                system.startLife = new ConstantValue(0.1);
+                system.addEventListener('particleDied', () => {
+                    if (edits++ === 0) first(system);
+                });
+            };
+            expect(read(listening, true).slice(0, 35)).toEqual(old);
+            expect(edits).toBeGreaterThan(0);
+        });
+
+        it('by its shape, as the last of the warm-up are born, leave those what they rolled', () => {
+            /** A range that keeps account of what it rolled. */
+            class Range extends IntervalValue {
+                readonly rolled = new Map<number[], number>();
+                override startGen(memory: number[]): void {
+                    super.startGen(memory);
+                    this.rolled.set(memory, 1 + 2 * memory[memory.length - 1]);
+                }
+            }
+            /** Has the size turn random as the particle `last` of the second play is born. */
+            const born = (last: number) => {
+                stage = makeStage();
+                const [sizes, speeds] = [new Range(1, 3), new Range(1, 3)];
+                const size = new SizeOverLife(new ConstantValue(1) as never);
+                let left = Infinity;
+                class Changing extends PointEmitter {
+                    override initialize(particle: Particle): void {
+                        super.initialize(particle);
+                        if (--left === 0) size.size = sizes as never;
+                    }
+                }
+                const system = spark({
+                    looping: true,
+                    prewarm: true,
+                    prewarmTime: 0.1,
+                    startLife: new ConstantValue(100),
+                    emissionOverTime: new ConstantValue(120),
+                    shape: new Changing(),
+                });
+                system.behaviors = [size, new SpeedOverLife(speeds as never)];
+                const shared = share(system);
+                shared.play(at(0));
+                stage.run(1);
+                const {particleNum} = system;
+                left = last;
+                shared.play(at(5));
+                stage.run(1);
+                system.emitParticles(1);
+                stage.run(1);
+                const alive = system.particles.slice(0, system.particleNum);
+                const wrong = alive.filter(({size: {x}, speedModifier, memory}) => {
+                    const own = sizes.rolled.get(memory) ?? 2;
+                    return (
+                        Math.abs(speedModifier - speeds.rolled.get(memory)!) > 1e-5 ||
+                        (last < Infinity && Math.abs(x - own) > 1e-5)
+                    );
+                });
+                expect({last, wrong: wrong.length}).toEqual({last, wrong: 0});
+                return alive.length - particleNum;
+            };
+            const count = born(Infinity);
+            expect(count).toBeGreaterThan(12);
+            for (let last = 1; last <= 14; last++) born(last);
         });
 
         it.each([false, true])('leave no turn to the particles once none turns them, another play: %s', (another) => {

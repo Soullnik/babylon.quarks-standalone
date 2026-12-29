@@ -6,6 +6,7 @@ import {random} from '../util/random';
 import {ColorGenerator} from './ColorGenerator';
 import type {ColorRangeJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {claimSlots, isBorn, MIDWAY} from './rolls';
 
 export class ColorRange implements ColorGenerator {
     private _aValue: Vector4;
@@ -52,14 +53,25 @@ export class ColorRange implements ColorGenerator {
     indexCount = -1;
 
     startGen(memory: GeneratorMemory): void {
-        this.indexCount = memory.length;
+        claimSlots(memory, this);
         memory.push(random());
     }
+
+    /**
+     * Writes the particle's colour into `color`; rolls it first if {@link ColorRange.startGen} has
+     * not. A particle that was born without a roll for this instance (one alive when its behavior
+     * was added, or the setting replaced) takes the middle of the range.
+     * @returns `color`.
+     */
     genColor(memory: GeneratorMemory, color: Vector4): Vector4 {
         if (this.indexCount === -1) {
+            if (isBorn(memory)) {
+                return color.copy(this.a).lerp(this.b, MIDWAY);
+            }
             this.startGen(memory);
         }
-        return color.copy(this.a).lerp(this.b, memory[this.indexCount]);
+        const roll = memory[this.indexCount];
+        return color.copy(this.a).lerp(this.b, roll > -Infinity ? roll : 0.5);
     }
 
     type: 'value';
