@@ -1134,7 +1134,29 @@ export class TrailBatch extends VFXBatch {
                 setDrawOrder(subMesh, key, this.runSequences[r]);
             }
             subMeshes.push(subMesh);
+            this.askForPrograms(subMesh);
         }
+    }
+
+    /**
+     * Has `subMesh` ask for the programs it lacks, one for each camera's pass: it loses them all as
+     * the index buffer grows. A draw asks too, but not in a scene that froze its active meshes
+     * (`Scene.freezeActiveMeshes`, the Aggressive performance priority), where the ribbons would be
+     * gone for good.
+     */
+    private askForPrograms(subMesh: SubMesh): void {
+        const {mesh, scene} = this;
+        const engine = scene.getEngine();
+        const pass = engine.currentRenderPassId;
+        const cameras = scene.activeCameras?.length ? scene.activeCameras : null;
+        for (let c = cameras ? cameras.length - 1 : 0; c >= 0; c--) {
+            const camera = cameras ? cameras[c] : scene.activeCamera;
+            engine.currentRenderPassId = camera?.outputRenderTarget?.renderPassId ?? camera?.renderPassId ?? pass;
+            if (!subMesh.effect) {
+                mesh.material?.isReadyForSubMesh(mesh, subMesh, false);
+            }
+        }
+        engine.currentRenderPassId = pass;
     }
 
     /** The `index`th run's sub mesh, made the first time, with bounds of its own. */

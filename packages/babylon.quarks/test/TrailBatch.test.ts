@@ -1,9 +1,11 @@
 import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {RawTexture} from '@babylonjs/core/Materials/Textures/rawTexture';
-import {Scene} from '@babylonjs/core/scene';
+import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
+import {Scene, ScenePerformancePriority} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, PointEmitter, TrailParticle, Vector4} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
@@ -117,6 +119,47 @@ describe('TrailBatch', () => {
 
         renderer.dispose();
         system.dispose();
+    });
+
+    describe('goes on drawing as its buffers grow in a scene', () => {
+        const freezes: Array<[string, (scene: Scene) => void]> = [
+            ['that draws as usual', () => {}],
+            ['whose active meshes are frozen', (scene) => scene.freezeActiveMeshes()],
+            [
+                'of aggressive performance priority',
+                (scene) => (scene.performancePriority = ScenePerformancePriority.Aggressive),
+            ],
+        ];
+        describe.each([1, 2])('with %d cameras', (count) => {
+            it.each(freezes)('%s', (_name, freeze) => {
+                const own = new Scene(engine);
+                const cameras = Array.from({length: count}, (_, i) => {
+                    const camera = new FreeCamera(`eye${i}`, new BVector3(0, 0, -10), own);
+                    camera.setTarget(BVector3.Zero());
+                    return camera;
+                });
+                if (count > 1) own.activeCameras = cameras;
+                const renderer = new BatchedRenderer('frozen', own);
+                renderer.addSystem(createTrailSystem({scene: own}));
+                const draws = jest.spyOn(engine, 'drawElementsType');
+                const drawn = (frames: number): number => {
+                    draws.mockClear();
+                    for (let i = 0; i < frames; i++) {
+                        renderer.update(1 / 60);
+                        own.render();
+                    }
+                    return draws.mock.calls.length / frames;
+                };
+                expect(drawn(3)).toBe(count);
+                const batch = getTrailBatch(renderer);
+                const capacity = batch['maxParticles'];
+                freeze(own);
+                expect(drawn(60)).toBe(count);
+                expect(batch['maxParticles']).toBeGreaterThan(capacity);
+                draws.mockRestore();
+                own.dispose();
+            });
+        });
     });
 
     it('builds its buffers whole again after a lost context and draws without another step', () => {

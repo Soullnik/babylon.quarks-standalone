@@ -200,6 +200,9 @@ and the package's version moves in lockstep with `quarks.core`.
 - **`InheritVelocity` gives the emitter's own speed after a slow frame.** The way of a frame longer
   than 0.1 s, a loading hitch or a tab come back to, was divided by 0.1 s, so the newborn flew off
   many times faster than their emitter.
+- **Trails stay in a scene that froze its active meshes.** With `scene.freezeActiveMeshes()` or the
+  Aggressive performance priority, a trail batch was drawn until its ribbons outgrew their first
+  buffers, about 30 short trails, and never again.
 - **An application that esbuild splits into lazily loaded parts can import the library.** Where two or
   more such parts use it, the import failed with "Cannot read properties of undefined (reading
   'includes')": esbuild may run the library before a shader of Babylon's that it read as it loaded.
