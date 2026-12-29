@@ -7,21 +7,6 @@ import {PromptDialog} from '../PromptDialog.js';
 import {buttonStyle, theme} from '../theme.js';
 import {INSPECTOR_WIDTH} from './hostStyles.js';
 
-/**
- * The effect's JSON, with a warning when it points at object URLs: a texture
- * dropped in from disk lives at a `blob:` URL that dies with the page, so the
- * exported effect would load without it.
- */
-export function exportEffectJSON(binding: EffectBinding, warn: (message: string) => void): string {
-    const json = binding.exportJSON('EditorEffect');
-    if (json.includes('"blob:')) {
-        warn(
-            'This effect references blob: textures, which will not load after a reload. Re-pick them from a hosted URL.'
-        );
-    }
-    return json;
-}
-
 /** Props of {@link InspectorSidebar}. */
 export interface InspectorSidebarProps extends Pick<
     EffectEditorProps,
@@ -104,7 +89,8 @@ export function InspectorSidebar(props: InspectorSidebarProps): React.ReactEleme
                         disabled={!binding}
                         onClick={() => {
                             if (!binding) return;
-                            const blob = new Blob([exportEffectJSON(binding, props.toast)], {type: 'application/json'});
+                            const json = binding.exportJSON('EditorEffect', props.toast);
+                            const blob = new Blob([json], {type: 'application/json'});
                             const link = document.createElement('a');
                             link.href = URL.createObjectURL(blob);
                             link.download = `${binding.root.name || 'effect'}.json`;
@@ -119,7 +105,7 @@ export function InspectorSidebar(props: InspectorSidebarProps): React.ReactEleme
                             className="qe-hover"
                             style={buttonStyle}
                             disabled={!binding}
-                            onClick={() => binding && onSave(exportEffectJSON(binding, props.toast))}
+                            onClick={() => binding && onSave(binding.exportJSON('EditorEffect', props.toast))}
                         >
                             Save
                         </button>

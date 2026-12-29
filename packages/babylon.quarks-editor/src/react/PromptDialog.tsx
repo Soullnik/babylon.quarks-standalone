@@ -55,6 +55,9 @@ export function PromptDialog(props: PromptDialogProps): React.ReactElement {
             onClick={onCancel}
         >
             <div
+                role="dialog"
+                data-qe-overlay=""
+                aria-label={title}
                 style={{
                     background: theme.panelBg,
                     border: `1px solid ${theme.border}`,

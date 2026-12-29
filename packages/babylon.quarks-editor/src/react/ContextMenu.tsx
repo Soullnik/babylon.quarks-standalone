@@ -66,6 +66,7 @@ export function ContextMenu(props: ContextMenuProps): React.ReactElement {
         <div
             ref={ref}
             role="menu"
+            data-qe-overlay=""
             onContextMenu={(e) => e.preventDefault()}
             style={{
                 position: 'fixed',

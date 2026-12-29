@@ -153,7 +153,7 @@ export class EffectBinding {
     constructor(system: ParticleSystem, subSystems?: ParticleSystem[], root?: TransformNode);
     addSubSystem(sub: ParticleSystem): void;
     apply(mutate: (system: ParticleSystem) => void): void;
-    exportJSON(name?: string): string;
+    exportJSON(name?: string, onWarning?: (message: string) => void): string;
     getRevision(): number;
     getTree(): EffectTreeNode;
     markChanged(): void;
@@ -203,6 +203,7 @@ export interface EffectTreeNode {
 // @public
 export interface HistoryStacks {
     redo: string[];
+    redoOrder?: number[];
     undo: string[];
     undoOrder?: number[];
 }

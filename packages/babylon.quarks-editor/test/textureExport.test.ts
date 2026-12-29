@@ -24,7 +24,7 @@ describe('portable texture urls', () => {
     };
 
     it('leaves fetchable and real data urls alone', async () => {
-        for (const url of ['https://x/a.png', 'data:image/png;base64,AAAA', 'blob:x']) {
+        for (const url of ['https://x/a.png', 'textures/a.png', 'data:image/png;base64,AAAA']) {
             const texture = textureWith(url, new Uint8Array(4));
             await ensurePortableTextureUrl(texture);
             expect(texture.url).toBe(url);
@@ -32,17 +32,20 @@ describe('portable texture urls', () => {
         }
     });
 
-    it('bakes a glTF placeholder url into a png data uri once', async () => {
+    it.each([
+        ['a glTF placeholder', 'data:leave.glb#image0'],
+        ['a blob:', 'blob:http://localhost/1b2c'],
+    ])('bakes %s url into a png data uri once', async (_, url) => {
         const toDataURL = jest.fn(() => 'data:image/png;base64,BAKED');
         const putImageData = jest.fn();
         jest.spyOn(document, 'createElement').mockImplementation(
             () => ({getContext: () => ({putImageData}), toDataURL}) as unknown as HTMLCanvasElement
         );
-        const texture = textureWith('data:leave.glb#image0', new Uint8Array([1, 2, 3, 4]));
+        const texture = textureWith(url, new Uint8Array([1, 2, 3, 4]));
         await ensurePortableTextureUrl(texture);
         expect(texture.url).toBe('data:image/png;base64,BAKED');
         expect(putImageData).toHaveBeenCalledTimes(1);
-        texture.url = 'data:leave.glb#image0';
+        texture.url = url;
         await ensurePortableTextureUrl(texture);
         expect(texture.url).toBe('data:image/png;base64,BAKED');
         expect(toDataURL).toHaveBeenCalledTimes(1);

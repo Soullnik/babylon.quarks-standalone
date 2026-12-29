@@ -10,12 +10,11 @@ import {Color3, Color4} from '@babylonjs/core/Maths/math.color.js';
 import {Vector3} from '@babylonjs/core/Maths/math.vector.js';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh.js';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder.js';
-import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
-import type {Node} from '@babylonjs/core/node.js';
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
 import {UtilityLayerRenderer} from '@babylonjs/core/Rendering/utilityLayerRenderer.js';
 import {Scene} from '@babylonjs/core/scene.js';
 import {GridMaterial} from '@babylonjs/materials/grid/gridMaterial.js';
-import {BatchedRenderer, QuarksUtil} from 'babylon.quarks';
+import {BatchedRenderer, quarksNodeId, QuarksUtil} from 'babylon.quarks';
 import {getAssetDragSession, setAssetDragSession} from './assetDragSession.js';
 import {
     createEffectAsset,
@@ -289,6 +288,12 @@ const SCENE_SAVE_INFO_KEY = 'babylon.quarks-editor:scene-save-info-seen';
 /** How many removed effects undo can bring back. */
 const MAX_REMOVED = 20;
 
+/**
+ * How long all their JSON may be, undo steps included, each of which holds the effect's pictures. The
+ * last one removed is kept however long it is.
+ */
+const MAX_REMOVED_LENGTH = 200e6;
+
 /** An effect taken out of the scene, with all it takes to put it back. */
 interface RemovedEntry extends Pick<SceneEntry, 'name' | 'path' | 'assetId'> {
     json: string;
@@ -297,9 +302,15 @@ interface RemovedEntry extends Pick<SceneEntry, 'name' | 'path' | 'assetId'> {
     visible: boolean;
     /** Not visible only because another effect was shown alone. */
     hiddenBySolo: boolean;
+    /** It had the focus, and takes it again when it comes back. */
+    focused: boolean;
     history: HistoryStacks;
     /** The removal's number among all changes; see {@link HistoryStacks.undoOrder}. */
     order: number;
+}
+
+function removedLength({json, history}: RemovedEntry): number {
+    return history.undo.reduce((sum, step) => sum + step.length, json.length);
 }
 
 function toStoredAsset(asset: EffectAsset): StoredAsset {
@@ -317,21 +328,12 @@ export function normalizeAssetPath(input: string): string {
     return /\.json$/i.test(path) ? path : `${path}.json`;
 }
 
-/** Every node under `root`, without the editor's own helpers, which come and go. */
-function nodesUnder(root: TransformNode): Node[] {
-    return root.getDescendants(false, (node) => !isEditorSceneNode(node));
-}
-
-/** Position of `node` in its effect tree (0 = root), to find the same node after a rebuild. */
-export function nodeIndexInEffect(root: TransformNode, node: TransformNode | null): number {
-    if (!node || node === root) return 0;
-    return nodesUnder(root).indexOf(node) + 1;
-}
-
-/** The node at `index` in an effect tree, as {@link nodeIndexInEffect} counts; the root when out of range. */
-export function nodeAtIndex(root: TransformNode, index: number): TransformNode {
-    if (index <= 0) return root;
-    return (nodesUnder(root)[index - 1] as TransformNode | undefined) ?? root;
+/** The groups and emitters under an effect's root, without the editor's own helper nodes. */
+function nodesUnder(root: TransformNode): TransformNode[] {
+    return root.getDescendants(
+        false,
+        (node): node is TransformNode => node instanceof TransformNode && !isEditorSceneNode(node)
+    );
 }
 
 function errorText(err: unknown): string {
@@ -395,8 +397,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     const historyByRoot = new Map<number, HistoryStacks>();
     /** Effects taken out of the scene, the last one last, for undo to bring back. */
     const removedEntries: RemovedEntry[] = [];
-    /** Effects that undo brought back and nobody changed since, by root uniqueId: redo removes them. */
-    const broughtBack = new Set<number>();
+    /** Effects that undo brought back, the last one last, for redo to remove; any other change forgets them. */
+    let broughtBack: Array<{rootId: number; order: number}> = [];
 
     const dropMarker = new GalleryDropMarker(scene);
     const selectionMarker = new GallerySelectionMarker(scene);
@@ -520,7 +522,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         if (entry && binding) {
             // The timeline and the inspector add systems to the effect, and take them out.
             entry.systems = [binding.system, ...binding.subSystems];
-            broughtBack.delete(entry.root.uniqueId);
+            broughtBack = [];
         }
         view.refresh();
         markDirty();
@@ -587,6 +589,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         for (const entry of entries) {
             entry.root.setEnabled(true);
         }
+        broughtBack = [];
         commitEntries([...sceneEntries, ...entries]);
         commitVisible([...visibleRootIds, ...entries.map((entry) => entry.root.uniqueId)]);
         focusEntry(entries[0], false);
@@ -721,13 +724,15 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             index,
             visible: isVisible(entry) || hiddenBySolo,
             hiddenBySolo,
+            focused: wasFocused,
             history: {undo: stacks?.undo ?? [], redo: [], undoOrder: stacks?.undoOrder},
             order: countChange(),
         });
-        if (removedEntries.length > MAX_REMOVED) {
-            removedEntries.shift();
+        let length = removedEntries.reduce((sum, removed) => sum + removedLength(removed), 0);
+        while (removedEntries.length > MAX_REMOVED || (length > MAX_REMOVED_LENGTH && removedEntries.length > 1)) {
+            length -= removedLength(removedEntries.shift()!);
         }
-        broughtBack.delete(id);
+        broughtBack = [];
         if (solo?.rootId === id) {
             exitSolo();
         }
@@ -759,7 +764,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
     const deleteSelection = () => {
         const node = options.getSelectedNode?.() ?? null;
-        if (!binding || !node || nodeIndexInEffect(binding.root, node) === 0) {
+        if (!binding || !node || !nodesUnder(binding.root).includes(node)) {
             return deleteFocused();
         }
         if (removeNode(binding, node)) {
@@ -778,11 +783,17 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         return !prefab && last && last.order > (undoOrder[undoOrder.length - 1] ?? 0) ? last : undefined;
     };
 
-    /** The focused effect is one that undo brought back, and its removal is what redo repeats next. */
-    const canRedoRemoval = () =>
-        !prefab && !history.canRedo && binding !== null && broughtBack.has(binding.root.uniqueId);
+    /** The removal that redo repeats next: the last one undone, unless a step of the focused effect was undone after it. */
+    const removalToRedo = () => {
+        const last = broughtBack[broughtBack.length - 1] as (typeof broughtBack)[number] | undefined;
+        const {redoOrder = []} = history.saveStacks();
+        if (prefab || !last || last.order < (redoOrder[redoOrder.length - 1] ?? 0)) {
+            return undefined;
+        }
+        return sceneEntries.find((entry) => entry.root.uniqueId === last.rootId);
+    };
 
-    /** Puts the last removed effect back where it was, with its undo steps, and focuses it. */
+    /** Puts the last removed effect back where it was, with its undo steps and the focus it had. */
     const bringBack = (removed: RemovedEntry) => {
         removedEntries.pop();
         const name = uniqueEntryName(removed.name, sceneEntries);
@@ -805,8 +816,10 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             commitVisible([...visibleRootIds, id]);
         }
         historyByRoot.set(id, removed.history);
-        broughtBack.add(id);
-        focusEntry(entry, false);
+        broughtBack.push({rootId: id, order: countChange()});
+        if (removed.focused || !binding) {
+            focusEntry(entry, false);
+        }
         refreshPlayback();
     };
 
@@ -1154,8 +1167,11 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             bringBack(removed);
             return;
         }
-        if (redo && canRedoRemoval()) {
-            deleteFocused();
+        const again = redo ? removalToRedo() : undefined;
+        if (again) {
+            const earlier = broughtBack.slice(0, -1);
+            deleteEntry(again);
+            broughtBack = earlier;
             return;
         }
         const current = binding;
@@ -1170,7 +1186,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             return;
         }
 
-        const selectedIndex = nodeIndexInEffect(current.root, options.getSelectedNode?.() ?? null);
+        const selectedNode = options.getSelectedNode?.() ?? current.root;
+        const known = new Set([current.root, ...nodesUnder(current.root)].map(quarksNodeId));
         const visible = isVisible(prev);
         const {root, systems} = parseEffectFromJson(scene, renderer, json, {
             registerRenderer: true,
@@ -1199,15 +1216,22 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             }
             solo.hidden = solo.hidden.map((id) => (id === prev.root.uniqueId ? root.uniqueId : id));
         }
-        if (broughtBack.delete(prev.root.uniqueId)) {
-            broughtBack.add(root.uniqueId);
-        }
+        broughtBack = broughtBack.map((back) =>
+            back.rootId === prev.root.uniqueId ? {...back, rootId: root.uniqueId} : back
+        );
 
         const next = bindingFromSceneEntry(nextEntry);
         history.attach(next);
         next.subscribe(onBindingChange);
         setFocus(next);
-        view.selectedNodeChanged(nodeAtIndex(root, selectedIndex));
+        // What the step brought back is selected, else what was selected before. When the step took
+        // that away it is the main system, as after a removal: Delete removes the effect at its root.
+        const nodes = nodesUnder(root);
+        const broughtNode = nodes.find((node) => !known.has(quarksNodeId(node)));
+        const sameNode = nodes.find((node) => quarksNodeId(node) === quarksNodeId(selectedNode));
+        view.selectedNodeChanged(
+            broughtNode ?? sameNode ?? (selectedNode === current.root ? root : next.system.emitter)
+        );
         view.focusedRootChanged(root);
         playback.focusRootId = root.uniqueId;
         if (visible) {
@@ -1255,7 +1279,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         }
         historyByRoot.clear();
         removedEntries.length = 0;
-        broughtBack.clear();
+        broughtBack = [];
         solo = null;
         view.soloChanged(null);
         commitEntries([]);
@@ -1309,6 +1333,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
                 } else if (entries.length > 0) {
                     renderer.refreshBatches();
                 }
+            } else if (entries.length > 0) {
+                // A system removed or hidden while the stage stands still leaves the picture too.
+                renderer.refreshBatches();
             }
         }
         scene.render();
@@ -1425,7 +1452,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             return history.canUndo || removalToUndo() !== undefined;
         },
         get canRedo() {
-            return history.canRedo || canRedoRemoval();
+            return history.canRedo || removalToRedo() !== undefined;
         },
         importAssets,
         importJson,

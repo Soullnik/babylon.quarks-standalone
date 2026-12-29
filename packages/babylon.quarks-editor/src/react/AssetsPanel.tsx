@@ -21,7 +21,7 @@ import {
 import {assetIconUrl, type AssetLoadProgress, type EffectAsset} from '../core/assets.js';
 import {ContextMenu, type ContextMenuItem} from './ContextMenu.js';
 import {iconStyle} from './icons.js';
-import {onDeleteKey} from './keyboard.js';
+import {takeDeleteKey} from './keyboard.js';
 import {buttonStyle, hiddenFileInputStyle, inputStyle, theme} from './theme.js';
 
 const TREE_WIDTH = 200;
@@ -408,9 +408,10 @@ export function AssetsPanel(props: AssetsPanelProps): React.ReactElement {
 
     return (
         <div
-            style={{display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0}}
+            tabIndex={-1}
+            style={{display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, outline: 'none'}}
             // An asset is deleted from its menu, as undo does not bring it back; the key does nothing.
-            onKeyDown={onDeleteKey(() => {})}
+            onKeyDown={(e) => takeDeleteKey(e)}
         >
             <div style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px'}}>
                 <label

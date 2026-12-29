@@ -1,7 +1,7 @@
 import {useRef, useState} from 'react';
 import {GradientStop, hexToRgb, rgbToHex, stopsToCssGradient} from '../core/colors.js';
 import {NumberField, Row} from './fields.js';
-import {onDeleteKey} from './keyboard.js';
+import {takeDeleteKey} from './keyboard.js';
 import {buttonStyle, theme} from './theme.js';
 
 const BAR_WIDTH = 218;
@@ -42,22 +42,26 @@ export function GradientEditor(props: {stops: GradientStop[]; onChange: (stops: 
 
     const dragCurrent = (pos: number) => {
         const index = stops.indexOf(current);
-        const from = index > 0 ? stops[index - 1].pos + MIN_GAP : 0;
-        const to = index < stops.length - 1 ? stops[index + 1].pos - MIN_GAP : 1;
+        // Stops that are nearer already, a hard edge, stay where they are.
+        const from = index > 0 ? Math.min(current.pos, stops[index - 1].pos + MIN_GAP) : 0;
+        const to = index < stops.length - 1 ? Math.max(current.pos, stops[index + 1].pos - MIN_GAP) : 1;
         updateCurrent({pos: Math.max(from, Math.min(to, pos))});
     };
 
     const removeCurrent = () => {
+        dragging.current = false;
         // A gradient is two stops at least.
         if (stops.length > 2) {
             const index = stops.indexOf(current);
             const next = stops.filter((stop) => stop !== current);
             commit(next, next[Math.max(0, index - 1)]);
+            // The button is gone once two are left, and the focus with it: the next Delete is for here too.
+            barRef.current?.focus({preventScroll: true});
         }
     };
 
     return (
-        <div onKeyDown={onDeleteKey(removeCurrent)}>
+        <div onKeyDown={(e) => takeDeleteKey(e, removeCurrent)}>
             <div
                 ref={barRef}
                 className="qe-hover"

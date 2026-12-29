@@ -113,7 +113,7 @@ export class EffectBinding {
     constructor(system: ParticleSystem, subSystems?: ParticleSystem[], root?: TransformNode);
     addSubSystem(sub: ParticleSystem): void;
     apply(mutate: (system: ParticleSystem) => void): void;
-    exportJSON(name?: string): string;
+    exportJSON(name?: string, onWarning?: (message: string) => void): string;
     getRevision(): number;
     getTree(): EffectTreeNode;
     markChanged(): void;
@@ -195,6 +195,7 @@ export function hexToRgb(hex: string): {
 // @public
 export interface HistoryStacks {
     redo: string[];
+    redoOrder?: number[];
     undo: string[];
     undoOrder?: number[];
 }
@@ -302,7 +303,7 @@ export interface SceneEntry {
 export function serializeEffectForest(roots: TransformNode[], name?: string): string;
 
 // @public
-export function serializeEffectTree(root: TransformNode, name?: string): string;
+export function serializeEffectTree(root: TransformNode, name?: string, onWarning?: (message: string) => void): string;
 
 // @public
 export const SHAPE_PARAM_KEYS: {

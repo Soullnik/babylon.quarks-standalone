@@ -119,7 +119,7 @@ describe('Delete in a widget with a selection of its own', () => {
             pointer('pointermove', bar().children[2], 0);
             expect(positions()).toEqual([0, 0.4, 0.99, 1]);
 
-            // The ends go no farther than the bar.
+            // The ends go no farther than their neighbours.
             pointer('pointerdown', bar().children[0]);
             pointer('pointermove', bar().children[0], WIDTH * 0.2);
             pointer('pointermove', bar().children[0], -50);
@@ -133,6 +133,90 @@ describe('Delete in a widget with a selection of its own', () => {
             type(mounted.container.querySelector('input[type=color]')!, '#00ff00');
             expect(stops[1]).toMatchObject({r: 0, g: 1, b: 0, a: 0.5});
         });
+    });
+
+    describe('gradient with a hard edge', () => {
+        let stops: GradientStop[] = [];
+        const drag = (index: number, x: number) => {
+            const bar = mounted!.container.querySelector<HTMLElement>('[tabindex="-1"]')!;
+            pointer('pointerdown', bar.children[index]);
+            pointer('pointermove', bar.children[index], WIDTH * x);
+            pointer('pointerup', bar.children[index]);
+        };
+        function Gradient(props: {positions: number[]}) {
+            const [gradient, setGradient] = useState(() =>
+                buildGradient(props.positions.map((pos) => ({pos, r: pos, g: 0, b: 0, a: 1})))
+            );
+            stops = readGradientStops(gradient);
+            return <GradientEditor stops={stops} onChange={(next) => setGradient(buildGradient(next))} />;
+        }
+
+        it('keeps stops that are close together, and lets them be dragged apart', () => {
+            mounted = mount(<Gradient positions={[0, 0.495, 0.5, 0.505, 1]} />);
+            for (const x of [0.51, 0.49, 0.1]) drag(2, x);
+            expect(stops.map((stop) => stop.pos)).toEqual([0, 0.495, 0.5, 0.505, 1]);
+            drag(3, 0.8);
+            drag(2, 0.6);
+            expect(stops.map((stop) => stop.pos)).toEqual([0, 0.495, 0.6, 0.8, 1]);
+        });
+
+        it('keeps the last stop on the bar', () => {
+            mounted = mount(<Gradient positions={[0, 0.995, 1]} />);
+            drag(2, 0.5);
+            expect(stops.map((stop) => stop.pos)).toEqual([0, 0.995, 1]);
+        });
+    });
+
+    it('lets go of a stop or a key that is deleted while the pointer holds it', () => {
+        const onChange = jest.fn();
+        const at = [0, 0.2, 0.6, 1].map((pos) => ({pos, r: pos, g: 0, b: 0, a: 1}));
+        mounted = mount(<GradientEditor stops={at} onChange={onChange} />);
+        const bar = mounted.container.querySelector<HTMLElement>('[tabindex="-1"]')!;
+        pointer('pointerdown', bar.children[2]);
+        press(bar);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        pointer('pointermove', bar, WIDTH * 0.9);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        mounted.unmount();
+
+        onChange.mockClear();
+        const pieces: CurvePiece[] = [
+            {start: 0, p: [0, 0.1, 0.2, 0.3]},
+            {start: 0.5, p: [0.3, 0.4, 0.5, 0.6]},
+        ];
+        mounted = mount(<CurveEditor pieces={pieces} onChange={onChange} />);
+        const svg = mounted.container.querySelector('svg')!;
+        pointer('pointerdown', svg.querySelectorAll('circle')[3]);
+        press(svg);
+        expect(onChange).toHaveBeenCalledTimes(1);
+        pointer('pointermove', svg, WIDTH * 0.9);
+        expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the focus when the last button that removes a stop goes', () => {
+        function Gradient() {
+            const [stops, setStops] = useState([0, 0.5, 1].map((pos) => ({pos, r: pos, g: 0, b: 0, a: 1})));
+            return <GradientEditor stops={stops} onChange={setStops} />;
+        }
+        mounted = mount(<Gradient />);
+        const button = mounted.container.querySelector('button')!;
+        button.focus();
+        click(button);
+        expect(mounted.container.querySelector('button')).toBeNull();
+        expect(document.activeElement).toBe(mounted.container.querySelector('[tabindex="-1"]'));
+    });
+
+    it('takes Backspace for Delete on a Mac, whose key marked so sends it', () => {
+        const onChange = jest.fn();
+        const stops = [0, 0.5, 1].map((pos) => ({pos, r: pos, g: 0, b: 0, a: 1}));
+        mounted = mount(<GradientEditor stops={stops} onChange={onChange} />);
+        const bar = mounted.container.querySelector('[tabindex="-1"]')!;
+        expect(press(bar, {key: 'Backspace'})).toBe(false);
+        const platform = jest.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+        expect(press(bar, {key: 'Backspace'})).toBe(true);
+        expect(press(mounted.container.querySelector('input')!, {key: 'Backspace'})).toBe(false);
+        platform.mockRestore();
+        expect(onChange).toHaveBeenCalledTimes(1);
     });
 
     describe('curve', () => {
@@ -209,6 +293,8 @@ describe('Delete in a widget with a selection of its own', () => {
         const tile = mounted.container.querySelector('button[title^="Fire.json"]')!;
         click(tile);
         expect(press(tile)).toBe(true);
+        // A click beside the tiles, on a folder say, puts the focus on the panel.
+        expect(press(tile.closest('[tabindex="-1"]')!)).toBe(true);
         expect(onDelete).not.toHaveBeenCalled();
         expect(press(mounted.container.querySelector('input[placeholder^="Search"]')!)).toBe(false);
     });

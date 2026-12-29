@@ -3,7 +3,7 @@ import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
 import {useEffect, useRef, useState} from 'react';
 import type {EditorSession} from '../../core/editorSession.js';
 import {notifyTransformChanged} from '../../core/transformStore.js';
-import {isTextInput} from '../keyboard.js';
+import {isDeleteKey, isTextInput} from '../keyboard.js';
 import {DRAWER_HEIGHT} from './hostStyles.js';
 import type {GizmoMode} from './ViewportPane.js';
 
@@ -63,13 +63,17 @@ export function handleHostShortcut(e: KeyboardEvent, shortcuts: HostShortcuts): 
         }
         e.preventDefault();
         // Leave the field first so it shows the restored value instead of its draft text.
-        (e.target as HTMLElement | null)?.blur?.();
+        if (isTextInput(e.target)) {
+            (e.target as HTMLElement).blur();
+        }
         shortcuts.historyStep(key === 'y' || e.shiftKey);
         return;
     }
-    // A widget with a selection of its own takes the key first (see onDeleteKey).
+    // A widget with a selection of its own takes the key first (see takeDeleteKey), and the scene
+    // behind an open menu or dialog is not what the key is about.
     if (
-        e.key === 'Delete' &&
+        isDeleteKey(e) &&
+        !document.querySelector('[data-qe-overlay]') &&
         !e.repeat &&
         !e.defaultPrevented &&
         !isTextInput(e.target) &&

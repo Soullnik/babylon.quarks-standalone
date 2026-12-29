@@ -8,9 +8,10 @@ const bakedUrls = new WeakMap<Texture, string>();
  * pixel buffer it loaded alongside — it has no real payload, so a fresh Scene/Engine (e.g.
  * after "Open in editor" navigates to a new page) can't refetch or reconstruct it from that
  * string. Real data URIs always carry a comma-delimited payload; this placeholder never does.
+ * A `blob:` url, a file the user picked, dies with the page that made it.
  */
 function isPortableUrl(url: string | null | undefined): boolean {
-    if (!url) {
+    if (!url || url.startsWith('blob:')) {
         return false;
     }
     return !url.startsWith('data:') || url.includes(',');
@@ -18,9 +19,9 @@ function isPortableUrl(url: string | null | undefined): boolean {
 
 /**
  * Ensures a texture's `.url` can be reloaded in a different Scene/Engine, baking its live
- * GPU pixels into a real base64 PNG data URI when it has no url (a texture made in code) or
- * only carries Babylon's internal placeholder url (see isPortableUrl). No-ops for textures that
- * already have a fetchable or real `data:` url. Call before serializing a scene that will be
+ * GPU pixels into a real base64 PNG data URI when it has no url (a texture made in code), a `blob:`
+ * one, or only Babylon's internal placeholder for an image embedded in a glTF. No-ops for textures
+ * that already have a fetchable or real `data:` url. Call before serializing a scene that will be
  * reloaded elsewhere — e.g. the demo viewer's "Open in editor" handoff, which navigates to a new
  * page.
  */

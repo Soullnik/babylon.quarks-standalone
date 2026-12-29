@@ -1,6 +1,6 @@
 import {useRef, useState} from 'react';
 import {CurvePiece, mergePieces, sampleCurve, splitPieces} from '../core/values.js';
-import {onDeleteKey} from './keyboard.js';
+import {takeDeleteKey} from './keyboard.js';
 import {inputStyle, theme} from './theme.js';
 
 const WIDTH = 218;
@@ -97,13 +97,14 @@ export function CurveEditor(props: {
     const canRemove = ({piece, idx}: PointRef) => idx === 0 && piece > 0;
     const remove = (ref: PointRef | undefined) => {
         if (ref && canRemove(ref)) {
+            drag.current = null;
             setSelected(null);
             props.onChange(mergePieces(pieces, ref.piece));
         }
     };
 
     return (
-        <div onKeyDown={onDeleteKey(() => remove(selectedPoint?.ref))}>
+        <div onKeyDown={(e) => takeDeleteKey(e, () => remove(selectedPoint?.ref))}>
             <svg
                 ref={svgRef}
                 width={WIDTH}

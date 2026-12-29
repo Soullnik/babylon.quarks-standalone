@@ -112,8 +112,11 @@ export class EffectBinding {
     /**
      * Serializes the effect into the Quarks JSON envelope understood by QuarksLoader,
      * preserving the loaded group/emitter hierarchy.
+     *
+     * @param onWarning - Called for what the file cannot hold, such as a texture without a url to load
+     * it from; `console.warn` when left out.
      */
-    exportJSON(name = 'effect'): string {
-        return serializeEffectTree(this.root, name);
+    exportJSON(name = 'effect', onWarning?: (message: string) => void): string {
+        return serializeEffectTree(this.root, name, onWarning);
     }
 }

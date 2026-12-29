@@ -32,6 +32,9 @@ export function MessageDialog(props: MessageDialogProps): React.ReactElement {
             onClick={onClose}
         >
             <div
+                role="dialog"
+                data-qe-overlay=""
+                aria-label={title}
                 style={{
                     background: theme.panelBg,
                     border: `1px solid ${theme.border}`,
