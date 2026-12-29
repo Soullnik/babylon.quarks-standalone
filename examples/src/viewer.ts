@@ -227,7 +227,9 @@ function describe() {
 
 function showError(error: unknown, failed = 'Error') {
     console.error(`${failed}:`, error);
-    if (titleEl) titleEl.textContent = `${failed}: ${(error as Error).message}`;
+    // Some of the browser's own errors, such as QuotaExceededError, have a name and no message.
+    const {message, name} = error as Error;
+    if (titleEl) titleEl.textContent = `${failed}: ${message || name}`;
 }
 
 /** Shows a new scene: the old one keeps rendering until the new one is built. */
@@ -536,12 +538,14 @@ demoSelect.addEventListener('change', () => {
     }
 });
 document.addEventListener('keydown', (event) => {
-    if ((event.target as HTMLElement | null)?.closest('input, select, textarea')) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, select, textarea')) {
         return;
     }
     if (event.key === 'ArrowRight') step(1);
     if (event.key === 'ArrowLeft') step(-1);
-    if (event.key === ' ') {
+    // Space on a button presses it.
+    if (event.key === ' ' && !target?.closest('button')) {
         event.preventDefault();
         setPaused(!paused);
     }

@@ -95,7 +95,11 @@ const editorProps = {
     },
 };
 
-const initialEffect = await resolveInitialEffect();
+const initialEffect = await resolveInitialEffect().catch((error: unknown) => {
+    // A file that is not there, or a browser that stores nothing: the projects rather than a blank page.
+    console.error('Could not open the effect that the address names:', error);
+    return undefined;
+});
 if (initialEffect) {
     // "Open in editor" from the demo viewer or a gallery: a one-off effect, edited in memory.
     QuarksEffectEditor.Show({...editorProps, effectJson: initialEffect});

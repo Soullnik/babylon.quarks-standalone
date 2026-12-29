@@ -1,5 +1,5 @@
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
-import {type ParticleSystem, SURFACE_LAYERS, type SurfaceLayerName} from 'babylon.quarks';
+import {type ParticleSystem, serializeEffect, SURFACE_LAYERS, type SurfaceLayerName} from 'babylon.quarks';
 import type {DemoContext} from '../types';
 import {effectRoots} from './host';
 
@@ -22,16 +22,21 @@ function transact<T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => I
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
             const db = open.result;
-            const transaction = db.transaction(STORE, mode);
-            const request = use(transaction.objectStore(STORE));
-            transaction.oncomplete = () => {
+            try {
+                const transaction = db.transaction(STORE, mode);
+                const request = use(transaction.objectStore(STORE));
+                transaction.oncomplete = () => {
+                    db.close();
+                    resolve(request.result);
+                };
+                transaction.onabort = () => {
+                    db.close();
+                    reject(transaction.error ?? new Error('The browser stored nothing'));
+                };
+            } catch (error) {
                 db.close();
-                resolve(request.result);
-            };
-            transaction.onabort = () => {
-                db.close();
-                reject(transaction.error ?? new Error('The browser stored nothing'));
-            };
+                reject(error);
+            }
         };
     });
 }
@@ -50,13 +55,17 @@ function texturesOf(system: ParticleSystem): Texture[] {
 
 /** Leaves for the editor's page with the effect `ctx` runs, every root of it, under `name`. */
 export async function openInEditor(ctx: DemoContext, name: string): Promise<void> {
-    const {ensurePortableTextureUrl, serializeEffectForest} = await import('babylon.quarks-editor');
+    const {ensurePortableTextureUrl} = await import('babylon.quarks-editor');
     // Some demos draw a texture in code or take one straight off a loaded GLB's material: neither
     // has a url the editor's page could load, so its pixels go along as a data URI.
     for (const texture of new Set(ctx.systems.flatMap(texturesOf))) {
         await ensurePortableTextureUrl(texture);
     }
-    const json = serializeEffectForest(effectRoots(ctx), name);
+    // The images are named as this page loads them, not as the effect's file does from its folder: the
+    // editor's page stands beside this one.
+    const roots = effectRoots(ctx);
+    const effect = serializeEffect(roots.length === 1 ? roots[0] : roots, {name, imageUrl: ({url}) => url});
+    const json = JSON.stringify(effect);
     const id = await transact('readwrite', (store) => {
         const added = store.add(json);
         added.onsuccess = () => store.delete(IDBKeyRange.upperBound(Number(added.result) - KEPT));
@@ -65,8 +74,12 @@ export async function openInEditor(ctx: DemoContext, name: string): Promise<void
     window.location.href = `./editor.html?effect=${id}`;
 }
 
-/** The effect handed over as `id`, or undefined when it is no longer kept. */
+/** The effect handed over as `id`, or undefined when there is none: it is no longer kept, or never was. */
 export async function handedOverEffect(id: string): Promise<unknown> {
-    const json: unknown = await transact('readonly', (store) => store.get(Number(id)));
+    const key = Number(id);
+    if (!Number.isInteger(key)) {
+        return undefined;
+    }
+    const json: unknown = await transact('readonly', (store) => store.get(key));
     return typeof json === 'string' ? JSON.parse(json) : undefined;
 }

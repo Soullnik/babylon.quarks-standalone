@@ -143,7 +143,7 @@ and the package's version moves in lockstep with `quarks.core`.
   until then. On the GPU a range set in place of another, or a copy, gives them another number of
   their own at once.
 - A seeded system still replays the same. Only one that is given a random range while it plays can
-  play out differently than in 1.4.2, as nothing is drawn any more for the particles alive: a range
+  play out differently than before, as nothing is drawn any more for the particles alive: a range
   that was never started, read from the memory of a particle already born, gives the middle rather
   than roll.
 - `ParticleSystem.emitParticles` called while a particle of the same system is born, from the

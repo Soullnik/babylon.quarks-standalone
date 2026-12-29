@@ -117,8 +117,8 @@ instead of being written in code.
 
 ## Recipes
 
-The classes are imported from `babylon.quarks`, and `batchRenderer` is the scene's one renderer,
-as in the [quick start](#quick-start).
+The classes are imported from `babylon.quarks`, `Color4` from `@babylonjs/core/Maths/math.color`, and
+`batchRenderer` is the scene's one renderer, as in the [quick start](#quick-start).
 
 ### A hit, many times over
 
@@ -178,7 +178,10 @@ trail.addBehavior(new WidthOverLength(new PiecewiseBezier([[new Bezier(1, 1, 0.5
 trail.emitter.parent = ball;
 batchRenderer.addSystem(trail);
 
-// when the ball is put somewhere else at once:
+// when the ball is put somewhere else at once, so that no ribbon spans the jump:
+trail.pause();
+ball.position.copyFrom(there);
+trail.play();
 trail.clearTrails();
 ```
 
@@ -211,6 +214,10 @@ distance together with them:
 ```ts
 water.alphaIndex = 0; // the renderOrder of a system that sets none
 ```
+
+Only systems with that `renderOrder` are sorted with the mesh: those with a higher one are always drawn
+over it, those with a lower one under it. So near water and glass leave the layers of an effect at one
+order, or the upper ones are drawn over the glass that they stand behind.
 
 Two systems of one material on either side of the glass still go in one call, on one side of it; a
 small `sortingFudge` (0.001) on one of them parts them. `water.alphaIndex = -1` draws the mesh before
