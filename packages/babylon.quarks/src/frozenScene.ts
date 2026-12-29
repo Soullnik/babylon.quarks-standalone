@@ -1,5 +1,6 @@
+import type {RenderTargetTexture} from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
-import type {SubMesh} from '@babylonjs/core/Meshes/subMesh';
+import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import type {SmartArray} from '@babylonjs/core/Misc/smartArray';
 import type {Scene} from '@babylonjs/core/scene';
 
@@ -42,7 +43,16 @@ export function neverFreeze(mesh: Mesh): void {
  */
 export function joinFrozenDraws(mesh: Mesh, subMesh: SubMesh): void {
     const scene = mesh.getScene();
-    if (!keepsLists(scene) || isListed(mesh, subMesh)) {
+    if (!keepsLists(scene)) {
+        return;
+    }
+    const {isInFrustum} = SubMesh.prototype;
+    if (subMesh.isInFrustum === isInFrustum) {
+        // A frozen scene that kept its frustum culling asks this alone, and what has only just started
+        // on the GPU is not measured yet where it is now.
+        subMesh.isInFrustum = (planes) => mesh.alwaysSelectAsActiveMesh || isInFrustum.call(subMesh, planes);
+    }
+    if (isListed(mesh, subMesh)) {
         return;
     }
     // Set in an earlier frame, before the lists were kept, or by a render target, which has lists of
@@ -64,33 +74,41 @@ export function joinFrozenDraws(mesh: Mesh, subMesh: SubMesh): void {
 
 /**
  * Disposes `mesh` of a batch, taking it out of the lists of its scene. Babylon empties them for
- * every mesh that goes, and in a frozen scene fills them for good with what is in view just then:
- * the rest of the level would be gone.
+ * every mesh that goes. A frozen scene would fill them for good with what is in view just then, the
+ * rest of the level gone; under the Aggressive priority the scene would list nothing that a texture
+ * drawn before it has in a list of its own; and one that draws what is active would be blank.
  * @internal
  */
 export function disposeDrawMesh(mesh: Mesh): void {
     const scene = mesh.getScene();
-    if (scene.renderingManager.maintainStateBetweenFrames) {
-        // Filled with what is in view, and added to as more comes into it. Babylon also takes every
-        // mesh for one not listed yet, so lists that were kept would have each of them twice.
-        mesh.dispose();
-        return;
-    }
-    const lists = listsOf(mesh);
-    for (const kind of LISTS) {
-        remove(lists?.[kind], (subMesh) => subMesh.getMesh() === mesh);
+    const manager = scene.renderingManager;
+    for (const lists of manager.renderingGroups as unknown as (DrawLists | undefined)[]) {
+        for (const kind of LISTS) {
+            remove(lists?.[kind], (subMesh) => subMesh.getMesh() === mesh);
+        }
     }
     for (const viewer of [scene, ...scene.cameras]) {
         remove(viewer.getActiveMeshes(), (active) => active === mesh);
     }
-    // Set by itself: the public `blockfreeActiveMeshesAndRenderingGroups` empties the lists too.
+    for (const texture of scene.textures as RenderTargetTexture[]) {
+        // None but these have one; their lists are filled each time they are drawn.
+        if (texture.renderList) {
+            texture.freeRenderingGroups();
+        }
+    }
+    // Set by themselves: the public properties for them empty the lists, or have every mesh taken
+    // for one that is not listed yet, which would then be there twice.
     const holder = scene as unknown as {_preventFreeActiveMeshesAndRenderingGroups: boolean};
+    const keeper = manager as unknown as {_maintainStateBetweenFrames: boolean};
     const held = holder._preventFreeActiveMeshesAndRenderingGroups;
+    const kept = keeper._maintainStateBetweenFrames;
     holder._preventFreeActiveMeshesAndRenderingGroups = true;
+    keeper._maintainStateBetweenFrames = false;
     try {
         mesh.dispose();
     } finally {
         holder._preventFreeActiveMeshesAndRenderingGroups = held;
+        keeper._maintainStateBetweenFrames = kept;
     }
 }
 
@@ -111,16 +129,16 @@ function keepsLists(scene: Scene): boolean {
 
 /**
  * Whether the camera being drawn for sees the layer of `mesh`. Babylon asks that only as it fills
- * its lists, which it does each time for a render target.
+ * its lists, which it does each time for a texture, drawn in a pass of its own.
  */
 function isForCamera(mesh: Mesh): boolean {
     const scene = mesh.getScene();
     const camera = scene.activeCamera;
     return (
-        camera === null ||
+        !camera ||
         (mesh.layerMask & camera.layerMask) !== 0 ||
         !keepsLists(scene) ||
-        scene._isInIntermediateRendering()
+        scene.getEngine().currentRenderPassId !== (camera.outputRenderTarget?.renderPassId ?? camera.renderPassId)
     );
 }
 

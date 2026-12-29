@@ -155,9 +155,15 @@ class Stage {
 
     /** Adds a texture of the scene, drawn before it: of `meshes`, or of what is active when null. */
     map(meshes: AbstractMesh[] | null): RenderTargetTexture {
+        const map = this.plan(meshes);
+        this.scene.customRenderTargets.push(map);
+        return map;
+    }
+
+    /** A texture of `meshes` that is drawn when it is told to. */
+    plan(meshes: AbstractMesh[] | null): RenderTargetTexture {
         const map = new RenderTargetTexture('map', 64, this.scene);
         map.renderList = meshes;
-        this.scene.customRenderTargets.push(map);
         return map;
     }
 
@@ -307,6 +313,45 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
                 t.run(20);
                 expect(t.draws()).toBe(2);
             });
+            stage.scene.dispose();
+        });
+
+        it('in a map drawn by hand, whatever the last camera sees', () => {
+            const stage = expectSame((t) => {
+                const map = t.plan(t.scene.meshes);
+                t.scene.activeCameras = [t.camera, t.view(INTERFACE)];
+                t.level.layerMask |= INTERFACE;
+                t.play(kind);
+                t.run(20);
+                // It has its programs made first.
+                map.render();
+                t.freeze();
+                t.run(5);
+                const draws = jest.spyOn(engine, 'drawElementsType');
+                map.render();
+                // The level, and the effect.
+                expect(draws).toHaveBeenCalledTimes(2);
+                draws.mockRestore();
+            });
+            stage.scene.dispose();
+        });
+
+        it('that go, and all else that a map drawn before it shows', () => {
+            const stage = expectSame((t) => {
+                const map = t.map([t.level]);
+                const system = t.play(kind);
+                t.run(20);
+                t.freeze();
+                t.run(20);
+                const free = jest.spyOn(map, 'freeRenderingGroups');
+                t.remove(system);
+                t.run(LONG);
+                expect(t.renderer.batches).toHaveLength(0);
+                // It let go of the mesh too.
+                expect(free).toHaveBeenCalled();
+            });
+            // In the map, and in the scene.
+            expect(stage.levels.slice(20).every((draws) => draws === 2)).toBe(true);
             stage.scene.dispose();
         });
 
@@ -476,7 +521,7 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
     });
 });
 
-it.each<Freeze>(['not at all', 'its active meshes'])(
+it.each<Freeze>(['not at all', ...FREEZES])(
     'a map of what is active is never without the level as an effect goes, in a scene that froze %s',
     (freeze) => {
         const stage = new Stage(freeze);
@@ -547,6 +592,65 @@ describe('a scene that froze its active meshes', () => {
         other.dispose();
         expect(stage.listed.meshes).toBe(held ? 2 : 0);
         scene.dispose();
+    });
+
+    it('and keeps its lists otherwise has nothing in them twice once an effect went', () => {
+        const stage = new Stage('its active meshes');
+        const {scene} = stage;
+        const system = stage.play('sprites');
+        stage.run(20);
+        scene.renderingManager.maintainStateBetweenFrames = true;
+        stage.freeze();
+        stage.run(5);
+        stage.remove(system);
+        stage.run(LONG);
+        expect(stage.renderer.batches).toHaveLength(0);
+        expect(scene.renderingManager.maintainStateBetweenFrames).toBe(true);
+        scene.unfreezeActiveMeshes();
+        stage.run(5);
+        expect(stage.levels.every((draws) => draws === 1)).toBe(true);
+        scene.dispose();
+    });
+
+    it('but keeps its frustum culling draws what starts anew elsewhere as any other', () => {
+        const flash = {
+            looping: false,
+            duration: 0.1,
+            emissionOverTime: new ConstantValue(0),
+            emissionBursts: [{time: 0, count: new ConstantValue(5), cycle: 1, interval: 0, probability: 1}],
+        };
+        for (const kind of KINDS) {
+            const [usual, culling] = [false, true].map((freezes) => {
+                const stage = new Stage('its active meshes');
+                const {scene, camera} = stage;
+                const system = stage.play(kind, flash);
+                stage.run(5);
+                if (freezes) {
+                    scene.freezeActiveMeshes(false, undefined, undefined, true, true);
+                }
+                stage.run(20);
+                for (const x of [500, 1000]) {
+                    system.emitter.position.x = x;
+                    camera.position.x = x;
+                    camera.setTarget(new BVector3(x, 0, 0));
+                    system.restart();
+                    stage.run(20);
+                }
+                // Behind the camera.
+                camera.setTarget(new BVector3(1000, 0, -30));
+                system.restart();
+                stage.run(20);
+                scene.dispose();
+                return stage;
+            });
+            expect(culling.frames).toEqual(usual.frames);
+            // The GPU's measure is never back before the flash is over, so its last one is drawn too.
+            expect(usual.frames.map((frame) => frame.length).join('')).toMatch(
+                kind === 'sprites on the GPU' ? /^0?(1+0+){4}$/ : /^0?(1+0+){3}$/
+            );
+            // The level stays behind.
+            expect(culling.levels).toEqual(usual.levels);
+        }
     });
 
     it('lists no effect twice when its Babylon keeps the lists elsewhere', () => {
