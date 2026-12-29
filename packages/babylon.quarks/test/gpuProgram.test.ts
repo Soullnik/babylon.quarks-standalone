@@ -1156,7 +1156,7 @@ describe('the steps a dispatch runs', () => {
                 startSize: constant(0.01),
                 shape: new ConeEmitter({radius: 0, angle: 0}),
                 behaviors: [
-                    new ApplyCollision(undefined, 1, {planes: [wall], lifetimeLoss: 1}),
+                    new ApplyCollision(undefined, 0, {planes: [wall], lifetimeLoss: 1}),
                     new ApplyForce(v(0, 60, 0), constant(1)),
                 ],
             })
@@ -1165,7 +1165,8 @@ describe('the steps a dispatch runs', () => {
         kernels.newborns(1, matrix).step(30).dispatch();
         const {life, position} = kernels.particle(0);
         expect(life[0]).toBe(0);
-        expect(position[0]).toBeLessThan(1.21);
+        // The wall, less the radius.
+        expect(position[0]).toBeCloseTo(1.095, 5);
     });
 
     it('write back what they change of a particle, and nothing that stays for its life', () => {

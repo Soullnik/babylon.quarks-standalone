@@ -864,6 +864,10 @@ export class WgslModule {
             const value = this.unary();
             return {read: (frame) => componentwise((x) => -x, [vec(value.read(frame))], false)};
         }
+        if (this.accept('!')) {
+            const value = this.unary();
+            return {read: (frame) => new Vec('bool', [Number(scalar(value.read(frame)) === 0)])};
+        }
         if (this.accept('&')) {
             const place = this.unary();
             return {read: (frame) => place.point!(frame)};
@@ -892,6 +896,10 @@ export class WgslModule {
             const whole = /^(0x[0-9a-f]+|\d+)(u?)$/i.exec(token);
             const kind: Kind = whole === null ? 'float' : whole[2] ? 'u32' : 'int';
             const value = new Vec(kind, [Number(whole?.[1] ?? token)]);
+            return {read: () => value};
+        }
+        if (token === 'true' || token === 'false') {
+            const value = new Vec('bool', [Number(token === 'true')]);
             return {read: () => value};
         }
         for (let i = this.scopes.length - 1; i >= 0; i--) {

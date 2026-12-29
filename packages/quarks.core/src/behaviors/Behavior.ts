@@ -125,7 +125,13 @@ export interface Behavior {
      *
      * The particle's object goes to the next one born: copy what is needed of it. Particles that a
      * ring buffer holds or loops do not die, and one that is removed, by a `clear()` or a restart
-     * say, has not died. A trail's particle dies before its trail has faded. Not every host calls it.
+     * say, has not died. A trail's particle dies before its trail has faded. What the system is told
+     * to emit from here (babylon.quarks' `emitParticles`) is born once the step has ended.
+     *
+     * The position is in the space the system simulates in. For a place in the world take it, unless
+     * the system is in world space, through `particle.parentMatrix ?? system.emitter.matrixWorld`:
+     * where a system emits in many places at once, the emitter stands at one of them for all the
+     * calls, and {@link followEmitter} is not called before. Not every host calls this.
      */
     particleDied?(particle: Particle): void;
     /** The behavior's settings as plain data, with its `type`; see the interface's description. */

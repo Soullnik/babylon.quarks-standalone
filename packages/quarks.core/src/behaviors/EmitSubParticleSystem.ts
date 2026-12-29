@@ -108,13 +108,14 @@ export class EmitSubParticleSystem implements Behavior {
     _onlyPlay?: ParticlePlay;
     /** The frames of the emissions {@link endCarried} ends the particles of. */
     private readonly endingFrames = new Set<Matrix4>();
-    /** The particles whose death this step's {@link update} saw coming and has emitted for. */
-    private readonly foreseen = new Set<Particle>();
 
     /**
      * @param particleSystem - The system this behavior belongs to (the parent).
      * @param useVelocityAsBasis - Orient the sub emitter along the parent particle's velocity
-     *   instead of by its rotation.
+     *   instead of by its rotation. A parent that stands still has it along the Z axis of the space
+     *   it moves in. One that a collision ends has the velocity the hit left it: with no bounce kept,
+     *   that is along the surface or none, so a splash that has to stand off the surface needs some
+     *   bounce, or its shape turned without this.
      * @param subParticleSystem - The emitter of the system to emit into, or the uuid of one a loader
      *   has yet to link.
      * @param mode - When to emit, see {@link SubParticleEmitMode}; every step by default.
@@ -142,9 +143,9 @@ export class EmitSubParticleSystem implements Behavior {
          * `dieWithParticle`: while the emission runs, a local-space target's particles follow
          * their parent, and they die as at the end of their life (over-life curves at their
          * end, their own Death sub emitters firing), the emission ending with them. They die
-         * in the step the parent's life runs out when the target steps after it, else in the
-         * next one, as they do when the parent is killed or aged otherwise, or replaced in a
-         * ring buffer. Particles an emission left behind when it ran its course are no longer
+         * in the step the parent dies, of age or ended early, when the target steps after it,
+         * else in the next one, as they do when the parent is replaced in a ring buffer.
+         * Particles an emission left behind when it ran its course are no longer
          * carried and live on, as do those of a parent system cleared, whose parents vanish
          * rather than die, a world-space target's, which are on their own, and a ring buffer
          * target's, which outlive their life. A Death emission has no parent left to die with.
@@ -163,25 +164,19 @@ export class EmitSubParticleSystem implements Behavior {
     initialize(particle: Particle): void {}
 
     update(particle: Particle, delta: number): void {
-        // A ring buffer's particles are held or looped at the end of their life, not killed.
-        const dying = particle.age + delta >= particle.life && !this.particleSystem.ringBufferActive;
-        if (this.mode === SubParticleEmitMode.Frame) {
+        if (
+            this.mode === SubParticleEmitMode.Frame ||
+            (this.mode === SubParticleEmitMode.Birth && particle.age === 0)
+        ) {
             this.emit(particle);
-        } else if (this.mode === SubParticleEmitMode.Birth && particle.age === 0) {
-            this.emit(particle);
-        } else if (this.mode === SubParticleEmitMode.Death && dying) {
-            this.foreseen.add(particle);
-            this.emit(particle);
-        }
-        if (dying && this.dieWithParent && this.mode !== SubParticleEmitMode.Death) {
-            this.endEmissionsOf(particle);
         }
     }
 
-    /** Emits for a particle ended in a way {@link update} did not see coming, or was not called to see. */
     particleDied(particle: Particle): void {
-        if (this.mode === SubParticleEmitMode.Death && !this.foreseen.delete(particle)) {
+        if (this.mode === SubParticleEmitMode.Death) {
             this.emit(particle);
+        } else if (this.dieWithParent) {
+            this.endEmissionsOf(particle);
         }
     }
 
@@ -300,10 +295,6 @@ export class EmitSubParticleSystem implements Behavior {
     }
 
     frameUpdate(delta: number): void {
-        if (this.foreseen.size > 0) {
-            // Something gave these more life after all, or the host does not tell of deaths.
-            this.foreseen.clear();
-        }
         const target = this.target;
         if (!target) {
             this.clearEmissions();

@@ -89,7 +89,8 @@ and the package's version moves in lockstep with `quarks.core`.
   y 0 at their emitter's own height. Add `space: 'world'` to such a resolver.
 - **`Behavior.particleDied`**, optional, for a custom behavior that acts when a particle dies, of age
   or ended early. It is called in the step the particle dies, where it died; for a trail, before the
-  trail has faded.
+  trail has faded. It may end other particles, clear the system, or call its `emitParticles`: those
+  are born once the step has ended.
 - **`ArcShape`**, the base of the shapes that start particles along an arc (circle, cone, donut, edge,
   hemisphere, rectangle, sphere), for a custom one like them. `EmissionState.shapeProgress` and the
   optional `EmitterShape.advance` let a shape that goes through its points in order start each play
@@ -192,10 +193,24 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A Death sub emitter fires for a particle that a collision ended.** A drop with an
   `ApplyCollision` that takes its `lifetimeLoss` never splashed, nor did a Death sub emitter fire
   for a particle that a behavior of your own or code ended by its `age` or `life`: only a death of
-  old age counted. Each particle now fires it once, whatever it dies of. A collision with planes
-  ends the particle where it touches the plane, which is where the splash starts and what
-  `particleDied` reports.
-  - **Breaking for a look:** effects that have both start to show the emission they ask for.
+  old age counted. Each particle now fires it once, whatever it dies of. A collision ends the
+  particle where it touches the plane or the collider of a physics resolver, not up to a step's way
+  before or inside it, so that is where the splash starts and what `particleDied` reports; on the
+  GPU a particle that a ring buffer keeps rests there too.
+  - **Breaking for a look:** effects that have both start to show the emission they ask for. It is
+    made once all behaviors have run on the step, so a seeded effect whose Death sub emitter has a
+    probability can play differently.
+- **`dieWithParent` ends what a parent carries whatever ends the parent.** The glow of a system's last
+  shot lived on where that hit, if a collision, a behavior or code had ended it: the system was done
+  before it looked for it.
+- **A trail ends where its particle did.** Its last sample was that of the step before, up to a step's
+  way short of the wall, and the particle flew on unseen while the ribbon faded, so the
+  `particleDied` event gave a place behind the wall.
+- **A trail with a `lifetime` keeps its length through a collision that costs the particle some of its
+  own.** The samples were timed by the particle's age, so each such hit cut the ribbon short.
+- **Particles that code or another system emits are drawn where they are born.** Until their first
+  step they were carried on by the last step of whatever particle had their place in memory before,
+  so on frames between two steps a newborn could show elsewhere, in another size or colour.
 - **An emitter moved while its system stands still is placed anew, not in motion.** Paused, moved and
   played again, a system with emission over distance laid a line of particles along the whole jump,
   and `InheritVelocity` gave the newborn the speed of the jump, thousands of units a second. The

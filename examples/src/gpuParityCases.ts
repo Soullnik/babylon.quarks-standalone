@@ -517,6 +517,27 @@ for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as cons
     );
 }
 each(
+    'ringBufferMode of what an ApplyCollision ends',
+    () => ({
+        looping: true,
+        emissionBursts: [],
+        emissionOverTime: constant(75),
+        maxParticles: 60,
+        ringBufferMode: 'pauseUntilReplaced',
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+        behaviors: [
+            new ApplyCollision(undefined, 0, {
+                planes: [
+                    {position: {x: 0, y: -1.8, z: 0}, normal: {x: 0, y: 1, z: 0}},
+                    {position: {x: 1.8, y: 0, z: 0}, normal: {x: -1, y: 0.2, z: 0}},
+                ],
+                lifetimeLoss: 1,
+            }),
+        ],
+    }),
+    {at: [10, 40, 70, 120]}
+);
+each(
     'ringBufferMode on meshes',
     (scene) => ({
         ...boxGeometry(scene),

@@ -445,6 +445,8 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
         'var size = p.startSize;',
         () => program.size,
         `let radius = ${response}.w * size.x;`,
+        // A particle that a plane ends is left where its way meets it, and meets no plane after it.
+        'var goesOn = true;',
     ];
     for (let i = 0; i < count; i++) {
         const point = program.step('vec3f', (out, at) => {
@@ -466,10 +468,15 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
     let normal = ${normal};
     let into = dot(p.velocity, normal);
     let above = dot(p.position - ${point}, normal) - radius;
-    if (into < 0.0 && above + into * DT${modifier} < 0.0) {
+    if (goesOn && into < 0.0 && above + into * DT${modifier} < 0.0) {
+        let before = p.velocity;
         p.velocity = (p.velocity - normal * (${response}.x * into)) * ${response}.y;
         p.age += ${response}.z * life;
         p.position -= normal * min(above, 0.0);
+        goesOn = ${response}.z <= 0.0 || p.age + 1.0 < life;
+        if (!goesOn) {
+            p.position += before * (max(above, 0.0) / -into);
+        }
     }
 }`);
     }

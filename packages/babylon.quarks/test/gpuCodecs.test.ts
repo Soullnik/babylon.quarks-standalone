@@ -342,6 +342,23 @@ describe('behaviors in the kernels', () => {
         expectSameAsCpu({...mesh, startRotation, behaviors: [make()]}, {frames: 21, delta: 1 / 90});
     });
 
+    it.each(['pauseUntilReplaced', 'loopUntilReplaced'] as const)(
+        'put what a plane ends on it, for a ring buffer to keep there: %s',
+        (ringBufferMode) => {
+            const planes = [
+                {position: v(0, -1, 0), normal: v(0, 1, 0)},
+                {position: v(1.3, 0, 0), normal: v(-1, 0.2, 0)},
+            ];
+            const behaviors = () => [
+                new ApplyForce(v(0, -25, 0), constant(1)),
+                new ApplyCollision(undefined, 0, {planes, lifetimeLoss: 1, radiusScale: 0.8}),
+            ];
+            for (const worldSpace of [false, true]) {
+                expectSameAsCpu({behaviors: behaviors(), worldSpace, ringBufferMode, maxParticles: COUNT});
+            }
+        }
+    );
+
     it('add up the angles of a mesh that starts out at the pole of its rotation order', () => {
         for (const order of ['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'] as const) {
             const quarter = {X: v(1, 0, 0), Y: v(0, 1, 0), Z: v(0, 0, 1)}[order[1] as 'X' | 'Y' | 'Z'];

@@ -4,13 +4,18 @@ import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Scene} from '@babylonjs/core/scene';
 import {
     Bezier,
+    ColorOverLife,
     ConeEmitter,
     ConstantColor,
     ConstantValue,
+    CustomData,
     EmitSubParticleSystem,
+    Gradient,
     IntervalValue,
+    OrbitOverLife,
     PiecewiseBezier,
     Quaternion,
+    SizeOverLife,
     SpeedOverLife,
     SubParticleEmitMode,
     Vector3,
@@ -370,6 +375,95 @@ describe('emitParticles', () => {
             expect(old.age).toBeCloseTo(frozen + STEP, 6);
             renderer.update(STEP);
             expect(ps.particles[1].age).toBeCloseTo(STEP, 6);
+            renderer.dispose();
+        });
+    });
+
+    describe.each([
+        [120, 1],
+        [144, 1],
+        [60, 0.2],
+    ])('on a display of %d Hz, at a playback speed of %d', (hz, playbackSpeed) => {
+        /** What the batch draws of `ps`: each particle's place, size and alpha. */
+        const drawn = (renderer: BatchedRenderer, ps: ParticleSystem) => {
+            const {offsetBuffer, sizeBuffer, colorBuffer} = renderer.batches[0] as unknown as Record<
+                string,
+                Float32Array
+            >;
+            return Array.from({length: ps.particleNum}, (_, i) => ({
+                particle: ps.particles[i],
+                at: Array.from(offsetBuffer.subarray(i * 3, i * 3 + 3)),
+                size: sizeBuffer[i * 3],
+                alpha: colorBuffer[i * 4 + 3],
+            }));
+        };
+
+        test('draws them where and as they are born until their first step, whoever had their place before', () => {
+            const renderer = new BatchedRenderer('between steps', scene);
+            const curve = (from: number, to: number) => new PiecewiseBezier([[new Bezier(from, from, to, to), 0]]);
+            const ps = system({
+                startLife: new ConstantValue(0.06),
+                renderMode: RenderMode.StretchedBillBoard,
+                rendererEmitterSettings: {speedFactor: 1},
+                behaviors: [
+                    new SizeOverLife(curve(1, 5)),
+                    new ColorOverLife(
+                        new Gradient(
+                            [[{r: 1, g: 1, b: 1}, 0]],
+                            [
+                                [1, 0],
+                                [0, 1],
+                            ]
+                        )
+                    ),
+                    new OrbitOverLife(new ConstantValue(5)),
+                    new CustomData({custom1: {x: curve(0, 9)}}),
+                ],
+            });
+            ps.playbackSpeed = playbackSpeed;
+            renderer.addSystem(ps);
+            let born = 0;
+            for (let frame = 0; frame < 200; frame++) {
+                renderer.update(1 / hz);
+                if (frame % 7 === 0) {
+                    ps.emitParticles(1, {position: {x: (frame * 37) % 50, y: 3, z: 0}, startSize: 0.5});
+                }
+                renderer.refreshBatches();
+                for (const {particle, at, size, alpha} of drawn(renderer, ps)) {
+                    if (particle.age > 0) continue;
+                    born++;
+                    close(particle.position, at[0], at[1], at[2]);
+                    expect([size, alpha]).toEqual([0.5, 1]);
+                }
+            }
+            expect(born).toBeGreaterThanOrEqual(29);
+            renderer.dispose();
+        });
+
+        test('draws the splash of a system on another clock where it is born', () => {
+            const renderer = new BatchedRenderer('another clock', scene);
+            const still = {startSpeed: new ConstantValue(0), playbackSpeed};
+            const splash = system({...still, startLife: new ConstantValue(0.07)});
+            splash.emissionBursts = [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}];
+            const drops = system({...still, startLife: new ConstantValue(0.05), renderMode: RenderMode.Mesh});
+            drops.addBehavior(
+                new EmitSubParticleSystem(drops, false, splash.emitter as ParticleEmitter, SubParticleEmitMode.Death)
+            );
+            renderer.addSystem(drops);
+            let seen = 0;
+            for (let frame = 0; frame < 200; frame++) {
+                if (frame === 3) renderer.addSystem(splash);
+                if (frame % 5 === 0) drops.emitParticles(1, {position: {x: (frame * 37) % 50, y: 3, z: 0}});
+                renderer.update(1 / hz);
+                const batch = renderer.batches.find((each) => each.systems.has(splash));
+                if (batch === undefined) continue;
+                const {offsetBuffer} = batch as unknown as {offsetBuffer: Float32Array};
+                for (let i = 0; i < splash.particleNum; i++, seen++) {
+                    const [x, y, z] = offsetBuffer.subarray(i * 3, i * 3 + 3);
+                    close(splash.particles[i].position, x, y, z);
+                }
+            }
+            expect(seen).toBeGreaterThan(100);
             renderer.dispose();
         });
     });

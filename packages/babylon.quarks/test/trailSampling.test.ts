@@ -1,6 +1,7 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    ApplyCollision,
     ConstantColor,
     ConstantValue,
     IntervalValue,
@@ -328,6 +329,64 @@ describe('how a trail samples its path', () => {
         expect(system.particleNum).toBe(0);
         renderer.dispose();
         system.dispose();
+    });
+
+    it.each([0, 0.05, 0.2])('keeps the samples of a time through a hit that costs %p of the life', (lifetimeLoss) => {
+        const wall = new ApplyCollision(undefined, 1, {
+            planes: [{position: {x: 0, y: 0, z: 2}, normal: {x: 0, y: 0, z: -1}}],
+            lifetimeLoss,
+            radiusScale: 0,
+        });
+        const {renderer, particle} = flown({lifetime: 0.4, startLength: new ConstantValue(60)}, 30, {
+            startLife: new ConstantValue(3),
+            behaviors: [wall],
+        });
+        expect(particle.velocity.z).toBeLessThan(0);
+        // 0.4 s at a sample a step, and one more or less for the rounding.
+        expect(particle.historyCount).toBeGreaterThanOrEqual(24);
+        expect(particle.historyCount).toBeLessThanOrEqual(25);
+        renderer.dispose();
+    });
+
+    it.each([
+        ['in local space', false, {}],
+        ['in world space', true, {}],
+        ['recorded in the world', false, {recordWorldSpace: true}],
+        ['with a minimum distance between samples', true, {minVertexDistance: 0.35}],
+    ])(
+        'ends the ribbon %s where a wall ends its particle, which stays there as it fades',
+        (_name, worldSpace, settings) => {
+            const wall = new ApplyCollision(undefined, 0.5, {
+                planes: [{position: {x: 0, y: 0, z: 1.05}, normal: {x: 0, y: 0, z: -1}}],
+                lifetimeLoss: 1,
+                radiusScale: 0,
+            });
+            const died = jest.fn();
+            const {system, renderer, particle} = flown(settings, 0, {worldSpace, behaviors: [wall]});
+            system.addEventListener('particleDied', (event) => died(event.particle!.position.z));
+            while (!particle.died) renderer.update(STEP);
+            const end = particle.historyCount;
+            expect(end).toBeGreaterThan(3);
+            expect(recordedZ(particle, end - 1)).toBeCloseTo(1.05, 5);
+            renderer.update(STEP);
+            expect(particle.historyCount).toBe(end - 1);
+            for (let i = 0; i < 40; i++) renderer.update(STEP);
+            expect(system.particleNum).toBe(0);
+            expect(died.mock.calls).toEqual([[expect.closeTo(1.05, 5)]]);
+            renderer.dispose();
+        }
+    );
+
+    it('leaves a pinned trail where its particle died, the emitter going on', () => {
+        const {system, renderer, particle} = walked({}, [0, 1, 1]);
+        particle.age = particle.life;
+        for (let i = 0; i < 2; i++) {
+            system.emitter.position.z += 1;
+            system.emitter.computeWorldMatrix(true);
+            renderer.update(STEP);
+        }
+        expect(particle.position.z).toBeCloseTo(2, 5);
+        renderer.dispose();
     });
 
     it('records nothing at the end of life, and fades from then on', () => {

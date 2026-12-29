@@ -24,7 +24,7 @@ import {
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
 import type {BehaviorPlan} from './BehaviorPlan';
-import {stopTurning} from './integrate';
+import {standStill, stopTurning} from './integrate';
 import {MemoryLayout} from './MemoryLayout';
 import {leavePlay, PlayEmission} from './PlayEmission';
 
@@ -631,6 +631,7 @@ export class ParticleSpawner {
             // Every generator has claimed its slot by now; give the compiled
             // behavior passes a column copy of the samples.
             system.store.recordMemory((particle as StoreBackedParticle).storeIndex, particle.memory);
+            standStill(system.store, (particle as StoreBackedParticle).storeIndex);
         }
     }
 }

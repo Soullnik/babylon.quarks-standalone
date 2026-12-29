@@ -7,6 +7,7 @@ import {
     Behavior,
     ConeEmitter,
     ConstantValue,
+    Vector3 as CoreVector3,
     EmitSubParticleSystem,
     Particle,
     PointEmitter,
@@ -161,8 +162,11 @@ describe('a Death sub emitter', () => {
             expect([drops.particleNum, splash.particleNum]).toEqual([0, DROPS * SPLASH]);
         });
 
-        it('does not fire for one that was given more life in time', () => {
-            const again = endsAt(0.9, (particle) => (particle.life = particle.age + 1));
+        it.each([
+            ['in time', 0.9],
+            ['in what was its last step', 1 - 1.5 * STEP],
+        ])('does not fire for one that was given more life %s', (_when, age) => {
+            const again = endsAt(age, (particle) => (particle.age = 0.5));
             const {drops, splash} = rain([again], {}, position);
             frames(180);
             expect([drops.particleNum, splash.particleNum]).toEqual([DROPS, 0]);
@@ -186,6 +190,24 @@ describe('a Death sub emitter', () => {
         expect(splash.particleNum).toBe(DROPS * SPLASH);
         expect(splash.particles[0].position.y).toBeCloseTo(0, 5);
         expect(deathAt).toBeCloseTo(0, 5);
+    });
+
+    it.each([true, false])('has a drop splash on the ground a resolver finds, with worldSpace %s', (worldSpace) => {
+        const lands = new ApplyCollision({space: 'world', resolve: hitsGround}, 0.5, {lifetimeLoss: 1});
+        const {drops, splash} = rain([lands], {worldSpace}, 'first');
+        let deathAt: number | undefined;
+        drops.addEventListener('particleDied', ({particle}) => {
+            const {x, y, z} = particle!.position;
+            const at = new CoreVector3(x, y, z);
+            deathAt = (worldSpace ? at : at.applyMatrix4(drops.emitter.matrixWorld)).y;
+        });
+        frames(30);
+        expect(splash.particleNum).toBe(DROPS * SPLASH);
+        // Not in it: a drop falls 10/60 in a step, and the ground would hide what starts below.
+        for (const height of [deathAt!, splash.particles[0].position.y]) {
+            expect(height).toBeGreaterThan(0);
+            expect(height).toBeLessThan(0.01);
+        }
     });
 
     it('has the parent system wait for the splash of its last drop', () => {
@@ -272,6 +294,116 @@ describe('Behavior.particleDied', () => {
         heights.forEach((height) => expect(height).toBeCloseTo(0, 5));
         expect(drops.particleNum).toBeGreaterThan(0);
     });
+
+    it.each([
+        ['a behavior', {}],
+        ['a listener', {}],
+        ['a behavior', {renderMode: RenderMode.Trail, rendererEmitterSettings: {dieWithParticle: true}}],
+        ['a listener', {renderMode: RenderMode.Trail, rendererEmitterSettings: {dieWithParticle: true}}],
+    ])('has %s that ends the others set all of them off, %j', (who, look) => {
+        const MINES = 5;
+        for (let first = 0; first < MINES; first++) {
+            const blast = system({emissionBursts: burst(1)});
+            const mines = system({emissionBursts: burst(MINES), ...look});
+            const setOff = () => {
+                for (let i = 0; i < mines.particleNum; i++) mines.particles[i].age = mines.particles[i].life;
+            };
+            if (who === 'a behavior') mines.addBehavior(custom({particleDied: setOff}));
+            else mines.addEventListener('particleDied', setOff);
+            mines.addBehavior(new EmitSubParticleSystem(mines, false, blast.emitter, SubParticleEmitMode.Death));
+            renderer.addSystem(mines);
+            renderer.addSystem(blast);
+            mines.play();
+            frames(3);
+            mines.particles[first].age = mines.particles[first].life;
+            frames(4);
+            expect([mines.particleNum, blast.particleNum]).toEqual([0, MINES]);
+        }
+    });
+
+    it('is called again for a particle that it gave more life', () => {
+        let lives = 3;
+        const told = jest.fn((particle: Particle) => {
+            if (--lives > 0) particle.age = 0.05;
+        });
+        const ps = system({startLife: new ConstantValue(0.1), emissionBursts: burst(1)});
+        ps.addBehavior(custom({particleDied: told}));
+        renderer.addSystem(ps);
+        ps.play();
+        frames(30);
+        expect(told).toHaveBeenCalledTimes(3);
+        expect(ps.particleNum).toBe(0);
+    });
+
+    it('may throw, and what is emitted after that is born at once', () => {
+        const ps = system({startLife: new ConstantValue(0.1), emissionBursts: burst(1)});
+        ps.addBehavior(
+            custom({
+                particleDied: () => {
+                    throw new Error('of the behavior');
+                },
+            })
+        );
+        renderer.addSystem(ps);
+        ps.play();
+        expect(() => frames(12)).toThrow('of the behavior');
+        const {particleNum} = ps;
+        ps.emitParticles(1);
+        expect(ps.particleNum).toBe(particleNum + 1);
+    });
+
+    it('is not called for particles that it clears', () => {
+        const ps = system({startLife: new ConstantValue(0.1), emissionBursts: burst(DROPS)});
+        const told = jest.fn(() => ps.clear());
+        ps.addBehavior(custom({particleDied: told}));
+        renderer.addSystem(ps);
+        ps.play();
+        frames(12);
+        expect(ps.particleNum).toBe(0);
+        expect(told).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not called for a trail that was fading as the behavior joined', () => {
+        const ps = system({
+            startLife: new ConstantValue(0.1),
+            startSpeed: new ConstantValue(1),
+            emissionBursts: burst(1),
+            renderMode: RenderMode.Trail,
+            rendererEmitterSettings: {startLength: new ConstantValue(60)},
+        });
+        renderer.addSystem(ps);
+        ps.play();
+        frames(8);
+        expect(ps.particles[0].age).toBeGreaterThan(ps.particles[0].life);
+        const told = jest.fn();
+        ps.addBehavior(custom({particleDied: told}));
+        frames(12);
+        expect(ps.particleNum).toBe(0);
+        expect(told).not.toHaveBeenCalled();
+    });
+
+    it.each(['a behavior', 'a listener'])(
+        'has what %s emits in place of a particle born once the step is over',
+        (who) => {
+            const flare = system({emissionBursts: burst(1)});
+            const shots = system({startLife: new ConstantValue(0.1), emissionBursts: burst(3), maxParticles: 3});
+            shots.addBehavior(new EmitSubParticleSystem(shots, false, flare.emitter, SubParticleEmitMode.Birth));
+            let left = 3;
+            const replace = () => {
+                if (left-- > 0) shots.emitParticles(1);
+            };
+            if (who === 'a behavior') shots.addBehavior(custom({particleDied: replace}));
+            else shots.addEventListener('particleDied', replace);
+            renderer.addSystem(shots);
+            renderer.addSystem(flare);
+            shots.play();
+            while (left > 0) frames(1);
+            // The full system has room for them, and they have not aged.
+            expect(shots.particles.slice(0, shots.particleNum).map(({age}) => age)).toEqual([0, 0, 0]);
+            frames(3);
+            expect(flare.particleNum).toBe(6);
+        }
+    );
 
     it('may emit into the system itself', () => {
         const ps = system({startLife: new ConstantValue(0.1), emissionBursts: burst(DROPS)});

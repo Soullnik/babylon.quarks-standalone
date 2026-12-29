@@ -94,6 +94,47 @@ describe('ApplyCollision', () => {
         new ApplyCollision(floor, 0.5).update(particle, 1 / 60);
         expect(particle.velocity.toArray()).toEqual([1, 4, 0]);
     });
+
+    describe('puts a particle that a resolver finds and the hit ends', () => {
+        /** One that the last step of 1/60 s took to `y`, along and down at 60 units a second. */
+        function hit(y: number, options: object): SpriteParticle {
+            const particle = falling(y);
+            particle.velocity.set(30, -60, 0);
+            new ApplyCollision(floor, 0.5, options).update(particle, 1 / 60);
+            return particle;
+        }
+
+        it.each([-0.01, -0.4, -0.99])('back to where it went in, from %p below', (y) => {
+            const {position} = hit(y, {lifetimeLoss: 1});
+            // Outside of the collider, by less than 1/60 of the step.
+            expect(position.y).toBeGreaterThan(0);
+            expect(position.y).toBeLessThan(1 / 60);
+            expect(position.x).toBeCloseTo((y - position.y) / 2, 5);
+        });
+
+        it('nowhere else, when it was inside before that step too', () => {
+            expect(hit(-3, {lifetimeLoss: 1}).position.toArray()).toEqual([0, -3, 0]);
+        });
+
+        it('but leaves one with life left where it is', () => {
+            expect(hit(-0.5, {lifetimeLoss: 0.4}).position.toArray()).toEqual([0, -0.5, 0]);
+        });
+
+        it('taking the way a behavior has slowed it to', () => {
+            const particle = falling(-0.2);
+            particle.velocity.set(0, -60, 0);
+            particle.speedModifier = 0.1;
+            // It came 0.1 down, so it was inside before.
+            new ApplyCollision(floor, 0.5, {lifetimeLoss: 1}).update(particle, 1 / 60);
+            expect(particle.position.y).toBeCloseTo(-0.2, 6);
+            particle.age = 1;
+            particle.speedModifier = 0.5;
+            particle.velocity.set(0, -60, 0);
+            new ApplyCollision(floor, 0.5, {lifetimeLoss: 1}).update(particle, 1 / 60);
+            expect(particle.position.y).toBeGreaterThan(0);
+            expect(particle.position.y).toBeLessThan(0.01);
+        });
+    });
 });
 
 /** A system that simulates in world space or not, its emitter placed by `matrix`. */
@@ -149,6 +190,16 @@ describe('ApplyCollision with a resolver of the world', () => {
         behavior.update(particle, 1 / 60);
         close(turned(matrix, particle.velocity), [1.5, 2, 0.5]);
         expect(resolver.asked).toHaveLength(2);
+
+        // One that the hit ends is put back on the floor of the world.
+        behavior.lifetimeLoss = 1;
+        particle.position.copy(new Vector3(1, -0.1, 2).applyMatrix4(matrix.clone().invert()));
+        particle.velocity.copy(new Vector3(0, 3 - 24, 0).applyMatrix4(matrix.clone().invert()));
+        behavior.update(particle, 1 / 60);
+        const [x, y, z] = particle.position.clone().applyMatrix4(matrix).toArray();
+        close([x, z], [1, 2]);
+        expect(y).toBeGreaterThan(0);
+        expect(y).toBeLessThan(0.4 / 60);
     });
 
     it('goes by the frame of a particle that has its own', () => {

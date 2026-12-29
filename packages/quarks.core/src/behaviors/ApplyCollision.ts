@@ -24,7 +24,8 @@ export interface PhysicsResolver {
      * Tests `position`, in the {@link space} the resolver works in. Returns
      * true when it is inside or on a collider, with the surface's unit normal
      * written to `normal`; false otherwise, leaving `normal` alone. Both are `{x, y, z}`: read
-     * the position's components and write the normal's.
+     * the position's components and write the normal's. Asked once a step for each particle, and a few
+     * times more along the way of one that a hit ends, to find where it went in.
      */
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
 }
@@ -107,6 +108,11 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 /** Scratch value: what turns and scales a direction of a particle's frame into the world's, or back. */
 const turn = new Matrix3();
+/** Scratch value: the way a particle came in the last step. */
+const way = new Vector3();
+
+/** How often the way into a collider is halved to find the surface: to 1/64 of a step. */
+const SURFACE_HALVINGS = 6;
 
 /**
  * Bounces particles off surfaces, as Unity's Collision module.
@@ -126,9 +132,8 @@ const turn = new Matrix3();
  *
  * A hit turns the velocity into the surface back out of it, keeping {@link bounce} of that part;
  * the velocity along the surface is kept. Then {@link dampen} of the whole speed is lost, and the
- * particle ages by {@link lifetimeLoss} of its lifetime. One that this ends dies there, where it
- * touches the plane or where the resolver found it, and its Death sub emitters fire. Applies in
- * every render mode.
+ * particle ages by {@link lifetimeLoss} of its lifetime. One that this ends dies where it touches
+ * the surface, and its Death sub emitters fire there. Applies in every render mode.
  */
 export class ApplyCollision implements Behavior {
     type = 'ApplyCollision';
@@ -274,21 +279,50 @@ export class ApplyCollision implements Behavior {
         }
         const normal = this.tempV;
         const frame = resolver.space === 'world' ? this.frameOf(particle) : undefined;
+        if (!this.isInside(resolver, particle.position, frame)) {
+            return;
+        }
+        way.copy(particle.velocity).multiplyScalar(delta * particle.speedModifier);
+        let into: number;
         if (frame === undefined) {
-            if (resolver.resolve(particle.position, normal)) {
-                const into = particle.velocity.dot(normal);
-                // Only a particle moving into the surface bounces, so one still inside after a hit
-                // is not turned back in on the next step.
-                if (into < 0) {
-                    this.hit(particle, normal, into, delta);
-                }
-            }
-        } else if (resolver.resolve(this._tempNext.copy(particle.position).applyMatrix4(frame), normal)) {
+            into = particle.velocity.dot(normal);
+        } else {
             // It bounces in the world, off the surface as it is there, however the frame is scaled.
             turn.setFromMatrix4(frame);
-            const into = this._tempNext.copy(particle.velocity).applyMatrix3(turn).dot(normal);
-            if (into < 0) {
-                this.hit(particle, normal.applyMatrix3(turn.invert()), into, delta);
+            into = this._tempNext.copy(particle.velocity).applyMatrix3(turn).dot(normal);
+            normal.applyMatrix3(turn.invert());
+        }
+        // Only a particle moving into the surface bounces, so one still inside after a hit
+        // is not turned back in on the next step.
+        if (into < 0 && this.hit(particle, normal, into, delta)) {
+            this.backToSurface(particle, resolver, frame);
+        }
+    }
+
+    /** Asks `resolver` about `position`, which `frame` takes into the world; the normal goes to `tempV`. */
+    private isInside(resolver: PhysicsResolver, position: Vector3, frame: Matrix4 | undefined): boolean {
+        return resolver.resolve(
+            frame === undefined ? position : this._tempNext.copy(position).applyMatrix4(frame),
+            this.tempV
+        );
+    }
+
+    /**
+     * Puts a particle that the resolver found inside a collider back to where its {@link way} went
+     * in. One that was inside before it, from an emitter that stands there say, stays where it is.
+     */
+    private backToSurface(particle: Particle, resolver: PhysicsResolver, frame: Matrix4 | undefined): void {
+        const {position} = particle;
+        position.sub(way);
+        if (this.isInside(resolver, position, frame)) {
+            position.add(way);
+            return;
+        }
+        for (let i = 0; i < SURFACE_HALVINGS; i++) {
+            way.multiplyScalar(0.5);
+            position.add(way);
+            if (this.isInside(resolver, position, frame)) {
+                position.sub(way);
             }
         }
     }

@@ -25,7 +25,7 @@ const STATE: {[type: string]: string[]} = {
     OrbitOverLife: ['rotation'],
     ChangeEmitDirection: ['memory'],
     ApplySequences: ['time', 'index', 'pCount', 'states'],
-    EmitSubParticleSystem: ['subEmissions', 'held', 'spareEmissions', 'endingFrames', 'foreseen'],
+    EmitSubParticleSystem: ['subEmissions', 'held', 'spareEmissions', 'endingFrames'],
     ApplyCollision: ['resolver'],
     CustomData: ['generators1', 'generators2', 'fills1', 'fills2'],
     circle: ['currentValue', 'memory'],

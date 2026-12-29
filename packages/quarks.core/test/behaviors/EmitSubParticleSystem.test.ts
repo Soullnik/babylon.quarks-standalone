@@ -60,8 +60,7 @@ describe('EmitSubParticleSystem', () => {
 
     test('a Death emission stays where the parent died', () => {
         const {behavior, particle, translations} = setup(SubParticleEmitMode.Death);
-        particle.age = 0.99;
-        behavior.update(particle, 1 / 60);
+        behavior.particleDied(particle);
         particle.serial = 2;
         particle.age = 0;
         particle.position.set(0, 0, 0);
@@ -73,34 +72,32 @@ describe('EmitSubParticleSystem', () => {
         ]);
     });
 
-    test('emits for a death told of unless update has, each time anew for the object of the parent', () => {
+    test('emits for each death it is told of, anew for the object of the parent, and for none it is not', () => {
         const {behavior, particle, translations} = setup(SubParticleEmitMode.Death);
-        const delta = 1 / 60;
-        for (const [x, age] of [
-            [1, 0.99],
-            [2, 0.5],
-            [3, 0.99],
-        ]) {
+        for (const x of [1, 2, 3]) {
             particle.position.set(x, 0, 0);
-            particle.age = age;
-            behavior.update(particle, delta);
-            // What ends it by its middle comes after this behavior.
-            particle.age = 1;
-            behavior.particleDied(particle);
+            // The last step of its life, unless a behavior after this one has it live on.
+            particle.age = 0.99;
+            behavior.update(particle, 1 / 60);
+            if (x !== 2) behavior.particleDied(particle);
         }
-        behavior.frameUpdate(delta);
-        expect(translations.map(([x]) => x)).toEqual([1, 2, 3]);
+        behavior.frameUpdate(1 / 60);
+        expect(translations.map(([x]) => x)).toEqual([1, 3]);
     });
 
-    test('forgets by the next step a death that did not come', () => {
-        const {behavior, particle, translations} = setup(SubParticleEmitMode.Death);
-        particle.age = 0.99;
+    test('ends what a parent carries as it is told of its death', () => {
+        const {behavior, particle, target} = setup(SubParticleEmitMode.Birth);
         behavior.update(particle, 1 / 60);
-        particle.life = 2;
-        behavior.frameUpdate(1 / 60);
+        const carried = new SpriteParticle();
+        carried.life = 5;
+        carried.parentMatrix = behavior['subEmissions'][0].matrix;
+        Object.assign(target, {particleNum: 1, particles: [carried], ringBufferActive: false});
         behavior.particleDied(particle);
-        behavior.frameUpdate(1 / 60);
-        expect(translations).toHaveLength(3);
+        expect([carried.life, behavior['subEmissions'].length]).toEqual([5, 1]);
+        behavior.dieWithParent = true;
+        behavior.particleDied(particle);
+        expect(carried.life).toBeLessThan(1e-5);
+        expect(behavior['subEmissions']).toHaveLength(0);
     });
 
     test.each([SubParticleEmitMode.Birth, SubParticleEmitMode.Frame])('in mode %s has no use for a death', (mode) => {

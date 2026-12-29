@@ -6,6 +6,7 @@ import {
     Particle,
     ParticleStore,
     RendererEmitterSettings,
+    SpriteParticle,
     TrailParticle,
     TrailSettings,
     Vector3,
@@ -182,26 +183,33 @@ function runStep(
 /**
  * Tells `behaviors` (each has a `particleDied`) of the particles among the first `count` that die in
  * the step of `delta` seconds: once all behaviors have run, and before the motion that would take
- * a particle on from where it ended.
+ * a particle on from where it ended. One that is ended after its turn here, by a behavior told of
+ * another or by a listener, is told of in the next step: {@link integrateSprites} and
+ * {@link removeDeadTrails} leave it until then.
  */
 export function tellDeaths(
+    system: IParticleSystem,
     behaviors: ReadonlyArray<Behavior>,
     particles: Particle[],
     count: number,
     delta: number,
     store: ParticleStore
 ): void {
-    for (let i = 0; i < count; i++) {
-        // Read anew each time: a behavior told may emit into the system, whose store then grows.
+    // A behavior told may clear the system: what is gone then has not died.
+    for (let i = 0; i < Math.min(count, system.particleNum); i++) {
+        // Read anew each time: it may also emit into the system, whose store then grows.
         const {scalars} = store;
         const scalar = i * ParticleStore.SCALAR_STRIDE;
         const dies = scalars[scalar + ParticleStore.AGE] + delta >= scalars[scalar + ParticleStore.LIFE];
-        const particle = particles[i];
-        if (!dies || (particle as Partial<TrailParticle>)._fading === true) {
-            continue;
-        }
-        for (let j = 0; j < behaviors.length; j++) {
-            behaviors[j].particleDied!(particle);
+        const particle = particles[i] as SpriteParticle | TrailParticle;
+        if (!dies) {
+            // Something may have given one told of more life.
+            particle._told = false;
+        } else if (!particle._told) {
+            particle._told = true;
+            for (let j = 0; j < behaviors.length; j++) {
+                behaviors[j].particleDied!(particle);
+            }
         }
     }
 }
@@ -253,6 +261,28 @@ function holdAge(ring: RingBufferStep, life: number): number {
     return ring.loopEnd > ring.loopStart ? Infinity : Math.max(ring.loopEnd, HELD_AGE) * life;
 }
 
+/**
+ * Has the newborn in row `i` stand still until its first step. The renderer carries on what the last
+ * step changed, and a row keeps that of the particle it held before: one born between two steps, or
+ * by another system's step, would be drawn elsewhere until its own came.
+ */
+export function standStill(store: ParticleStore, i: number): void {
+    const o3 = i * 3;
+    collapse(store.previousPosition, store.position, o3, 3);
+    collapse(store.previousSize, store.size, o3, 3);
+    collapse(store.previousColor, store.color, i * 4, 4);
+    if (store.previousVelocity.length > 0) {
+        collapse(store.previousVelocity, store.velocity, o3, 3);
+    }
+    if (store.animatedVelocity.length > 0) {
+        store.animatedVelocity.fill(0, o3, o3 + 3);
+        store.previousAnimatedVelocity.fill(0, o3, o3 + 3);
+    }
+    if (store.customData.length > 0) {
+        collapseCustomData(store.previousCustomData, store.customData, i);
+    }
+}
+
 /** Drops the last step's turn from row `i`: the renderer would go on carrying the particle along it. */
 export function stopTurning(store: ParticleStore, i: number): void {
     store.angularVelocity[i] = 0;
@@ -276,8 +306,10 @@ export function stopTurning(store: ParticleStore, i: number): void {
  * Position is integrated along the velocity.
  *
  * A particle whose age reached its life is swapped with the last live one, rows included. The
- * survivor moved into the slot has not been visited yet, so the slot is processed again. With a
- * `ring` buffer no particle dies: it is frozen at the end of its life, or sent back into it.
+ * survivor moved into the slot has not been visited yet, so the slot is processed again. With
+ * `tells`, for a system whose behaviors {@link tellDeaths} tells, one that they were not told of
+ * stays. With a `ring` buffer no particle dies: it is frozen at the end of its life, or sent back
+ * into it.
  *
  * The bounds fall out of the same pass. Measuring every particle on every step costs about as
  * much as the integration itself, so the full measurement runs every few steps; in between,
@@ -294,6 +326,7 @@ export function integrateSprites(
     bounds: BoundsTracker,
     settings: BoundsSettings,
     onDied: DeathListener | undefined,
+    tells: boolean,
     ring?: RingBufferStep
 ): number {
     const scalars = store.scalars;
@@ -418,7 +451,7 @@ export function integrateSprites(
                     collapseCustomData(prevCustom, curCustom, i);
                 }
             }
-        } else if (age >= life) {
+        } else if (age >= life && (!tells || (particles[i] as SpriteParticle)._told)) {
             const particle = retire(particles, store, i, liveParticleCount - 1);
             liveParticleCount--;
             i--;
@@ -447,12 +480,17 @@ export function integrateSprites(
     return liveParticleCount;
 }
 
+/** Copies `length` numbers from `start` on of what a particle is now over what it was. */
+function collapse(previous: Float32Array, current: Float32Array, start: number, length: number): void {
+    for (let o = start; o < start + length; o++) {
+        previous[o] = current[o];
+    }
+}
+
 /** A newborn's custom data starts from this step's: it has no last step to carry on from. */
 function collapseCustomData(previous: Float32Array, current: Float32Array, row: number): void {
     const stride = ParticleStore.CUSTOM_DATA_STRIDE;
-    for (let o = row * stride, end = o + stride; o < end; o++) {
-        previous[o] = current[o];
-    }
+    collapse(previous, current, row * stride, stride);
 }
 
 /** The newborn collapse of the trail path, see {@link integrateSprites}; trails keep their history on the objects, so it is its own pass. */
@@ -494,7 +532,8 @@ export function collapseTrailNewborns(
  * emitted relative to the emitter every step, any other moves along its velocity. A world-space
  * system holds it there by the emitter's matrix; a local-space one keeps its local position as it
  * is, since its positions are in the frame the emitter (or, for a sub emission, the parent
- * particle) carries: the renderer, or `recordWorldSpace`, brings them to the world once.
+ * particle) carries: the renderer, or `recordWorldSpace`, brings them to the world once. One that
+ * has ended stays where it did while its ribbon fades.
  */
 export function moveTrails(
     delta: number,
@@ -508,13 +547,15 @@ export function moveTrails(
     if (followLocalOrigin) {
         for (let i = 0; i < particleCount; i++) {
             const particle = particles[i];
-            if ((particle as TrailParticle).localPosition) {
-                particle.position.copy((particle as TrailParticle).localPosition!);
-                if (worldSpace) {
-                    particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
+            if (particle.age < particle.life) {
+                if ((particle as TrailParticle).localPosition) {
+                    particle.position.copy((particle as TrailParticle).localPosition!);
+                    if (worldSpace) {
+                        particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
+                    }
+                } else {
+                    particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);
                 }
-            } else {
-                particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);
             }
             particle.age += delta;
         }
@@ -525,23 +566,27 @@ export function moveTrails(
     const positions = store.position;
     const velocities = store.velocity;
     for (let i = 0, offset = 0, scalar = 0; i < particleCount; i++, offset += 3, scalar += stride) {
-        const step = delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
-        positions[offset] += velocities[offset] * step;
-        positions[offset + 1] += velocities[offset + 1] * step;
-        positions[offset + 2] += velocities[offset + 2] * step;
+        if (scalars[scalar + ParticleStore.AGE] < scalars[scalar + ParticleStore.LIFE]) {
+            const step = delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
+            positions[offset] += velocities[offset] * step;
+            positions[offset + 1] += velocities[offset + 1] * step;
+            positions[offset + 2] += velocities[offset + 2] * step;
+        }
         scalars[scalar + ParticleStore.AGE] += delta;
     }
 }
 
 /**
- * Records this step's sample into each trail's history: its position (in world space when the
- * trail asks for it and the system is not already there) and, for a swept trail, the side axis
- * as the emitter holds it, in the space the positions are recorded in. With a minimum vertex
- * distance the newest sample follows the particle until it is that far from the sample before;
- * samples older than the trail's lifetime are dropped from the tail. A trail that dies with its
+ * Records the sample of this step of `delta` seconds into each trail's history: its position (in
+ * world space when the trail asks for it and the system is not already there) and, for a swept
+ * trail, the side axis as the emitter holds it, in the space the positions are recorded in. With a
+ * minimum vertex distance the newest sample follows the particle until it is that far from the
+ * sample before; samples older than the trail's lifetime are dropped from the tail. The last sample
+ * is where the particle ended; from the next step on the trail fades. One that dies with its
  * particle has its history emptied instead, so the removal pass takes it this same step.
  */
 export function recordTrailHistory(
+    delta: number,
     particles: Particle[],
     particleCount: number,
     trailSettings: TrailSettings,
@@ -557,25 +602,29 @@ export function recordTrailHistory(
     const lifetime = trailLifetime(trailSettings);
     for (let i = 0; i < particleCount; i++) {
         const trail = particles[i] as TrailParticle;
-        // A particle at the end of its life is dead: it records nothing more and its trail fades.
-        const alive = trail.age < trail.life;
-        trail._fading = !alive;
-        if (dieWithParticle && !alive) {
+        const {died} = trail;
+        const records = !died || !trail._fading;
+        trail._fading = died;
+        trail._trailAge += delta;
+        if (dieWithParticle && died) {
             trail.resetHistory();
             continue;
         }
         // The newest sample follows the particle until it is the minimum distance from the sample
         // before it; then it is fixed where it is and this step's sample starts a new one.
         let replaceHead = false;
-        if (minDistance > 0 && alive && trail.historyCount > 1) {
+        if (minDistance > 0 && records && trail.historyCount > 1) {
             const distances = trail.historyDistances;
             const count = trail.historyCount;
             replaceHead =
                 distances[trail.getHistoryIndex(count - 1)] - distances[trail.getHistoryIndex(count - 2)] < minDistance;
         }
-        trail.update(replaceHead, !recordWorldSpace);
-        // update() wrote a sample only while the particle is alive.
-        if (recordWorldSpace && alive) {
+        if (records) {
+            trail.record(replaceHead, !recordWorldSpace);
+        } else {
+            trail.dropOldest();
+        }
+        if (recordWorldSpace && records) {
             const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
             const positions = trail.historyPositions;
             tempV.set(positions[offset], positions[offset + 1], positions[offset + 2]);
@@ -587,12 +636,12 @@ export function recordTrailHistory(
         }
         if (lifetime !== Infinity) {
             const ages = trail.historyAges;
-            const age = trail.age;
+            const age = trail._trailAge;
             while (trail.historyCount > 0 && age - ages[trail.getHistoryIndex(0)] > lifetime) {
                 trail.dropOldest();
             }
         }
-        if (sideAxis && alive) {
+        if (sideAxis && records) {
             trail.ensureSideHistory();
             const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
             const sides = trail.historySides;
@@ -616,21 +665,29 @@ export function recordTrailHistory(
 
 /**
  * Retires each trail particle that has died and whose ribbon has faded out (an empty history),
- * the same swap as the sprite path. Returns the live count.
+ * the same swap as the sprite path. With `tells`, for a system whose behaviors {@link tellDeaths}
+ * tells, one that they were not told of stays. Returns the live count.
  */
 export function removeDeadTrails(
     particles: Particle[],
     store: ParticleStore,
     liveParticleCount: number,
-    onDied: DeathListener | undefined
+    onDied: DeathListener | undefined,
+    tells: boolean
 ): number {
     const scalars = store.scalars;
     const stride = ParticleStore.SCALAR_STRIDE;
     for (let i = 0; i < liveParticleCount; i++) {
         const particle = particles[i] as TrailParticle;
         const scalar = i * stride;
-        const dead = scalars[scalar + ParticleStore.AGE] >= scalars[scalar + ParticleStore.LIFE];
-        if (dead && particle.historyCount === 0) {
+        if (scalars[scalar + ParticleStore.AGE] < scalars[scalar + ParticleStore.LIFE]) {
+            continue;
+        }
+        if (!tells) {
+            // A behavior that joins while its ribbon fades is not to hear of it.
+            particle._told = true;
+        }
+        if (particle._told && particle.historyCount === 0) {
             retire(particles, store, i, liveParticleCount - 1);
             liveParticleCount--;
             i--;

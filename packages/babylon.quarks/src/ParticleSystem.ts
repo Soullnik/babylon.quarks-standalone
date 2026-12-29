@@ -1867,7 +1867,8 @@ export class ParticleSystem implements IParticleSystem {
      * where they start until it plays; a disposed one emits nothing. A system paused off screen
      * looks again whether it is seen, and one that catches up first runs the time it owes, so the
      * new particles start at age 0. Called while the system steps, from its `particleDied`
-     * listener, the particles are born once the step has ended, where the emitter was at the call.
+     * listener or from the `particleDied` of a behavior, the particles are born once the step has
+     * ended, where the emitter was at the call.
      * A system simulated on the GPU emits nothing while it stands still for its shaders, see
      * {@link simulationTarget}.
      *
@@ -1881,8 +1882,8 @@ export class ParticleSystem implements IParticleSystem {
         const whole = Math.floor(count);
         this.emitter.computeWorldMatrix(true);
         if (this._integrating) {
-            // The pass removing the dead holds the live count and the store's arrays: a row added
-            // now would be dropped when it writes the count back.
+            // The passes telling of the dead and removing them hold the live count and the store's
+            // arrays: a row added now would be dropped when the count is written back.
             const matrix = this.emitter.matrixWorld;
             const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
             this.deferredEmits.add(whole, matrix, overrides);
@@ -1930,7 +1931,7 @@ export class ParticleSystem implements IParticleSystem {
         this._unseenEmits.flush(this.spawnQueued);
     }
 
-    /** Whether a step is removing the dead, see {@link emitParticles}. @internal */
+    /** Whether a step is telling of the dead or removing them, see {@link emitParticles}. @internal */
     _integrating = false;
 
     /** Whether a step is running the behaviors on the particles. @internal */
@@ -2926,6 +2927,7 @@ export class ParticleSystem implements IParticleSystem {
         // instead of jumping.
         const steps = this.planSteps();
         const {toldOfDeaths} = this.behaviorPlan;
+        const tells = toldOfDeaths.length > 0 && !this.ringBufferActive;
         const snapshotSize = this.behaviorPlan.changesSize;
         const snapshotColor = this.behaviorPlan.changesColor;
         snapshotPreviousState(
@@ -2942,13 +2944,15 @@ export class ParticleSystem implements IParticleSystem {
         this._runsBehaviors = true;
         try {
             runBehaviorSteps(this, steps, behaviors, particles, particleCount, delta, store, this.gatherPlays());
-            if (toldOfDeaths.length > 0 && !this.ringBufferActive) {
+            if (tells) {
+                this._integrating = true;
                 // A trail emitted by the behaviors, a sub emitter aimed at this system say, ages from the next step on.
                 const aging = isTrailMode ? Math.min(particleCount, this.particleNum) : this.particleNum;
-                tellDeaths(toldOfDeaths, particles, aging, delta, store);
+                tellDeaths(this, toldOfDeaths, particles, aging, delta, store);
             }
         } finally {
             this._runsBehaviors = false;
+            this._integrating = false;
         }
 
         const onDied = this._reportsDeaths ? this.fireParticleDied : undefined;
@@ -2967,6 +2971,7 @@ export class ParticleSystem implements IParticleSystem {
                     this.bounds,
                     this,
                     onDied,
+                    tells,
                     this._ringBufferStep()
                 );
             } else {
@@ -2983,8 +2988,8 @@ export class ParticleSystem implements IParticleSystem {
                     this.worldSpace,
                     emitterMatrix
                 );
-                recordTrailHistory(particles, particleCount, trailSettings, this.worldSpace, emitterMatrix);
-                liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied);
+                recordTrailHistory(delta, particles, particleCount, trailSettings, this.worldSpace, emitterMatrix);
+                liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied, tells);
             }
             // A particleDied listener may have disposed the system, which drops every particle.
             this.liveCount = this.destroyed ? 0 : liveParticleCount;
