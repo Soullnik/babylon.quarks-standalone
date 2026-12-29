@@ -180,6 +180,10 @@ and the package's version moves in lockstep with `quarks.core`.
   - in a world-space system the planes of `ApplyCollision` stood as if the emitter were at the
     world's origin, unturned;
   - `InheritVelocity` in its `'current'` mode did nothing.
+- **An application that esbuild splits into lazily loaded parts can import the library.** Where two or
+  more such parts use it, the import failed with "Cannot read properties of undefined (reading
+  'includes')": esbuild may run the library before a shader of Babylon's that it read as it loaded.
+  It now reads that with the first material.
 - **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
   particles went on hitting the last ones and a physics resolver was never asked.
 - **A stretched billboard with `OrbitOverLife` points and stretches along its way round.** The

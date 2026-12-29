@@ -13,7 +13,6 @@ import {QuarksLoader} from '../src/QuarksLoader';
 import {serializeEffect} from '../src/QuarksSerializer';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {ShaderImageProcessing, shaderProgram} from '../src/shaderProgram';
-import {PATCHES_IMAGE_PROCESSING_WGSL} from '../src/shaders/chunks/imageProcessing';
 import {RenderMode} from '../src/VFXBatch';
 import {emptyMeta, notifyBind, shaderOptions} from './internals';
 
@@ -337,12 +336,32 @@ describe('image processing', () => {
         expect(unset.defines).toContain('IMAGEPROCESSING');
     });
 
-    it("routes Babylon's WGSL 2D colour grading call through the polyfill", () => {
-        expect(PATCHES_IMAGE_PROCESSING_WGSL).toBe(true);
-        const include = ShaderStore.IncludesShadersStoreWGSL['quarksImageProcessingFunctions'];
-        expect(include).toContain('quarksSampleTexture3D(txColorTransform');
-        expect(include).not.toMatch(
-            /textureSample\(txColorTransform,txColorTransformSampler,colorTransformInput,uniforms/
-        );
+    describe("the include made of Babylon's WGSL image processing", () => {
+        const BROKEN = /textureSample\(txColorTransform,txColorTransformSampler,colorTransformInput,uniforms/;
+
+        it('has the 2D colour grading call routed through the polyfill', () => {
+            drawn();
+            const {imageProcessingFunctions, quarksImageProcessingFunctions} = ShaderStore.IncludesShadersStoreWGSL;
+            // Once a Babylon release changes the call, see what of the patch is still needed.
+            expect(imageProcessingFunctions).toMatch(BROKEN);
+            expect(quarksImageProcessingFunctions).not.toMatch(BROKEN);
+            expect(quarksImageProcessingFunctions).toContain('quarksSampleTexture3D(txColorTransform');
+        });
+
+        // esbuild may evaluate the library first in an application split into lazily loaded parts.
+        it('is made with the first program, so that Babylon may load after the library', async () => {
+            const include = '@babylonjs/core/ShadersWGSL/ShadersInclude/imageProcessingFunctions';
+            await jest.isolateModulesAsync(async () => {
+                jest.doMock(include, () => ({}));
+                const {shaderVariants} = await import('../src/shaderVariants');
+                const {IncludesShadersStoreWGSL: includes} = (await import('@babylonjs/core/Engines/shaderStore'))
+                    .ShaderStore;
+                expect(includes['imageProcessingFunctions']).toBeUndefined();
+                includes['imageProcessingFunctions'] = 'as Babylon fixed it';
+                expect(shaderVariants().length).toBeGreaterThan(0);
+                expect(includes['quarksImageProcessingFunctions']).toBe('as Babylon fixed it');
+            });
+            jest.dontMock(include);
+        });
     });
 });

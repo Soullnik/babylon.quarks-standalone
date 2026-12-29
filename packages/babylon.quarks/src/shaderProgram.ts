@@ -6,6 +6,7 @@ import {
 } from '@babylonjs/core/Materials/imageProcessingConfiguration.functions';
 import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {readsUV1, RenderMode, StoredBatchSettings} from './batchSettings';
+import {registerImageProcessingInclude} from './shaders/chunks/imageProcessing';
 import local_particle_physics_vert from './shaders/local_particle_physics_vert.glsl';
 import local_particle_physics_vert_wgsl from './shaders/local_particle_physics_vert.wgsl';
 import particle_frag from './shaders/particle_frag.glsl';
@@ -268,6 +269,7 @@ export function blendCategory(settings: {materialTransparent: boolean; materialB
 
 /** The shader program a batch with `settings` compiles, given what it knows about its textures. */
 export function shaderProgram(settings: ShaderSettings, context: ShaderContext): ShaderProgram {
+    registerImageProcessingInclude();
     return settings.renderMode === RenderMode.Trail
         ? trailShaderProgram(settings, context)
         : spriteShaderProgram(settings, context);
