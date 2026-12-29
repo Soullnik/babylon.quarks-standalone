@@ -549,6 +549,7 @@ export function moveTrails(
     if (followLocalOrigin) {
         for (let i = 0; i < particleCount; i++) {
             const particle = particles[i] as TrailParticle;
+            particle._ended = particle.died;
             particle.age += delta;
             if (particle.died) {
                 continue;
@@ -569,13 +570,16 @@ export function moveTrails(
     const positions = store.position;
     const velocities = store.velocity;
     for (let i = 0, offset = 0, scalar = 0; i < particleCount; i++, offset += 3, scalar += stride) {
-        scalars[scalar + ParticleStore.AGE] += delta;
-        // As `TrailParticle.died` reads them: with the age rounded.
-        if (scalars[scalar + ParticleStore.AGE] < scalars[scalar + ParticleStore.LIFE]) {
+        const life = scalars[scalar + ParticleStore.LIFE];
+        const age = scalars[scalar + ParticleStore.AGE];
+        scalars[scalar + ParticleStore.AGE] = age + delta;
+        if (age + delta < life) {
             const step = delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
             positions[offset] += velocities[offset] * step;
             positions[offset + 1] += velocities[offset + 1] * step;
             positions[offset + 2] += velocities[offset + 2] * step;
+        } else {
+            (particles[i] as TrailParticle)._ended = age >= life;
         }
     }
 }
@@ -586,9 +590,10 @@ export function moveTrails(
  * trail, the side axis as the emitter holds it, in the space the positions are recorded in. With a
  * minimum vertex distance the newest sample follows the particle until it is that far from the
  * sample before; samples older than the trail's lifetime are dropped from the tail. A trail fades
- * from its tail from the step its particle dies in; then it gets a last sample only where a
- * behavior, a collision say, put the particle elsewhere as it ended. One that dies with its particle
- * has its history emptied instead, so the removal pass takes it this same step.
+ * from its tail from the step its particle dies in; then it gets a last sample only where something,
+ * a collision say, ended the particle elsewhere. One that dies of age is partway through its step:
+ * what carried it, a VelocityOverLife or the emitter, did, and its own velocity did not. One that dies
+ * with its particle has its history emptied instead, so the removal pass takes it this same step.
  */
 export function recordTrailHistory(
     delta: number,
@@ -608,7 +613,8 @@ export function recordTrailHistory(
     for (let i = 0; i < particleCount; i++) {
         const trail = particles[i] as TrailParticle;
         const {died} = trail;
-        const records = !died || !(trail._fading || endsAtHead(trail, recordWorldSpace, emitterMatrix));
+        const records =
+            !died || (trail._ended && !trail._fading && !endsAtHead(trail, recordWorldSpace, emitterMatrix));
         trail._fading = died;
         trail._trailAge += delta;
         if (dieWithParticle && died) {
@@ -669,9 +675,14 @@ export function recordTrailHistory(
     }
 }
 
-/** Whether the newest sample of `trail` is where its particle is now. */
+/**
+ * Whether the newest sample of `trail` is where its particle is now, but for a 32nd of the way from
+ * the sample before: the surface a resolver ends a particle on is found to a 64th of a step, and a
+ * piece as short as that may point anywhere, and turn the end of the ribbon.
+ */
 function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
-    if (trail.historyCount === 0) {
+    const count = trail.historyCount;
+    if (count === 0) {
         return false;
     }
     const {x, y, z} = trail.position;
@@ -679,13 +690,13 @@ function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatr
     if (recordWorldSpace) {
         tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
     }
-    const head = trail.getHistoryIndex(trail.historyCount - 1) * 3;
-    const positions = trail.historyPositions;
-    return (
-        positions[head] === Math.fround(tempV.x) &&
-        positions[head + 1] === Math.fround(tempV.y) &&
-        positions[head + 2] === Math.fround(tempV.z)
-    );
+    const newest = trail.getHistoryIndex(count - 1);
+    const {historyPositions: positions, historyDistances: distances} = trail;
+    const dx = Math.fround(tempV.x) - positions[newest * 3];
+    const dy = Math.fround(tempV.y) - positions[newest * 3 + 1];
+    const dz = Math.fround(tempV.z) - positions[newest * 3 + 2];
+    const near = count > 1 ? (distances[newest] - distances[trail.getHistoryIndex(count - 2)]) / 32 : 0;
+    return dx * dx + dy * dy + dz * dz <= near * near;
 }
 
 /**

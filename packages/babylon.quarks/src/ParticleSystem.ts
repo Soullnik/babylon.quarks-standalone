@@ -103,7 +103,7 @@ import {
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
-import {gatherParticles, type HostedPlay, type PlayEmission} from './system/PlayEmission';
+import {gatherParticles, isMotion, type HostedPlay, type PlayEmission} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -1782,8 +1782,16 @@ export class ParticleSystem implements IParticleSystem {
         this.placedAnew = true;
     }
 
-    /** Whether the next frame is to {@link placeCarried} what the emitter carries. */
+    /** Whether what the emitter carries has yet to be placed with it, see {@link settle}. */
     private placedAnew = false;
+
+    /** Places what the emitter carries, before a step that comes after {@link forgetWay}. */
+    private settle(): void {
+        if (this.placedAnew) {
+            this.placedAnew = false;
+            this.placeCarried();
+        }
+    }
 
     /** {@link forgetWay} but for the particles owed to the way. */
     private forgetMotion(): void {
@@ -1941,6 +1949,7 @@ export class ParticleSystem implements IParticleSystem {
         if (this.clock.owesCatchUp) {
             // Owed time belongs to the particles alive before this call, not to the new ones; a
             // system in a renderer runs it on the renderer's budget, as its update would.
+            this.settle();
             this.catchUp(performance.now() + (this._renderer?.catchUpBudgetMs ?? ParticleSystem.catchUpBudgetMs));
             if (this.destroyed) {
                 return;
@@ -2203,10 +2212,6 @@ export class ParticleSystem implements IParticleSystem {
     _addPlay(emission: PlayEmission): void {
         this.plays!.push(emission);
         this.standIn(emission);
-        if (this.particleNum === 0) {
-            // Those there may be are of a play that stands still, elsewhere.
-            this.bounds.forget();
-        }
         if (this.destroyed) {
             this.endPlays();
         }
@@ -2247,8 +2252,17 @@ export class ParticleSystem implements IParticleSystem {
         const plays = new Set(emissions.map(({play}) => play!));
         emissions.forEach((emission) => this.takeOff(emission));
         this.spawner.hold(plays, this.behaviorPlan.behaviors);
-        this.bounds.outdate();
+        this.boundTheRest();
         this.forSubEmitters((behavior) => behavior._hold(plays));
+    }
+
+    /** Has the bounds, as particles were taken out, go by what is left: out of date, or none. */
+    private boundTheRest(): void {
+        if (this.particleNum > 0) {
+            this.bounds.outdate();
+        } else {
+            this.bounds.forget();
+        }
     }
 
     /**
@@ -2281,7 +2295,7 @@ export class ParticleSystem implements IParticleSystem {
     /** Removes the particles and the running sub emissions of `play`, as {@link clear} does all. @internal */
     _clearPlay(play: ParticlePlay): void {
         this.spawner.dropPlay(play);
-        this.bounds.outdate();
+        this.boundTheRest();
         this.forSubEmitters((behavior) => behavior._endEmissions(play));
     }
 
@@ -2414,10 +2428,7 @@ export class ParticleSystem implements IParticleSystem {
             this.forgetWay();
             return;
         }
-        if (this.placedAnew) {
-            this.placedAnew = false;
-            this.placeCarried();
-        }
+        this.settle();
         if (this.clock.owesCatchUp) {
             this.catchUp(catchUpDeadline ?? performance.now() + ParticleSystem.catchUpBudgetMs);
             if (this.paused || this.destroyed) return;
@@ -2436,18 +2447,11 @@ export class ParticleSystem implements IParticleSystem {
                 // Those with nothing to emit, or nothing to emit into any more: no step ends them.
                 this.forSubEmitters((behavior) => behavior._endEmissions());
             }
-            // Finished; the stop action may still be waiting for the sub emitters' particles.
+            this.rest(plays, passed);
+            // Finished; the stop action may still be waiting for the sub emitters' particles. Last, as
+            // what hears of it may start the system over elsewhere.
             this.applyStopAction();
             if (this.destroyed) return;
-            // Its emitter may go on, and what it is given next starts out in that motion.
-            if (plays !== null) {
-                for (let p = 0; p < plays.length; p++) {
-                    plays[p].rest(passed);
-                }
-            } else {
-                this.measureVelocity(passed);
-                this.motion.startAt(this.emitter.matrixWorld);
-            }
             // Still tick the fixed-step clock. A sub-emitter target
             // (onlyUsedByOther) goes empty between parent bursts; skipping the
             // accumulator here desyncs it from the parent, so the next particles
@@ -2499,15 +2503,51 @@ export class ParticleSystem implements IParticleSystem {
         }
     }
 
-    /** Takes {@link emitterVelocity} from the way since the last frame, `passed` seconds ago. */
-    private measureVelocity(passed: number): void {
-        const {elements} = this.emitter.matrixWorld;
-        this.tempEmitterPos.set(elements[12], elements[13], elements[14]);
-        if (this.previousEmitterPos !== undefined && passed > 0) {
-            this.emitterVelocity.copy(this.tempEmitterPos).sub(this.previousEmitterPos).divideScalar(passed);
+    /**
+     * Goes with the emitter, or with those of `plays`, through a frame that runs no step: what the
+     * system is given next is born where that is by then, and inherits its speed. Where no behavior
+     * asks for the speed, it is not worth the emitter's matrix each frame.
+     */
+    private rest(plays: readonly PlayEmission[] | null, passed: number): void {
+        const {inheritsVelocity} = this.behaviorPlan;
+        if (plays !== null) {
+            for (let p = 0; p < plays.length; p++) {
+                if (inheritsVelocity) {
+                    plays[p].rest(passed);
+                } else {
+                    plays[p].forgetWay();
+                }
+            }
+        } else if (inheritsVelocity) {
+            this.measureVelocity(passed);
+            this.motion.startAt(this.emitter.matrixWorld);
+        } else {
+            this.forgetMotion();
         }
-        (this.previousEmitterPos ??= new Vector3()).copy(this.tempEmitterPos);
     }
+
+    /**
+     * Takes {@link emitterVelocity} from the way since the last frame, `passed` seconds ago. A system
+     * done and empty may be put where it is wanted next some frames before it is given particles: the
+     * way it sets off with from a standstill counts as motion only once it goes on.
+     */
+    private measureVelocity(passed: number): void {
+        const {emitterVelocity, tempEmitterPos} = this;
+        const {elements} = this.emitter.matrixWorld;
+        tempEmitterPos.set(elements[12], elements[13], elements[14]);
+        if (this.previousEmitterPos !== undefined && passed > 0) {
+            emitterVelocity.copy(tempEmitterPos).sub(this.previousEmitterPos).divideScalar(passed);
+            const went = this.emitterGoes;
+            this.emitterGoes = isMotion(emitterVelocity);
+            if (!went && this.finishedEventFired && this.particleNum === 0) {
+                emitterVelocity.set(0, 0, 0);
+            }
+        }
+        (this.previousEmitterPos ??= new Vector3()).copy(tempEmitterPos);
+    }
+
+    /** Whether the emitter moved in the last frame measured. */
+    private emitterGoes = false;
 
     /** Whether the frame's step `step` is the last it runs of `steps`. */
     private stopsAfter(step: number, steps: number, deadline: number): boolean {

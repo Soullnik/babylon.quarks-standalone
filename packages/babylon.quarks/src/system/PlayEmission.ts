@@ -44,6 +44,8 @@ export class PlayEmission implements EmissionState {
     private readonly motion = new EmitterMotion();
     private readonly position = new Vector3();
     private stood = false;
+    /** Whether the play moved in the last frame measured. */
+    private goes = false;
     private delayLeft = 0;
 
     /** @param placed - Where the play has the system's emitter. */
@@ -98,16 +100,25 @@ export class PlayEmission implements EmissionState {
         const e = matrix.elements;
         if (this.stood && seconds > 0) {
             this.velocity.set(e[12], e[13], e[14]).sub(this.position).divideScalar(seconds);
+            this.goes = isMotion(this.velocity);
         }
         this.position.set(e[12], e[13], e[14]);
         this.stood = true;
         this.motion.beginFrame(matrix, steps);
     }
 
-    /** Goes through a frame `seconds` after the last in which its system, done for now, runs no step. */
+    /**
+     * Goes through a frame `seconds` after the last in which its system, done for now, runs no step.
+     * As in a system of its own, the way it sets off with from a standstill counts as motion only
+     * once it goes on.
+     */
     rest(seconds: number): void {
+        const went = this.goes;
         this.beginFrame(seconds, 0);
         this.endFrame();
+        if (!went) {
+            this.velocity.set(0, 0, 0);
+        }
     }
 
     /** Puts {@link frame} where the play is at the frame's step `step`, counted from 0. */
@@ -130,6 +141,11 @@ export class PlayEmission implements EmissionState {
         this.motion.endFrame();
         this.frame.copy(this.placed.matrix);
     }
+}
+
+/** Whether something that goes at `velocity` moves at all. */
+export function isMotion(velocity: Vector3): boolean {
+    return velocity.x !== 0 || velocity.y !== 0 || velocity.z !== 0;
 }
 
 /** Puts each of the first `count` of `particles` in the {@link PlayEmission.particles} of its play. */

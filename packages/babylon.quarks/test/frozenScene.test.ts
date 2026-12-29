@@ -612,6 +612,33 @@ describe('a scene that froze its active meshes', () => {
         scene.dispose();
     });
 
+    it.each([
+        ['at once', true],
+        ['later', false],
+    ])('or keeps its lists finds the level again once an application had them emptied, let go %s', (_when, atOnce) => {
+        const stage = new Stage('as its priority is Aggressive');
+        const {scene} = stage;
+        const [system, other] = [stage.play('sprites'), stage.play('trails')];
+        stage.run(20);
+        stage.freeze();
+        stage.run(5);
+        const usual = stage.draws();
+        // Babylon's way to free several meshes in a row.
+        scene.blockfreeActiveMeshesAndRenderingGroups = true;
+        stage.remove(system);
+        if (atOnce) {
+            scene.blockfreeActiveMeshesAndRenderingGroups = false;
+        }
+        stage.run(LONG);
+        scene.blockfreeActiveMeshesAndRenderingGroups = false;
+        stage.run(5);
+        expect(stage.renderer.batches).toHaveLength(1);
+        expect(stage.levels.slice(-5)).toEqual([1, 1, 1, 1, 1]);
+        expect(stage.draws()).toBe(usual - 1);
+        stage.remove(other);
+        scene.dispose();
+    });
+
     it('but keeps its frustum culling draws what starts anew elsewhere as any other', () => {
         const flash = {
             looping: false,

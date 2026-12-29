@@ -12,6 +12,7 @@ import {
     TrailSettings,
     Vector3,
     Vector4,
+    VelocityOverLife,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleEmitter} from '../src/ParticleEmitter';
@@ -458,6 +459,109 @@ describe('how a trail samples its path', () => {
             expect(samples).toHaveLength(before - 1);
             renderer.dispose();
         });
+    });
+
+    describe('with a particle that something carries', () => {
+        const across = () => new VelocityOverLife(new ConstantValue(2), new ConstantValue(0), new ConstantValue(0));
+
+        it.each<[string, number, Partial<TrailSettings>, Partial<ParticleSystemParameters>, number]>([
+            ['by its behaviors', 0.2, {}, {behaviors: [across()]}, 0],
+            // Thirty steps, which add up to a hair less.
+            ['by its behaviors', 0.5, {}, {behaviors: [across()]}, 0],
+            ['by its emitter, recorded in the world', 0.2, {recordWorldSpace: true}, {worldSpace: false}, 2],
+        ])('%s, takes no last sample as it dies of age (%d)', (_way, life, settings, overrides, speed) => {
+            const {system, renderer, particle} = flown(settings, 0, {startLife: new ConstantValue(life), ...overrides});
+            let before = 0;
+            while (!particle.died) {
+                before = particle.historyCount;
+                system.emitter.position.x += speed * STEP;
+                system.emitter.computeWorldMatrix(true);
+                renderer.update(STEP);
+            }
+            expect(before).toBeGreaterThan(8);
+            expect(particle.historyCount).toBe(before - 1);
+            renderer.dispose();
+        });
+
+        it.each<[string, Partial<TrailSettings>, Partial<ParticleSystemParameters>]>([
+            ['in local space', {}, {worldSpace: false}],
+            ['in world space', {}, {}],
+            ['recorded in the world', {recordWorldSpace: true}, {worldSpace: false}],
+        ])('%s, ends at the plane that carries it in, not behind it and back', (_way, settings, overrides) => {
+            for (let wall = 1; wall < 1.25; wall += 0.03) {
+                const hit = new ApplyCollision(undefined, 0.5, {
+                    planes: [{position: {x: 0, y: 0, z: wall}, normal: {x: 0, y: 0, z: -1}}],
+                    lifetimeLoss: 1,
+                    radiusScale: 0,
+                });
+                const rush = new VelocityOverLife(new ConstantValue(0), new ConstantValue(0), new ConstantValue(9));
+                const {system, renderer, particle} = flown(settings, 0, {behaviors: [hit, rush], ...overrides});
+                // The frame of the planes is not the world's.
+                system.emitter.position.x = 3;
+                system.emitter.computeWorldMatrix(true);
+                while (!particle.died) renderer.update(STEP);
+                const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+                expect(samples.length).toBeGreaterThan(2);
+                expect(samples).toEqual(samples.slice().sort((a, b) => a - b));
+                expect(samples[samples.length - 1]).toBeGreaterThan(wall - 0.25 / 32);
+                expect(samples[samples.length - 1]).toBeLessThan(wall + 0.25 / 32);
+                renderer.dispose();
+            }
+        });
+    });
+
+    it('drops all that a plane which comes at its particle passed since', () => {
+        const hit = new ApplyCollision(undefined, 0.5, {
+            planes: [{position: {x: 0, y: 0, z: 6}, normal: {x: 0, y: 0, z: -1}}],
+            lifetimeLoss: 1,
+            radiusScale: 0,
+        });
+        const {system, renderer, particle} = flown({}, 0, {behaviors: [hit]});
+        while (!particle.died) {
+            // Four times as fast as the particle.
+            system.emitter.position.z -= 4 * SPEED * STEP;
+            system.emitter.computeWorldMatrix(true);
+            renderer.update(STEP);
+        }
+        const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+        expect(samples.length).toBeGreaterThan(5);
+        expect(samples).toEqual(samples.slice().sort((a, b) => a - b));
+        renderer.dispose();
+    });
+
+    it('keeps the ribbon of a particle that slid along the plane it ends on', () => {
+        const ground = new ApplyCollision(undefined, 0, {
+            planes: [{position: {x: 0, y: -1, z: 0}, normal: {x: 0.6, y: 0.8, z: 0}}],
+            lifetimeLoss: 0.05,
+            radiusScale: 0,
+        });
+        const {renderer, particle} = flown({}, 0, {behaviors: [ground]});
+        particle.position.set(0, -1, 0);
+        while (!particle.died) {
+            // Something presses it on.
+            particle.velocity.x -= 0.6;
+            particle.velocity.y -= 0.8;
+            renderer.update(STEP);
+        }
+        expect(particle.historyCount).toBeGreaterThan(15);
+        renderer.dispose();
+    });
+
+    it.each([1e-6, 1e-4, 1e-3])('takes no last sample a hair from the one before, on a surface %d past it', (past) => {
+        const WALL = 1 + past;
+        const resolver = {
+            resolve(position: {z: number}, normal: {x: number; y: number; z: number}) {
+                normal.x = normal.y = 0;
+                normal.z = -1;
+                return position.z > WALL;
+            },
+        };
+        const {renderer, particle} = flown({}, 0, {behaviors: [new ApplyCollision(resolver, 0.5, {lifetimeLoss: 1})]});
+        while (!particle.died) renderer.update(STEP);
+        const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+        samples.slice(1).forEach((z, i) => expect(z - samples[i]).toBeCloseTo(SPEED * STEP, 4));
+        expect(samples[samples.length - 1]).toBeCloseTo(1, 4);
+        renderer.dispose();
     });
 
     it('goes with a behavior that moves its particle as it dies', () => {

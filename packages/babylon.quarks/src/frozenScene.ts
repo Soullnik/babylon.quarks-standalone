@@ -20,6 +20,9 @@ const LISTS = ['_transparentSubMeshes', '_opaqueSubMeshes', '_alphaTestSubMeshes
 /** The lists of a rendering group; private in Babylon but for the first. */
 type DrawLists = Partial<Record<(typeof LISTS)[number], SmartArray<SubMesh>>>;
 
+/** The meshes that batches draw, which see to it that they are listed. */
+const drawMeshes = new WeakSet<object>();
+
 /**
  * Keeps `mesh`, new, out of the freeze of its scene: in whatever list it is, it draws what it holds
  * at each draw, and nothing while it is hidden, its sub mesh is empty or the camera has no layer of
@@ -27,6 +30,7 @@ type DrawLists = Partial<Record<(typeof LISTS)[number], SmartArray<SubMesh>>>;
  * @internal
  */
 export function neverFreeze(mesh: Mesh): void {
+    drawMeshes.add(mesh);
     mesh._freeze = () => {};
     const render = mesh.render;
     mesh.render = (subMesh, enableAlphaMode, replacement) =>
@@ -82,9 +86,14 @@ export function joinFrozenDraws(mesh: Mesh, subMesh: SubMesh): void {
 export function disposeDrawMesh(mesh: Mesh): void {
     const scene = mesh.getScene();
     const manager = scene.renderingManager;
+    let listsOthers = false;
     for (const lists of manager.renderingGroups as unknown as (DrawLists | undefined)[]) {
         for (const kind of LISTS) {
-            remove(lists?.[kind], (subMesh) => subMesh.getMesh() === mesh);
+            const list = lists?.[kind];
+            remove(list, (subMesh) => subMesh.getMesh() === mesh);
+            for (let i = 0; !listsOthers && i < (list?.length ?? 0); i++) {
+                listsOthers = !drawMeshes.has(list!.data[i].getMesh());
+            }
         }
     }
     for (const viewer of [scene, ...scene.cameras]) {
@@ -109,6 +118,12 @@ export function disposeDrawMesh(mesh: Mesh): void {
     } finally {
         holder._preventFreeActiveMeshesAndRenderingGroups = held;
         keeper._maintainStateBetweenFrames = kept;
+    }
+    if (kept && !listsOthers) {
+        // An application that frees several meshes in a row has the lists emptied before the first
+        // (`blockfreeActiveMeshesAndRenderingGroups`), and each that goes has them filled again.
+        manager.freeRenderingGroups();
+        manager.restoreDispachedFlags();
     }
 }
 

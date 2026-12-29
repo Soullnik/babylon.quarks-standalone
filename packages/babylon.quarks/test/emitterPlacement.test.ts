@@ -4,6 +4,7 @@ import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    type Behavior,
     ConstantValue,
     EmitSubParticleSystem,
     InheritVelocity,
@@ -13,6 +14,7 @@ import {
     type TrailParticle,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
+import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {SharedEffect} from '../src/SharedEffect';
@@ -307,6 +309,15 @@ describe.each(CARRIERS)('what the emitter carries along, %s', (_name, make) => {
     );
 });
 
+/** Without and with one that has the emitter's speed measured, which here adds none of it. */
+const MEASURING: Array<[string, Behavior[]]> = [
+    ['no behavior', []],
+    ['one that goes by its speed', [new InheritVelocity(new ConstantValue(0))]],
+];
+const STEPS_A_FRAME = MEASURING.flatMap(([name, behaviors]) =>
+    [1, 2, 3].map((steps): [number, string, Behavior[]] => [steps, name, behaviors])
+);
+
 describe('a system that has run its course', () => {
     /** One done, with nothing alive, that code or another system gives particles. */
     function done(parameters: Partial<ParticleSystemParameters> = {}): ParticleSystem {
@@ -330,10 +341,22 @@ describe('a system that has run its course', () => {
         ]);
     });
 
-    it('is placed where it is moved to for them, not in motion', () => {
+    it.each([
+        ['', false, 0],
+        ['', false, 1],
+        ['', false, 2],
+        [' but would loop', true, 0],
+        [' but would loop', true, 1],
+        [' but would loop', true, 2],
+    ])('%s is placed where it is moved to for them, not in motion, %s, %d frames before', (_kind, looping, frames) => {
         const ps = done();
+        if (looping) {
+            ps.looping = true;
+            ps.endEmit();
+        }
         ps.emitter.position.x += JUMP;
         ps.emitter.computeWorldMatrix(true);
+        for (let i = 0; i < frames; i++) renderer.update(STEP);
         ps.emitParticles(1);
         renderer.update(STEP);
         ps.emitParticles(1);
@@ -342,9 +365,56 @@ describe('a system that has run its course', () => {
         expect(fastest(ps)).toBe(0);
     });
 
-    it.each([1, 2, 3])('has no ribbon begin on the way there, %d steps a frame', (steps) => {
+    it('starts over elsewhere as something hears of its stop action, not in motion', () => {
+        const once: Partial<ParticleSystemParameters> = {
+            looping: false,
+            duration: 0.1,
+            startLife: new ConstantValue(0.1),
+            emissionOverDistance: new ConstantValue(0),
+            emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 1, probability: 1}],
+        };
+        const spark = system({...once, onlyUsedByOther: true, startLife: new ConstantValue(0.5)});
+        const shot = system({...once, stopAction: 'disable'});
+        shot.addBehavior(new EmitSubParticleSystem(shot, false, spark.emitter, SubParticleEmitMode.Death));
+        const root = new TransformNode('effect', scene);
+        for (const each of [shot, spark]) each.emitter.parent = root;
+        QuarksUtil.addToBatchRenderer(root, renderer);
+        const heard = jest.fn(() => {
+            root.position.x += JUMP;
+            shot.emitter.setEnabled(true);
+            shot.restart();
+        });
+        shot.emitter.onEnabledStateChangedObservable.add((enabled) => {
+            if (!enabled) heard();
+        });
+        const speeds = new Set<number>();
+        for (let i = 0; i < 90; i++) {
+            scene.incrementRenderId();
+            renderer.update(STEP);
+            speeds.add(fastest(shot));
+        }
+        expect(heard).toHaveBeenCalled();
+        expect([...speeds]).toEqual([0]);
+    });
+
+    it.each([
+        ['none', [], 0],
+        ['one', [new InheritVelocity()], 1],
+    ])(
+        'asks its emitter for its place in a frame only for behaviors that go by its speed: %s',
+        (_n, behaviors, asks) => {
+            const ps = done({behaviors});
+            const place = jest.spyOn(ParticleEmitter.prototype, 'matrixWorld', 'get');
+            for (let i = 0; i < 10; i++) renderer.update(STEP);
+            const asked = place.mock.contexts.filter((emitter) => emitter === ps.emitter).length;
+            place.mockRestore();
+            expect(asked > 0 ? 1 : 0).toBe(asks);
+        }
+    );
+
+    it.each(STEPS_A_FRAME)('has no ribbon begin on the way there, %d steps a frame, %s', (steps, _name, behaviors) => {
         const long = {...PINNED.rendererEmitterSettings, startLength: new ConstantValue(9)};
-        const slash = done({...PINNED, rendererEmitterSettings: long, behaviors: []});
+        const slash = done({...PINNED, rendererEmitterSettings: long, behaviors});
         slash.emitter.position.x = JUMP;
         slash.emitter.computeWorldMatrix(true);
         slash.emitParticles(1);
@@ -400,28 +470,28 @@ describe('a system that has run its course', () => {
             expect([...speeds]).toEqual([SPEED]);
         });
 
-        it.each([1, 2, 3])('has no ribbon of a splash begin where the last one ended, %d steps a frame', (steps) => {
-            let longest = 0;
-            rain({...PINNED, behaviors: []}, steps * STEP, (particle) => {
-                const ribbon = particle as TrailParticle;
-                for (let i = 0; i < ribbon.historyCount; i++) {
-                    const x = ribbon.historyPositions[ribbon.getHistoryIndex(i) * 3];
-                    longest = Math.max(longest, Math.abs(x - ribbon.position.x));
-                }
-            });
-            // No longer than the way of five steps and those of its first frame.
-            expect(longest).toBeGreaterThan(0);
-            expect(longest).toBeLessThan(SPEED * (5 + steps) * STEP);
-        });
+        it.each(STEPS_A_FRAME)(
+            'has no ribbon begin where the last ended, %d steps a frame, %s',
+            (steps, _n, behaviors) => {
+                let longest = 0;
+                rain({...PINNED, behaviors}, steps * STEP, (particle) => {
+                    const ribbon = particle as TrailParticle;
+                    for (let i = 0; i < ribbon.historyCount; i++) {
+                        const x = ribbon.historyPositions[ribbon.getHistoryIndex(i) * 3];
+                        longest = Math.max(longest, Math.abs(x - ribbon.position.x));
+                    }
+                });
+                // No longer than the way of five steps and those of its first frame.
+                expect(longest).toBeGreaterThan(0);
+                expect(longest).toBeLessThan(SPEED * (5 + steps) * STEP);
+            }
+        );
     });
 });
 
 describe('an emitter that goes on out of view', () => {
-    /**
-     * Has `flown` go on out of every camera's view for a second, and one frame more in view;
-     * returns how many particles `watched` had when it left.
-     */
-    function outAndBack(flown: ParticleSystem, watched = flown): number {
+    /** Has `flown` go on out of every camera's view for a second; `before` is how many particles `watched` had when it left. */
+    function out(flown: ParticleSystem, watched = flown): {camera: FreeCamera; before: number} {
         const camera = new FreeCamera('eye', new Vector3(0, 0, -5), scene);
         camera.setTarget(Vector3.Zero());
         scene.activeCamera = camera;
@@ -434,6 +504,12 @@ describe('an emitter that goes on out of view', () => {
         camera.setTarget(new Vector3(0, 0, -2000));
         go(flown.emitter, 60);
         expect([flown.culled, watched.particleNum]).toEqual([true, before]);
+        return {camera, before};
+    }
+
+    /** {@link out}, and one frame more in view. */
+    function outAndBack(flown: ParticleSystem, watched = flown): number {
+        const {camera, before} = out(flown, watched);
         camera.position.z = -100;
         camera.setTarget(new Vector3(5, 0, 0));
         go(flown.emitter, 1);
@@ -473,6 +549,21 @@ describe('an emitter that goes on out of view', () => {
         // And those of the frame it is back in.
         expect(smoke.particleNum - before).toBeLessThanOrEqual(missed + 3);
     });
+
+    it.each(HOLDS.slice(0, 3))(
+        'and is then %s lays nothing along a jump as code has it catch up',
+        (_n, hold, release) => {
+            const smoke = system({behaviors: []});
+            const body = smoking(smoke, {cullingMode: 'pauseAndCatchUp'});
+            const {before} = out(body, smoke);
+            hold(body);
+            renderer.update(STEP);
+            body.emitter.position.x += JUMP;
+            release(body);
+            body.emitParticles(1);
+            expect(smoke.particleNum).toBeLessThanOrEqual(before + 1);
+        }
+    );
 });
 
 describe('the speed a particle inherits', () => {

@@ -2126,6 +2126,44 @@ describe('SharedEffect', () => {
         });
     });
 
+    it.each([
+        ['in local space, cleared', {}, true],
+        ['in local space, off for a while', {}, false],
+        ['trails, cleared', {renderMode: RenderMode.Trail}, true],
+        ['trails, off for a while', {renderMode: RenderMode.Trail}, false],
+    ])('sorts a play by where it goes on, not by where it was: %s', (_name, settings, cleared) => {
+        const fire = spark({
+            looping: true,
+            startLife: new ConstantValue(1),
+            emissionOverTime: new ConstantValue(120),
+            ...settings,
+        });
+        const wall = spark({looping: true, startLife: new ConstantValue(1), blendMode: 2});
+        stage.renderer.addSystem(wall);
+        const play = share(fire).play({position: new Vector3(0, 0, 5)});
+        stage.run(30);
+        /** The systems from the back to the front. */
+        const drawn = (): IParticleSystem[] =>
+            stage.renderer.batches
+                .map((batch) => ({place: batch['runSequences'][0], system: batch['visibleSystems'][0]}))
+                .sort((a, b) => a.place - b.place)
+                .map(({system}) => system);
+        expect(drawn()).toEqual([fire, wall]);
+        if (cleared) {
+            play.clear();
+        } else {
+            play.root.setEnabled(false);
+            stage.run(3);
+        }
+        play.root.position.z = -5;
+        play.root.setEnabled(true);
+        for (let i = 0; i < 3; i++) {
+            stage.run(1);
+            expect(fire.particleNum).toBeGreaterThan(0);
+            expect(drawn()).toEqual([wall, fire]);
+        }
+    });
+
     describe('keeps bounds of what it draws', () => {
         /** The least x of the bounds, those out of date too, and whether they are not. */
         const boundsOf = (system: ParticleSystem): [number, boolean] | undefined => {

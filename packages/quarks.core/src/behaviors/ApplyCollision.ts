@@ -1,5 +1,5 @@
 import type {Vector3ArrayJSON} from '../functions/FunctionJSON';
-import {IParticleSystem} from '../IParticleSystem';
+import {IParticleSystem, TrailSettings} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Matrix3, Matrix4, Vector3} from '../math';
 import {Particle, TrailParticle} from '../Particle';
@@ -110,6 +110,9 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 const turn = new Matrix3();
 /** Scratch value: the way of a particle that a hit ends, in this step or, inside a collider, the last. */
 const way = new Vector3();
+
+/** Scratch value: what takes a place in the world into the space the planes are in. */
+const fromWorld = new Matrix4();
 
 /** How often the way into a collider is halved to find the surface: to 1/64 of a step. */
 const SURFACE_HALVINGS = 6;
@@ -266,6 +269,9 @@ export class ApplyCollision implements Behavior {
                 if (distance < 0) {
                     // A particle already behind the plane is put back on it.
                     particle.position.addScaledVector(normal, -distance);
+                    if (ends && particle instanceof TrailParticle) {
+                        this.dropBehind(particle, point, normal, radius);
+                    }
                 }
                 if (ends) {
                     this.goToPlane(particle, radius);
@@ -317,6 +323,29 @@ export class ApplyCollision implements Behavior {
             }
         }
         particle.position.addScaledVector(way, share);
+    }
+
+    /**
+     * Drops what the ribbon of `trail`, put back on the plane at `point` and ended there, recorded
+     * behind it, by more than a hair of its way: it would go in there and fold back.
+     */
+    private dropBehind(trail: TrailParticle, point: Vector3, normal: Vector3, radius: number): void {
+        const settings = this.ps?.rendererEmitterSettings as TrailSettings | undefined;
+        const carrier = settings?.recordWorldSpace ? this.frameOf(trail) : undefined;
+        const back = carrier && fromWorld.copy(carrier).invert();
+        const near = radius - way.length() / (1 << SURFACE_HALVINGS);
+        while (trail.historyCount > 0) {
+            const at = trail.getHistoryIndex(trail.historyCount - 1) * 3;
+            const positions = trail.historyPositions;
+            const sample = this.tempV.set(positions[at], positions[at + 1], positions[at + 2]);
+            if (back !== undefined) {
+                sample.applyMatrix4(back);
+            }
+            if (sample.sub(point).dot(normal) >= near) {
+                return;
+            }
+            trail._dropNewest();
+        }
     }
 
     /** Asks `resolver` about `position`, which `frame` takes into the world; the normal goes to `tempV`. */

@@ -793,6 +793,8 @@ export class TrailParticle implements Particle {
     _trailAge = 0;
     /** Whether the particle had died by the end of the last step, and only its trail is left. @internal */
     _fading = false;
+    /** Set as it dies: whether something ended it, rather than its life running out within the step. @internal */
+    _ended = false;
     /** Whether the behaviors have been told of its death, see `Behavior.particleDied`. @internal */
     _told = false;
 
@@ -1075,6 +1077,7 @@ export class TrailParticle implements Particle {
         this.headColorScale.fill(1);
         this._trailAge = 0;
         this._fading = false;
+        this._ended = false;
         this._told = false;
         this.resetHistory();
     }

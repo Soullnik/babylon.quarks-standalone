@@ -51,6 +51,8 @@ export class BehaviorPlan {
      * `animatedVelocity`: a VelocityOverLife or an OrbitOverLife, or a custom behavior, which may.
      */
     animatesVelocity = true;
+    /** Whether any behavior in the plan goes by the emitter's speed: an InheritVelocity, or a custom one, which may. */
+    inheritsVelocity = true;
     /** Whether any behavior in the plan turns the particles, or may. */
     private turns = true;
     /** The behaviors in the plan that want to know which particles die, see `Behavior.particleDied`. */
@@ -98,6 +100,7 @@ export class BehaviorPlan {
         let changesSize = false;
         let changesColor = false;
         let animatesVelocity = false;
+        let inheritsVelocity = false;
         let turns = false;
         for (let i = 0; i < behaviors.length; i++) {
             // Only a built-in running its own update is known to write what its type says; a
@@ -105,6 +108,9 @@ export class BehaviorPlan {
             const type = stockBehaviorType(behaviors[i]);
             if (type === undefined || type === 'VelocityOverLife' || type === 'OrbitOverLife') {
                 animatesVelocity = true;
+            }
+            if (type === undefined || type === 'InheritVelocity') {
+                inheritsVelocity = true;
             }
             if (type === undefined || (isMesh ? MESH_TURNING_BEHAVIORS : TURNING_BEHAVIORS).has(type)) {
                 turns = true;
@@ -125,6 +131,7 @@ export class BehaviorPlan {
         this.changesSize = changesSize;
         this.changesColor = changesColor;
         this.animatesVelocity = animatesVelocity;
+        this.inheritsVelocity = inheritsVelocity;
         this.turns = turns;
         if (store !== undefined && particles !== undefined) {
             this.seeTo(cached, store, particles, count);
