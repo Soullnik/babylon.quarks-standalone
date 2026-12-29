@@ -6,7 +6,7 @@ import type {BatchedRenderer, FramePart} from './BatchedRenderer';
 import {type EffectPlacement, type RestTransform, restTransformOf} from './effectPlacement';
 import {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
-import {type HostedPlay, leavePlay} from './system/PlayEmission';
+import {type HostedPlay, leavePlay, type PlayEmission} from './system/PlayEmission';
 import {PlayStand} from './system/PlayStand';
 
 /** One play of a {@link SharedEffect}, from {@link SharedEffect.play}. */
@@ -108,6 +108,10 @@ export class SharedEffect {
     private readonly outside = new Set<ParticleSystem>();
     /** Those a play can have particles in. */
     private readonly reached: ReadonlyArray<ReadonlySet<ParticleSystem>> = [this.systems, this.outside];
+    /** The sub emitters of those systems, as far as {@link findOutside} last found them. */
+    private readonly subEmitters = new Map<EmitSubParticleSystem, ParticleSystem>();
+    /** The plays that come to a standstill, by the systems to tell; empty but in {@link heedNodes}. */
+    private readonly standing = new Map<ParticleSystem, PlayEmission[]>();
     private readonly rest: RestTransform;
     private readonly wasEnabled: boolean;
     private readonly formerParent: Node | null;
@@ -216,6 +220,15 @@ export class SharedEffect {
      * Each is kept to the end: its particles would not move with it.
      */
     private findOutside(): void {
+        for (const [behavior, system] of this.subEmitters) {
+            if (!system.behaviors.includes(behavior)) {
+                // No step ends what it has running any more, which the plays would wait for.
+                for (const play of this.playing) {
+                    behavior._endEmissions(play);
+                }
+                this.subEmitters.delete(behavior);
+            }
+        }
         for (const system of this.systems) {
             this.followSubEmitters(system);
         }
@@ -256,7 +269,11 @@ export class SharedEffect {
         const {behaviors} = system;
         for (let i = 0; i < behaviors.length; i++) {
             const behavior = behaviors[i];
-            const target = behavior instanceof EmitSubParticleSystem ? behavior.targetSystem : undefined;
+            if (!(behavior instanceof EmitSubParticleSystem)) {
+                continue;
+            }
+            this.subEmitters.set(behavior, system);
+            const target = behavior.targetSystem;
             // A host may have a sink of its own there.
             if (target instanceof ParticleSystem) {
                 this.takeIn(target);
@@ -329,10 +346,12 @@ export class SharedEffect {
                 this.playing.push(play);
             }
             this.starting.length = 0;
-            for (const {stand} of this.playing) {
-                if (!stand.rests()) {
-                    stand.follow();
-                }
+            this.heedNodes();
+        },
+        beforeRefresh: () => {
+            // Asked for from inside an update, the steps are not to lose particles.
+            if (!this.updating) {
+                this.heedNodes();
             }
         },
         afterSteps: () => {
@@ -351,6 +370,18 @@ export class SharedEffect {
             }
         },
     };
+
+    /** Has the plays go by what was done to their nodes: moved, disabled, enabled again. */
+    private heedNodes(): void {
+        const {standing} = this;
+        for (const {stand} of this.playing) {
+            stand.heed(standing);
+        }
+        if (standing.size > 0) {
+            standing.forEach((emissions, system) => system._holdPlays(emissions));
+            standing.clear();
+        }
+    }
 
     /** Finishes `play` if nothing of it is left; while an update runs, that is left to its end. */
     private readonly settle = (play: SharedPlay): void => {

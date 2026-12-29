@@ -27,6 +27,7 @@ import {
     Noise,
     OrbitOverLife,
     type Particle,
+    ParticleStore,
     PiecewiseBezier,
     PointEmitter,
     RotationOverLife,
@@ -35,6 +36,7 @@ import {
     SpeedOverLife,
     type SpriteParticle,
     SubParticleEmitMode,
+    type TrailParticle,
     TurbulenceField,
     Vector3Function,
     VelocityOverLife,
@@ -1702,7 +1704,8 @@ describe('SharedEffect', () => {
             const [hidden, shown] = [shared.play(at(0)), shared.play(at(10))];
             stage.run(8);
             expect([agesOf(hidden).length, agesOf(shown).length]).toEqual([3, 3]);
-            const before = agesOf(hidden);
+            const inOrder = (ages: number[]): number[] => ages.sort((a, b) => b - a);
+            const before = inOrder(agesOf(hidden));
             hidden.root.setEnabled(false);
             stage.run(2);
             expect([agesOf(hidden), agesOf(shown).length, system.particleNum]).toEqual([before, 5, 5]);
@@ -1712,11 +1715,157 @@ describe('SharedEffect', () => {
             hidden.root.setEnabled(true);
             stage.run(1);
             // Those three, one more of each play, and the last but one of the other.
-            const inOrder = (ages: number[]): number[] => ages.sort((a, b) => b - a);
-            expect(inOrder(agesOf(hidden))).toEqual(inOrder([...before.map((age) => age + 1), 1]));
+            expect(inOrder(agesOf(hidden))).toEqual([...before.map((age) => age + 1), 1]);
             expect(inOrder(agesOf(shown))).toEqual([youngest + 1, 1]);
-            stage.run(6);
+            // Its oldest is the next to go after that one.
+            stage.run(1);
+            expect(inOrder(agesOf(hidden))).toEqual([...before.slice(1).map((age) => age + 2), 2, 1]);
+            stage.run(5);
             expect([agesOf(hidden).length, agesOf(shown).length]).toEqual([3, 3]);
+        });
+
+        it('go out of the system together, in one pass over its particles', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const room = new TransformNode('room', stage.scene);
+            const isInRoom = (i: number): boolean => i % 3 !== 0;
+            const plays = Array.from({length: 12}, (_, i) =>
+                shared.play(isInRoom(i) ? {...at(i), parent: room} : at(i))
+            );
+            stage.run(6);
+            const before = plays.map(agesOf);
+            const older = (ages: number[]): number[] => [...ages.map((age) => age + 1), 1];
+            const swaps = jest.spyOn(ParticleStore.prototype, 'swapRows');
+            room.setEnabled(false);
+            stage.run(1);
+            // No more than one a particle that stays, however many plays do not.
+            expect(swaps.mock.calls.length).toBeLessThanOrEqual(system.particleNum);
+            swaps.mockRestore();
+            const between = before.map((ages, i) => (isInRoom(i) ? ages : older(ages)));
+            expect(plays.map(agesOf)).toEqual(between);
+            room.setEnabled(true);
+            stage.run(1);
+            expect(plays.map(agesOf)).toEqual(between.map(older));
+        });
+
+        it.each([
+            ['Birth', SubParticleEmitMode.Birth],
+            ['Frame', SubParticleEmitMode.Frame],
+        ])('leave the smoke of a particle that has just died in another play where it is (%s)', (_name, mode) => {
+            const smoke = spark({
+                ...lasting,
+                worldSpace: true,
+                duration: 0.1,
+                startLife: new ConstantValue(0.1),
+                looping: mode === SubParticleEmitMode.Birth,
+                renderOrder: 1,
+            });
+            const rocket = spark({
+                worldSpace: true,
+                startLife: new ConstantValue(0.2),
+                startSpeed: new ConstantValue(0),
+            });
+            rocket.addBehavior(new EmitSubParticleSystem(rocket, false, smoke.emitter, mode));
+            const shared = share(rocket, smoke);
+            const placesIn = (play: EffectPlay, of: ParticleSystem): number[] => {
+                const xs: number[] = [];
+                play.forEachParticle(({position}, system) => system === of && xs.push(Math.round(position.x)));
+                return xs;
+            };
+            const first = shared.play(at(0));
+            stage.run(4);
+            const second = shared.play(at(100));
+            do {
+                stage.run(1);
+            } while (placesIn(first, rocket).length > 0);
+            expect([placesIn(first, smoke).length > 0, placesIn(second, rocket).length]).toEqual([true, 1]);
+            // The rocket of this one leaves its row to the one that died.
+            second.root.setEnabled(false);
+            for (let i = 0; i < 20; i++) {
+                stage.run(1);
+                expect(new Set(placesIn(first, smoke)).has(100)).toBe(false);
+            }
+            expect([first.isFinished, second.isFinished]).toEqual([true, false]);
+        });
+
+        it('leave nothing of theirs waiting once they are over', () => {
+            const splash = spark({startLife: new ConstantValue(0.05), duration: 5, renderOrder: 1});
+            const drip = spark({startLife: new ConstantValue(0.05), looping: true, duration: 5});
+            const splashing = new EmitSubParticleSystem(drip, false, splash.emitter, SubParticleEmitMode.Death);
+            drip.addBehavior(splashing);
+            const play = share(drip, splash).play();
+            stage.run(20);
+            expect([drip.particleNum, splash.particleNum, play.isFinished]).toEqual([0, 0, false]);
+            play.root.setEnabled(false);
+            stage.run(1);
+            const {held} = splashing as unknown as {held: unknown[]};
+            expect(held).toHaveLength(1);
+            play.stop();
+            expect(play.isFinished).toBe(true);
+            expect((splashing as unknown as {held: unknown[]}).held).toEqual([]);
+        });
+
+        it('vanish from the picture of a paused scene that is only drawn again, and come back', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const play = shared.play(at(0));
+            shared.play(at(5));
+            stage.run(3);
+            const all = places(stage);
+            const drawAgain = (): number[][] => {
+                stage.scene.incrementRenderId();
+                stage.renderer.refreshBatches();
+                return places(stage);
+            };
+            expect(drawAgain()).toEqual(all);
+            play.root.setEnabled(false);
+            expect(drawAgain()).toEqual(all.slice(3));
+            play.root.setEnabled(true);
+            play.root.position.x = 2;
+            // Local space: they go where their root does.
+            expect(drawAgain()).toEqual(all.map(([x, ...rest]) => [x === 0 ? 2 : x, ...rest]));
+        });
+
+        it('keep their particles in the step that runs, though a picture is asked for from inside it', () => {
+            const system = spark({...lasting, startLife: new ConstantValue(0.1)});
+            const play = share(system).play();
+            stage.run(6);
+            const before = system.particleNum;
+            expect(before).toBeGreaterThan(3);
+            const listener = jest.fn(() => {
+                play.root.setEnabled(false);
+                stage.renderer.refreshBatches();
+            });
+            system.addEventListener('particleDied', listener);
+            stage.run(1);
+            // One was born in it, one died.
+            expect([system.particleNum, listener.mock.calls.length]).toEqual([before, 1]);
+            stage.run(1);
+            expect([system.particleNum, agesOf(play).length]).toEqual([0, before]);
+        });
+
+        it('count as alive, and have their trails cleared with the others', () => {
+            const system = spark({
+                ...lasting,
+                startSpeed: new ConstantValue(5),
+                renderMode: RenderMode.Trail,
+                rendererEmitterSettings: {startLength: new ConstantValue(20)},
+            });
+            const play = share(system).play();
+            stage.run(6);
+            const alive = system.particleNum;
+            expect(stage.renderer.liveParticleCount).toBe(alive);
+            play.root.setEnabled(false);
+            stage.run(1);
+            expect([system.particleNum, stage.renderer.liveParticleCount]).toEqual([0, alive]);
+            const samples = (): number[] => {
+                const counts: number[] = [];
+                play.forEachParticle((particle) => counts.push((particle as TrailParticle).historyCount));
+                return counts;
+            };
+            expect(Math.max(...samples())).toBeGreaterThan(3);
+            system.clearTrails();
+            expect(samples()).toEqual(Array.from({length: alive}, () => 0));
         });
 
         it('go with a system that is cleared, restarted or disposed, and with the shared effect', () => {
@@ -1768,6 +1917,46 @@ describe('SharedEffect', () => {
             play.root.setEnabled(true);
             stage.run(1);
             expect(places(stage)).toEqual(all);
+        });
+    });
+
+    describe.each([
+        ['one of its own systems', true],
+        ['a system outside it', false],
+    ])('a sub emitter taken out of %s while a play runs', (_name, own) => {
+        it.each([
+            ['Birth', SubParticleEmitMode.Birth, false],
+            ['Birth', SubParticleEmitMode.Birth, true],
+            ['Death', SubParticleEmitMode.Death, false],
+        ])('has the play finish without what it had running (%s, disabled meanwhile: %s)', (_mode, mode, disabled) => {
+            const smoke = spark({
+                duration: 3,
+                startLife: new ConstantValue(0.1),
+                emissionOverTime: new ConstantValue(60),
+                renderOrder: 2,
+            });
+            const rocket = spark({startLife: new ConstantValue(0.2), renderOrder: 1});
+            const trailing = new EmitSubParticleSystem(rocket, false, smoke.emitter, mode);
+            rocket.addBehavior(trailing);
+            const pad = spark({startLife: new ConstantValue(0.1)});
+            pad.addBehavior(new EmitSubParticleSystem(pad, false, rocket.emitter, SubParticleEmitMode.Birth));
+            if (!own) {
+                stage.renderer.addSystem(rocket);
+                stage.renderer.addSystem(smoke);
+            }
+            const shared = share(...(own ? [pad, rocket, smoke] : [pad]));
+            const play = shared.play();
+            stage.run(mode === SubParticleEmitMode.Death ? 25 : 8);
+            expect(smoke.particleNum).toBeGreaterThan(3);
+            if (disabled) {
+                play.root.setEnabled(false);
+                stage.run(2);
+            }
+            rocket.behaviors = [];
+            stage.run(1);
+            play.root.setEnabled(true);
+            stage.run(30);
+            expect([smoke.particleNum, play.isFinished, shared.activeCount]).toEqual([0, true, 0]);
         });
     });
 

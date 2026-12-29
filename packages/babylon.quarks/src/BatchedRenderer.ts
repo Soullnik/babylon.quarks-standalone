@@ -232,6 +232,8 @@ export interface FramePart {
     beforeSteps(): void;
     /** After they have, before the batches are filled. */
     afterSteps(): void;
+    /** Before the batches are filled by {@link BatchedRenderer.refreshBatches}, with no step taken. */
+    beforeRefresh(): void;
 }
 
 /** A system the renderer steps. */
@@ -1105,7 +1107,7 @@ export class BatchedRenderer extends TransformNode {
         for (const part of this.frameParts) {
             part.afterSteps();
         }
-        this.refreshBatches();
+        this.fillBatches();
         if (!adaptiveState.enabled) {
             return;
         }
@@ -1133,6 +1135,13 @@ export class BatchedRenderer extends TransformNode {
      * paused scene whose camera moves, which sorting and {@link ParticleSystem.cameraOffset} go by.
      */
     refreshBatches(): void {
+        for (const part of this.frameParts) {
+            part.beforeRefresh();
+        }
+        this.fillBatches();
+    }
+
+    private fillBatches(): void {
         const running = this.runningBatches;
         for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
             if (batch instanceof GpuSpriteBatch) {
@@ -1202,7 +1211,7 @@ export class BatchedRenderer extends TransformNode {
     get liveParticleCount(): number {
         let count = 0;
         for (const system of this.slotOf.keys()) {
-            count += system.particleNum;
+            count += system.particleNum + (system as ParticleSystem)._heldNum;
         }
         return count;
     }

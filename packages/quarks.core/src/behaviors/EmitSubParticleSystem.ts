@@ -464,10 +464,11 @@ export class EmitSubParticleSystem implements Behavior {
         }
     }
 
-    /** Sets the emissions running for `play` aside as they are, until {@link _resume}. @internal */
-    _hold(play: ParticlePlay): void {
-        this.held = this.held.concat(this.subEmissions.filter((state) => state.play === play));
-        this.subEmissions = this.subEmissions.filter((state) => state.play !== play);
+    /** Sets the emissions running for `plays` aside as they are, each until {@link _resume}. @internal */
+    _hold(plays: ReadonlySet<ParticlePlay>): void {
+        const stands = ({play}: SubEmissionState): boolean => play !== undefined && plays.has(play);
+        this.held = this.held.concat(this.subEmissions.filter(stands));
+        this.subEmissions = this.subEmissions.filter((state) => !stands(state));
     }
 
     /** Puts back what {@link _hold} set aside for `play`, or for all, to go on. @internal */

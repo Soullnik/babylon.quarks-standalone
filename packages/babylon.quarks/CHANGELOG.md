@@ -215,7 +215,8 @@ and the package's version moves in lockstep with `quarks.core`.
   played again, a system with emission over distance laid a line of particles along the whole jump,
   and `InheritVelocity` gave the newborn the speed of the jump, thousands of units a second. The
   same went for an emitter disabled, moved and enabled, one out of view with `cullingMode`
-  `'pause'`, one taken out of the renderer and put back, and the sub emitters of a local-space
+  `'pause'`, one taken out of the renderer and put back, one whose system a `playbackSpeed`, a
+  `timeDilation` or a prefab's `timeScale` of 0 had frozen, and the sub emitters of a local-space
   system it carried along. Only `restart()` was right. `'pauseAndCatchUp'` still lays the
   particles of the way it missed.
 - **`InheritVelocity` gives the emitter's own speed after a slow frame.** The way of a frame longer

@@ -50,6 +50,19 @@ function system(parameters: Partial<ParticleSystemParameters> = {}): ParticleSys
     });
 }
 
+/** A system in local space whose one particle, carried by the emitter, has `smoke` laid along the way. */
+function smoking(smoke: ParticleSystem, parameters: Partial<ParticleSystemParameters> = {}): ParticleSystem {
+    const body = system({
+        worldSpace: false,
+        emissionOverDistance: new ConstantValue(0),
+        emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 1, probability: 1}],
+        behaviors: [],
+        ...parameters,
+    });
+    body.addBehavior(new EmitSubParticleSystem(body, false, smoke.emitter, SubParticleEmitMode.Birth));
+    return body;
+}
+
 /** Moves `node` on at `SPEED` for `frames` frames of `seconds` each. */
 function go(node: TransformNode, frames: number, seconds = STEP): void {
     for (let i = 0; i < frames; i++) {
@@ -71,6 +84,8 @@ const HOLDS: Array<[string, (ps: ParticleSystem) => void, (ps: ParticleSystem) =
     ['paused and resumed', (ps) => ps.pause(), (ps) => ps.resume()],
     ['disabled and enabled', (ps) => ps.emitter.setEnabled(false), (ps) => ps.emitter.setEnabled(true)],
     ['taken out of the renderer and put back', (ps) => renderer.deleteSystem(ps), (ps) => renderer.addSystem(ps)],
+    ['frozen by its playback speed', (ps) => (ps.playbackSpeed = 0), (ps) => (ps.playbackSpeed = 1)],
+    ['frozen by a time dilation', (ps) => (ps.timeDilation = 0), (ps) => (ps.timeDilation = 1)],
 ];
 
 describe('an emitter moved while its system is held up', () => {
@@ -153,13 +168,7 @@ describe('an emitter moved while its system is held up', () => {
 
     it('lays nothing from the particles of a local-space system, which it carries along', () => {
         const smoke = system({behaviors: []});
-        const body = system({
-            worldSpace: false,
-            emissionOverDistance: new ConstantValue(0),
-            emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 1, probability: 1}],
-            behaviors: [],
-        });
-        body.addBehavior(new EmitSubParticleSystem(body, false, smoke.emitter, SubParticleEmitMode.Birth));
+        const body = smoking(smoke);
         renderer.addSystem(body);
         renderer.addSystem(smoke);
         body.play();
@@ -177,29 +186,35 @@ describe('an emitter moved while its system is held up', () => {
 });
 
 describe('an emitter that goes on out of view', () => {
-    function outAndBack(cullingMode: 'pause' | 'pauseAndCatchUp'): {ps: ParticleSystem; before: number} {
+    /**
+     * Has `flown` go on out of every camera's view for a second, and one frame more in view;
+     * returns how many particles `watched` had when it left.
+     */
+    function outAndBack(flown: ParticleSystem, watched = flown): number {
         const camera = new FreeCamera('eye', new Vector3(0, 0, -5), scene);
         camera.setTarget(Vector3.Zero());
         scene.activeCamera = camera;
         renderer.catchUpBudgetMs = Infinity;
-        // One more a frame, whichever way the emitter goes.
-        const ps = system({cullingMode, emissionOverTime: new ConstantValue(60)});
-        renderer.addSystem(ps);
-        ps.play();
-        go(ps.emitter, 13);
-        const before = ps.particleNum;
+        for (const each of new Set([flown, watched])) renderer.addSystem(each);
+        flown.play();
+        go(flown.emitter, 13);
+        const before = watched.particleNum;
         camera.position.z = -1000;
         camera.setTarget(new Vector3(0, 0, -2000));
-        go(ps.emitter, 60);
-        expect(ps.particleNum).toBe(before);
+        go(flown.emitter, 60);
+        expect([flown.culled, watched.particleNum]).toEqual([true, before]);
         camera.position.z = -100;
         camera.setTarget(new Vector3(5, 0, 0));
-        go(ps.emitter, 1);
-        return {ps, before};
+        go(flown.emitter, 1);
+        return before;
     }
 
+    /** One more particle a frame, whichever way the emitter goes. */
+    const steady = {emissionOverTime: new ConstantValue(60)};
+
     it("lays nothing along the way it missed with 'pause'", () => {
-        const {ps, before} = outAndBack('pause');
+        const ps = system({...steady, cullingMode: 'pause'});
+        const before = outAndBack(ps);
         expect(ps.particleNum).toBe(before + 1);
         go(ps.emitter, 6);
         // A unit's ten, and a frame's one.
@@ -208,12 +223,24 @@ describe('an emitter that goes on out of view', () => {
     });
 
     it("has the particles of the way with 'pauseAndCatchUp', none of them faster for it", () => {
-        const {ps, before} = outAndBack('pauseAndCatchUp');
+        const ps = system({...steady, cullingMode: 'pauseAndCatchUp'});
+        const before = outAndBack(ps);
         // Sixty for the second, and ten a unit for its ten units.
         expect(ps.particleNum).toBeGreaterThan(before + 155);
         expect(ps.particleNum).toBeLessThan(before + 170);
         go(ps.emitter, 1);
         expect(fastest(ps)).toBeCloseTo(SPEED, 3);
+    });
+
+    it.each<['pause' | 'pauseAndCatchUp', number]>([
+        ['pause', 0],
+        ['pauseAndCatchUp', 10 * PER_UNIT],
+    ])("has what its particles lay along the way treated alike with '%s'", (cullingMode, missed) => {
+        const smoke = system({behaviors: []});
+        const before = outAndBack(smoking(smoke, {cullingMode}), smoke);
+        expect(smoke.particleNum - before).toBeGreaterThanOrEqual(missed);
+        // And those of the frame it is back in.
+        expect(smoke.particleNum - before).toBeLessThanOrEqual(missed + 3);
     });
 });
 

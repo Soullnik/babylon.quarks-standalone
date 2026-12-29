@@ -1312,14 +1312,15 @@ export class ParticleSystem implements IParticleSystem {
      * Multiplier on the time this system is advanced by (Unity's Simulation
      * Speed): 2 runs the effect twice as fast, 0 freezes it without pausing the
      * renderer. 1 by default; saved in the effect JSON only when it differs. A
-     * negative or NaN speed is read as 0, and the clock does not run backwards.
+     * negative or NaN speed is read as 0, and the clock does not run backwards. From 0 the system
+     * goes on as after a {@link pause}: from where its emitter is by then.
      */
     get playbackSpeed(): number {
         return this.playbackSpeedValue;
     }
 
     set playbackSpeed(speed: number) {
-        this.playbackSpeedValue = speed > 0 && speed < Infinity ? speed : 0;
+        this.runAt(speed > 0 && speed < Infinity ? speed : 0, this.timeDilationValue);
     }
 
     private playbackSpeedValue = 1;
@@ -1329,18 +1330,27 @@ export class ParticleSystem implements IParticleSystem {
      * timeline, a slow-motion moment or a game's pause menu sets on a system it plays, like
      * Unreal's Custom Time Dilation or Unity's `VisualEffect.playRate`. The system runs at
      * `playbackSpeed * timeDilation`. 1 by default; never saved, cloned or loaded. A negative,
-     * NaN or infinite value is read as 0. A `QuarksPrefab` sets it to its `timeScale` on the systems of
-     * its tracks.
+     * NaN or infinite value is read as 0, which freezes the system as a {@link playbackSpeed} of 0
+     * does. A `QuarksPrefab` sets it to its `timeScale` on the systems of its tracks.
      */
     get timeDilation(): number {
         return this.timeDilationValue;
     }
 
     set timeDilation(dilation: number) {
-        this.timeDilationValue = dilation > 0 && dilation < Infinity ? dilation : 0;
+        this.runAt(this.playbackSpeedValue, dilation > 0 && dilation < Infinity ? dilation : 0);
     }
 
     private timeDilationValue = 1;
+
+    private runAt(playbackSpeed: number, timeDilation: number): void {
+        const stoodStill = this.playbackSpeedValue * this.timeDilationValue === 0;
+        this.playbackSpeedValue = playbackSpeed;
+        this.timeDilationValue = timeDilation;
+        if (stoodStill && playbackSpeed * timeDilation > 0) {
+            this.forgetWay();
+        }
+    }
 
     /**
      * Runtime multiplier on how many particles the system emits: bursts,
@@ -1766,11 +1776,16 @@ export class ParticleSystem implements IParticleSystem {
      * none inherits its speed. The speed known last holds until a frame has measured the next.
      */
     private forgetWay(): void {
-        this.motion.forget();
-        this.previousEmitterPos = undefined;
+        this.forgetMotion();
         this.emissionState.previousWorldPos = undefined;
         this.plays?.forEach((emission) => emission.forgetWay());
         this.forgetSubEmitterWay();
+    }
+
+    /** {@link forgetWay} but for the particles owed to the way. */
+    private forgetMotion(): void {
+        this.motion.forget();
+        this.previousEmitterPos = undefined;
     }
 
     /** Has the sub emissions, those of `play` or all, take their parents for placed as the emitter was. */
@@ -1821,6 +1836,9 @@ export class ParticleSystem implements IParticleSystem {
         }
         for (let i = 0; i < this.particleNum; i++) {
             (this.particles[i] as TrailParticle).resetHistory();
+        }
+        for (const particle of this.spawner.allHeld()) {
+            (particle as TrailParticle).resetHistory();
         }
     }
 
@@ -2163,7 +2181,11 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Emits no more for the play of `emission`, which is over. @internal */
     _removePlay(emission: PlayEmission): void {
-        this.spawner.letGo(emission.play!);
+        const play = emission.play!;
+        if (this._heldOf(play) !== undefined) {
+            this.forSubEmitters((behavior) => behavior._endEmissions(play));
+            this.spawner.letGo(play);
+        }
         this.takeOff(emission);
     }
 
@@ -2179,15 +2201,15 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     /**
-     * Has the play of `emission` stand still while its node is disabled: takes its particles and the
-     * sub emissions they run out of the system as they are, until {@link _wakePlay}. @internal
+     * Has the plays of `emissions` stand still while their nodes are disabled: takes their particles
+     * and the sub emissions these run out of the system as they are, until {@link _wakePlay}. @internal
      */
-    _holdPlay(emission: PlayEmission): void {
-        const play = emission.play!;
-        this.takeOff(emission);
-        this.spawner.hold(play, this.behaviorPlan.behaviors);
+    _holdPlays(emissions: readonly PlayEmission[]): void {
+        const plays = new Set(emissions.map(({play}) => play!));
+        emissions.forEach((emission) => this.takeOff(emission));
+        this.spawner.hold(plays, this.behaviorPlan.behaviors);
         this.bounds.valid = false;
-        this.forSubEmitters((behavior) => behavior._hold(play));
+        this.forSubEmitters((behavior) => behavior._hold(plays));
     }
 
     /**
@@ -2207,9 +2229,14 @@ export class ParticleSystem implements IParticleSystem {
         this.forgetSubEmitterWay(play);
     }
 
-    /** The particles that {@link _holdPlay} took out for `play`; undefined for one that does not stand still. @internal */
+    /** The particles that {@link _holdPlays} took out for `play`; undefined for one that does not stand still. @internal */
     _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined {
         return this.spawner.heldOf(play);
+    }
+
+    /** How many particles {@link _holdPlays} took out, which {@link particleNum} leaves out. @internal */
+    get _heldNum(): number {
+        return this.spawner.heldCount;
     }
 
     /** Removes the particles and the running sub emissions of `play`, as {@link clear} does all. @internal */
@@ -2334,11 +2361,11 @@ export class ParticleSystem implements IParticleSystem {
             // Out of every camera's view. A paused system holds its particles
             // where they are; a catching-up one also remembers the time it missed,
             // and the way, which is owed its particles.
-            const {previousWorldPos} = this.emissionState;
-            this.forgetWay();
             if (this.cullingMode === 'pauseAndCatchUp') {
                 this.clock.deferCatchUp(delta);
-                this.emissionState.previousWorldPos = previousWorldPos;
+                this.forgetMotion();
+            } else {
+                this.forgetWay();
             }
             return;
         }
