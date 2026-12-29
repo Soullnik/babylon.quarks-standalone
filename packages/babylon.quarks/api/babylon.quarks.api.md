@@ -2318,6 +2318,8 @@ export class ParticleSystem implements IParticleSystem {
     isFinished(): boolean;
     // @internal
     get _isShared(): boolean;
+    // @internal
+    _lastWorldBounds(min: Vector3Like, max: Vector3Like): boolean;
     get layers(): {
         mask: number;
     };
@@ -4005,6 +4007,7 @@ export class TrailParticle implements Particle {
     get customData1(): Vector4;
     get customData2(): Vector4;
     get died(): boolean;
+    _dropNewest(): void;
     dropOldest(): void;
     ensureBaseColorHistory(): void;
     ensureHistoryCapacity(capacity: number): void;
