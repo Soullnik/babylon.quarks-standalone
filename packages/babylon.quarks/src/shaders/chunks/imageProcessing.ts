@@ -68,23 +68,24 @@ fn quarksSampleTexture3D(colorTransform: texture_2d<f32>, colorTransformSampler:
 const BROKEN_2D_SAMPLE =
     'textureSample(txColorTransform,txColorTransformSampler,colorTransformInput,uniforms.colorTransformSettings.yz).rgb';
 
-const babylonFunctionsWGSL = ShaderStore.IncludesShadersStoreWGSL['imageProcessingFunctions'];
+const POLYFILLED_2D_SAMPLE =
+    'quarksSampleTexture3D(txColorTransform,txColorTransformSampler,colorTransformInput,uniforms.colorTransformSettings.yz)';
+
+function patched(babylonFunctions: string): string {
+    return babylonFunctions.includes(BROKEN_2D_SAMPLE)
+        ? SAMPLE_TEXTURE_3D_WGSL + babylonFunctions.replace(BROKEN_2D_SAMPLE, POLYFILLED_2D_SAMPLE)
+        : babylonFunctions;
+}
 
 /**
- * Whether Babylon's WGSL include still has the broken call, and so is registered patched. The
- * tests pin this for the Babylon version the library is built against, and the shader validation
- * compiles 2D colour grading in WGSL, so a Babylon release that changes the include is noticed.
- * @internal
+ * Registers the include the WGSL fragment shaders name. For `shaderProgram` to call, and not done
+ * as this module loads: in an application that esbuild splits into lazily loaded parts, Babylon's
+ * include can be evaluated after this module, although it is imported above.
  */
-export const PATCHES_IMAGE_PROCESSING_WGSL = babylonFunctionsWGSL.includes(BROKEN_2D_SAMPLE);
-
-ShaderStore.IncludesShadersStoreWGSL['quarksImageProcessingFunctions'] = PATCHES_IMAGE_PROCESSING_WGSL
-    ? SAMPLE_TEXTURE_3D_WGSL +
-      babylonFunctionsWGSL.replace(
-          BROKEN_2D_SAMPLE,
-          'quarksSampleTexture3D(txColorTransform,txColorTransformSampler,colorTransformInput,uniforms.colorTransformSettings.yz)'
-      )
-    : babylonFunctionsWGSL;
+export function registerImageProcessingInclude(): void {
+    const includes = ShaderStore.IncludesShadersStoreWGSL;
+    includes['quarksImageProcessingFunctions'] ??= patched(includes['imageProcessingFunctions']);
+}
 
 /** Fragment-side declaration, with the colour space's (`colorSpace.ts`), GLSL. */
 export const imageProcessingDeclarationGLSL = /* glsl */ `

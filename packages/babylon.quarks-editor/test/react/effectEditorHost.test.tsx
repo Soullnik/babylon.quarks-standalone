@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {serializeEffect} from 'babylon.quarks';
@@ -211,6 +212,117 @@ describe('EffectEditorHost', () => {
         key({key: 'Delete'});
         expect(hasText('No effect selected.')).toBe(true);
         expect(hasText('Select an effect in the Scene to see its timeline.')).toBe(true);
+    });
+
+    it('deletes the selected system or effect with the key, and undoes it with nothing focused', () => {
+        mounted = mount(<EffectEditorHost createEngine={createEngine} />);
+        const undo = () => byTitle('Undo (Ctrl+Z)');
+        click(byTitle('Add system to this group'));
+        expect(hasText('system 1')).toBe(true);
+
+        // The system just added is selected: the key deletes it alone.
+        key({key: 'Delete', repeat: true});
+        expect(hasText('system 1')).toBe(true);
+        key({key: 'Delete'});
+        expect(hasText('system 1')).toBe(false);
+        expect(hasText('Scene · 1')).toBe(true);
+        // The one left is what the effect plays, so it stays.
+        key({key: 'Delete'});
+        expect(hasText('has nothing else to play')).toBe(true);
+        expect(hasText('Scene · 1')).toBe(true);
+        key({key: 'z', ctrlKey: true});
+        expect(hasText('system 1')).toBe(true);
+
+        // With the effect's own row selected, the effect goes, and the button brings it back.
+        click(byTitle(/Ctrl\+click toggles visibility/));
+        key({key: 'Delete'});
+        expect(hasText('The scene is empty')).toBe(true);
+        expect(hasText('Ctrl+Z brings it back')).toBe(true);
+        expect(undo()).toHaveProperty('disabled', false);
+        click(undo());
+        expect(hasText('Scene · 1')).toBe(true);
+        expect(hasText('system 1')).toBe(true);
+        click(byTitle('Redo (Ctrl+Shift+Z)'));
+        expect(hasText('The scene is empty')).toBe(true);
+        key({key: 'z', ctrlKey: true});
+
+        // The button on a system's row deletes that system, selected or not.
+        const remove = () => document.body.querySelectorAll('[title^="Remove system, with everything under it"]');
+        expect(remove()).toHaveLength(2);
+        click(remove()[1]);
+        expect(hasText('system 1')).toBe(false);
+        expect(remove()).toHaveLength(0);
+    });
+
+    it('leaves the scene alone while a menu or a dialog is open', () => {
+        mounted = mount(<EffectEditorHost createEngine={createEngine} />);
+        const row = byTitle(/Ctrl\+click toggles visibility/);
+        contextMenu(row);
+        expect(document.body.querySelector('[role=menu]')).not.toBeNull();
+        key({key: 'Delete'});
+        expect(hasText('Scene · 1')).toBe(true);
+        key({key: 'Escape'});
+        expect(document.body.querySelector('[role=menu]')).toBeNull();
+
+        click(byTitle('Add system to this group'));
+        click(byTitle('Rename'));
+        const dialog = document.body.querySelector('[role=dialog]')!;
+        key({key: 'Delete'}, dialog.querySelector('button')!);
+        expect(hasText('system 1')).toBe(true);
+        click(buttonText('Cancel'));
+        key({key: 'Delete'});
+        expect(hasText('system 1')).toBe(false);
+    });
+
+    it('forgets a ticked row that was deleted, and shows a system hidden before an undo as hidden', () => {
+        mounted = mount(<EffectEditorHost createEngine={createEngine} />);
+        const all = (title: string) => Array.from(document.body.querySelectorAll(`[title="${title}"]`));
+        click(byTitle('Add system to this group'));
+        for (const box of all('Select for grouping')) click(box);
+        expect(hasText('Group (2)')).toBe(true);
+        key({key: 'Delete'});
+        expect(hasText('Group (')).toBe(false);
+
+        key({key: 'z', ctrlKey: true});
+        expect(hasText('Group (')).toBe(false);
+        const eyes = () => all('Hide in viewport').length + ' shown, ' + all('Show in viewport').length + ' hidden';
+        expect(eyes()).toBe('2 shown, 0 hidden');
+        click(all('Hide in viewport')[1]);
+        expect(eyes()).toBe('1 shown, 1 hidden');
+        key({key: 'Delete'});
+        key({key: 'z', ctrlKey: true});
+        expect(eyes()).toBe('1 shown, 1 hidden');
+    });
+
+    it('keeps the focus in a widget over an undo, and takes it from a field', () => {
+        mounted = mount(<EffectEditorHost createEngine={createEngine} />);
+        const widget = document.createElement('div');
+        widget.tabIndex = -1;
+        mounted.container.append(widget);
+        widget.focus();
+        key({key: 'z', ctrlKey: true}, widget);
+        expect(document.activeElement).toBe(widget);
+        const field = document.body.querySelector<HTMLInputElement>('input[type=number]')!;
+        field.focus();
+        key({key: 'z', ctrlKey: true}, field);
+        expect(document.activeElement).toBe(document.body);
+    });
+
+    it('says when an exported effect cannot hold the image of a texture', () => {
+        const onSave = jest.fn();
+        let handle: EffectEditorHostHandle | null = null;
+        mounted = mount(<EffectEditorHost createEngine={createEngine} onSave={onSave} onReady={(h) => (handle = h)} />);
+        click(buttonText('Save'));
+        expect(hasText('it is written without its image')).toBe(false);
+        const {system} = handle!.binding;
+        const picked = new Texture(null, system.emitter.getScene());
+        picked.name = 'my picture';
+        picked.url = 'blob:http://localhost/1b2c';
+        system.texture = picked;
+        click(buttonText('Save'));
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect(hasText('Texture "my picture"')).toBe(true);
+        expect(hasText('it is written without its image')).toBe(true);
     });
 
     it('saves a project scene, guards unsaved changes and asks before leaving', async () => {

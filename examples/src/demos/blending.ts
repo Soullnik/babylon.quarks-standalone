@@ -249,7 +249,7 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                         new FrameOverLife(
                             curve([
                                 [0, 0],
-                                [1, 15.99],
+                                [1, 16],
                             ])
                         )
                     );
@@ -309,7 +309,7 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                     new FrameOverLife(
                         curve([
                             [0, 0],
-                            [1, 15.99],
+                            [1, 16],
                         ])
                     )
                 );
@@ -513,7 +513,7 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                     new FrameOverLife(
                         curve([
                             [0, 0],
-                            [1, 15.99],
+                            [1, 16],
                         ])
                     )
                 );

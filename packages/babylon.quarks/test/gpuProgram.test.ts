@@ -13,8 +13,10 @@ import {
     ConstantColor,
     EmitterMode,
     EulerGenerator,
+    FrameOverLife,
     Gradient,
     IntervalValue,
+    type IParticleSystem,
     Noise,
     OrbitOverLife,
     PointEmitter,
@@ -449,6 +451,26 @@ fn step(age: f32) -> f32 {
     });
 });
 
+describe('the interpreter these tests run WGSL in', () => {
+    const compile = (condition: string) => () =>
+        new WgslModule(`fn f(a: f32, b: f32, c: f32) -> f32 { return select(0.0, 1.0, ${condition}); }`);
+
+    it.each(['select(a < b, c > b, a < c)', 'select(a < b, c >= b, a < c)', 'select(a < (b + c), c > b, a < c)'])(
+        'refuses comparisons that a browser reads as a template list: %s',
+        (condition) => expect(compile(condition)).toThrow('parsed as a template list')
+    );
+
+    it.each([
+        'select(a < b, b < c, a < c)',
+        'select((a < b), c > b, a < c)',
+        'select(1.0 < b, c > b, a < c)',
+        'select(a <= b, c > b, a < c)',
+        'a < b && c > b',
+        '(a < b) == (c > b)',
+        'bitcast<f32>(bitcast<u32>(a)) > b',
+    ])('takes those it does not: %s', (condition) => expect(compile(condition)).not.toThrow());
+});
+
 describe('the WGSL library', () => {
     /** Names of the functions a source defines, in order. */
     const defined = (source: string) => [...source.matchAll(/^fn (\w+)\(/gm)].map(([, name]) => name);
@@ -483,6 +505,80 @@ describe('the WGSL library', () => {
         expect(noise).not.toContain('rand');
         // Reading it throws for a function called before it is there.
         expect(() => library('noise4( noise2( rotate(')).not.toThrow();
+    });
+
+    it('brings a frame among those of a part as the CPU does', () => {
+        const module = library('wrapFrame(');
+        const particle = Object.assign(new SpriteParticle(), {life: Infinity});
+        for (const count of [1, 5, 7, 16]) {
+            const behavior = new FrameOverLife(constant(0), {fps: 1, frameCount: count});
+            for (let whole = -2 * count; whole <= 9 * count; whole++) {
+                // On a frame, on the way to the next, and short of it by a rounding or by more.
+                for (const off of [0, 0.5, -1e-5, -0.0009, -0.0011]) {
+                    const frame = Math.fround(whole + off);
+                    const [wrapped] = module.call('wrapFrame', frame, count);
+                    expect(wrapped).toBeCloseTo(behavior.frameAt(particle, frame, 0), 4);
+                    expect(wrapped < count).toBe(true);
+                }
+                // Right between the two it is one or the other, but never one before the first.
+                for (let i = -8; i <= 8; i++) {
+                    const [wrapped] = module.call('wrapFrame', Math.fround(whole - 0.001 + i * 2 ** -19), count);
+                    expect(wrapped >= 0 && wrapped < count).toBe(true);
+                }
+            }
+        }
+    });
+
+    it('gives a frame the step to the one it fades into as the CPU does', () => {
+        const module = library('stepTile(');
+        const sheet = {uTileCount: 4, vTileCount: 4} as IParticleSystem;
+        // One that lives to see any frames start over.
+        const particles = [Object.assign(new SpriteParticle(), {life: Infinity})];
+        const given = new Set<string>();
+        for (const rowLength of [0, 4]) {
+            for (const frameCount of [0, 1, 3, 4, 20]) {
+                for (const loop of [true, false]) {
+                    for (const first of [-1.5, 0, 0.5, 2, 2.9995, 14]) {
+                        const options = {rowLength, rowCount: 4, row: 2, fps: 10, frameCount, loop};
+                        const behavior = new FrameOverLife(constant(first), options);
+                        const {frames, held} = behavior._tileLoop(sheet);
+                        const row = rowLength * options.row;
+                        const start = Math.floor(first + 0.001);
+                        // Two frames about the first and about the end, by quarters.
+                        for (let i = 0; i < 32; i++) {
+                            const frame = start + (i < 16 ? 0 : Math.min(frames, 20)) + ((i % 16) - 8) / 4;
+                            if (rowLength > 0 && (frame < 0 || frame >= rowLength)) {
+                                continue;
+                            }
+                            const tiles = Float32Array.of(row + frame, 1);
+                            behavior._writeTileSteps(tiles, 0, particles, 1, sheet);
+                            // Infinity goes up as the largest number.
+                            const loops = [Math.min(frames, 3.4e38), held ? 1 : 0];
+                            const [tile, step] = module.call('stepTile', frame, start, loops, rowLength);
+                            expectNear([row + tile, step], [...tiles], 1e-6);
+                            given.add([frame === tile, Math.sign(step - 0.5), step === 0].join());
+                        }
+                    }
+                }
+            }
+        }
+        // A rounding below the first, the last frame all but over, and not the cell after it; one
+        // below the frame before, that frame; and from there on, left alone.
+        const cycles = new FrameOverLife(curve(0, 2, 4, 5), {frameCount: 5, cycles: 2});
+        for (const frame of [-1e-8, -1, -1.0004, -1.5]) {
+            const below = Float32Array.of(frame, 1);
+            cycles._writeTileSteps(below, 0, particles, 1, sheet);
+            expectNear([...module.call('stepTile', frame, 0, [5, 0], 0)], [...below], 1e-6);
+        }
+        // Left as it is or brought in, on to the next, back to an earlier one or to none.
+        expect([...given].sort()).toEqual([
+            'false,-1,false',
+            'false,-1,true',
+            'false,1,false',
+            'true,-1,false',
+            'true,-1,true',
+            'true,1,false',
+        ]);
     });
 
     it('reads a curve and a gradient as the CPU does', () => {
@@ -1156,7 +1252,7 @@ describe('the steps a dispatch runs', () => {
                 startSize: constant(0.01),
                 shape: new ConeEmitter({radius: 0, angle: 0}),
                 behaviors: [
-                    new ApplyCollision(undefined, 1, {planes: [wall], lifetimeLoss: 1}),
+                    new ApplyCollision(undefined, 0, {planes: [wall], lifetimeLoss: 1}),
                     new ApplyForce(v(0, 60, 0), constant(1)),
                 ],
             })
@@ -1165,7 +1261,8 @@ describe('the steps a dispatch runs', () => {
         kernels.newborns(1, matrix).step(30).dispatch();
         const {life, position} = kernels.particle(0);
         expect(life[0]).toBe(0);
-        expect(position[0]).toBeLessThan(1.21);
+        // The wall, less the radius.
+        expect(position[0]).toBeCloseTo(1.095, 5);
     });
 
     it('write back what they change of a particle, and nothing that stays for its life', () => {

@@ -157,12 +157,17 @@ export class SimulationHost {
         system._emitUnseen();
     }
 
-    /** What {@link beginFrame} does for a paused system: only kernels that failed concern it. */
-    whilePaused(): void {
+    /**
+     * Goes on on the CPU if the kernels have failed, and tells whether it does: all that
+     * {@link beginFrame} has to see to for a paused system, or for one that was just warmed up.
+     */
+    leaveFailed(): boolean {
         const simulation = this.simulation && this.current();
-        if (simulation?.poll() === 'failed') {
-            this.fallBack(simulation);
+        if (simulation?.poll() !== 'failed') {
+            return false;
         }
+        this.fallBack(simulation);
+        return true;
     }
 
     /**
@@ -345,7 +350,7 @@ export class SimulationHost {
         system.particles.forEach(leavePlay);
         system.liveCount = 0;
         system.particles.length = 0;
-        system.bounds.valid = false;
+        system.bounds.forget();
         system._renderer?._simulationMoved(system);
     }
 }

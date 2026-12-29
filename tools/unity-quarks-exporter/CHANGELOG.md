@@ -4,7 +4,7 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
-## [1.5.0] — 2026-12-28
+## [1.5.0] — 2026-12-29
 
 ### Changed
 

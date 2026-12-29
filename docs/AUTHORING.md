@@ -25,7 +25,8 @@ of sites you have not opened for seven days. Export the effects you want to keep
 
 - **Left, the hierarchy.** The project's effects and, under each, its particle systems. The eye
   shows or hides one; **New effect** adds another. An effect can hold several systems, such as
-  flames, sparks and smoke, which play together and load as one file.
+  flames, sparks and smoke, which play together and load as one file. Delete removes what is
+  selected, a system or the whole effect, and undo brings it back.
 - **Centre, the viewport.** The effect plays here. Drag to orbit, scroll to zoom. The buttons on
   the right pick the gizmo that moves, rotates or scales the effect, and show or hide the emitter
   shapes. Along its bottom edge: play and pause (Space), step one frame, restart, playback speed,
@@ -147,7 +148,7 @@ your app loads.
 ### Textures in the file
 
 The file names each texture by the URL the editor loaded it from. Preset textures have paths such as
-`textures/particle_default.png`, relative to the effect file, and the loader looks for them next to
+`textures/base/glow.png`, relative to the effect file, and the loader looks for them next to
 it. Copy the textures your effect uses from the editor's
 [textures folder](../examples/public/textures) into your app, at the same path next to the JSON. A
 texture you picked by URL keeps that URL. A texture you loaded from a file is embedded in the JSON,
@@ -166,7 +167,8 @@ public/
   effects/
     campfire.json
     textures/
-      particle_default.png
+      base/
+        glow.png
 ```
 
 Then load it with `QuarksLoader`, add it to a `BatchedRenderer` and play it:
@@ -201,8 +203,34 @@ For soft particles, give the renderer the depth of the camera that draws them:
 in Unity with a camera that has no depth texture.
 
 `load` returns a `TransformNode`: move, rotate, scale or parent it like any node to place the fire.
-One `BatchedRenderer` per scene draws every effect you add to it, batching systems that share a
-material into one draw call.
+One `BatchedRenderer` per scene draws every effect you add to it, and systems that share a material
+together.
+
+If the scene has water, glass or another transparent mesh, set its `alphaIndex` to 0. Babylon draws
+such a mesh after the particles otherwise, and so over them, those in front of it too. The mesh is then
+sorted with the systems whose **Render order** is 0; a layer with a higher one is drawn over the glass
+even from behind it.
+
+### Many effects at once
+
+An effect that plays in many places costs more for its draw calls than for its particles. Systems
+that share a texture, a blend mode and the other renderer settings are drawn in one call, but
+transparent ones are also drawn from the farthest to the nearest, as in Unity. Where torches of smoke,
+flames and sparks stand behind one another, the smoke of a near one comes after the sparks of a far
+one, and every change of material is a call of its own.
+
+Two choices in the editor keep the calls few:
+
+- **Render order**, in the Renderer module: give each layer of the effect a number of its own, from the
+  back to the front: glow 0, smoke 1, flames 2, sparks 3. A layer with a higher number is drawn over
+  one with a lower number whatever the distance, so all the smoke of all the torches is drawn at once,
+  then all the flames. The smoke of a near torch then no longer covers the flames of a far one, which
+  you do not see where the layers are additive.
+- **Off screen**, in the Main module: *Pause* stops a system while no camera sees it.
+
+In code, `SharedEffect` plays one copy of the effect in all the places, and `EffectPool` keeps copies
+of a one-shot effect ready: the package README has [recipes](../packages/babylon.quarks/README.md#recipes)
+for both, and [what they save](../packages/babylon.quarks/README.md#many-systems-few-draw-calls).
 
 ### Warming up shaders
 
@@ -228,7 +256,9 @@ batchRenderer.onProgramCompiledObservable.add((info) => {
 });
 ```
 
-On WebGPU `warmUp` compiles the shaders; the render pipeline is still made by the first draw.
+On WebGPU `warmUp` compiles the shaders; the render pipeline is still made by the first draw. The
+compute shaders of systems simulated on the GPU are compiled whole, in the background: without a
+warm-up, the first burst of a new kind has the page wait for them, for up to a few tenths of a second.
 
 A warm-up covers the settings the effects and the scene have when it runs. Change a system's
 texture, blending, render mode or soft particles, or the scene's depth texture or image

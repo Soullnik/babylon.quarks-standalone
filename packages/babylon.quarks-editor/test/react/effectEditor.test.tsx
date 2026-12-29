@@ -5,7 +5,7 @@ import {EffectBinding} from '../../src/core/binding';
 import {createChildSystem} from '../../src/core/systems';
 import {EffectEditor} from '../../src/react/EffectEditor';
 import {makeSystem, useScene} from '../helpers';
-import {click, controlsOf, hasRow, moduleTitles, mount, Mounted, openModule, rowOf, type} from './dom';
+import {click, controlsOf, hasRow, moduleTitles, moduleToggle, mount, Mounted, openModule, rowOf, type} from './dom';
 
 const MODULES = [
     'Main',
@@ -95,6 +95,33 @@ describe('EffectEditor', () => {
         expect(system.prewarmTime).toBe(0.5);
         type(controlsOf(rowOf(container, 'Warm-up time'))[0], '-2');
         expect(system.prewarmTime).toBe(0);
+    });
+
+    it('switching Sub Emitters off takes the spawned system out with what is under it', () => {
+        const main = makeSystem(scene.get());
+        const binding = new EffectBinding(main);
+        mounted = mount(
+            <EffectEditor
+                binding={binding}
+                selectedSystem={main}
+                gizmoTargetNode={main.emitter}
+                gizmoTargetLabel="Emitter"
+            />
+        );
+        const toggle = () => moduleToggle(openModule(mounted!.container, 'Sub Emitters'));
+        click(toggle());
+        expect(main.behaviors.map((behavior) => behavior.type)).toContain('EmitSubParticleSystem');
+        const [sub] = binding.subSystems;
+        const under = createChildSystem(sub);
+        binding.addSubSystem(under);
+
+        const before = jest.fn();
+        binding.onBeforeChange = before;
+        click(toggle());
+        expect(before).toHaveBeenCalledTimes(1);
+        expect(main.behaviors.map((behavior) => behavior.type)).not.toContain('EmitSubParticleSystem');
+        expect(binding.subSystems).toEqual([]);
+        expect([main, sub, under].map((system) => system.isDisposed)).toEqual([false, true, true]);
     });
 
     it('edits a selected sub-system through the root binding and re-renders on its changes', () => {

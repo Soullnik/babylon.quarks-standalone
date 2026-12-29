@@ -56,12 +56,15 @@ export interface EditorSession {
     readonly assets: EffectAsset[];
     readonly binding: EffectBinding | null;
     readonly camera: ArcRotateCamera;
+    readonly canRedo: boolean;
+    readonly canUndo: boolean;
     clearDropPreview(): void;
     closePrefab(): void;
     createDefault(): void;
     deleteAssets(payload: AssetDragPayload): void;
     deleteEntry(entry: SceneEntry): void;
     deleteFocused(): boolean;
+    deleteSelection(): boolean;
     dispose(): void;
     readonly engine: AbstractEngine;
     focusEntry(entry: SceneEntry | null, moveCamera?: boolean): void;
@@ -150,7 +153,7 @@ export class EffectBinding {
     constructor(system: ParticleSystem, subSystems?: ParticleSystem[], root?: TransformNode);
     addSubSystem(sub: ParticleSystem): void;
     apply(mutate: (system: ParticleSystem) => void): void;
-    exportJSON(name?: string): string;
+    exportJSON(name?: string, onWarning?: (message: string) => void): string;
     getRevision(): number;
     getTree(): EffectTreeNode;
     markChanged(): void;
@@ -200,7 +203,9 @@ export interface EffectTreeNode {
 // @public
 export interface HistoryStacks {
     redo: string[];
+    redoOrder?: number[];
     undo: string[];
+    undoOrder?: number[];
 }
 
 // @public

@@ -50,6 +50,33 @@ describe('ColorOverLength', () => {
         expect(Array.from(particle.historyBaseColors.subarray(0, 16))).toEqual(new Array(16).fill(0.5));
     });
 
+    test('scales the first sample once too', () => {
+        const particle = trail(4);
+        particle.resetHistory();
+        const half = {r: 0.5, g: 0.5, b: 0.5};
+        const behavior = new ColorOverLength(
+            new Gradient(
+                [
+                    [half, 0],
+                    [half, 1],
+                ],
+                [
+                    [0.5, 0],
+                    [0.5, 1],
+                ]
+            )
+        );
+        behavior.initialize(particle);
+        particle.color.set(1, 1, 1, 1);
+        for (let samples = 1; samples <= 3; samples++) {
+            behavior.update(particle);
+            particle.update();
+            expect(Array.from(particle.historyColors.subarray(0, samples * 4))).toEqual(
+                new Array(samples * 4).fill(0.5)
+            );
+        }
+    });
+
     test('gives the head its factor before any sample is recorded', () => {
         const particle = trail(0);
         const behavior = new ColorOverLength(

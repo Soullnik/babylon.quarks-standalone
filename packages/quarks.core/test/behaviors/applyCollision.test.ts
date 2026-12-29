@@ -94,9 +94,157 @@ describe('ApplyCollision', () => {
         new ApplyCollision(floor, 0.5).update(particle, 1 / 60);
         expect(particle.velocity.toArray()).toEqual([1, 4, 0]);
     });
+
+    describe('puts a particle that a resolver finds and the hit ends', () => {
+        /** One that the last step of 1/60 s took to `y`, along and down at 60 units a second. */
+        function hit(y: number, options: object): SpriteParticle {
+            const particle = falling(y);
+            particle.velocity.set(30, -60, 0);
+            new ApplyCollision(floor, 0.5, options).update(particle, 1 / 60);
+            return particle;
+        }
+
+        it.each([-0.01, -0.4, -0.99])('back to where it went in, from %p below', (y) => {
+            const {position} = hit(y, {lifetimeLoss: 1});
+            // Outside of the collider, by less than 1/60 of the step.
+            expect(position.y).toBeGreaterThan(0);
+            expect(position.y).toBeLessThan(1 / 60);
+            expect(position.x).toBeCloseTo((y - position.y) / 2, 5);
+        });
+
+        it('nowhere else, when it was inside before that step too', () => {
+            expect(hit(-3, {lifetimeLoss: 1}).position.toArray()).toEqual([0, -3, 0]);
+        });
+
+        it('but leaves one with life left where it is', () => {
+            expect(hit(-0.5, {lifetimeLoss: 0.4}).position.toArray()).toEqual([0, -0.5, 0]);
+        });
+
+        it('taking the way a behavior has slowed it to', () => {
+            const particle = falling(-0.2);
+            particle.velocity.set(0, -60, 0);
+            particle.speedModifier = 0.1;
+            // It came 0.1 down, so it was inside before.
+            new ApplyCollision(floor, 0.5, {lifetimeLoss: 1}).update(particle, 1 / 60);
+            expect(particle.position.y).toBeCloseTo(-0.2, 6);
+            particle.age = 1;
+            particle.speedModifier = 0.5;
+            particle.velocity.set(0, -60, 0);
+            new ApplyCollision(floor, 0.5, {lifetimeLoss: 1}).update(particle, 1 / 60);
+            expect(particle.position.y).toBeGreaterThan(0);
+            expect(particle.position.y).toBeLessThan(0.01);
+        });
+    });
 });
 
 /** A system that simulates in world space or not, its emitter placed by `matrix`. */
+describe('ApplyCollision with a resolver of the world', () => {
+    /** The floor at y = 0 in the world, which keeps what it is asked. */
+    function worldFloor(): PhysicsResolver & {asked: number[][]} {
+        const asked: number[][] = [];
+        return {
+            space: 'world',
+            asked,
+            resolve(position, normal) {
+                asked.push([position.x, position.y, position.z]);
+                return floor.resolve(position, normal);
+            },
+        };
+    }
+
+    /** Up by 3, turned a quarter about X so that its +Z is the world's down, and scaled. */
+    const frame = (x: number, y: number, z: number) =>
+        new Matrix4().compose(
+            new Vector3(0, 3, 0),
+            new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2),
+            new Vector3(x, y, z)
+        );
+    const turned = (m: Matrix4, v: Vector3): number[] => {
+        const origin = new Vector3().applyMatrix4(m);
+        return v.clone().applyMatrix4(m).sub(origin).toArray();
+    };
+    const close = (actual: number[], expected: number[]) =>
+        actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 5));
+
+    it.each([
+        ['of one size', frame(2, 2, 2)],
+        ['stretched, which skews a normal', frame(1, 4, 0.5)],
+    ])('asks in the world and bounces as in the world, in a local space %s', (_name, matrix) => {
+        const resolver = worldFloor();
+        const behavior = new ApplyCollision(resolver, 0.5);
+        const particle = new SpriteParticle();
+        particle.life = 2;
+        behavior.initialize(particle, systemAt(false, matrix));
+        // Just under the world's floor, on its way down and along.
+        particle.position.copy(new Vector3(1, -0.1, 2).applyMatrix4(matrix.clone().invert()));
+        particle.velocity
+            .set(1.5, -4, 0.5)
+            .add(new Vector3(0, 3, 0))
+            .applyMatrix4(matrix.clone().invert());
+        close(turned(matrix, particle.velocity), [1.5, -4, 0.5]);
+
+        behavior.update(particle, 1 / 60);
+        close(resolver.asked[0], [1, -0.1, 2]);
+        close(turned(matrix, particle.velocity), [1.5, 2, 0.5]);
+        // On its way out it is left alone.
+        behavior.update(particle, 1 / 60);
+        close(turned(matrix, particle.velocity), [1.5, 2, 0.5]);
+        expect(resolver.asked).toHaveLength(2);
+
+        // One that the hit ends is put back on the floor of the world.
+        behavior.lifetimeLoss = 1;
+        particle.position.copy(new Vector3(1, -0.1, 2).applyMatrix4(matrix.clone().invert()));
+        particle.velocity.copy(new Vector3(0, 3 - 24, 0).applyMatrix4(matrix.clone().invert()));
+        behavior.update(particle, 1 / 60);
+        const [x, y, z] = particle.position.clone().applyMatrix4(matrix).toArray();
+        close([x, z], [1, 2]);
+        expect(y).toBeGreaterThan(0);
+        expect(y).toBeLessThan(0.4 / 60);
+    });
+
+    it('goes by the frame of a particle that has its own', () => {
+        const resolver = worldFloor();
+        const behavior = new ApplyCollision(resolver, 1);
+        const particle = falling(0);
+        particle.parentMatrix = new Matrix4().makeTranslation(0, 7, 0);
+        behavior.initialize(particle, systemAt(false));
+        behavior.update(particle, 1 / 60);
+        expect(resolver.asked).toEqual([[0, 7, 0]]);
+        expect(particle.velocity.y).toBe(-4);
+        particle.parentMatrix.makeTranslation(0, -1, 0);
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.y).toBe(4);
+    });
+
+    it('asks for a world-space system, or none yet, where the particle is', () => {
+        for (const system of [systemAt(true, frame(2, 2, 2)), undefined]) {
+            const resolver = worldFloor();
+            const behavior = new ApplyCollision(resolver, 1);
+            const particle = falling(-1);
+            if (system) behavior.initialize(particle, system);
+            behavior.update(particle, 1 / 60);
+            expect(resolver.asked).toEqual([[0, -1, 0]]);
+            expect(particle.velocity.y).toBe(4);
+        }
+    });
+
+    it('keeps the velocity finite in a space scaled to nothing', () => {
+        const behavior = new ApplyCollision(worldFloor(), 1, {dampen: 0.5});
+        const particle = falling(-1);
+        behavior.initialize(particle, systemAt(false, new Matrix4().makeScale(1, 0, 1)));
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.toArray().every(Number.isFinite)).toBe(true);
+    });
+
+    it.each([undefined, 'simulation'] as const)('is not one of space %s, asked where the system simulates', (space) => {
+        const behavior = new ApplyCollision({...floor, space}, 1);
+        const particle = falling(-0.1);
+        behavior.initialize(particle, systemAt(false, new Matrix4().makeTranslation(0, 100, 0)));
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.y).toBe(4);
+    });
+});
+
 function systemAt(worldSpace: boolean, matrix = new Matrix4()): IParticleSystem {
     return {worldSpace, emitter: {matrixWorld: matrix}} as unknown as IParticleSystem;
 }
@@ -134,6 +282,74 @@ describe('ApplyCollision planes', () => {
         behavior.frameUpdate(1 / 30);
         behavior.update(particle, 1 / 30);
         expect(particle.velocity.y).toBeCloseTo(2, 6);
+    });
+
+    describe('ends a particle where it touches the plane', () => {
+        const DELTA = 0.1;
+        /** A particle of radius 0.5 at height `y` that moves by (0.1, -0.4) a step, after one step of the behavior. */
+        function hit(y: number, options: object, age = 1): SpriteParticle {
+            const particle = falling(y);
+            particle.age = age;
+            const behavior = new ApplyCollision(undefined, 0.5, {
+                planes: [{position: {x: 0, y: 0, z: 0}, normal: {x: 0, y: 1, z: 0}}],
+                ...options,
+            });
+            behavior.update(particle, DELTA);
+            return particle;
+        }
+
+        it.each([
+            ['with all its life lost', {lifetimeLoss: 1}, 1],
+            ['with the rest of it lost', {lifetimeLoss: 0.5}, 1],
+            ['with less than a step of it left', {lifetimeLoss: 0.5}, 0.95],
+        ])('%s', (_name, options, age) => {
+            // Half way from 0.7 to 0.3.
+            const {position, died} = hit(0.7, options, age);
+            expect(position.x).toBeCloseTo(0.05, 6);
+            expect(position.y).toBeCloseTo(0.5, 6);
+            // So that it does not go on from there.
+            expect(died).toBe(true);
+        });
+
+        it('or is put on, from behind it', () => {
+            expect(hit(0.2, {lifetimeLoss: 1}).position.toArray()).toEqual([0, 0.5, 0]);
+        });
+
+        it('but one with life left goes on from where it is', () => {
+            expect(hit(0.75, {lifetimeLoss: 0.4}).position.toArray()).toEqual([0, 0.75, 0]);
+            // It dies of age in this step, not of the hit.
+            expect(hit(0.75, {}, 1.95).position.toArray()).toEqual([0, 0.75, 0]);
+        });
+
+        describe('or the first of two that it meets in the step', () => {
+            const floor = {position: {x: 0, y: 0, z: 0}, normal: {x: 0, y: 1, z: 0}};
+            /** Meets the particle of radius 0.5 where its centre is at `x`. */
+            const wall = (x: number) => ({position: {x: x + 0.5, y: 0, z: 0}, normal: {x: -1, y: 0, z: 0}});
+
+            it.each([
+                ['the floor', 0.08, [0.05, 0.5]],
+                ['a wall', 0.025, [0.025, 0.6]],
+                // Against it already, or some way into it, having grown say.
+                ['a wall it is at', 0, [0, 0.7]],
+                ['a wall it is behind', -0.1, [0, 0.7]],
+            ])('%s, whichever is listed first', (_name, x, place) => {
+                for (const planes of [
+                    [floor, wall(x)],
+                    [wall(x), floor],
+                ]) {
+                    const {age, position} = hit(0.7, {lifetimeLoss: 1, planes});
+                    // The other one costs it nothing.
+                    expect(age).toBe(3);
+                    if (x < 0 && planes[1] === floor) {
+                        // Found behind the wall, it is put back on it.
+                        expect(position.x).toBeCloseTo(x, 6);
+                    } else {
+                        expect(position.x).toBeCloseTo(place[0], 6);
+                    }
+                    expect(position.y).toBeCloseTo(place[1], 6);
+                }
+            });
+        });
     });
 
     it('takes the planes with the emitter in a world-space system', () => {

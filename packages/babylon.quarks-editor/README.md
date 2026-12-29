@@ -72,7 +72,9 @@ an opinion on your CDN, asset pipeline, or loader (`@babylonjs/loaders`, your ow
 
 - `resolveTexture(url) => Texture | null | undefined` — turns a picked URL or `data:` URI (from
   "Custom URL…" / "Load from file…" in the Renderer module) into the Babylon `Texture` assigned as
-  `system.texture`. Return `null` or `undefined` to leave the texture unset.
+  `system.texture`. Return `null` or `undefined` to leave the texture unset. Saved files and undo
+  keep a texture's URL only, so give it an `https:`, relative or `data:` one. For a texture of a
+  `blob:` URL or one drawn in code, `await ensurePortableTextureUrl(texture)` makes that.
 - `resolveGeometry(file) => Promise<GeometryData>` — turns a picked file (from "Load from file…"
   in the Mesh render mode's geometry dropdown) into vertex buffers: `{positions, indices?, uvs?,
 uvs2?, normals?, colors?}` (typed arrays or plain number arrays; `uvs2` is the second UV set textures on

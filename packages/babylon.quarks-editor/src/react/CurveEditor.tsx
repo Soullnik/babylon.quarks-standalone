@@ -1,5 +1,6 @@
 import {useRef, useState} from 'react';
 import {CurvePiece, mergePieces, sampleCurve, splitPieces} from '../core/values.js';
+import {takeDeleteKey} from './keyboard.js';
 import {inputStyle, theme} from './theme.js';
 
 const WIDTH = 218;
@@ -15,7 +16,7 @@ interface PointRef {
 /**
  * Multi-segment piecewise-bezier curve editor. Drag keys/handles vertically,
  * drag inner keys horizontally, double-click the curve to add a key, double-click
- * a key to remove it (Unity-like).
+ * a key, or press Delete with it selected, to remove it (Unity-like).
  */
 export function CurveEditor(props: {
     pieces: CurvePiece[];
@@ -92,19 +93,32 @@ export function CurveEditor(props: {
         ? points.find((pt) => pt.ref.piece === selected.piece && pt.ref.idx === selected.idx)
         : null;
 
+    /** The ends of the curve and the handles stay. */
+    const canRemove = ({piece, idx}: PointRef) => idx === 0 && piece > 0;
+    const remove = (ref: PointRef | undefined) => {
+        if (ref && canRemove(ref)) {
+            drag.current = null;
+            setSelected(null);
+            props.onChange(mergePieces(pieces, ref.piece));
+        }
+    };
+
     return (
-        <div>
+        <div onKeyDown={(e) => takeDeleteKey(e, () => remove(selectedPoint?.ref))}>
             <svg
                 ref={svgRef}
                 width={WIDTH}
                 height={HEIGHT}
+                tabIndex={-1}
                 style={{
                     background: 'rgba(5, 8, 18, 0.85)',
                     border: `1px solid ${theme.border}`,
                     borderRadius: 8,
                     touchAction: 'none',
                     display: 'block',
+                    outline: 'none',
                 }}
+                onPointerDown={(e) => e.currentTarget.focus({preventScroll: true})}
                 onPointerMove={(e) => applyDrag(e.clientX, e.clientY)}
                 onPointerUp={(e) => {
                     drag.current = null;
@@ -138,9 +152,9 @@ export function CurveEditor(props: {
                         cy={toY(pt.y)}
                         r={pt.isKey ? 5 : 4}
                         fill={pt.isKey ? theme.curveStroke : '#28407f'}
-                        stroke={theme.curveStroke}
+                        stroke={pt === selectedPoint ? theme.text : theme.curveStroke}
                         strokeWidth={1.5}
-                        style={{cursor: pt.isKey && pt.ref.idx === 0 && pt.ref.piece > 0 ? 'move' : 'ns-resize'}}
+                        style={{cursor: canRemove(pt.ref) ? 'move' : 'ns-resize'}}
                         onPointerDown={(e) => {
                             drag.current = pt.ref;
                             setSelected(pt.ref);
@@ -148,10 +162,7 @@ export function CurveEditor(props: {
                         }}
                         onDoubleClick={(e) => {
                             e.stopPropagation();
-                            if (pt.isKey && pt.ref.idx === 0 && pt.ref.piece > 0) {
-                                setSelected(null);
-                                props.onChange(mergePieces(pieces, pt.ref.piece));
-                            }
+                            remove(pt.ref);
                         }}
                     />
                 ))}
@@ -185,6 +196,7 @@ export function CurveEditor(props: {
                         />
                         <span style={{fontSize: 10.5, color: theme.textDim}}>
                             t={Math.round(selectedPoint.x * 100) / 100}
+                            {canRemove(selectedPoint.ref) && ' · Delete: remove'}
                         </span>
                     </>
                 ) : (

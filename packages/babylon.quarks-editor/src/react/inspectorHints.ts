@@ -111,7 +111,8 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Depth write': 'Writes to the depth buffer — usually off for additive particles.',
     'Depth test': 'Whether particles are occluded by scene geometry.',
     Geometry: 'Mesh vertices used when render mode is Mesh.',
-    'Render order': 'Sort priority within the batch — higher draws on top.',
+    'Render order':
+        'Drawn after, and so over, the systems of a lower order, whatever the distance (Unity’s Order in Layer).',
     'Soft particles': 'Fades particles near intersecting geometry to reduce hard cutouts.',
     'Fade near/far': 'Distance range (near, far) for soft-particle depth fading.',
 
@@ -124,7 +125,7 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Time mode':
         'Lifetime samples the curve over each particle’s life; FPS plays frames by age from the curve’s frame.',
     FPS: 'Frames per second in FPS mode.',
-    Loop: 'In FPS mode, wrap back to the first frame of the segment, or hold the last.',
+    Loop: 'Whether the animation goes on from its last frame to its first. Off, the last frame stays. In Lifetime mode it counts at the end of the life, where the last frame then blends into the first, for a particle that the next one takes over from.',
     'Random frame': 'In FPS mode, show a random frame of the segment every tick instead of the next one.',
     'Frame count': 'Frames in the segment that plays, from the first frame; 0 means no segment.',
     'Start frame':

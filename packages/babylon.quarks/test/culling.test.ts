@@ -356,6 +356,30 @@ describe('visibility culling', () => {
         renderer.dispose();
     });
 
+    it('has a trail system whose ribbons are gone go on where its emitter is by then', () => {
+        const renderer = new BatchedRenderer('r', scene);
+        const system = oneParticle({
+            cullingMode: 'pause',
+            duration: 0.5,
+            looping: true,
+            worldSpace: true,
+            startLife: new ConstantValue(0.1),
+            renderMode: RenderMode.Trail,
+            rendererEmitterSettings: {startLength: new ConstantValue(3)},
+        });
+        renderer.addSystem(system);
+        frames(renderer, 20);
+        expect(system.particleNum).toBe(0);
+        // Both leave the place the last ribbon had, between two bursts.
+        camera.position.x = system.emitter.position.x = 1000;
+        lookAt(1000, 0, 0);
+        system.emitter.computeWorldMatrix(true);
+        frames(renderer, 13);
+        expect(system.culled).toBe(false);
+        expect(system.particleNum).toBe(1);
+        renderer.dispose();
+    });
+
     it('round-trips the culling mode through JSON only when set', () => {
         expect(makeSystem().toJSON().cullingMode).toBeUndefined();
         const json = makeSystem({cullingMode: 'pauseAndCatchUp'}).toJSON();

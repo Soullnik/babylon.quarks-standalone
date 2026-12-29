@@ -159,7 +159,8 @@
                 left: 14px;
                 bottom: 14px;
                 z-index: 20;
-                width: min(380px, calc(100% - 28px));
+                box-sizing: border-box;
+                width: min(410px, calc(100% - 28px));
                 border: 1px solid rgba(151, 172, 255, 0.2);
                 border-radius: 12px;
                 padding: 12px 14px;
@@ -225,13 +226,21 @@
             .topic-bar {
                 position: fixed;
                 top: 78px;
-                left: 50%;
-                transform: translateX(-50%);
+                left: 14px;
+                right: 14px;
                 z-index: 19;
-                max-width: calc(100% - 28px);
+                display: flex;
+                justify-content: center;
+                /* The scene beside the tabs can still be dragged. */
+                pointer-events: none;
+            }
+
+            .topic-bar[hidden] {
+                display: none;
             }
 
             .topic-bar-inner {
+                pointer-events: auto;
                 display: flex;
                 flex-wrap: wrap;
                 justify-content: center;
@@ -396,25 +405,25 @@
                     padding: 8px 10px;
                 }
 
-                .hud-center {
+                .hud-left,
+                .hud-center,
+                .hud-right {
                     flex: 1 1 100%;
-                    width: 100%;
+                    flex-wrap: wrap;
+                }
+
+                .hud-center {
                     order: 1;
                 }
 
                 .ui-title {
-                    display: none;
-                }
-
-                .ui-select {
-                    flex: 1;
-                    width: 100%;
-                    max-width: 100%;
-                }
-
-                .hud-right {
                     flex: 1 1 100%;
-                    flex-wrap: wrap;
+                    text-align: left;
+                }
+
+                #demo-select {
+                    flex: 1;
+                    max-width: 100%;
                 }
             }
         </style>

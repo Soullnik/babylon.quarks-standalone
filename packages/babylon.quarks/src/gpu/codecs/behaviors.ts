@@ -31,6 +31,7 @@ import {
     getPhysicsResolver,
     stockBehaviorType,
 } from 'quarks.core';
+import {blendsTiles} from '../../batchKey';
 import type {ParticleSystem} from '../../ParticleSystem';
 import {SIMULATION_STEP} from '../../system/SimulationClock';
 import {NOISE_PARTS, NoiseLineage} from '../gpuRandom';
@@ -445,7 +446,11 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
         'var size = p.startSize;',
         () => program.size,
         `let radius = ${response}.w * size.x;`,
+        // A particle that a plane ends meets no other, and is left where its way met the first of them.
+        'var goesOn = true;',
+        'var way = vec3f(0.0);',
     ];
+    const meets: string[] = [];
     for (let i = 0; i < count; i++) {
         const point = program.step('vec3f', (out, at) => {
             vector.copy(behavior.planes[i].position as Vector3);
@@ -466,13 +471,27 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
     let normal = ${normal};
     let into = dot(p.velocity, normal);
     let above = dot(p.position - ${point}, normal) - radius;
-    if (into < 0.0 && above + into * DT${modifier} < 0.0) {
+    if (goesOn && into < 0.0 && above + into * DT${modifier} < 0.0) {
+        way = p.velocity * (DT${modifier});
         p.velocity = (p.velocity - normal * (${response}.x * into)) * ${response}.y;
         p.age += ${response}.z * life;
         p.position -= normal * min(above, 0.0);
+        goesOn = ${response}.z <= 0.0 || p.age + 1.0 < life;
     }
 }`);
+        meets.push(`{
+        let into = dot(way, ${normal});
+        if (into < 0.0) {
+            share = min(share, max(dot(p.position - ${point}, ${normal}) - radius, 0.0) / -into);
+        }
+    }`);
     }
+    code.push(`if (!goesOn) {
+    p.age = max(p.age, life);
+    var share = 1.0;
+    ${meets.join('\n    ')}
+    p.position += way * share;
+}`);
     // A hit that costs lifetime makes the particle older for the behaviors after it.
     code.push('t = min(p.age + 1.0, life) / life;');
     program.simulate(() => code.map((part) => (typeof part === 'string' ? part : part())).join('\n'));
@@ -820,7 +839,7 @@ function sizeBySpeed(behavior: SizeBySpeed, context: CodecContext): void {
     context.program.growth = () => largestOverLife(behavior.size);
 }
 
-function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
+function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext): void {
     const {update} = program;
     const PLAYS = 1;
     const COUNTED = 2;
@@ -835,13 +854,16 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
         () =>
             (behavior.fps > 0 ? PLAYS : 0) |
             (behavior.frameCount > 0 ? COUNTED : 0) |
-            (behavior.loop ? LOOPS : 0) |
+            (behavior.fps > 0 && behavior.loop ? LOOPS : 0) |
             (behavior.random ? RANDOM : 0) |
             (behavior.startFrame !== undefined ? STARTS : 0) |
             (behavior.cycles !== 1 && behavior.cycles > 0 ? CYCLES : 0) |
             (behavior.rowLength > 0 ? ROWS : 0) |
             (behavior.randomRow ? RANDOM_ROW : 0)
     );
+    // The step from a frame's cell to the one it fades into, where that may be another than the next.
+    const steps =
+        parts(program, () => (blendsTiles(system.rendererSettings) && behavior._stepsTiles(system) ? 1 : 0)) > 0;
     const number = (read: () => number) =>
         update.frame('f32', (out, at) => {
             out[at] = read();
@@ -849,11 +871,18 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
     const frame = scalarCode(program, update, () => behavior.frame);
     const offset = used & STARTS ? scalarCode(program, update, () => behavior.startFrame!)('0.0') : '0.0';
     const frames = number(() => behavior.frameCount);
+    const loopsAtRate = used & PLAYS && used & COUNTED && used & LOOPS && !(used & RANDOM);
     const code: string[] = [];
     if (used & PLAYS) {
         // Frames a step, so that a rate the step divides lands on whole frames.
         const rate = number(() => behavior.fps * SIMULATION_STEP);
-        code.push(`tile = ${frame('t')};\nvar played = min(p.age, life) * ${rate} + ${offset};`);
+        code.push(
+            `tile = ${frame('t')};`,
+            steps ? 'let start = floor(tile + 0.001);' : '',
+            // As `FrameOverLife._startsOver`.
+            steps && loopsAtRate ? `let startsOver = life * ${rate} + ${offset} > ${frames} + 0.001;` : '',
+            `var played = min(p.age, life) * ${rate} + ${offset};`
+        );
         if (used & RANDOM && used & COUNTED) {
             code.push(
                 `tile += floor(rand(hashPair(p.seed, bitcast<u32>(i32(floor(played)))), ${update.rollNumber(behavior, 'frame')}) * ${frames});`
@@ -861,23 +890,51 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
         } else {
             if (used & COUNTED) {
                 code.push(
-                    used & LOOPS
-                        ? `played -= floor(played / ${frames}) * ${frames};`
-                        : `played = min(played, ${frames} - 1.0);`
+                    used & LOOPS ? `played = wrapFrame(played, ${frames});` : `played = min(played, ${frames} - 1.0);`
                 );
             }
             code.push('tile += played;');
         }
     } else {
         const cycles = used & CYCLES ? number(() => behavior.cycles) : '';
-        code.push(`tile = ${frame(used & CYCLES ? `select(fract(t * ${cycles}), 1.0, t >= 1.0)` : 't')};`);
+        if (used & CYCLES) {
+            code.push(`let at = select(fract(t * ${cycles}), ${number(() => behavior._cycleEnd())}, t >= 1.0);`);
+        }
+        code.push(`tile = ${frame(used & CYCLES ? 'at' : 't')};`);
         if (used & STARTS) {
             code.push(`tile += ${offset};`);
-            if (used & COUNTED) {
-                code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
-            }
+        }
+        // Where the animation begins and ends, as `FrameOverLife.frameOverLife`. A number for an
+        // infinite one: a shader may take it that there are none.
+        const last = number(() => Math.min(behavior._ends(system).last, 1e38));
+        const stays = update.frame('vec4f', (out, at) => {
+            const {lastFrom, lastTo, firstFrom, firstTo} = behavior._ends(system);
+            out[at] = Math.min(lastFrom, 1e38);
+            out[at + 1] = lastTo;
+            out[at + 2] = Math.min(firstFrom, 1e38);
+            out[at + 3] = firstTo;
+        });
+        code.push(
+            `if (t >= ${stays}.x && t <= ${stays}.y) { tile = min(tile, ${last}); }`,
+            `if (t >= ${stays}.z && t <= ${stays}.w) { tile = max(tile, 0.0); }`
+        );
+        if (used & STARTS && used & COUNTED) {
+            code.push(`tile = wrapFrame(tile, ${frames});`);
         }
     }
+    const step = (row: string) => {
+        const loop = update.frame('vec2f', (out, at) => {
+            const {frames, held} = behavior._tileLoop(system);
+            out[at] = frames;
+            out[at + 1] = held ? 1 : 0;
+        });
+        // Played once, only the row comes round, or nothing does.
+        const once = used & ROWS ? `vec2f(${row}, 0.0)` : 'vec2f(1e38, 1.0)';
+        const played = loopsAtRate ? `select(${once}, ${loop}, startsOver)` : loop;
+        return `let stepped = stepTile(tile, ${used & PLAYS ? 'start' : '0.0'}, ${played}, ${row});
+tile = stepped.x;
+tileStep = stepped.y;`;
+    };
     if (used & ROWS) {
         const length = number(() => behavior.rowLength);
         const rows = number(() => behavior.rowCount);
@@ -885,9 +942,16 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
             used & RANDOM_ROW
                 ? `min(floor(${update.keptRoll(behavior, 'row')} * ${rows}), ${rows} - 1.0)`
                 : number(() => behavior.row);
-        code.push(`tile = ${row} * ${length} + clamp(tile, 0.0, ${length} - 0.001);`);
+        const kept = `clamp(tile, 0.0, ${length} - 0.001)`;
+        code.push(
+            steps
+                ? `tile = ${kept};\n${step(length)}\ntile += ${row} * ${length};`
+                : `tile = ${row} * ${length} + ${kept};`
+        );
+    } else if (steps) {
+        code.push(step('0.0'));
     }
-    program.tile = code.join('\n');
+    program.tile = code.filter(Boolean).join('\n');
 }
 
 function customData(behavior: CustomData, {program}: CodecContext): void {

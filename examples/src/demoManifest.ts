@@ -65,6 +65,7 @@ export const demoManifest: DemoManifestEntry[] = [
             "A spiral galaxy of 300,000 stars simulated in compute shaders (simulationTarget: 'gpu'), up to a million from the panel: two streams drawn in from the rim and round the core by VelocityOverLife, wound into arms, broken up into filaments by a TurbulenceField and dissolving into a bulge of old stars, coloured over life from rim to core, with gas, dust lanes and bright stars in the same stream. Compute shaders take WebGPU (?engine=webgpu, or the button in the panel); on WebGL the same systems run on the CPU with 6,000 stars.",
         tags: ['simulationTarget', 'activeSimulationTarget', 'VelocityOverLife', 'TurbulenceField'],
         captureAt: 3,
+        engine: 'webgpu',
     },
     {
         key: 'EmitterShapeDemo',
@@ -254,8 +255,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Textures and materials',
         description:
-            'One topic at a time: a sheet played once over life, three times (cycles), at a frame rate, and once then held; a sheet of four glyphs played whole, by one row, by a random row per particle and a random frame per tick; and slow smoke frame by frame against crossfaded frames (blendTiles).',
-        tags: ['FrameOverLife', 'cycles', 'fps', 'rowLength', 'randomRow', 'blendTiles'],
+            'One topic at a time: a sheet played once over life, three times (cycles), at a frame rate, and once then held; a sheet of four glyphs played whole, by one row, by a random row per particle and a random frame per tick; slow smoke frame by frame against crossfaded frames (blendTiles), beside one row that crossfades in a loop; and a puff of smoke that plays once and ends on its last frame beside a flame that goes round, its last frame fading into the first.',
+        tags: ['FrameOverLife', 'cycles', 'fps', 'rowLength', 'randomRow', 'blendTiles', 'loop'],
         captureAt: 2,
     },
     {
@@ -412,6 +413,11 @@ export const demoManifest: DemoManifestEntry[] = [
         captureAt: 0.5,
     },
 ];
+
+/** The viewer page on `demo`, on the engine the demo is about; relative to the site's root. */
+export function demoPage(demo: DemoManifestEntry): string {
+    return `babylonDemo.html${demo.engine ? `?engine=${demo.engine}` : ''}#${demo.key}`;
+}
 
 /** `examples/public/previews/<file>.png`: the key in kebab case, without "Demo". */
 export function previewFile(key: string): string {

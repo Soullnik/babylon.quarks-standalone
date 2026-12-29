@@ -54,6 +54,11 @@ interface Resources {
     readonly device: ComputeDevice;
     /** The device's `generation` they were made in. */
     readonly generation: number;
+    /**
+     * Whether the play waits for the kernels' pipelines too, which else hold the page up at the
+     * first dispatch. One that does not go on emitting could be over by then, and not have been seen.
+     */
+    readonly waitsForPipelines: boolean;
     readonly emit: ComputeKernel;
     readonly update: ComputeKernel;
     readonly measure: ComputeKernel;
@@ -230,8 +235,11 @@ export class GpuSimulation {
         return this.resources?.instances.data;
     }
 
-    /** Whether the kernels can be dispatched; asking loads and compiles them. */
-    poll(): SimulationState {
+    /**
+     * Whether the kernels can be dispatched; asking loads and compiles them. With `ahead` their
+     * pipelines have to be made too, whatever the system; see {@link ComputeKernel.poll}.
+     */
+    poll(ahead = false): SimulationState {
         if (this.failed || this.disposed) {
             return 'failed';
         }
@@ -244,8 +252,9 @@ export class GpuSimulation {
             return 'failed';
         }
         this.checkDevice();
-        const {emit, update, copy, measure} = (this.resources ??= this.allocate(device));
-        const states = [emit.poll(), update.poll(), copy.poll(), measure.poll()];
+        const {emit, update, copy, measure, waitsForPipelines} = (this.resources ??= this.allocate(device));
+        ahead ||= waitsForPipelines;
+        const states = [emit.poll(ahead), update.poll(ahead), copy.poll(ahead), measure.poll(ahead)];
         if (states.includes('failed')) {
             this.failed = true;
             return 'failed';
@@ -458,6 +467,7 @@ export class GpuSimulation {
         const resources: Resources = {
             device,
             generation: device.generation,
+            waitsForPipelines: !this.started && this.system._refills(),
             emit: device.createKernel('quarks emit', program.emitSource, emitBindings),
             update: device.createKernel('quarks update', program.updateSource, updateBindings),
             measure: device.createKernel('quarks measure', MEASURE_SOURCE, MEASURE_BINDINGS),
@@ -555,7 +565,7 @@ export class GpuSimulation {
         this.box.fill(-Infinity);
         this.acceleration = 0;
         this.startSize = 0;
-        this.system.bounds.valid = false;
+        this.system.bounds.forget();
     }
 
     /**

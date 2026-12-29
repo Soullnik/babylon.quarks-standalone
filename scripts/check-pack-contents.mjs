@@ -1,3 +1,4 @@
+import {buildSync} from 'esbuild';
 import {execFileSync, execSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -117,10 +118,47 @@ function run(command, args, cwd) {
 }
 
 /**
+ * Builds an application with two pages that load on demand and both use the library, split by
+ * esbuild into parts, and opens each page. esbuild does not evaluate the parts in the order the
+ * modules import each other, so the library may run before the Babylon modules it imports for what
+ * they register: code of it that reads that as it loads breaks here and nowhere else.
+ */
+function assertLazyPagesOpen(consumer) {
+    const pages = ['first', 'second'];
+    for (const page of pages) {
+        writeFileSync(
+            join(consumer, `${page}.js`),
+            `import {NullEngine} from '@babylonjs/core/Engines/nullEngine.js';
+            import {Scene} from '@babylonjs/core/scene.js';
+            import {BatchedRenderer} from 'babylon.quarks';
+            export const open = () => new BatchedRenderer('${page}', new Scene(new NullEngine()));`
+        );
+    }
+    writeFileSync(
+        join(consumer, 'app.js'),
+        `const page = process.argv[2] === 'first' ? await import('./first.js') : await import('./second.js');
+        page.open();`
+    );
+    buildSync({
+        absWorkingDir: consumer,
+        entryPoints: ['app.js'],
+        bundle: true,
+        splitting: true,
+        format: 'esm',
+        outdir: 'app',
+        outExtension: {'.js': '.mjs'},
+    });
+    for (const page of pages) {
+        run(process.execPath, [join('app', 'app.mjs'), page], consumer);
+    }
+}
+
+/**
  * Packs both workspaces for real, installs the tarballs into a throwaway consumer project and
- * imports them the way consumers do: Node ESM `import`, Node CJS `require` and TypeScript with
- * node16 resolution in both module kinds. Bundlers such as Vite resolve extensionless deep
- * imports leniently and hide what breaks in Node, webpack 5 and SSR; this catches it.
+ * imports them the way consumers do: Node ESM `import`, Node CJS `require`, TypeScript with
+ * node16 resolution in both module kinds, and an application esbuild splits. Bundlers such as Vite
+ * resolve extensionless deep imports leniently and hide what breaks in Node, webpack 5 and SSR;
+ * this catches it.
  */
 function assertConsumersCanImport() {
     const consumer = mkdtempSync(join(tmpdir(), 'quarks-pack-'));
@@ -159,6 +197,7 @@ function assertConsumersCanImport() {
         } else {
             console.log(`Skipping the CommonJS require check: Node ${process.version} cannot require ES modules.`);
         }
+        assertLazyPagesOpen(consumer);
 
         const usage = `import {BatchedRenderer} from 'babylon.quarks';
 import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';

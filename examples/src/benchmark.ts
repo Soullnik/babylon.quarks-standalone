@@ -238,6 +238,7 @@ const countSelect = document.getElementById('count-select') as HTMLSelectElement
 const emittersSelect = document.getElementById('emitters-select') as HTMLSelectElement;
 const runSweepButton = document.getElementById('run-sweep') as HTMLButtonElement;
 const copyResultsButton = document.getElementById('copy-results') as HTMLButtonElement;
+const switchEngineButton = document.getElementById('switch-engine') as HTMLButtonElement;
 const progressEl = document.getElementById('progress') as HTMLDivElement;
 const statsEl = document.getElementById('stats') as HTMLDivElement;
 const resultsEl = document.getElementById('results') as HTMLDivElement;
@@ -460,7 +461,7 @@ fillSelect(backendSelect, [
     {value: 'quarks', label: backendLabels['quarks']},
     {
         value: 'quarks-gpu',
-        label: backendLabels['quarks-gpu'] + (engine.isWebGPU ? '' : ' (needs ?engine=webgpu)'),
+        label: backendLabels['quarks-gpu'] + (engine.isWebGPU ? '' : ' (needs WebGPU)'),
         disabled: !engine.isWebGPU,
     },
     {value: 'native-cpu', label: backendLabels['native-cpu']},
@@ -490,6 +491,16 @@ copyResultsButton.addEventListener('click', () => {
     copyResultsButton.textContent = 'Copied!';
     setTimeout(() => (copyResultsButton.textContent = 'Copy as markdown'), 1200);
 });
+
+// The same page, and the same query otherwise, on the other engine.
+if ('gpu' in navigator) {
+    switchEngineButton.textContent = engine.isWebGPU ? 'Run on WebGL' : 'Run on WebGPU';
+    switchEngineButton.hidden = false;
+    switchEngineButton.addEventListener('click', () => {
+        query.set('engine', engine.isWebGPU ? 'webgl' : 'webgpu');
+        window.location.search = query.toString();
+    });
+}
 
 window.addEventListener('resize', () => engine.resize());
 

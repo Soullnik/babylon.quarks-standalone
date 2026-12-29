@@ -74,7 +74,7 @@ function createHitTemplate({scene, batchRenderer}: DemoContext): TransformNode {
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 7.99],
+                [1, 8],
             ])
         )
     );

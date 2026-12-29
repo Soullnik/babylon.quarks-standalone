@@ -12,7 +12,6 @@ attribute offset: vec3f;
 attribute color: vec4f;
 attribute size: vec3f;
 attribute rotation: f32;
-attribute uvTile: f32;
 attribute velocity: vec4f;
 
 // Uniforms

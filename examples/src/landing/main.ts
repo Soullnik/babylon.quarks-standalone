@@ -1,6 +1,6 @@
 import {ArrowRight, ArrowUpRight, Copy, createIcons, Menu, Moon, Play, Search, Sun, X} from 'lucide';
 import {siGithub, siNpm} from 'simple-icons';
-import {demoManifest, previewFile, SECTIONS} from '../demoManifest';
+import {demoManifest, demoPage, previewFile, SECTIONS} from '../demoManifest';
 import type {DemoManifestEntry} from '../types';
 import type {StageEffectDetail} from './heroStage';
 import {highlightTs} from './highlight';
@@ -363,7 +363,7 @@ function demoCard(demo: DemoManifestEntry) {
         ...demo.tags.slice(0, 2).map((tag) => `<li>${escapeHtml(tag)}</li>`),
     ].join('');
     return `<li class="demo${showcase ? ' demo-large' : ''}">
-  <a class="demo-link" href="./babylonDemo.html#${encodeURIComponent(demo.key)}">
+  <a class="demo-link" href="./${demoPage(demo)}">
     <span class="demo-shot"><img src="./previews/${previewFile(demo.key)}" alt="" loading="lazy" decoding="async" width="640" height="360" /></span>
     <span class="demo-name">${escapeHtml(demo.name)}</span>
   </a>

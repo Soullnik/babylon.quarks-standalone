@@ -72,7 +72,7 @@ npm run check:demos                            # every demo in headless Chromium
 npm run validate:shaders                       # every shader variant, GLSL and WGSL, and the compute kernels, through a real compiler (CI runs it)
 npm run validate:gpu                           # effects simulated on the CPU and in compute shaders, compared by what they draw (CI runs it)
 npm run check:allocations                      # what a steady frame allocates, per render mode and behavior; nothing per particle (CI runs it)
-npm run check:pack                             # tarball contents, a consumer project importing them, and each bundle's gzipped size budget (scripts/size-budget.json)
+npm run check:pack                             # tarball contents, a consumer project importing and bundling them, and each bundle's gzipped size budget (scripts/size-budget.json)
 ```
 
 CI also runs the build, typecheck, tests and shader compile against the lowest Babylon.js release
@@ -86,13 +86,13 @@ change needs a newer Babylon.js, raise the peer ranges of babylon.quarks and the
 runs) and a Chromium: Playwright's own (`npx playwright install chromium`) or one named in
 `CHROMIUM_PATH`. `validate:shaders` needs no GPU: Chromium's software adapter compiles GLSL and WGSL
 like any other, which is how CI runs it (`--lang=glsl`, `--lang=wgsl` or `--lang=compute` compiles one
-language). `check:demos --webgpu` also opens every demo under WebGPU and needs a real adapter;
-software adapters crash on texture uploads. `check:demos --shard=1/2` opens every other demo, which is
-how CI splits them over two machines.
+language). `check:demos --webgpu` also opens every demo under WebGPU, on the machine's own GPU, and fails
+without one: software adapters crash on texture uploads. `check:demos --shard=1/2` opens every other
+demo, which is how CI splits them over two machines.
 
-Two checks guard the simulation in compute shaders (`simulationTarget: 'gpu'`). Both take WebGPU,
-which Playwright's own Chromium does not have on Windows: name an installed browser there, as in
-`CHROMIUM_CHANNEL=msedge npm run validate:gpu`.
+Two checks guard the simulation in compute shaders (`simulationTarget: 'gpu'`). Both take WebGPU, as
+`check:demos --webgpu` does, which Playwright's own Chromium does not have on Windows: name an
+installed browser there, as in `CHROMIUM_CHANNEL=msedge npm run validate:gpu`.
 
 - `validate:shaders` compiles the kernels (`--lang=compute`). A kernel is written from a system's
   settings, so `examples/src/shaderValidate.ts` sets up systems that together have all the code there
@@ -261,7 +261,8 @@ visibly.
      `babylon.quarks@next` while the release is a prerelease and on `^<major>.0.0` once it is
      not.
 3. Check WebGPU on real hardware: `npm run check:demos -- --webgpu` on a machine with a GPU
-   (headless software adapters cannot run it), as STABILITY.md promises.
+   (headless software adapters cannot run it), as STABILITY.md promises. Open the built site for it,
+   as CI does, not the dev server: what goes wrong in the bundle shows only there.
 4. Verify the tarballs: `npm run check:pack` (validates both `babylon.quarks` and
    `babylon.quarks-editor`).
 5. Publish a GitHub release — the `publish.yml` workflow publishes both `babylon.quarks` and

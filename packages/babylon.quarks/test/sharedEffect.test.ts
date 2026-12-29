@@ -27,6 +27,7 @@ import {
     Noise,
     OrbitOverLife,
     type Particle,
+    ParticleStore,
     PiecewiseBezier,
     PointEmitter,
     RotationOverLife,
@@ -35,6 +36,7 @@ import {
     SpeedOverLife,
     type SpriteParticle,
     SubParticleEmitMode,
+    type TrailParticle,
     TurbulenceField,
     Vector3Function,
     VelocityOverLife,
@@ -247,11 +249,15 @@ describe('SharedEffect', () => {
         emissionBursts: [{time: 0.1, count: new IntervalValue(2, 5), cycle: 2, interval: 0.05, probability: 0.8}],
     };
 
+    /** Does something to the root of a play before the frame `frame`. */
+    type Direction = (root: TransformNode, frame: number) => void;
+
     /** Plays the effect of `systems` in a stage of its own, by `play`, moving along; what each frame draws. */
     function film(
         systems: (scene: Scene) => ParticleSystem[],
         play: (effect: TransformNode, at: Stage) => {root: TransformNode; over(): boolean},
-        longFrames: boolean
+        longFrames: boolean,
+        direct?: Direction
     ): string[][] {
         const at = makeStage();
         const {root, over} = play(makeEffect(at, ...systems(at.scene)), at);
@@ -259,6 +265,7 @@ describe('SharedEffect', () => {
         for (let i = 0; i < 200 && !over(); i++) {
             root.position.x += 0.05;
             root.rotation.y += 0.02;
+            direct?.(root, i);
             at.run(1, longFrames && i % 3 === 2 ? 3 * FRAME : FRAME);
             frames.push(drawn(at).map((row) => row.join(' ')));
         }
@@ -271,7 +278,11 @@ describe('SharedEffect', () => {
      * One play of a shared effect against a copy of its own, to the frame each is finished in.
      * With `longFrames` every third frame takes several steps.
      */
-    function expectSame(systems: (scene: Scene) => ParticleSystem[], longFrames: boolean): void {
+    function expectSame(
+        systems: (scene: Scene) => ParticleSystem[],
+        longFrames: boolean,
+        direct?: Direction
+    ): string[][] {
         const asCopy = (effect: TransformNode, at: Stage) => {
             const pool = new EffectPool(effect, {renderer: at.renderer});
             effect.setEnabled(false);
@@ -282,8 +293,8 @@ describe('SharedEffect', () => {
             const play = new SharedEffect(effect).play(placement);
             return {root: play.root, over: () => play.isFinished};
         };
-        const copied = film(systems, asCopy, longFrames);
-        const shared = film(systems, asPlay, longFrames);
+        const copied = film(systems, asCopy, longFrames, direct);
+        const shared = film(systems, asPlay, longFrames, direct);
         expect(copied.length).toBeGreaterThan(20);
         expect(copied.some((rows) => rows.length > 5)).toBe(true);
         // The first row that differs alone: Jest takes minutes to diff two whole films.
@@ -293,6 +304,7 @@ describe('SharedEffect', () => {
             expect(shared[i]).toHaveLength(copied[i].length);
         }
         expect(shared).toHaveLength(copied.length);
+        return shared;
     }
 
     it.each(looks)('draws one play of %s as a copy of its own does, frame by frame', (_name, settings) => {
@@ -343,19 +355,23 @@ describe('SharedEffect', () => {
         expect(byPlace()).toEqual(copied);
     });
 
-    it.each([
+    const kin: Array<[string, Settings, boolean]> = [
         ['local space', {}, false],
         ['world space', {worldSpace: true}, false],
         ['local space, dying with their parents', {}, true],
-    ])('draws sub emitters of sub emitters as a copy does (%s)', (_name, space, dieWithParent) => {
-        expectSame((scene) => {
+    ];
+
+    /** A parent with a Birth sub emitter that has a Death one. */
+    const ofKin =
+        (space: Settings, dieWithParent: boolean, perUnit = 0) =>
+        (scene: Scene): ParticleSystem[] => {
             const family = {
                 ...course,
                 ...space,
                 startDelay: new ConstantValue(0.05),
                 duration: 0.3,
                 emissionOverTime: new IntervalValue(10, 20),
-                emissionOverDistance: new ConstantValue(0),
+                emissionOverDistance: new ConstantValue(perUnit),
             };
             const [parent, child, spark] = [0, 1, 2].map((i) =>
                 makeSystem(scene, {...family, seed: 3 + i, renderOrder: i})
@@ -364,10 +380,13 @@ describe('SharedEffect', () => {
                 new EmitSubParticleSystem(parent, true, child.emitter, SubParticleEmitMode.Birth, 1, [], dieWithParent)
             );
             child.addBehavior(new EmitSubParticleSystem(child, false, spark.emitter, SubParticleEmitMode.Death));
-            // In a long frame a copy starts sub emissions from where its emitter is at the end of it,
-            // a play from where it is at each step.
             return [parent, child, spark];
-        }, false);
+        };
+
+    it.each(kin)('draws sub emitters of sub emitters as a copy does (%s)', (_name, space, dieWithParent) => {
+        // In a long frame a copy starts sub emissions from where its emitter is at the end of it,
+        // a play from where it is at each step.
+        expectSame(ofKin(space, dieWithParent), false);
     });
 
     /** Systems with nothing random, so that plays can be told apart by where they are. */
@@ -522,7 +541,75 @@ describe('SharedEffect', () => {
         expect(system.particleNum).toBe(1);
     });
 
+    /**
+     * Disables the play, moves it off and enables it: it stands still from frame 12 to 20. Then its
+     * parent and it once more, and at last both at once between two frames.
+     */
+    const switching: Direction = (root, frame) => {
+        const far = (): void => {
+            root.position.y += 5;
+            root.rotation.x += 0.4;
+        };
+        if (frame === 12) {
+            root.setEnabled(false);
+        } else if (frame === 15) {
+            far();
+        } else if (frame === 20) {
+            root.setEnabled(true);
+        } else if (frame === 23) {
+            const room = new TransformNode('room', root.getScene());
+            room.setEnabled(false);
+            root.parent = room;
+        } else if (frame === 26) {
+            (root.parent as TransformNode).setEnabled(true);
+        } else if (frame === 29) {
+            root.setEnabled(false);
+            far();
+            root.setEnabled(true);
+        }
+    };
+
+    it.each(looks)('has a play of %s stand still while disabled as a copy does, frame by frame', (_name, settings) => {
+        const frames = expectSame(
+            (scene) => {
+                const system = makeSystem(scene, {...course, ...settings});
+                system.addBehavior(new InheritVelocity(new ConstantValue(0.5), 'initial'));
+                return [system];
+            },
+            true,
+            switching
+        );
+        // A batch of trails with none to draw is left with one vertex.
+        const shown = frames.slice(0, 30).map((rows) => rows.length > 1);
+        const stood = (frame: number): boolean => (frame >= 12 && frame < 20) || (frame >= 23 && frame < 26);
+        expect(shown.slice(10)).toEqual(shown.slice(10).map((_, i) => !stood(i + 10)));
+    });
+
+    it.each(kin)('has sub emitters of sub emitters stand still as a copy does (%s)', (_name, space, dieWithParent) => {
+        expectSame(ofKin(space, dieWithParent), false, switching);
+        // Nor do they owe anything to the way they were carried meanwhile.
+        expectSame(ofKin(space, dieWithParent, 1), false, switching);
+    });
+
     const loop: Settings = {...course, looping: true, prewarm: true, startDelay: new ConstantValue(0.2)};
+
+    it.each<[string, Settings]>([
+        ['prewarmed', loop],
+        ['delayed', {...course, startDelay: new ConstantValue(0.2)}],
+    ])('has a %s play begin once its node is enabled, as a copy does', (_name, settings) => {
+        const frames = expectSame(
+            (scene) => [makeSystem(scene, settings)],
+            false,
+            (root, frame) => {
+                if (frame === 0) root.setEnabled(false);
+                if (frame === 9) root.setEnabled(true);
+            }
+        );
+        const first = frames.findIndex((rows) => rows.length > 0);
+        expect(first).toBeGreaterThanOrEqual(9);
+        // A prewarmed one waits for nothing more.
+        expect(first === 9).toBe(settings.prewarm === true);
+    });
 
     it.each(looks)('prewarms a play of %s as a copy of its own is, frame by frame', (_name, settings) => {
         expectSame((scene) => [makeSystem(scene, {...loop, ...settings})], false);
@@ -1386,6 +1473,513 @@ describe('SharedEffect', () => {
         expect(() => shared.play()).toThrow('disposed');
     });
 
+    describe('has a play whose node is disabled', () => {
+        /** Lives on, and shows by its age how long it has. */
+        const lasting: Settings = {
+            startSpeed: new ConstantValue(0),
+            startLife: new ConstantValue(100),
+            looping: true,
+            emissionBursts: [],
+            emissionOverTime: new ConstantValue(60),
+        };
+        const agesOf = (play: EffectPlay): number[] => {
+            const ages: number[] = [];
+            play.forEachParticle(({age}) => ages.push(Math.round(age * 60)));
+            return ages;
+        };
+
+        it('stand still while the others go on, and then go on where it left off', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const room = new TransformNode('room', stage.scene);
+            const hidden = shared.play({...at(10), parent: room});
+            const shown = shared.play(at(0));
+            stage.run(5);
+            const before = agesOf(hidden);
+            expect(before).toEqual(agesOf(shown));
+            room.setEnabled(false);
+            stage.run(4);
+            expect(places(stage).map(([x]) => x)).toEqual(Array.from({length: agesOf(shown).length}, () => 0));
+            expect(agesOf(shown)).toHaveLength(before.length + 4);
+            // Its particles are its own still, as they are a copy's.
+            expect(agesOf(hidden)).toEqual(before);
+            expect([system.particleNum, shared.activeCount, hidden.isFinished]).toEqual([before.length + 4, 2, false]);
+            room.setEnabled(true);
+            stage.run(1);
+            expect(agesOf(hidden)).toEqual([...before.map((age) => age + 1), 1]);
+            expect(places(stage).filter(([x]) => x === 10)).toHaveLength(before.length + 1);
+        });
+
+        it('leave the others the dead particles there are to be born from', () => {
+            const system = spark({
+                ...lasting,
+                startLife: new ConstantValue(0.05),
+                emissionBursts: [{time: 0, count: new ConstantValue(10), cycle: 1, interval: 0, probability: 1}],
+            });
+            const shared = share(system);
+            const hidden = shared.play(at(10));
+            const shown = shared.play(at(0));
+            stage.run(6);
+            expect(system.particles.length).toBeGreaterThan(20);
+            const before = agesOf(hidden);
+            hidden.root.setEnabled(false);
+            stage.run(1);
+            system.startLife = new ConstantValue(100);
+            stage.run(15);
+            const {particles, particleNum} = system;
+            particles.forEach((particle, row) => expect((particle as SpriteParticle).storeIndex).toBe(row));
+            expect(new Set(agesOf(shown)).size).toBe(particleNum);
+            hidden.root.setEnabled(true);
+            stage.run(1);
+            particles.forEach((particle, row) => expect((particle as SpriteParticle).storeIndex).toBe(row));
+            // Those of its own that this step does not end, and one more.
+            const left = before.map((age) => age + 1).filter((age) => age < 3);
+            expect(left.length).toBeGreaterThan(0);
+            expect(agesOf(hidden).sort()).toEqual([1, ...left].sort());
+        });
+
+        it('find nothing of a dead particle on its own', () => {
+            /** Gives those born from now on custom data. */
+            class Marking extends SpeedOverLife {
+                override initialize(particle: Particle): void {
+                    particle.customData1!.x = 7;
+                }
+            }
+            const system = spark({...lasting, startLife: new ConstantValue(0.05)});
+            const shared = share(system);
+            const hidden = shared.play(at(10));
+            stage.run(2);
+            const own: Particle[] = [];
+            hidden.forEachParticle((particle) => own.push(particle));
+            hidden.root.setEnabled(false);
+            stage.run(1);
+            system.addBehavior(new Marking(new ConstantValue(1) as never));
+            const other = shared.play(at(0));
+            stage.run(8);
+            other.stop();
+            stage.run(8);
+            expect(system.particleNum).toBe(0);
+            hidden.root.setEnabled(true);
+            stage.run(1);
+            expect(own.map(({customData1}) => customData1!.x)).toEqual(own.map(() => 0));
+        });
+
+        it('begin once it is enabled, when it starts under a disabled one', () => {
+            const system = spark({worldSpace: true, emissionOverDistance: new ConstantValue(1)});
+            const shared = share(system);
+            const room = new TransformNode('room', stage.scene);
+            room.setEnabled(false);
+            const play = shared.play({position: new Vector3(3, 0, 0), parent: room});
+            stage.run(30);
+            expect([system.particleNum, play.isFinished]).toEqual([0, false]);
+            room.position.x = 40;
+            room.setEnabled(true);
+            stage.run(1);
+            // Its burst, and nothing for the way there.
+            expect(places(stage).map(([x]) => x)).toEqual([43]);
+            stage.run(30);
+            expect(play.isFinished).toBe(true);
+        });
+
+        it('wait with what it has left when it is stopped, and be over at once when cleared too', () => {
+            const system = spark(lasting);
+            const shared = share(system, spark({...lasting, renderOrder: 1}));
+            const [stopped, cleared, empty] = [0, 10, 20].map((x) => shared.play(at(x)));
+            stage.run(3);
+            for (const {root} of [stopped, cleared, empty]) root.setEnabled(false);
+            empty.clear();
+            stage.run(1);
+            system.startLife = new ConstantValue(0.1);
+            stopped.stop();
+            cleared.stop();
+            cleared.clear((each) => each === system);
+            expect([stopped, cleared, empty].map((play) => play.isFinished)).toEqual([false, false, false]);
+            expect(agesOf(cleared)).toHaveLength(agesOf(stopped).length / 2);
+            cleared.clear();
+            empty.stop();
+            expect([stopped, cleared, empty].map((play) => play.isFinished)).toEqual([false, true, true]);
+            stage.run(5);
+            const left = agesOf(stopped);
+            expect([left.length > 0, system.particleNum]).toEqual([true, 0]);
+            stopped.root.setEnabled(true);
+            stage.run(1);
+            expect(agesOf(stopped)).toEqual(left.map((age) => age + 1));
+            stopped.clear();
+            expect(shared.activeCount).toBe(0);
+        });
+
+        it('leave its node enabled for the next play there', () => {
+            const shared = share(spark());
+            const first = shared.play(at(0));
+            stage.run(2);
+            first.root.setEnabled(false);
+            stage.run(1);
+            first.stop();
+            first.clear();
+            const second = shared.play(at(5));
+            expect(second.root).toBe(first.root);
+            stage.run(1);
+            expect(places(stage).map(([x]) => x)).toEqual([5]);
+        });
+
+        it('leave the particles it has in systems outside the effect to live out', () => {
+            const outside = spark({startLife: new ConstantValue(0.2), startSpeed: new ConstantValue(0)});
+            stage.renderer.addSystem(outside);
+            const parent = spark({...lasting, renderOrder: 1});
+            // Its own again, aimed at by the one outside.
+            const back = spark({...lasting, renderOrder: 2});
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, outside.emitter, SubParticleEmitMode.Birth));
+            outside.addBehavior(new EmitSubParticleSystem(outside, false, back.emitter, SubParticleEmitMode.Death));
+            const shared = share(parent, back);
+            const play = shared.play(at(0));
+            stage.run(4);
+            expect(outside.particleNum).toBeGreaterThan(1);
+            play.root.setEnabled(false);
+            stage.run(20);
+            expect([outside.particleNum, back.particleNum, play.isFinished]).toEqual([0, 0, false]);
+            expect(drawn(stage)).toEqual([]);
+            play.root.setEnabled(true);
+            stage.run(1);
+            expect(parent.particleNum).toBeGreaterThan(0);
+        });
+
+        it.each([
+            ['with others there', true],
+            ['alone', false],
+        ])('take a changed list of behaviors as if it had been there (%s)', (_name, others) => {
+            const rolling = () => [
+                new SizeOverLife(new IntervalValue(1, 2) as never),
+                new RotationOverLife(new IntervalValue(1, 9)),
+                new Noise(new ConstantValue(1), new ConstantValue(1), new ConstantValue(1), new ConstantValue(1)),
+            ];
+            const read = (hold: boolean): number[][] => {
+                stage = makeStage();
+                const system = spark({...lasting, seed: 5});
+                for (const behavior of rolling()) system.addBehavior(behavior);
+                const shared = share(system);
+                const play = shared.play(at(0));
+                stage.run(12);
+                const born: SpriteParticle[] = [];
+                play.forEachParticle((particle) => born.push(particle as SpriteParticle));
+                if (others) shared.play(at(50));
+                if (hold) play.root.setEnabled(false);
+                stage.run(1);
+                // One more roll before theirs, a copy in the place of each, then none that turns them.
+                system.behaviors = [
+                    new SpeedOverLife(new IntervalValue(1, 3) as never),
+                    ...system.behaviors.map((behavior) => behavior.clone()),
+                ];
+                stage.run(3);
+                system.behaviors = system.behaviors.filter((behavior) => !(behavior instanceof RotationOverLife));
+                stage.run(3);
+                play.root.setEnabled(true);
+                stage.run(1);
+                return born.map(({size, angularVelocity}) => [size.x, angularVelocity as number]);
+            };
+            const there = read(false);
+            expect(new Set(there.map(([size]) => size)).size).toBeGreaterThan(8);
+            expect(read(true)).toEqual(there);
+        });
+
+        it('keep its particles through a change of render mode that keeps them, with what that reads', () => {
+            const system = spark({...lasting, startSpeed: new ConstantValue(1)});
+            const shared = share(system);
+            const play = shared.play(at(0));
+            shared.play(at(5));
+            stage.run(3);
+            play.root.setEnabled(false);
+            stage.run(1);
+            system.renderMode = RenderMode.StretchedBillBoard;
+            stage.run(2);
+            play.root.setEnabled(true);
+            stage.run(1);
+            const rows = drawn(stage);
+            expect(rows.filter(([x]) => x === 0)).toHaveLength(agesOf(play).length);
+            expect(rows.flat().every(Number.isFinite)).toBe(true);
+        });
+
+        it('give the places it had in a ring buffer to the others, and take them again from the oldest', () => {
+            const system = spark({...lasting, maxParticles: 6, ringBufferMode: 'pauseUntilReplaced'});
+            const shared = share(system);
+            const [hidden, shown] = [shared.play(at(0)), shared.play(at(10))];
+            stage.run(8);
+            expect([agesOf(hidden).length, agesOf(shown).length]).toEqual([3, 3]);
+            const inOrder = (ages: number[]): number[] => ages.sort((a, b) => b - a);
+            const before = inOrder(agesOf(hidden));
+            hidden.root.setEnabled(false);
+            stage.run(2);
+            expect([agesOf(hidden), agesOf(shown).length, system.particleNum]).toEqual([before, 5, 5]);
+            stage.run(6);
+            expect(system.particleNum).toBe(6);
+            const youngest = Math.min(...agesOf(shown));
+            hidden.root.setEnabled(true);
+            stage.run(1);
+            // Those three, one more of each play, and the last but one of the other.
+            expect(inOrder(agesOf(hidden))).toEqual([...before.map((age) => age + 1), 1]);
+            expect(inOrder(agesOf(shown))).toEqual([youngest + 1, 1]);
+            // Its oldest is the next to go after that one.
+            stage.run(1);
+            expect(inOrder(agesOf(hidden))).toEqual([...before.slice(1).map((age) => age + 2), 2, 1]);
+            stage.run(5);
+            expect([agesOf(hidden).length, agesOf(shown).length]).toEqual([3, 3]);
+        });
+
+        it('go out of the system together, in one pass over its particles', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const room = new TransformNode('room', stage.scene);
+            const isInRoom = (i: number): boolean => i % 3 !== 0;
+            const plays = Array.from({length: 12}, (_, i) =>
+                shared.play(isInRoom(i) ? {...at(i), parent: room} : at(i))
+            );
+            stage.run(6);
+            const before = plays.map(agesOf);
+            const older = (ages: number[]): number[] => [...ages.map((age) => age + 1), 1];
+            const swaps = jest.spyOn(ParticleStore.prototype, 'swapRows');
+            room.setEnabled(false);
+            stage.run(1);
+            // No more than one a particle that stays, however many plays do not.
+            expect(swaps.mock.calls.length).toBeLessThanOrEqual(system.particleNum);
+            swaps.mockRestore();
+            const between = before.map((ages, i) => (isInRoom(i) ? ages : older(ages)));
+            expect(plays.map(agesOf)).toEqual(between);
+            room.setEnabled(true);
+            stage.run(1);
+            expect(plays.map(agesOf)).toEqual(between.map(older));
+        });
+
+        it.each([
+            ['Birth', SubParticleEmitMode.Birth],
+            ['Frame', SubParticleEmitMode.Frame],
+        ])('leave the smoke of a particle that has just died in another play where it is (%s)', (_name, mode) => {
+            const smoke = spark({
+                ...lasting,
+                worldSpace: true,
+                duration: 0.1,
+                startLife: new ConstantValue(0.1),
+                looping: mode === SubParticleEmitMode.Birth,
+                renderOrder: 1,
+            });
+            const rocket = spark({
+                worldSpace: true,
+                startLife: new ConstantValue(0.2),
+                startSpeed: new ConstantValue(0),
+            });
+            rocket.addBehavior(new EmitSubParticleSystem(rocket, false, smoke.emitter, mode));
+            const shared = share(rocket, smoke);
+            const placesIn = (play: EffectPlay, of: ParticleSystem): number[] => {
+                const xs: number[] = [];
+                play.forEachParticle(({position}, system) => system === of && xs.push(Math.round(position.x)));
+                return xs;
+            };
+            const first = shared.play(at(0));
+            stage.run(4);
+            const second = shared.play(at(100));
+            do {
+                stage.run(1);
+            } while (placesIn(first, rocket).length > 0);
+            expect([placesIn(first, smoke).length > 0, placesIn(second, rocket).length]).toEqual([true, 1]);
+            // The rocket of this one leaves its row to the one that died.
+            second.root.setEnabled(false);
+            for (let i = 0; i < 20; i++) {
+                stage.run(1);
+                expect(new Set(placesIn(first, smoke)).has(100)).toBe(false);
+            }
+            expect([first.isFinished, second.isFinished]).toEqual([true, false]);
+        });
+
+        it('leave nothing of theirs waiting once they are over', () => {
+            const splash = spark({startLife: new ConstantValue(0.05), duration: 5, renderOrder: 1});
+            const drip = spark({startLife: new ConstantValue(0.05), looping: true, duration: 5});
+            const splashing = new EmitSubParticleSystem(drip, false, splash.emitter, SubParticleEmitMode.Death);
+            drip.addBehavior(splashing);
+            const play = share(drip, splash).play();
+            stage.run(20);
+            expect([drip.particleNum, splash.particleNum, play.isFinished]).toEqual([0, 0, false]);
+            play.root.setEnabled(false);
+            stage.run(1);
+            const {held} = splashing as unknown as {held: unknown[]};
+            expect(held).toHaveLength(1);
+            play.stop();
+            expect(play.isFinished).toBe(true);
+            expect((splashing as unknown as {held: unknown[]}).held).toEqual([]);
+        });
+
+        it('vanish from the picture of a paused scene that is only drawn again, and come back', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const play = shared.play(at(0));
+            shared.play(at(5));
+            stage.run(3);
+            const all = places(stage);
+            const drawAgain = (): number[][] => {
+                stage.scene.incrementRenderId();
+                stage.renderer.refreshBatches();
+                return places(stage);
+            };
+            expect(drawAgain()).toEqual(all);
+            play.root.setEnabled(false);
+            expect(drawAgain()).toEqual(all.slice(3));
+            play.root.setEnabled(true);
+            play.root.position.x = 2;
+            // Local space: they go where their root does.
+            expect(drawAgain()).toEqual(all.map(([x, ...rest]) => [x === 0 ? 2 : x, ...rest]));
+        });
+
+        it('are seen at once when they are back, alone in view, though no step has measured them', () => {
+            const shared = share(spark({...lasting, worldSpace: true}));
+            shared.play(at(1000));
+            const play = shared.play(at(0));
+            stage.run(3);
+            play.root.setEnabled(false);
+            stage.run(1);
+            const {mesh} = stage.renderer.batches[0];
+            // By the bounds of the one far off, no camera sees any of it.
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(false);
+            expect(mesh.getBoundingInfo().boundingBox.minimumWorld.x).toBeGreaterThan(900);
+            play.root.setEnabled(true);
+            // Too short for a step.
+            stage.run(1, 1e-3);
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(true);
+            stage.run(1);
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(false);
+            expect(mesh.getBoundingInfo().boundingBox.minimumWorld.x).toBeLessThan(0);
+        });
+
+        it('keep their particles in the step that runs, though a picture is asked for from inside it', () => {
+            const system = spark({...lasting, startLife: new ConstantValue(0.1)});
+            const play = share(system).play();
+            stage.run(6);
+            const before = system.particleNum;
+            expect(before).toBeGreaterThan(3);
+            const listener = jest.fn(() => {
+                play.root.setEnabled(false);
+                stage.renderer.refreshBatches();
+            });
+            system.addEventListener('particleDied', listener);
+            stage.run(1);
+            // One was born in it, one died.
+            expect([system.particleNum, listener.mock.calls.length]).toEqual([before, 1]);
+            stage.run(1);
+            expect([system.particleNum, agesOf(play).length]).toEqual([0, before]);
+        });
+
+        it('count as alive, and have their trails cleared with the others', () => {
+            const system = spark({
+                ...lasting,
+                startSpeed: new ConstantValue(5),
+                renderMode: RenderMode.Trail,
+                rendererEmitterSettings: {startLength: new ConstantValue(20)},
+            });
+            const play = share(system).play();
+            stage.run(6);
+            const alive = system.particleNum;
+            expect(stage.renderer.liveParticleCount).toBe(alive);
+            play.root.setEnabled(false);
+            stage.run(1);
+            expect([system.particleNum, stage.renderer.liveParticleCount]).toEqual([0, alive]);
+            const samples = (): number[] => {
+                const counts: number[] = [];
+                play.forEachParticle((particle) => counts.push((particle as TrailParticle).historyCount));
+                return counts;
+            };
+            expect(Math.max(...samples())).toBeGreaterThan(3);
+            system.clearTrails();
+            expect(samples()).toEqual(Array.from({length: alive}, () => 0));
+        });
+
+        it('go with a system that is cleared, restarted or disposed, and with the shared effect', () => {
+            const [cleared, restarted, disposed] = [0, 1, 2].map((renderOrder) => spark({...lasting, renderOrder}));
+            const shared = share(cleared, restarted, disposed);
+            const play = shared.play(at(0));
+            const has = (): ParticleSystem[] => {
+                const systems = new Set<ParticleSystem>();
+                play.forEachParticle((_particle, system) => systems.add(system));
+                return [...systems];
+            };
+            stage.run(3);
+            play.root.setEnabled(false);
+            stage.run(1);
+            expect(has()).toEqual([cleared, restarted, disposed]);
+            cleared.clear();
+            expect(has()).toEqual([restarted, disposed]);
+            restarted.restart();
+            expect(has()).toEqual([disposed]);
+            disposed.dispose();
+            expect(has()).toEqual([]);
+            play.root.setEnabled(true);
+            stage.run(2);
+            expect(has()).toEqual([cleared, restarted]);
+            play.root.setEnabled(false);
+            stage.run(1);
+            const over = jest.fn();
+            play.onFinishedObservable.add(over);
+            shared.dispose();
+            expect([over.mock.calls.length, cleared.particleNum]).toEqual([1, 0]);
+            expect(cleared._heldOf(play as never)).toBeUndefined();
+            stage.run(2);
+            // Its own again.
+            expect(cleared.particleNum).toBeGreaterThan(0);
+        });
+
+        it('vanish from a paused system too', () => {
+            const system = spark(lasting);
+            const shared = share(system);
+            const play = shared.play(at(0));
+            shared.play(at(5));
+            stage.run(3);
+            const all = places(stage);
+            expect(all.map(([x]) => x)).toEqual([0, 0, 0, 5, 5, 5]);
+            system.pause();
+            play.root.setEnabled(false);
+            stage.run(1);
+            expect(places(stage)).toEqual(all.slice(3));
+            play.root.setEnabled(true);
+            stage.run(1);
+            expect(places(stage)).toEqual(all);
+        });
+    });
+
+    describe.each([
+        ['one of its own systems', true],
+        ['a system outside it', false],
+    ])('a sub emitter taken out of %s while a play runs', (_name, own) => {
+        it.each([
+            ['Birth', SubParticleEmitMode.Birth, false],
+            ['Birth', SubParticleEmitMode.Birth, true],
+            ['Death', SubParticleEmitMode.Death, false],
+        ])('has the play finish without what it had running (%s, disabled meanwhile: %s)', (_mode, mode, disabled) => {
+            const smoke = spark({
+                duration: 3,
+                startLife: new ConstantValue(0.1),
+                emissionOverTime: new ConstantValue(60),
+                renderOrder: 2,
+            });
+            const rocket = spark({startLife: new ConstantValue(0.2), renderOrder: 1});
+            const trailing = new EmitSubParticleSystem(rocket, false, smoke.emitter, mode);
+            rocket.addBehavior(trailing);
+            const pad = spark({startLife: new ConstantValue(0.1)});
+            pad.addBehavior(new EmitSubParticleSystem(pad, false, rocket.emitter, SubParticleEmitMode.Birth));
+            if (!own) {
+                stage.renderer.addSystem(rocket);
+                stage.renderer.addSystem(smoke);
+            }
+            const shared = share(...(own ? [pad, rocket, smoke] : [pad]));
+            const play = shared.play();
+            stage.run(mode === SubParticleEmitMode.Death ? 25 : 8);
+            expect(smoke.particleNum).toBeGreaterThan(3);
+            if (disabled) {
+                play.root.setEnabled(false);
+                stage.run(2);
+            }
+            rocket.behaviors = [];
+            stage.run(1);
+            play.root.setEnabled(true);
+            stage.run(30);
+            expect([smoke.particleNum, play.isFinished, shared.activeCount]).toEqual([0, true, 0]);
+        });
+    });
+
     it('is disposed after the update when that is asked from inside it', () => {
         const system = spark();
         const shared = share(system);
@@ -1469,6 +2063,151 @@ describe('SharedEffect', () => {
         // Half of a quad of 2 scaled 4 times, its corner included.
         expect(max.x).toBeGreaterThan(5 + 4 * Math.SQRT2);
         expect(max.x).toBeLessThan(5 + 16);
+    });
+
+    describe.each([
+        ['in one batch', 1],
+        ['in two batches', 2],
+    ])('with its layers %s', (_name, blendMode) => {
+        it.each([
+            ['', false],
+            [' that prewarm', true],
+        ])('draws them in their order as plays%s come and go', (_kind, prewarm) => {
+            // On one node, so that nothing but their particles tells which is behind the other.
+            const layer = (speed: number, settings: Settings): ParticleSystem =>
+                spark({
+                    looping: true,
+                    prewarm,
+                    startLife: new ConstantValue(1),
+                    startSpeed: new ConstantValue(speed),
+                    emissionOverTime: new ConstantValue(20),
+                    ...settings,
+                });
+            const flames = layer(0.5, {});
+            const smoke = layer(12, {blendMode});
+            const shared = share(flames, smoke);
+            const {batches} = stage.renderer;
+            expect(batches).toHaveLength(blendMode);
+            const inOrder = (): IParticleSystem[] => {
+                const runs = batches.flatMap((batch) =>
+                    Array.from({length: batch['runCount']}, (_, run) => ({
+                        place: batch['runSequences'][run],
+                        systems: batch['visibleSystems'].slice(
+                            run === 0 ? 0 : batch['runEnds'][run - 1],
+                            batch['runEnds'][run]
+                        ),
+                    }))
+                );
+                return runs.sort((a, b) => a.place - b.place).flatMap(({systems}) => systems);
+            };
+            const stays = (): void => {
+                // Every third frame or so without a step.
+                for (let i = 0; i < 8; i++) {
+                    stage.run(1, 1 / 144);
+                    expect(inOrder()).toEqual([smoke, flames]);
+                }
+            };
+            shared.play(at(-3));
+            const play = shared.play(at(3));
+            stage.run(60);
+            stays();
+            play.root.setEnabled(false);
+            stays();
+            play.root.setEnabled(true);
+            stays();
+            play.clear();
+            stays();
+            shared.play(at(6)).root.setEnabled(false);
+            stays();
+            play.root.dispose();
+            stays();
+            shared.play(at(0));
+            stays();
+        });
+    });
+
+    it.each([
+        ['in local space, cleared', {}, true],
+        ['in local space, off for a while', {}, false],
+        ['trails, cleared', {renderMode: RenderMode.Trail}, true],
+        ['trails, off for a while', {renderMode: RenderMode.Trail}, false],
+    ])('sorts a play by where it goes on, not by where it was: %s', (_name, settings, cleared) => {
+        const fire = spark({
+            looping: true,
+            startLife: new ConstantValue(1),
+            emissionOverTime: new ConstantValue(120),
+            ...settings,
+        });
+        const wall = spark({looping: true, startLife: new ConstantValue(1), blendMode: 2});
+        stage.renderer.addSystem(wall);
+        const play = share(fire).play({position: new Vector3(0, 0, 5)});
+        stage.run(30);
+        /** The systems from the back to the front. */
+        const drawn = (): IParticleSystem[] =>
+            stage.renderer.batches
+                .map((batch) => ({place: batch['runSequences'][0], system: batch['visibleSystems'][0]}))
+                .sort((a, b) => a.place - b.place)
+                .map(({system}) => system);
+        expect(drawn()).toEqual([fire, wall]);
+        if (cleared) {
+            play.clear();
+        } else {
+            play.root.setEnabled(false);
+            stage.run(3);
+        }
+        play.root.position.z = -5;
+        play.root.setEnabled(true);
+        for (let i = 0; i < 3; i++) {
+            stage.run(1);
+            expect(fire.particleNum).toBeGreaterThan(0);
+            expect(drawn()).toEqual([wall, fire]);
+        }
+    });
+
+    describe('keeps bounds of what it draws', () => {
+        /** The least x of the bounds, those out of date too, and whether they are not. */
+        const boundsOf = (system: ParticleSystem): [number, boolean] | undefined => {
+            const min = {x: 0, y: 0, z: 0};
+            const max = {x: 0, y: 0, z: 0};
+            return system._lastWorldBounds(min, max)
+                ? [Math.round(min.x / 100) * 100 + 0, system.getWorldBounds(min, max)]
+                : undefined;
+        };
+        /** Shorter than a step, so that none measures them. */
+        const MOMENT = 1e-3;
+
+        it('until the last of it is gone, the next play somewhere else', () => {
+            const system = spark({looping: true, startLife: new ConstantValue(1)});
+            const shared = share(system);
+            const first = shared.play(at(500));
+            stage.run(5);
+            expect(boundsOf(system)).toEqual([500, true]);
+            first.root.setEnabled(false);
+            stage.run(1);
+            shared.play(at(0));
+            stage.run(1, MOMENT);
+            expect(boundsOf(system)).toBeUndefined();
+        });
+
+        it('out of date, but none of a play alone, as that is warmed up', () => {
+            const system = spark({
+                looping: true,
+                prewarm: true,
+                worldSpace: true,
+                startLife: new ConstantValue(1),
+                emissionOverTime: new ConstantValue(20),
+            });
+            const shared = share(system);
+            shared.play(at(500));
+            stage.run(5);
+            const alive = system.particleNum;
+            shared.play(at(0));
+            stage.run(1, MOMENT);
+            expect(system.particleNum).toBeGreaterThan(alive);
+            expect(boundsOf(system)).toEqual([500, false]);
+            stage.run(1);
+            expect(boundsOf(system)).toEqual([0, true]);
+        });
     });
 
     it('costs a frame nothing while nothing plays, and steps no system that has nothing to do', () => {

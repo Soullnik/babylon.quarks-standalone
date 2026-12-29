@@ -329,6 +329,7 @@ export interface Behavior {
     followEmitter?(): boolean;
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    particleDied?(particle: Particle): void;
     reset(): void;
     toJSON(): BehaviorJSON;
     type: string;
@@ -1080,6 +1081,7 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    // @internal
     play?: ParticlePlay;
     previousWorldPos?: Vector3;
     shapeProgress?: ShapeProgress;
@@ -1103,16 +1105,22 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(play?: ParticlePlay): void;
+    clearEmissions(): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
+    // @internal
+    _endEmissions(play?: ParticlePlay): void;
+    // @internal
+    _forgetWay(play?: ParticlePlay): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
     hasPendingEmission(): boolean;
+    // @internal
+    _hold(plays: ReadonlySet<ParticlePlay>): void;
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
@@ -1123,8 +1131,12 @@ export class EmitSubParticleSystem implements Behavior {
     // @internal
     _onlyPlay?: ParticlePlay;
     // (undocumented)
+    particleDied(particle: Particle): void;
+    // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
+    // @internal
+    _resume(play?: ParticlePlay): void;
     // (undocumented)
     subParticleSystem: IEmitter | string | undefined;
     get targetSystem(): IParticleSystem | undefined;
@@ -1150,6 +1162,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    // @internal
     static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
@@ -1318,19 +1331,27 @@ export class FrameOverLife implements Behavior {
     constructor(frame: FunctionValueGenerator | ValueGenerator, options?: FrameOverLifeOptions);
     // (undocumented)
     clone(): Behavior;
+    // @internal
+    _cycleEnd(): number;
     cycles: number;
+    // Warning: (ae-forgotten-export) The symbol "FrameEnds" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _ends(system?: IParticleSystem | undefined): FrameEnds;
     fps: number;
     get frame(): FunctionValueGenerator | ValueGenerator;
     set frame(frame: FunctionValueGenerator | ValueGenerator);
     frameAt(particle: Particle, age: number, t: number): number;
     frameCount: number;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: FrameOverLifeJSON): Behavior;
     // (undocumented)
-    initialize(particle: Particle): void;
+    initialize(particle: Particle, particleSystem?: IParticleSystem): void;
     isPlain(): boolean;
     loop: boolean;
+    // @internal
+    _loop?: boolean;
     random: boolean;
     randomRow: boolean;
     // (undocumented)
@@ -1339,6 +1360,14 @@ export class FrameOverLife implements Behavior {
     rowCount: number;
     rowLength: number;
     startFrame?: ValueGenerator;
+    // @internal
+    _startsOver(particle: Particle): boolean;
+    // @internal
+    _stepsTiles(system?: IParticleSystem | undefined): boolean;
+    // Warning: (ae-forgotten-export) The symbol "TileLoop" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _tileLoop(system?: IParticleSystem | undefined): TileLoop;
     // (undocumented)
     toJSON(): FrameOverLifeJSON;
     // (undocumented)
@@ -1347,6 +1376,8 @@ export class FrameOverLife implements Behavior {
     update(particle: Particle, delta: number): void;
     // (undocumented)
     updateAll(particles: Array<Particle>, count: number, delta: number): void;
+    // @internal
+    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined, mayDiffer?: boolean): void;
 }
 
 // @public
@@ -1706,6 +1737,8 @@ export interface IParticle {
 // @public
 export interface IParticleSystem {
     addEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
+    // @internal
+    _blendsTiles?(): boolean;
     clone(): IParticleSystem;
     duration: number;
     readonly emissionState: EmissionState;
@@ -1731,6 +1764,12 @@ export interface IParticleSystem {
     rendererEmitterSettings: RendererEmitterSettings;
     restart(): void;
     readonly ringBufferActive?: boolean;
+    // @internal
+    _ringBufferStep?(): {
+        pause: boolean;
+        loopStart: number;
+        loopEnd: number;
+    } | undefined;
     simulationResidual?: number;
     simulationStep?: number;
     stop(): void;
@@ -1738,6 +1777,8 @@ export interface IParticleSystem {
     // @internal
     store?: ParticleStore;
     toJSON(metaData: unknown): unknown;
+    readonly uTileCount?: number;
+    readonly vTileCount?: number;
     worldSpace: boolean;
 }
 
@@ -2148,6 +2189,7 @@ export interface ParticleMaterialSource {
 
 // @public
 export interface ParticlePlay {
+    // @internal
     alive: number;
 }
 
@@ -2220,6 +2262,8 @@ export class ParticleSystem implements IParticleSystem {
     behaviors: Array<Behavior>;
     get blending(): number;
     set blending(blending: number);
+    // @internal
+    _blendsTiles(): boolean;
     get blendTiles(): boolean;
     set blendTiles(v: boolean);
     // Warning: (ae-forgotten-export) The symbol "BoundsTracker" needs to be exported by the entry point index.d.ts
@@ -2229,6 +2273,8 @@ export class ParticleSystem implements IParticleSystem {
     get cameraOffset(): number;
     set cameraOffset(offset: number);
     static catchUpBudgetMs: number;
+    // @internal
+    get _changesFrames(): boolean;
     clear(): void;
     // @internal
     _clearPlay(play: ParticlePlay): void;
@@ -2279,6 +2325,12 @@ export class ParticleSystem implements IParticleSystem {
     get gradientMap(): ParticleGradientMap | undefined;
     set gradientMap(gradientMap: Partial<ParticleGradientMap> | undefined);
     hasPendingEmission(state?: EmissionState): boolean;
+    // @internal
+    get _heldNum(): number;
+    // @internal
+    _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined;
+    // @internal
+    _holdPlays(emissions: readonly PlayEmission[]): void;
     ignoreStopAction: boolean;
     get instancingColors(): Float32Array | undefined;
     set instancingColors(colors: Float32Array | undefined);
@@ -2298,6 +2350,8 @@ export class ParticleSystem implements IParticleSystem {
     isFinished(): boolean;
     // @internal
     get _isShared(): boolean;
+    // @internal
+    _lastWorldBounds(min: Vector3Like, max: Vector3Like): boolean;
     get layers(): {
         mask: number;
     };
@@ -2351,7 +2405,7 @@ export class ParticleSystem implements IParticleSystem {
     _refills(): boolean;
     removeAllEventListeners(event?: ParticleSystemEventType): void;
     removeEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
-    // @internal (undocumented)
+    // @internal
     _removePlay(emission: PlayEmission): void;
     get renderAlignment(): RenderAlignment;
     set renderAlignment(alignment: RenderAlignment);
@@ -2460,6 +2514,10 @@ export class ParticleSystem implements IParticleSystem {
     set uvDistortion(distortion: ParticleUVDistortionOptions | undefined);
     get vTileCount(): number;
     set vTileCount(v: number);
+    // @internal
+    _wake(): void;
+    // @internal
+    _wakePlay(emission: PlayEmission): void;
     worldSpace: boolean;
 }
 
@@ -2640,6 +2698,7 @@ export type ParticleUVDistortionOptions = Partial<Omit<ParticleUVDistortion, 'ma
 // @public
 export interface PhysicsResolver {
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
+    readonly space?: 'simulation' | 'world';
 }
 
 // @public
@@ -2650,6 +2709,10 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     static fromJSON(json: PiecewiseBezierJSON): PiecewiseBezier;
     genValue(memory: GeneratorMemory, t?: number): number;
     genValueExact(t: number): number;
+    // @internal
+    _low: number;
+    // @internal
+    _peak: number;
     refreshTable(): void;
     sampledTable(): Float32Array | null;
     startGen(memory: GeneratorMemory): void;
@@ -3676,6 +3739,7 @@ export class SpriteParticle implements Particle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    _told: boolean;
     get uvTile(): number;
     set uvTile(value: number);
     velocity: Vector3;
@@ -3979,10 +4043,13 @@ export class TrailParticle implements Particle {
     get customData1(): Vector4;
     get customData2(): Vector4;
     get died(): boolean;
+    _dropNewest(): void;
     dropOldest(): void;
+    _ended: boolean;
     ensureBaseColorHistory(): void;
     ensureHistoryCapacity(capacity: number): void;
     ensureSideHistory(): void;
+    _fading: boolean;
     getHistoryIndex(i: number): number;
     readonly headColorScale: Float32Array<ArrayBuffer>;
     headWidthScale: number;
@@ -4011,6 +4078,7 @@ export class TrailParticle implements Particle {
     previousPosition: Vector3;
     previousVelocity: Vector3;
     rebind(): void;
+    record(replaceHead?: boolean, measureDistance?: boolean): void;
     reset(): void;
     resetHistory(): void;
     protected scalarOffset: number;
@@ -4026,6 +4094,8 @@ export class TrailParticle implements Particle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    _told: boolean;
+    _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
     get uvTile(): number;
     set uvTile(value: number);

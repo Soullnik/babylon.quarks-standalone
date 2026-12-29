@@ -131,7 +131,7 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
             renderOrder: 2,
         });
         flash.addBehavior(createColorOverLifeRange(new Color4(1, 0.95, 0.82, 1), new Color4(1, 0.38, 0.12, 1)));
-        flash.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 7.99), 0]])));
+        flash.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 8), 0]])));
         flash.emitter.position = position.clone();
         add(flash);
 
@@ -163,7 +163,7 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
             createColorOverLifeRange(new Color4(1, 0.3882312, 0.125, 1), new Color4(1, 0.826827, 0.3014706, 1))
         );
         muzzle1.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 0.95, 0.75, 0), 0]])));
-        muzzle1.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 7.99), 0]])));
+        muzzle1.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 8), 0]])));
         muzzle1.emitter.position = position.clone();
         muzzle1.emitter.rotation.y = Math.PI / 2; // the barrel points along +x
         add(muzzle1);
@@ -173,7 +173,7 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
             createColorOverLifeRange(new Color4(1, 0.3882312, 0.125, 1), new Color4(1, 0.826827, 0.3014706, 1))
         );
         muzzle2.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 0.95, 0.75, 0), 0]])));
-        muzzle2.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 7.99), 0]])));
+        muzzle2.addBehavior(new FrameOverLife(new PiecewiseBezier([[new Bezier(0, 2.66, 5.33, 8), 0]])));
         muzzle2.emitter.position = position.clone();
         muzzle2.emitter.position.x += 0.2;
         muzzle2.emitter.rotation.y = Math.PI / 2;

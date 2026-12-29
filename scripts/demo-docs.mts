@@ -15,7 +15,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {format, resolveConfig} from 'prettier';
-import {demoManifest, previewFile, SECTIONS} from '../examples/src/demoManifest.ts';
+import {demoManifest, demoPage, previewFile, SECTIONS} from '../examples/src/demoManifest.ts';
 import type {DemoManifestEntry} from '../examples/src/types.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +24,7 @@ const SITE = 'https://soullnik.github.io/babylon.quarks-standalone/';
 const RAW = 'https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/';
 const COLUMNS = 4;
 
-const demoUrl = (demo: DemoManifestEntry) => `${SITE}babylonDemo.html#${demo.key}`;
+const demoUrl = (demo: DemoManifestEntry) => SITE + demoPage(demo);
 
 /** A Markdown table of preview images, `COLUMNS` to a row, each linking to its demo. */
 function previewTable(demos: DemoManifestEntry[], imageBase: string, captions: boolean): string {

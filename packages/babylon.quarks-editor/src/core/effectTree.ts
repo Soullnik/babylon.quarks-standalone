@@ -50,11 +50,16 @@ export function collectSystems(tree: EffectTreeNode): ParticleSystem[] {
 }
 
 /** Writes the effect under `roots`, leaving out the editor's own helper nodes. */
-function serialize(roots: TransformNode | TransformNode[], name: string): string {
+function serialize(
+    roots: TransformNode | TransformNode[],
+    name: string,
+    onWarning?: (message: string) => void
+): string {
     const json = serializeEffect(roots, {
         name,
         generator: 'babylon.quarks-editor',
         filter: (node) => !isEditorSceneNode(node),
+        onWarning,
     });
     return JSON.stringify(json, null, 2);
 }
@@ -62,9 +67,16 @@ function serialize(roots: TransformNode | TransformNode[], name: string): string
 /**
  * Serializes an effect tree into the Quarks JSON envelope understood by QuarksLoader,
  * preserving the group/emitter hierarchy (not flattened).
+ *
+ * @param onWarning - Called for what the file cannot hold, such as a texture without a url to load
+ * it from; `console.warn` when left out.
  */
-export function serializeEffectTree(root: TransformNode, name = 'effect'): string {
-    return serialize(root, name);
+export function serializeEffectTree(
+    root: TransformNode,
+    name = 'effect',
+    onWarning?: (message: string) => void
+): string {
+    return serialize(root, name, onWarning);
 }
 
 /**

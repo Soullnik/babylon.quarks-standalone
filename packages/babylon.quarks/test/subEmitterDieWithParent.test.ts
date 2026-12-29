@@ -1,10 +1,14 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    ApplyCollision,
+    Behavior,
+    ConeEmitter,
     ConstantValue,
     EmitSubParticleSystem,
     EmitSubParticleSystemJSON,
     Matrix4,
+    PhysicsResolver,
     PointEmitter,
     SubParticleEmitMode,
     TrailParticle,
@@ -125,6 +129,51 @@ describe('a sub emitter whose particles die with their parent', () => {
         expect(parent.particleNum).toBe(0);
         expect(target.particleNum).toBe(0);
         renderer.dispose();
+    });
+
+    describe.each(['before', 'after'])('listed %s what ends its parent', (place) => {
+        const floor: PhysicsResolver = {
+            resolve: (position, normal) => {
+                normal.x = normal.y = 0;
+                normal.z = -1;
+                return position.z >= 1;
+            },
+        };
+        const planes = [{position: {x: 0, y: 0, z: 1}, normal: {x: 0, y: 0, z: -1}}];
+        const ages: Behavior = {
+            type: 'Ages',
+            initialize: () => {},
+            update: (particle) => {
+                if (particle.age > 0.3) particle.age = particle.life;
+            },
+            frameUpdate: () => {},
+            reset: () => {},
+            toJSON: () => ({type: 'Ages'}),
+            clone: () => ages,
+        };
+        it.each<[string, Behavior]>([
+            ['a plane', new ApplyCollision(undefined, 0, {planes, lifetimeLoss: 1, radiusScale: 0})],
+            ['a resolver', new ApplyCollision(floor, 0, {lifetimeLoss: 1})],
+            ['a behavior', ages],
+        ])('ends the glow of the last shot that %s ends', (_name, ends) => {
+            const glow = child({
+                looping: false,
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [burst(0)],
+                startLife: new ConstantValue(8),
+            });
+            const shot = parentOf(glow, SubParticleEmitMode.Birth, true);
+            shot.duration = 0.1;
+            shot.startSpeed = new ConstantValue(3);
+            shot.emitterShape = new ConeEmitter({radius: 0, angle: 0});
+            shot.behaviors.splice(place === 'before' ? 1 : 0, 0, ends);
+            const renderer = play(shot, glow);
+            run(renderer, 10);
+            expect([shot.particleNum, glow.particleNum]).toEqual([1, 1]);
+            run(renderer, 20);
+            expect([shot.particleNum, glow.particleNum]).toEqual([0, 0]);
+            renderer.dispose();
+        });
     });
 
     it("ends only the dying parent's particles", () => {

@@ -9,6 +9,21 @@ export interface HistoryStacks {
     undo: string[];
     /** Snapshots to redo to, most recent undo last. */
     redo: string[];
+    /**
+     * The number each `undo` step has among all changes made, in whichever effect: the greater one
+     * is the later. It puts the steps of one effect in order with those a host keeps itself, such as
+     * the removal of a whole effect. Steps without a number count as the oldest.
+     */
+    undoOrder?: number[];
+    /** The number each `redo` step was undone at, counted likewise. */
+    redoOrder?: number[];
+}
+
+let changeCount = 0;
+
+/** The number of a change being made now, as {@link HistoryStacks.undoOrder} counts them. */
+export function countChange(): number {
+    return ++changeCount;
 }
 
 /**
@@ -20,7 +35,9 @@ export interface HistoryStacks {
  */
 export class EffectHistory {
     private undoStack: string[] = [];
+    private undoOrder: number[] = [];
     private redoStack: string[] = [];
+    private redoOrder: number[] = [];
     private lastCaptureTime = 0;
     private binding: EffectBinding | null = null;
 
@@ -42,42 +59,58 @@ export class EffectHistory {
 
     /** Forgets every snapshot. */
     clear(): void {
-        this.undoStack = [];
-        this.redoStack = [];
-        this.lastCaptureTime = 0;
+        this.restoreStacks(undefined);
     }
 
     /** The current stacks, to hand back to `restoreStacks` when this effect is focused again. */
     saveStacks(): HistoryStacks {
-        return {undo: this.undoStack, redo: this.redoStack};
+        return {
+            undo: this.undoStack,
+            redo: this.redoStack,
+            undoOrder: this.undoOrder,
+            redoOrder: this.redoOrder,
+        };
     }
 
     /** Puts back stacks from `saveStacks`; undefined starts empty. */
     restoreStacks(stacks: HistoryStacks | undefined): void {
         this.undoStack = stacks?.undo ?? [];
+        this.undoOrder = stacks?.undoOrder ?? this.undoStack.map(() => 0);
         this.redoStack = stacks?.redo ?? [];
+        this.redoOrder = stacks?.redoOrder ?? this.redoStack.map(() => 0);
         this.lastCaptureTime = 0;
     }
 
     /**
      * Pushes an undo snapshot. A burst of edits — typing a number, dragging a curve handle or a
-     * slider — is one step: each edit within COALESCE_MS of the previous one extends the burst.
+     * slider — is one step: each edit within COALESCE_MS of the previous one extends the burst,
+     * unless something else was changed in between.
      */
     capture(): void {
         if (!this.binding) {
             return;
         }
         const now = Date.now();
-        const continuesBurst = now - this.lastCaptureTime < COALESCE_MS && this.undoStack.length > 0;
+        const continuesBurst =
+            now - this.lastCaptureTime < COALESCE_MS &&
+            this.undoStack.length > 0 &&
+            this.undoOrder[this.undoOrder.length - 1] === changeCount;
         this.lastCaptureTime = now;
         if (continuesBurst) {
             return;
         }
-        this.undoStack.push(this.binding.exportJSON());
+        this.pushUndo(this.binding);
+        this.redoStack = [];
+        this.redoOrder = [];
+    }
+
+    private pushUndo(binding: EffectBinding): void {
+        this.undoStack.push(binding.exportJSON());
+        this.undoOrder.push(countChange());
         if (this.undoStack.length > MAX_DEPTH) {
             this.undoStack.shift();
+            this.undoOrder.shift();
         }
-        this.redoStack = [];
     }
 
     /** Returns the previous effect state as parsed JSON, or null when nothing to undo. */
@@ -86,7 +119,9 @@ export class EffectHistory {
             return null;
         }
         const snapshot = this.undoStack.pop()!;
+        this.undoOrder.pop();
         this.redoStack.push(this.binding.exportJSON());
+        this.redoOrder.push(countChange());
         this.lastCaptureTime = 0;
         return JSON.parse(snapshot);
     }
@@ -97,7 +132,8 @@ export class EffectHistory {
             return null;
         }
         const snapshot = this.redoStack.pop()!;
-        this.undoStack.push(this.binding.exportJSON());
+        this.redoOrder.pop();
+        this.pushUndo(this.binding);
         this.lastCaptureTime = 0;
         return JSON.parse(snapshot);
     }

@@ -22,14 +22,14 @@ import {showTopics, type Topic} from '../shared/topics';
 import type {DemoContext} from '../types';
 
 const FLOOR = -2.6;
-/** The height of the captions over the sheets that play, which stay low. */
+/** The height of the captions: over the sheets that play, which stay low, and clear of the topic tabs. */
 const CAPTION = 2.3;
 
-/** Frames 0 to the last of an `n`-frame sheet over the particle's life. */
+/** The `n` frames of a sheet over the particle's life, each with an equal share of it. */
 function overLife(n: number) {
     return curve([
         [0, 0],
-        [1, n - 0.01],
+        [1, n],
     ]);
 }
 
@@ -44,7 +44,11 @@ function overLife(n: number) {
  *   plays one glyph (`rowLength`, `row`); a random row gives each particle its own
  *   (`randomRow`); and a random frame every tick flickers among them all (`random`).
  * - Frame blending: smoke played slowly (`fps: 3`), frame after frame, and with each frame crossfaded into
- *   the next (`blendTiles`).
+ *   the next (`blendTiles`); and one row of the glyphs in a loop, whose last frame fades into the first of
+ *   that row.
+ * - Once or in a loop: where the last of the crossfaded frames leads. A puff of smoke plays once over its
+ *   life and ends on it, all but gone. A flame plays at a frame rate for as long as it burns, and there
+ *   the last frame fades into the first.
  */
 export function init({scene, camera, add, controls}: DemoContext) {
     camera.setPosition(new BVector3(0, 1.2, 12.5));
@@ -89,7 +93,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
             puffs.emitter.position.set(x[0], -1.6, 0);
             puffs.emitter.rotation.x = -Math.PI / 2;
             puffs.addBehavior(new FrameOverLife(overLife(16)));
-            addCaption(scene, group, x[0], 'Once over its life', 'frame: 0 → 15 over life', CAPTION);
+            addCaption(scene, group, x[0], 'Once over its life', 'frame: 0 → 16 over life', CAPTION);
 
             const flame = (at: number, frames: FrameOverLife, title: string, code: string) => {
                 const ps = system(group, {
@@ -197,10 +201,10 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     transparent: true,
                     blendMode: Constants.ALPHA_ADD,
                 });
-                ps.emitter.position.set(x, 0.1, 0);
+                ps.emitter.position.set(x, -0.4, 0);
                 ps.addBehavior(kind.frames());
                 ps.addBehavior(new ColorOverLife(fade(0.15, 0.75)));
-                addCaption(scene, group, x, kind.title, kind.code);
+                addCaption(scene, group, x, kind.title, kind.code, CAPTION);
             });
         },
     });
@@ -209,7 +213,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
         name: 'Frame blending',
         build(group) {
             [false, true].forEach((blend, index) => {
-                const x = index === 0 ? -3.4 : 3.4;
+                const x = index === 0 ? -4.8 : 0;
                 // One puff at a time, its 16 frames played slowly, three a second, once over its
                 // life. Between two frames the frame runs on (2.5 halfway from 2 to 3), and
                 // blending crossfades by that part.
@@ -236,9 +240,86 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     group,
                     x,
                     blend ? 'Crossfaded into the next' : 'Frame after frame',
-                    `blendTiles: ${blend}`
+                    `blendTiles: ${blend}`,
+                    CAPTION
                 );
             });
+
+            // Twice round the row over its life, so that the next glyph goes on where this one ends.
+            const glyph = system(group, {
+                duration: 4,
+                looping: true,
+                startLife: new ConstantValue(4),
+                startSpeed: new ConstantValue(0),
+                startSize: new ConstantValue(2.8),
+                startColor: new ConstantColor(new Color4(0.45, 0.85, 1, 1)),
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                shape: new PointEmitter(),
+                texture: glyphs,
+                ...sheetOf('glyphs'),
+                blendTiles: true,
+                transparent: true,
+                blendMode: Constants.ALPHA_ADD,
+            });
+            glyph.emitter.position.set(4.8, 0, 0);
+            glyph.addBehavior(
+                new FrameOverLife(new ConstantValue(0), {fps: 2, frameCount: 4, rowLength: 4, rowCount: 4, row: 2})
+            );
+            addCaption(scene, group, 4.8, 'A row in a loop', 'blendTiles: true, rowLength: 4, row: 2', CAPTION);
+        },
+    });
+
+    topics.push({
+        name: 'Once or in a loop',
+        build(group) {
+            // One particle at a time.
+            const blended = (x: number, parameters: Omit<ParticleSystemParameters, 'scene'>) => {
+                const ps = system(group, {
+                    looping: true,
+                    startSpeed: new ConstantValue(0),
+                    emissionOverTime: new ConstantValue(0),
+                    emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                    shape: new PointEmitter(),
+                    blendTiles: true,
+                    transparent: true,
+                    ...parameters,
+                });
+                ps.emitter.position.x = x;
+                return ps;
+            };
+
+            const puff = blended(-3.4, {
+                // A second with nothing after each puff: the next one would hide how this one ends.
+                duration: 5,
+                startLife: new ConstantValue(4),
+                startSize: new ConstantValue(4.6),
+                startColor: new ConstantColor(new Color4(0.85, 0.82, 0.9, 1)),
+                texture: smoke,
+                ...sheetOf('smoke_puff'),
+                blendMode: Constants.ALPHA_COMBINE,
+            });
+            puff.addBehavior(new FrameOverLife(overLife(16)));
+            addCaption(scene, group, -3.4, 'Once: it ends on the last frame', 'frame: 0 → 16 over life', CAPTION);
+
+            const flame = blended(3.4, {
+                duration: 1000,
+                startLife: new ConstantValue(1000),
+                startSize: new ConstantValue(4),
+                startColor: new ConstantColor(new Color4(1, 0.7, 0.35, 1)),
+                texture: fire,
+                ...sheetOf('fire'),
+                blendMode: Constants.ALPHA_ADD,
+            });
+            flame.addBehavior(new FrameOverLife(new ConstantValue(0), {fps: 12, frameCount: 16}));
+            addCaption(
+                scene,
+                group,
+                3.4,
+                'In a loop: the last frame fades into the first',
+                'fps: 12, frameCount: 16',
+                CAPTION
+            );
         },
     });
 

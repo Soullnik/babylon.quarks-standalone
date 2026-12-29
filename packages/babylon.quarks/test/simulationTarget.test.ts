@@ -52,7 +52,7 @@ import {serializeEffect} from '../src/QuarksSerializer';
 import {type EffectPlay, SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode, VFXBatch} from '../src/VFXBatch';
-import {computeModules, FakeComputeEngine, loadCompute, particlesOf} from './fakeCompute';
+import {computeModules, FakeComputeEngine, loadCompute, particlesOf, updatesOf} from './fakeCompute';
 import {emptyMeta, restoreContext} from './internals';
 
 /**
@@ -2360,6 +2360,71 @@ describe('the batches of systems on the GPU', () => {
     });
 });
 
+const shrinking = () => new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 1, 0, 0), 0]]));
+
+describe('a play that was not warmed up', () => {
+    const waves = [{time: 0, count: new ConstantValue(50), cycle: 1, interval: 1, probability: 1}];
+
+    beforeEach(() => {
+        engine.gpu.holdsPipelines = true;
+    });
+
+    it('waits for its pipelines if it goes on emitting, and is then as far along as if they had been there', async () => {
+        const ps = play(onGpu({startLife: seconds(5)}));
+        frames(30);
+        expect(ps.particleNum).toBeGreaterThan(0);
+        expect([engine.gpu.executed.length, batchOf(ps)!.mesh.isVisible]).toEqual([0, false]);
+        await engine.gpu.finishPipelines();
+        frames(1);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(Math.max(...particlesOf(ps).map(({age}) => age))).toBeGreaterThan(25);
+        expect(engine.gpu.stalls).toBe(0);
+    });
+
+    it.each([
+        ['a burst', {looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: waves}],
+        ['a system fed from code', {emissionOverTime: new ConstantValue(0)}],
+    ])('has the page wait for %s, which could be over by then', (_name, parameters) => {
+        const ps = play(onGpu(parameters));
+        ps.emitParticles(5);
+        frames(1);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(particlesOf(ps).length).toBeGreaterThan(0);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(engine.gpu.stalls).toBeGreaterThan(0);
+        expect(engine.gpu.pipelines).toHaveLength(0);
+    });
+
+    it('costs a burst whose pipelines cannot be made a frame, and has its next play on the CPU', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.refusal = {error: new Error('out of registers'), filter: 'internal'};
+        const ps = play(onGpu({looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: waves}));
+        frames(1);
+        expect([ps.activeSimulationTarget, engine.gpu.dropped]).toEqual(['gpu', 1]);
+        await engine.gpu.finishPipelines();
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.restart();
+        frames(1);
+        expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 50]);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(engine.gpu.dropped).toBe(1);
+        warnings.mockRestore();
+    });
+
+    it('does not stand still for an edit once it is drawn', async () => {
+        const ps = play(onGpu());
+        frames(1);
+        await engine.gpu.finishPipelines();
+        frames(5);
+        const {length} = updatesOf(ps);
+        ps.addBehavior(shrinking());
+        frames(3);
+        expect(updatesOf(ps)).toHaveLength(length + 3);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+});
+
 describe('BatchedRenderer.warmUp for systems on the GPU', () => {
     /** Whether `promise` has settled, after a few of the warm-up's polls. */
     async function settles(promise: Promise<unknown>): Promise<boolean> {
@@ -2395,6 +2460,22 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         // Nothing is left to compile: drawn on its first frame.
         expect(batch.mesh.isVisible).toBe(true);
         expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it("waits for the kernels' pipelines, all asked for at once, and leaves none to the first frame", async () => {
+        engine.gpu.holdsPipelines = true;
+        const systems = [onGpu(), onGpu({behaviors: [shrinking()]})];
+        const warm = renderer.warmUp(systems);
+        expect(await settles(warm)).toBe(false);
+        // All but the kernel that runs the behaviors are the same for both.
+        const kinds = engine.gpu.pipelines.map(({kind}) => kind);
+        expect(kinds.sort()).toEqual(['copy', 'emit', 'measure', 'update', 'update']);
+        await engine.gpu.finishPipelines();
+        await warm;
+        systems.forEach(play);
+        frames(20);
+        expect(systems.map((ps) => particlesOf(ps).length)).toEqual(systems.map((ps) => ps.particleNum));
+        expect(engine.gpu.stalls).toBe(0);
     });
 
     it('takes up a limit that is taken away before anything is made', async () => {
@@ -2439,18 +2520,28 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect(renderer.batches).toHaveLength(count);
     });
 
-    it.each([
-        ['one it holds', true],
-        ['one it does not hold', false],
-    ])('compiles the kernels of %s for an instance that has other data now', async (_name, held) => {
-        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
-        const ps = onGpu({behaviors: [new CustomData()]});
-        if (held) play(ps);
-        await renderer.warmUp([ps]);
-        frames(held ? 5 : 0);
+    /** Has an instance read custom data. */
+    const readsCustomData = (ps: ParticleSystem) => {
         const ramp = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
         ramp.getInternalTexture()!.isReady = true;
         ps.gradientMap = {ramp, bind: {offset: 'custom1.x'}};
+    };
+    /** Has the cells of a sheet blend. */
+    const blends = (ps: ParticleSystem) => {
+        ps.blendTiles = true;
+    };
+    it.each([
+        ['one it holds', 'custom data', true, readsCustomData],
+        ['one it does not hold', 'custom data', false, readsCustomData],
+        ['one it holds', 'the step to its next cell', true, blends],
+        ['one it does not hold', 'the step to its next cell', false, blends],
+    ])('compiles the kernels of %s for an instance that has %s now', async (_name, _what, held, edit) => {
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        const ps = onGpu({behaviors: [new CustomData()], uTileCount: 4, vTileCount: 4});
+        if (held) play(ps);
+        await renderer.warmUp([ps]);
+        frames(held ? 5 : 0);
+        edit(ps);
         engine.gpu.holdsCompiles = true;
         let warm = false;
         const warming = renderer.warmUp([ps]).then(() => (warm = true));
@@ -2550,6 +2641,76 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect(ps.activeSimulationTarget).toBe('cpu');
         expect(batchOf(ps)).not.toBeInstanceOf(GpuSpriteBatch);
         expect(ps.particles.length).toBeGreaterThan(0);
+    });
+
+    it.each([
+        ['a kernel', false],
+        ['a pipeline', true],
+    ])('has a system on the CPU by its end when %s fails, with its shaders compiled', async (_name, compiles) => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        engine.gpu.holdsCompiles = engine.gpu.holdsPipelines = true;
+        engine.gpu.failing = () => !compiles;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        engine.gpu.finishCompiles();
+        await settles(warm);
+        await engine.gpu.finishPipelines(new Error('out of memory'));
+        await warm;
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.simulationFallbackReasons).toEqual(['the compute shaders could not be compiled']);
+
+        const compiled: string[] = [];
+        renderer.onProgramCompiledObservable.add(({name}) => compiled.push(name));
+        play(ps);
+        frames(5);
+        scene.render();
+        expect(ps.particles.length).toBeGreaterThan(0);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(compiled).toEqual([]);
+        warnings.mockRestore();
+    });
+
+    it('goes on with the device that comes back when it is lost meanwhile', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.holdsPipelines = true;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        await settles(warm);
+        await engine.gpu.crash();
+        expect(await settles(warm)).toBe(false);
+        restoreContext(engine);
+        engine.gpu.finishCompiles();
+        expect(await settles(warm)).toBe(false);
+        await engine.gpu.finishPipelines();
+        await warm;
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+        play(ps);
+        frames(20);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(engine.gpu.stalls).toBe(0);
+        expect(warnings).not.toHaveBeenCalled();
+        warnings.mockRestore();
+    });
+
+    it('has the copies of a burst on the CPU from their first frame when a pipeline failed', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.holdsPipelines = true;
+        const burst = onGpu({
+            looping: false,
+            emissionOverTime: new ConstantValue(0),
+            emissionBursts: [{time: 0, count: new ConstantValue(8), cycle: 1, interval: 1, probability: 1}],
+        });
+        const warm = renderer.warmUp([burst]);
+        await settles(warm);
+        await engine.gpu.finishPipelines(new Error('out of memory'));
+        await warm;
+        const copy = play(burst.clone());
+        frames(1);
+        expect(copy.activeSimulationTarget).toBe('cpu');
+        expect(copy.particles.slice(0, copy.particleNum)).toHaveLength(8);
+        expect(engine.gpu.executed).toHaveLength(0);
+        warnings.mockRestore();
     });
 });
 

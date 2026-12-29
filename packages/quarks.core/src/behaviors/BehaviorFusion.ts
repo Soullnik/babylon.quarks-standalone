@@ -132,12 +132,12 @@ function speedFractionOf(k: number): string {
 /**
  * Statements taking `r`, read from the memory column, from the particle's own memory when the
  * column lacks it, and from neither for a particle that was not rolled for the generator set up as
- * `n`: that one takes the middle, as in the generator's own read.
+ * `n`: that one takes `unrolled`, by default the middle, as in the generator's own read.
  */
-function rollOr(n: string): string {
+function rollOr(n: string, unrolled = MIDWAY): string {
     return `if (!(r >= 0 && r <= 1)) {
-                r = ${n}_slot >= 0 ? p.memory[${n}_slot] : ${MIDWAY};
-                if (!(r > -Infinity)) r = ${MIDWAY};
+                r = ${n}_slot >= 0 ? p.memory[${n}_slot] : ${unrolled};
+                if (!(r > -Infinity)) r = ${unrolled};
             }`;
 }
 
@@ -346,6 +346,82 @@ function customDataFragment(k: number): Fragment {
 }
 
 /**
+ * FrameOverLife's pass, the arithmetic of its `frameAt`: the curve, up to where the animation ends,
+ * and with it a frame rate or cycles, a start frame and a row. None of it is left to a call of
+ * `frameAt`, whose numbers are boxed for every particle once the engine finds it too large to inline.
+ */
+function frameOverLifeFragment(k: number): Fragment {
+    /** Statements declaring `r`, the particle's salt; 0 without one, as in `saltOf`. */
+    const salt = `let r = salt${k}_col ? mem[row * ms + salt${k}_slot] : -1;
+                        ${rollOr(`salt${k}`, 0)}`;
+    /** Statements bringing `frame` among those of the segment, as `FrameOverLife.wrap`. */
+    const wrap = (frame: string) => `{
+                        ${frame} = Math.max(${frame}, Math.floor(${frame} + 0.001));
+                        ${frame} = Math.max(${frame} - Math.floor((${frame} + 0.001) / n${k}) * n${k}, 0);
+                    }`;
+    /** Statements keeping `f` to the frames the animation begins and ends on. */
+    const stay = `if (f > last${k} && t >= lastFrom${k} && t <= lastTo${k}) f = last${k};
+                if (f < 0 && t >= firstFrom${k} && t <= firstTo${k}) f = 0;`;
+    return {
+        setup: `const b${k} = behaviors[${k}];
+            ${scalarSetup(`g${k}`, `b${k}.frame`)}
+            const plain${k} = b${k}.isPlain();
+            const fps${k} = b${k}.fps > 0 ? b${k}.fps : 0;
+            const cycles${k} = fps${k} === 0 && b${k}.cycles > 0 ? b${k}.cycles : 1;
+            const cycleEnd${k} = b${k}._cycleEnd();
+            const starts${k} = b${k}.startFrame !== undefined;
+            ${scalarSetup(`st${k}`, `b${k}.startFrame`)}
+            const n${k} = b${k}.frameCount > 0 ? b${k}.frameCount : 0;
+            const loop${k} = b${k}.loop, ticks${k} = b${k}.random && n${k} > 0;
+            const length${k} = b${k}.rowLength > 0 ? b${k}.rowLength : 0;
+            const line${k} = b${k}.row, rows${k} = b${k}.rowCount, anyRow${k} = b${k}.randomRow;
+            const salt${k}_slot = b${k}.salt.indexCount;
+            const salt${k}_col = salt${k}_slot >= 0 && salt${k}_slot < ms;
+            const ends${k} = b${k}._ends(), last${k} = ends${k}.last;
+            const lastFrom${k} = ends${k}.lastFrom, lastTo${k} = ends${k}.lastTo;
+            const firstFrom${k} = ends${k}.firstFrom, firstTo${k} = ends${k}.firstTo;`,
+        body: `{
+            const at = cycles${k} === 1 ? t : t >= 1 ? cycleEnd${k} : t * cycles${k} - Math.floor(t * cycles${k});
+            ${scalarValue(`g${k}`, 'f', 'at')}
+            if (plain${k}) {
+                ${stay}
+            } else {
+                let start = 0;
+                if (starts${k}) {
+                    ${scalarValue(`st${k}`, 'o', '0')}
+                    start = o;
+                }
+                if (fps${k} > 0) {
+                    let played = drawn * fps${k} + start;
+                    if (ticks${k}) {
+                        ${salt}
+                        const x = Math.sin(Math.floor(played) * 12.9898 + r * 7833.233) * 43758.5453;
+                        played = Math.floor(Math.min(x - Math.floor(x), 0.999999) * n${k});
+                    } else if (n${k} > 0) {
+                        if (loop${k}) ${wrap('played')}
+                        else played = Math.min(played, n${k} - 1);
+                    }
+                    f += played;
+                } else {
+                    f += start;
+                    ${stay}
+                    if (starts${k} && n${k} > 0) ${wrap('f')}
+                }
+                if (length${k} > 0) {
+                    let line = line${k};
+                    if (anyRow${k}) {
+                        ${salt}
+                        line = Math.min(Math.floor(r * rows${k}), rows${k} - 1);
+                    }
+                    f = line * length${k} + Math.min(Math.max(f, 0), length${k} - 0.001);
+                }
+            }
+            uvTile[row] = f;
+        }`,
+    };
+}
+
+/**
  * Source for one behavior, or null when it is not one this module knows.
  *
  * Everything is read out of `behaviors[k]` at pass time rather than captured,
@@ -430,15 +506,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     }`,
             };
         case 'FrameOverLife':
-            // Frame rate, cycles and start frame go through the behavior's own
-            // frameAt; the plain life-fraction curve stays inline.
-            return {
-                setup: `${scalarSetup(`g${k}`, `behaviors[${k}].frame`)}
-                    const b${k} = behaviors[${k}];
-                    const plain${k} = typeof b${k}.isPlain !== 'function' || b${k}.isPlain();`,
-                body: `if (plain${k}) {${scalarValue(`g${k}`, 'v', 't')} uvTile[row] = v;}
-                    else uvTile[row] = b${k}.frameAt(p, drawn, t);`,
-            };
+            return frameOverLifeFragment(k);
         case 'SpeedOverLife':
             return {
                 setup: scalarSetup(`g${k}`, `behaviors[${k}].speed`),

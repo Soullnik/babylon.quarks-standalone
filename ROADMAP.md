@@ -47,14 +47,11 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
   step.
 - Parity with Unity's Shuriken: see [docs/SHURIKEN_PARITY.md](docs/SHURIKEN_PARITY.md). What is
   left is collision triggers and arbitrary collider shapes, Limit Velocity drag, noise quality
-  (octaves), texture-based emission, lights, custom data and renderer shadows.
+  (octaves), texture-based emission, lights and renderer shadows.
 
 ## Next
 
-1. **1.x minors** add what is below without breaking anything STABILITY.md promises, starting
-   with the texture mask (a second texture multiplied into the map, the masked panner, #126).
-   That pull request stays out of the 1.0.0 tag: it adds API and would edit the published
-   `effect-3` schema, which now means a new format.
+1. **1.x minors** add what is below without breaking anything STABILITY.md promises.
 2. **Docs**: an integration example with react-babylonjs. The step-by-step authoring guide is
    [docs/AUTHORING.md](docs/AUTHORING.md).
 3. **Editor to done** ([#43](https://github.com/Soullnik/babylon.quarks-standalone/issues/43)):
@@ -64,10 +61,14 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
    on 0.x while it settles.
 4. **Shuriken leftovers** (1.x minors): collision triggers and sub emitters on collision,
    collider shapes beyond planes, Limit Velocity drag, noise quality, texture-based emission.
-5. **Perf, round two** (from the profiling report): a shared store per batch for scenes with
-   hundreds of small systems, one interleaved instance buffer (one upload instead of five), trail
-   colour in RGBA8 and neighbours through the vertex id instead of `previous`/`next` attributes.
-   Emitting still allocates about 250 bytes a particle, most of it generator memory regrowing.
+5. **Particles among the scene's transparent meshes**: Babylon draws water and glass after every
+   system unless the application sets their `alphaIndex`, and systems of one batch on either side of
+   such a mesh are drawn together on one side of it. A system should be able to sort among them by
+   distance on its own, as in Unity.
+6. **Perf, round two** (from the profiling report): a shared store per batch for scenes with
+   hundreds of small systems, trail colour in RGBA8 and neighbours through the vertex id instead of
+   `previous`/`next` attributes. Emitting still allocates about 250 bytes a particle, most of it
+   generator memory regrowing.
 
 ## Later
 

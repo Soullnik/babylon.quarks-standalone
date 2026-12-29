@@ -2,7 +2,7 @@ import type {ParticleEmitter, ParticleSystem} from 'babylon.quarks';
 import {EmitSubParticleSystem, SubParticleEmitMode} from 'babylon.quarks';
 import {EffectBinding} from '../core/binding.js';
 import {findBehavior} from '../core/colors.js';
-import {createChildSystem} from '../core/systems.js';
+import {canRemoveNode, createChildSystem, dropNode} from '../core/systems.js';
 import {ModuleSection} from './ModuleSection.js';
 import {CheckboxField, NumberField, Row, SelectField} from './fields.js';
 import {theme} from './theme.js';
@@ -34,10 +34,8 @@ export function SubEmittersModule(props: {binding: EffectBinding; rootBinding: E
                         s._renderer?.addSystem(sub);
                         rootBinding.addSubSystem(sub);
                         s.addBehavior(new EmitSubParticleSystem(s, false, sub.emitter, SubParticleEmitMode.Death, 1));
-                    } else if (target) {
-                        s._renderer?.deleteSystem(target);
-                        target.dispose();
-                        rootBinding.removeSubSystem(target);
+                    } else if (target && canRemoveNode(rootBinding, target.emitter)) {
+                        dropNode(rootBinding, target.emitter);
                     }
                 })
             }

@@ -11,6 +11,7 @@ import {
     createSeededRandom,
     EmissionState,
     ForceOverLife,
+    FrameOverLife,
     Gradient,
     InheritVelocity,
     IntervalValue,
@@ -2404,6 +2405,30 @@ describe('with a device', () => {
                     expect([batch.mesh.isVisible, batch.drawnInstances()]).toEqual([true, particleNum]);
                 }
                 expect(system.neededToUpdateRender).toBe(false);
+            }
+        });
+
+        it('draws on, in the same batch, a system whose flipbook is edited to come back to another first frame', () => {
+            const flipbook = new FrameOverLife(new ConstantValue(0), {fps: 60, frameCount: 16});
+            const sheet = {uTileCount: 4, vTileCount: 4, blendTiles: true};
+            const [system, batch] = add({...sheet, startLife: new ConstantValue(5), behaviors: [flipbook]});
+            for (let i = 0; i < 5; i++) {
+                frame();
+            }
+            const {material} = batch.mesh;
+            const instances = system._simulation.simulation!.instances;
+            for (const paused of [false, true]) {
+                if (paused) {
+                    system.pause();
+                }
+                for (const frameCount of [16, 5, 16]) {
+                    flipbook.frameCount = frameCount;
+                    frame();
+                    expect(renderer.batches[renderer.systemToBatchIndex.get(system)!]).toBe(batch);
+                    expect([batch.mesh.isVisible, batch.drawnInstances() > 0]).toEqual([true, true]);
+                    expect([batch.mesh.material, bound(batch, 'uvTile')]).toEqual([material, instances]);
+                    expect(batch.mesh.getVertexBuffer('uvTile')!.getSize()).toBe(2);
+                }
             }
         });
 

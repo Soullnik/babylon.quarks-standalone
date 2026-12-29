@@ -67,6 +67,11 @@ export const TIMELINE_INSET = 10;
 /** Gap reserved at the right edge so the full-duration mark doesn't sit flush against the panel edge. */
 const RIGHT_PADDING = 16;
 
+/** The systems that the eye hid: their own emitter is switched off, not one above it. */
+function hiddenIn(binding: EffectBinding): Set<ParticleSystem> {
+    return new Set([binding.system, ...binding.subSystems].filter((system) => !system.emitter.isEnabled(false)));
+}
+
 function pickTickInterval(pxPerSecond: number): number {
     if (pxPerSecond >= 60) return 1;
     if (pxPerSecond >= 24) return 2;
@@ -99,20 +104,23 @@ export function TimelinePanel(props: TimelinePanelProps): React.ReactElement {
 
     const [bodyWidthPx, setBodyWidthPx] = useState(600);
     const [collapsedGroups, setCollapsedGroups] = useState<Set<TransformNode>>(() => new Set());
-    const [hiddenSystems, setHiddenSystems] = useState<Set<ParticleSystem>>(() => new Set());
+    const [hiddenSystems, setHiddenSystems] = useState(() => hiddenIn(binding));
     const [groupSelection, setGroupSelection] = useState<Set<TransformNode>>(() => new Set());
     const bodyRef = useRef<HTMLDivElement>(null);
     const dragRef = useRef<{raf: number | null; pendingTime: number | null}>({raf: null, pendingTime: null});
 
     const focusRootId = binding.root.uniqueId;
 
-    // Another effect starts with every system shown and nothing selected.
+    // Another effect, or the same one after an undo, starts with nothing selected.
     const [shownBinding, setShownBinding] = useState(binding);
     if (binding !== shownBinding) {
         setShownBinding(binding);
-        setHiddenSystems(new Set());
+        setHiddenSystems(hiddenIn(binding));
         setGroupSelection(new Set());
     }
+
+    /** The ticked rows that are still there. */
+    const ticked = [...groupSelection].filter((node) => !node.isDisposed());
 
     const toggleGroupSelect = (node: TransformNode) => {
         setGroupSelection((prev) => {
@@ -127,12 +135,11 @@ export function TimelinePanel(props: TimelinePanelProps): React.ReactElement {
     };
 
     const groupSelectedNodes = () => {
-        if (groupSelection.size < 2) {
+        if (ticked.length < 2) {
             return;
         }
-        const nodes = [...groupSelection];
         binding.apply(() => {
-            groupNodes(nodes, `Group ${rows.filter((r) => r.kind === 'group').length + 1}`);
+            groupNodes(ticked, `Group ${rows.filter((r) => r.kind === 'group').length + 1}`);
         });
         setGroupSelection(new Set());
     };
@@ -322,7 +329,7 @@ export function TimelinePanel(props: TimelinePanelProps): React.ReactElement {
                 color: theme.text,
             }}
         >
-            {(showTransport || groupSelection.size >= 2) && (
+            {(showTransport || ticked.length >= 2) && (
                 <div
                     style={{
                         display: 'flex',
@@ -395,7 +402,7 @@ export function TimelinePanel(props: TimelinePanelProps): React.ReactElement {
                             />
                         </>
                     )}
-                    {groupSelection.size >= 2 && (
+                    {ticked.length >= 2 && (
                         <button
                             className="qe-hover"
                             style={overlayButton}
@@ -403,7 +410,7 @@ export function TimelinePanel(props: TimelinePanelProps): React.ReactElement {
                             onClick={groupSelectedNodes}
                         >
                             <RectangleGroupIcon style={iconStyle(14)} />
-                            Group ({groupSelection.size})
+                            Group ({ticked.length})
                         </button>
                     )}
                 </div>

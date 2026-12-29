@@ -67,6 +67,11 @@ export interface DemoManifestEntry {
     tags: string[];
     /** Seconds of simulated time the preview is taken at, the moment that shows the effect best. */
     captureAt: number;
+    /**
+     * The engine links open the demo on, for one about what only WebGPU can do. A browser without
+     * WebGPU opens it on WebGL. Left out, WebGL.
+     */
+    engine?: 'webgpu';
 }
 
 export interface DemoDefinition extends DemoManifestEntry {

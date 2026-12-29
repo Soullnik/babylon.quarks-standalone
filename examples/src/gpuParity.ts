@@ -53,6 +53,14 @@ type BatchInside = {pack?: {array: Float32Array}; instanceLayout: Layout; drawnI
 const query = new URLSearchParams(location.search);
 const software = query.has('software');
 
+/** The compute pipelines made within a dispatch, for which the page stands still: a warm-up leaves none. */
+let stalls = 0;
+const {createComputePipeline} = GPUDevice.prototype;
+GPUDevice.prototype.createComputePipeline = function (descriptor) {
+    stalls++;
+    return createComputePipeline.call(this, descriptor);
+};
+
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const engine = new WebGPUEngine(canvas);
 await engine.initAsync();
@@ -405,6 +413,7 @@ async function run(test: ParityCase): Promise<CaseReport> {
         (simulationTarget) => new ParticleSystem({...test.parameters(scene), scene, simulationTarget})
     );
     const undo: Array<(() => void) | undefined> = [];
+    const stallsBefore = stalls;
     const fail = (error: string, close = false): CaseReport => ({...result, error, close});
     try {
         // Kernels first, so that both start on the same frame.
@@ -427,8 +436,11 @@ async function run(test: ParityCase): Promise<CaseReport> {
         }
         const {attribute} = test;
         const layouts = [cpuInstances(systems[0], renderers[0]).layout, inside.simulation.layout];
-        if (attribute !== undefined && !layouts.every((layout) => layout.some(([kind]) => kind === attribute))) {
-            return fail(`the instances have no ${attribute}`);
+        if (attribute !== undefined) {
+            const [kind, size] = attribute;
+            if (!layouts.every((layout) => layout.some((has) => has[0] === kind && has[1] === size))) {
+                return fail(`the instances have no ${kind} of ${size} words`);
+            }
         }
         systems.forEach((system, i) => undo.push(test.start?.(system, renderers[i])));
         const at = test.at ?? [1, 2, 13, 45, 90];
@@ -524,6 +536,11 @@ async function run(test: ParityCase): Promise<CaseReport> {
         }
         if (near !== undefined) {
             return near;
+        }
+        // What is done to a system while it plays may ask for kernels it was not warmed up with.
+        const warm = !test.cold && test.start === undefined && test.drive === undefined;
+        if (warm && stalls > stallsBefore) {
+            return fail(`${stalls - stallsBefore} pipelines were made while it played, after a warm-up`);
         }
         result.ok = true;
         return result;

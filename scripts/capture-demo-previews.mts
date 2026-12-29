@@ -15,7 +15,8 @@ import {demoManifest, previewFile} from '../examples/src/demoManifest.ts';
  *   --landing          capture only the landing page's images
  *
  * Each demo is shot at its manifest's `captureAt`, in seconds of the demo's own time, so the
- * preview shows the moment chosen for it however fast the machine renders.
+ * preview shows the moment chosen for it however fast the machine renders. A demo whose manifest
+ * names WebGPU is shot there, on a machine with a GPU; without one its preview stays as it is.
  */
 const VIEWPORT = {width: 1280, height: 720};
 const BASE_URL = process.env.EXAMPLES_BASE_URL ?? 'http://localhost:3010';
@@ -24,6 +25,10 @@ const LANDING_DIR = path.resolve('examples/public/landing');
 const landingOnly = process.argv.includes('--landing');
 // The viewer's toolbar, hint and drop overlay are UI, not the effect; previews show the effect only.
 const HIDE_VIEWER_UI = '.hud, .panel, .drop-overlay, .topic-bar, .topic-toast { display: none !important; }';
+// Software GL, so the capture works on a machine without a GPU, as `demo-smoke.mts` does.
+const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+/** The machine's own GPU, for the demos about WebGPU: its software adapter takes a minute a frame. */
+const HARDWARE = ['--ignore-gpu-blocklist', '--enable-unsafe-webgpu'];
 const only = process.argv
     .find((a) => a.startsWith('--only='))
     ?.slice('--only='.length)
@@ -37,7 +42,8 @@ async function captureDemoPreview(page: import('playwright').Page, demo: (typeof
     const previewFilename = previewFile(demo.key);
     const previewPath = path.join(OUTPUT_DIR, previewFilename);
     // The viewer stops the demo at `pauseAt` seconds of its own time and keeps drawing that frame.
-    const demoUrl = `${BASE_URL}/babylonDemo.html?pauseAt=${demo.captureAt}#${demo.key}`;
+    const engine = demo.engine ? `&engine=${demo.engine}` : '';
+    const demoUrl = `${BASE_URL}/babylonDemo.html?pauseAt=${demo.captureAt}${engine}#${demo.key}`;
 
     await page.goto(demoUrl, {waitUntil: 'networkidle'});
     await page.addStyleTag({content: HIDE_VIEWER_UI});
@@ -75,21 +81,52 @@ async function captureLanding(browser: import('playwright').Browser) {
 
     // The editor shot opens the same vortex through the stage's "Open in editor", so it shows a
     // real effect in the hierarchy and inspector rather than the empty project list.
-    await Promise.all([stagePage.waitForURL(/editor\.html/), stagePage.click('[data-stage-editor]')]);
-    const effect = await stagePage.evaluate(() => sessionStorage.getItem('quarks-editor-effect'));
+    await stagePage.click('[data-stage-editor]');
+    await stagePage.waitForURL(/editor\.html/, {waitUntil: 'networkidle'});
+    await stagePage.waitForTimeout(6000);
+    await stagePage.screenshot({path: path.join(LANDING_DIR, 'editor.jpg'), quality: 80, scale: 'css'});
     await stagePage.close();
-
-    const editorPage = await browser.newPage({viewport: {width: 1440, height: 900}});
-    await editorPage.addInitScript((json) => {
-        if (json) {
-            sessionStorage.setItem('quarks-editor-effect', json);
-        }
-    }, effect);
-    await editorPage.goto(`${BASE_URL}/editor.html?effect=session`, {waitUntil: 'networkidle'});
-    await editorPage.waitForTimeout(6000);
-    await editorPage.screenshot({path: path.join(LANDING_DIR, 'editor.jpg'), quality: 80});
-    await editorPage.close();
     console.log('Captured landing/editor.jpg');
+}
+
+/** Runs `use` with a browser started with `args`. */
+async function withBrowser(args: string[], use: (browser: import('playwright').Browser) => Promise<void>) {
+    const browser = await chromium.launch({
+        headless: true,
+        args,
+        ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {}),
+    });
+    try {
+        await use(browser);
+    } finally {
+        await browser.close();
+    }
+}
+
+async function captureDemos(browser: import('playwright').Browser, demos: typeof demoManifest) {
+    const page = await browser.newPage({viewport: VIEWPORT});
+    for (const demo of demos) {
+        if (demo.engine === 'webgpu') {
+            // The adapter is offered to a page that has been opened.
+            await page.goto(BASE_URL);
+            const hasGpu = await page.evaluate(async () => {
+                const gpu = (navigator as never as {gpu?: {requestAdapter(): Promise<GpuAdapter | null>}}).gpu;
+                const adapter = await gpu?.requestAdapter();
+                return !!adapter && adapter.info?.architecture !== 'swiftshader';
+            });
+            if (!hasGpu) {
+                console.warn(`Kept previews/${previewFile(demo.key)}: ${demo.key} is shot on WebGPU, on a GPU`);
+                continue;
+            }
+        }
+        const previewFilename = await captureDemoPreview(page, demo);
+        console.log(`Captured ${demo.key} -> previews/${previewFilename}`);
+    }
+}
+
+/** What the capture reads of a `GPUAdapter`. */
+interface GpuAdapter {
+    info?: {architecture?: string};
 }
 
 /**
@@ -98,36 +135,24 @@ async function captureLanding(browser: import('playwright').Browser) {
 async function main() {
     await mkdir(OUTPUT_DIR, {recursive: true});
 
-    const browser = await chromium.launch({
-        headless: true,
-        // Software GL, so the capture works on a machine without a GPU, as `demo-smoke.mjs` does.
-        args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-        ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {}),
-    });
     if (landingOnly) {
-        try {
-            await captureLanding(browser);
-        } finally {
-            await browser.close();
-        }
+        await withBrowser(SOFTWARE, captureLanding);
         return;
     }
-    const page = await browser.newPage({viewport: VIEWPORT});
-
-    try {
-        const demos = only ? demoManifest.filter((demo) => only.includes(demo.key)) : demoManifest;
-        if (only && demos.length !== only.length) {
-            throw new Error(
-                `unknown demo key in --only: ${only.filter((k) => !demos.some((d) => d.key === k)).join(', ')}`
-            );
+    const demos = only ? demoManifest.filter((demo) => only.includes(demo.key)) : demoManifest;
+    if (only && demos.length !== only.length) {
+        throw new Error(
+            `unknown demo key in --only: ${only.filter((k) => !demos.some((d) => d.key === k)).join(', ')}`
+        );
+    }
+    for (const [engine, args] of [
+        [undefined, SOFTWARE],
+        ['webgpu', HARDWARE],
+    ] as const) {
+        const shot = demos.filter((demo) => demo.engine === engine);
+        if (shot.length > 0) {
+            await withBrowser(args, (browser) => captureDemos(browser, shot));
         }
-        for (const demo of demos) {
-            const previewFilename = await captureDemoPreview(page, demo);
-            console.log(`Captured ${demo.key} -> previews/${previewFilename}`);
-        }
-    } finally {
-        await page.close();
-        await browser.close();
     }
 }
 

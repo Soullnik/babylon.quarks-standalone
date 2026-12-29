@@ -51,7 +51,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - 🔴 Noise quality (octaves per axis)
 
 ## Collision / triggers / external forces / lights / custom data
-- ✅ Collision module — Planes mode (`planes` in the emitter's space, bounce, dampen, lifetime loss, radius scale); World mode through a host resolver (editor-supplied `GroundPlaneResolver`; hosts register their own via `setPhysicsResolver`)
+- ✅ Collision module — Planes mode (`planes` in the emitter's space, bounce, dampen, lifetime loss, radius scale); World mode through a host resolver (editor-supplied `GroundPlaneResolver`; hosts register their own via `setPhysicsResolver`, with `space: 'world'` for colliders of the scene)
 - ❌ collision Min / Max Kill Speed
 - ✅ Trail Renderer (as a one-particle trail system: Time → `lifetime`, Min Vertex Distance, width curve → `WidthOverLength`, Color → `ColorOverLength`)
 - 🟡 external forces — point/directional `ApplyForce` (Gravity) + Turbulence shipped; no Unity "External Forces" multiplier UI
@@ -64,7 +64,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 
 ## Texture Sheet Animation
 - ✅ tiles U/V, start tile, frame-over-life curve, atlas preview with tile grid + start-tile highlight
-- ✅ tile blending, over life and in FPS time mode (the frame runs on between whole frames, the part past the whole frame being the blend, as Unity's AnimBlend)
+- ✅ tile blending, over life and in FPS time mode (the frame runs on between whole frames, the part past the whole frame being the blend, as Unity's AnimBlend); the last frame, of the sheet or of the row or part of it that plays, fades into the first where the animation goes round: in FPS mode, from cycle to cycle, and with `FrameOverLife` `loop` at the end of the life. Without `loop` a Lifetime sheet ends on its last frame, as VFX Graph's does with Clamp Blending on; it is off by default there. Which of the two Shuriken does is not measured yet, so ending there is quarks' own choice, and the Unity exporter does not write `loop`
 - ✅ cycles, FPS time mode, frame count / start frame (fraction kept, as Unity's), loop, random frame (`FrameOverLife` options); the Unity exporter writes the FPS mode, Start Frame and Flip-Book Blending
 - 🔴 Speed time mode
 - ✅ single-row mode, custom or random row (`FrameOverLife` `rowLength`, `rowCount`, `row`, `randomRow`)
@@ -93,13 +93,13 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - 🟡 render alignment (`renderAlignment`: view / world / local, mesh particles and billboards, a `'world'` / `'local'` billboard lying in those axes' XY plane as Unity's, measured in Unity 6; exported from Unity); Facing and Velocity alignments not yet, nor a billboard's full 3D rotation (Unity turns an aligned or camera-facing billboard by all three axes of a 3D start rotation; quarks uses the Z angle only: an Euler generator's Z, or the twist about Z of an axis-angle or random quaternion); Unity scales a `'local'` billboard by the emitter's scale along the world axes, quarks along the emitter's, which differs only for an emitter scaled unevenly and turned; a negative scale mirrors a mesh that turns with the emitter as Unity's (by the world scale in Hierarchy, the node's own in Local, never in Shape; measured in Unity 6), but not yet a billboard, which Unity mirrors too, nor a view- or world-aligned mesh
 - ✅ the scene's image processing (`applyImageProcessing`, on by default as on Babylon's own materials); under it every colour comes into linear space on its own as in Unity's Linear colour space, with the exact sRGB curve when the engine's `useExactSrgbConversions` is on, and sRGB textures (`gammaSpace` false, `colorSpace: 'srgb'` in the effect file) are decoded and filtered in linear space
 - ✅ sort mode (`sortMode`: distance / oldest in front / youngest in front), min/max particle size (`minParticleSize` / `maxParticleSize`, billboards and stretched), pivot (`pivot`)
-- ✅ renderer order: every transparent system sorts back to front by the centre of its bounds plus its Sorting Fudge, as Unity's renderers do, and a batch draws once per run of its systems that come one after another, so systems of different batches interleave by depth; where Unity ties (systems at the same place) and picks by internal ids, the system whose meshes are drawn farther goes first
+- ✅ renderer order: every transparent system sorts back to front by the centre of its bounds plus its Sorting Fudge, as Unity's renderers do, and a batch draws once per run of its systems that come one after another, so systems of different batches interleave by depth; where Unity ties (systems at the same place) and picks by internal ids, the system whose meshes are drawn farther goes first; among the scene's other transparent meshes only where their `alphaIndex` is the system's render order, as Babylon draws a mesh without one after every system
 - ✅ Sorting Fudge (`sortingFudge`: added to the distance transparent systems sort by, as Unity adds it)
 - ✅ renderer off (`rendererEnabled`: the system simulates, starts its sub emitters and draws nothing, as with Unity's Renderer module unticked; exported from Unity)
 - 🔴 shadows
 
 ## Editor UX (Particle Effect panel)
-- ✅ restart, undo/redo, import/export, example presets, hierarchy panel
+- ✅ restart, undo/redo, import/export, hierarchy panel
 - ✅ pause / step / playback speed / elapsed time
 - ✅ multi-segment curves (add key: dbl-click curve, remove: dbl-click key, drag keys/handles, numeric value for selected key)
 - ✅ playback time scrubbing (timeline panel)

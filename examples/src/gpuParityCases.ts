@@ -85,8 +85,8 @@ export type ParityCase = {
     at?: number[];
     /** Largest difference allowed, as a share of each attribute's size. */
     tolerance?: number;
-    /** The instance attribute it is about, which neither of the two may leave out. */
-    attribute?: string;
+    /** The instance attribute it is about, with its words, which neither of the two may leave out. */
+    attribute?: readonly [kind: string, size: number];
     /** Needs a finer sine than WGSL asks of an adapter; not run on a software one, whose is off by 2e-4. */
     precise?: boolean;
 };
@@ -443,14 +443,59 @@ each('start tile and flipbook', () => ({
     startTileIndex: constant(2),
     behaviors: [new FrameOverLife(curve(0, 5, 10, 16))],
 }));
+/** A curve that goes from 0 to `end` in each of `count` parts of the life. */
+const teeth = (count: number, end: number) =>
+    new PiecewiseBezier(
+        Array.from({length: count}, (_, i): [Bezier, number] => [new Bezier(0, end / 3, (end * 2) / 3, end), i / count])
+    );
 const flipbooks: Record<string, () => FrameOverLife> = {
     fps: () => new FrameOverLife(constant(0), {fps: 24}),
     'fps, counted': () => new FrameOverLife(constant(1), {fps: 24, frameCount: 8}),
     'fps, looped': () => new FrameOverLife(constant(1), {fps: 24, frameCount: 8, loop: true}),
-    cycles: () => new FrameOverLife(curve(0, 5, 10, 16), {cycles: 3}),
+    // The end of the life, where the last frame stays, or fades into the first in a loop.
+    once: () => new FrameOverLife(curve(0, 16, 16, 16)),
+    looped: () => new FrameOverLife(curve(0, 16, 16, 16), {loop: true}),
+    backwards: () => new FrameOverLife(curve(16, 16, 16, 0)),
+    'there and back': () => new FrameOverLife(curve(0, 21, 21, 0)),
+    'past the sheet': () => new FrameOverLife(curve(0, 8, 16, 24)),
+    'twice through the sheet': () => new FrameOverLife(curve(0, 32, 32, 32)),
+    cycles: () => new FrameOverLife(curve(0, 16, 16, 16), {cycles: 3}),
+    // Cycles as the Unity exporter writes them.
+    'rounds of the curve': () => new FrameOverLife(teeth(3, 15.999)),
+    started: () => new FrameOverLife(curve(0, 8, 16, 24), {startFrame: constant(4.5), frameCount: 16}),
+    'started, to the last': () => new FrameOverLife(curve(0, 11, 11, 11), {startFrame: constant(5), frameCount: 16}),
+    'in a row': () => new FrameOverLife(curve(0, 4, 4, 4), {rowLength: 4, row: 2}),
+    'past its row': () => new FrameOverLife(curve(0, 2, 4, 6), {rowLength: 4, row: 2, cycles: 2}),
+    'in a segment': () => new FrameOverLife(curve(0, 5, 5, 5), {frameCount: 5}),
 };
 for (const [name, make] of Object.entries(flipbooks)) {
-    each(`FrameOverLife ${name}`, () => ({uTileCount: 4, vTileCount: 4, behaviors: [make()]}));
+    each(`FrameOverLife ${name}`, () => ({uTileCount: 4, vTileCount: 4, behaviors: [make()]}), {
+        at: [1, 2, 13, 30, 45, 55, 70, 90],
+    });
+}
+// Crossfaded, and back at their own first frame after the last, so that each instance says which cell comes
+// next. None is on a whole frame when compared, where rounding alone would decide between two cells.
+const rounds: Record<string, () => FrameOverLife> = {
+    'a row': () => new FrameOverLife(curve(0, 1.3, 2.7, 4), {rowLength: 4, rowCount: 4, row: 2, cycles: 3}),
+    'a row, fps': () => new FrameOverLife(constant(0), {rowLength: 4, rowCount: 4, row: 1, fps: 23.7, frameCount: 4}),
+    'a row, looped': () => new FrameOverLife(curve(0, 4, 4, 4), {rowLength: 4, rowCount: 4, row: 2, loop: true}),
+    'a row, rounds of the curve': () => new FrameOverLife(teeth(3, 3.999), {rowLength: 4, rowCount: 4, row: 2}),
+    // The last frame of the row stays from step 16 on.
+    'a row it runs past': () => new FrameOverLife(constant(0), {rowLength: 4, rowCount: 4, row: 3, fps: 11.3}),
+    'a segment': () => new FrameOverLife(curve(0, 1.7, 3.3, 5), {startFrame: constant(2.6), frameCount: 5}),
+    'a segment, cycles': () => new FrameOverLife(curve(0, 5, 5, 5), {frameCount: 5, cycles: 3}),
+    'a segment, looped': () => new FrameOverLife(curve(0, 5, 5, 5), {frameCount: 5, loop: true}),
+    'a segment, fps': () => new FrameOverLife(constant(2.4), {fps: 23.7, frameCount: 5}),
+    'a segment, fps, once': () => new FrameOverLife(constant(1.6), {fps: 23.7, frameCount: 5, loop: false}),
+    // On to the next cell always: the shader itself goes from the last of the sheet to the first.
+    'the whole sheet, fps': () => new FrameOverLife(constant(0), {fps: 23.7, frameCount: 16}),
+};
+for (const [name, make] of Object.entries(rounds)) {
+    each(
+        `FrameOverLife crossfaded in ${name}`,
+        () => ({uTileCount: 4, vTileCount: 4, blendTiles: true, behaviors: [make()]}),
+        {at: [1, 2, 13, 30, 45, 55, 70, 90], attribute: ['uvTile', 2]}
+    );
 }
 each(
     'CustomData',
@@ -459,7 +504,7 @@ each(
         // Has the instances carry the custom data.
         erosion: {bind: {level: 'custom1.x'}},
     }),
-    {attribute: 'customData'}
+    {attribute: ['customData', 8]}
 );
 
 // Emission: by rate and by distance, from an emitter on the move, and as an emitter that is not.
@@ -516,6 +561,50 @@ for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as cons
         {at: [10, 40, 70, 120], tolerance: 0.05}
     );
 }
+each(
+    'ringBufferMode of what an ApplyCollision ends',
+    () => ({
+        looping: true,
+        emissionBursts: [],
+        emissionOverTime: constant(75),
+        maxParticles: 60,
+        ringBufferMode: 'pauseUntilReplaced',
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+        behaviors: [
+            new ApplyCollision(undefined, 0, {
+                planes: [
+                    {position: {x: 0, y: -1.8, z: 0}, normal: {x: 0, y: 1, z: 0}},
+                    {position: {x: 1.8, y: 0, z: 0}, normal: {x: -1, y: 0.2, z: 0}},
+                ],
+                lifetimeLoss: 1,
+            }),
+        ],
+    }),
+    {at: [10, 40, 70, 120]}
+);
+each(
+    'ringBufferMode of what an ApplyCollision ends in a corner',
+    () => ({
+        looping: true,
+        emissionBursts: [],
+        emissionOverTime: constant(75),
+        startSpeed: constant(60),
+        maxParticles: 60,
+        ringBufferMode: 'pauseUntilReplaced',
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+        behaviors: [
+            // Some meet both in one step, a unit long, and none has another step of its life left.
+            new ApplyCollision(undefined, 0.5, {
+                planes: [
+                    {position: {x: 1.8, y: 0, z: 0}, normal: {x: -1, y: 0, z: 0}},
+                    {position: {x: 0, y: -1.8, z: 0}, normal: {x: 0, y: 1, z: 0}},
+                ],
+                lifetimeLoss: 0.98,
+            }),
+        ],
+    }),
+    {at: [10, 40, 70, 120]}
+);
 each(
     'ringBufferMode on meshes',
     (scene) => ({
@@ -828,6 +917,26 @@ const rolled: Record<string, Make> = {
 for (const [name, make] of Object.entries(rolled)) {
     spread(name, make, {at: [1, 40, 80]});
 }
+spread(
+    'any row crossfaded from any frame',
+    () => ({
+        uTileCount: 4,
+        vTileCount: 4,
+        blendTiles: true,
+        behaviors: [
+            // From its last frame on, a row stays there.
+            new FrameOverLife(new IntervalValue(0, 4), {
+                fps: 24,
+                startFrame: new IntervalValue(0, 2),
+                frameCount: 2,
+                rowLength: 4,
+                rowCount: 4,
+                randomRow: true,
+            }),
+        ],
+    }),
+    {at: [1, 40, 80], attribute: ['uvTile', 2]}
+);
 
 /** The behavior a case has taken out of each of its systems. */
 const removed = new WeakMap<ParticleSystem, Behavior>();

@@ -6,17 +6,18 @@ import type {BatchedRenderer, FramePart} from './BatchedRenderer';
 import {type EffectPlacement, type RestTransform, restTransformOf} from './effectPlacement';
 import {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
-import {type HostedPlay, leavePlay} from './system/PlayEmission';
+import {type HostedPlay, leavePlay, type PlayEmission} from './system/PlayEmission';
 import {PlayStand} from './system/PlayStand';
 
 /** One play of a {@link SharedEffect}, from {@link SharedEffect.play}. */
 export interface EffectPlay {
     /**
      * Where the effect plays: move, turn, scale or parent it, and what the play emits, and its
-     * local-space particles, go with it, as they do with an effect's root. Disposing it, or a node
-     * it is under, drops the play at once. Its enabled state is not read: the particles of every
-     * play are drawn together. Once the play is finished the node goes to a later one, so let go
-     * of it.
+     * local-space particles, go with it, as they do with an effect's root. While it is disabled, by
+     * itself or with a node it is under, the play is neither drawn nor simulated, and it picks up
+     * where it left off when the node is enabled again; what it has in systems outside the effect
+     * lives on. Disposing it, or a node it is under, drops the play at once. Once the play is
+     * finished the node goes to a later one, so let go of it.
      */
     readonly root: TransformNode;
     /** Whether the play emits nothing more and its last particle is gone. */
@@ -43,7 +44,8 @@ export interface EffectPlay {
     /**
      * Calls `visit` with each particle the play has alive, its sub emitters' included: what its own
      * systems' `particles` would be in a copy of the effect, for a light that breathes with this
-     * flame, say. Not from inside the renderer's update.
+     * flame, say. Not from inside the renderer's update. As `particles`, it has none of a system
+     * that is simulated on the GPU: set `simulationTarget: 'cpu'` on one whose particles you read.
      */
     forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void;
 }
@@ -90,8 +92,8 @@ export interface EffectPlay {
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles
  *   live, sub emissions among it, all the plays draw from one sequence, which starts over with a
  *   play that starts while no other runs.
- * - Its systems are simulated on the CPU, whatever their `simulationTarget`, and so are systems
- *   outside the effect that they emit into, whose particles are a play's too. What the plays emit
+ * - For now its systems are simulated on the CPU, whatever their `simulationTarget`, and so are
+ *   systems outside the effect that they emit into, whose particles are a play's too. What the plays emit
  *   into a ring buffer outside the effect, such as decals that stay, is that system's own: no play
  *   waits for it or clears it, and the system runs where it did.
  * - The effect's own node places nothing meanwhile, those under it each play as it starts, and
@@ -106,6 +108,10 @@ export class SharedEffect {
     private readonly outside = new Set<ParticleSystem>();
     /** Those a play can have particles in. */
     private readonly reached: ReadonlyArray<ReadonlySet<ParticleSystem>> = [this.systems, this.outside];
+    /** The sub emitters of those systems, as far as {@link findOutside} last found them. */
+    private readonly subEmitters = new Map<EmitSubParticleSystem, ParticleSystem>();
+    /** The plays that come to a standstill, by the systems to tell; empty but in {@link heedNodes}. */
+    private readonly standing = new Map<ParticleSystem, PlayEmission[]>();
     private readonly rest: RestTransform;
     private readonly wasEnabled: boolean;
     private readonly formerParent: Node | null;
@@ -214,6 +220,15 @@ export class SharedEffect {
      * Each is kept to the end: its particles would not move with it.
      */
     private findOutside(): void {
+        for (const [behavior, system] of this.subEmitters) {
+            if (!system.behaviors.includes(behavior)) {
+                // No step ends what it has running any more, which the plays would wait for.
+                for (const play of this.playing) {
+                    behavior._endEmissions(play);
+                }
+                this.subEmitters.delete(behavior);
+            }
+        }
         for (const system of this.systems) {
             this.followSubEmitters(system);
         }
@@ -254,7 +269,11 @@ export class SharedEffect {
         const {behaviors} = system;
         for (let i = 0; i < behaviors.length; i++) {
             const behavior = behaviors[i];
-            const target = behavior instanceof EmitSubParticleSystem ? behavior.targetSystem : undefined;
+            if (!(behavior instanceof EmitSubParticleSystem)) {
+                continue;
+            }
+            this.subEmitters.set(behavior, system);
+            const target = behavior.targetSystem;
             // A host may have a sink of its own there.
             if (target instanceof ParticleSystem) {
                 this.takeIn(target);
@@ -283,6 +302,9 @@ export class SharedEffect {
         const plays = [...this.starting.splice(0), ...this.playing.splice(0)];
         for (const play of plays) {
             play.end();
+            for (const {system, emission} of play.stand.layers) {
+                system._removePlay(emission);
+            }
             this.spare.push(play.stand);
         }
         for (const {root} of this.spare.splice(0)) {
@@ -312,6 +334,10 @@ export class SharedEffect {
         beforeSteps: () => {
             this.findOutside();
             this.updating = true;
+            if (this.starting.length > 0) {
+                // First: the systems wake up, which forgets the way of the plays they have.
+                this.effect.setEnabled(true);
+            }
             for (const play of this.starting) {
                 play.stand.start();
                 for (const {system, emission} of play.stand.layers) {
@@ -319,12 +345,13 @@ export class SharedEffect {
                 }
                 this.playing.push(play);
             }
-            if (this.starting.length > 0) {
-                this.starting.length = 0;
-                this.effect.setEnabled(true);
-            }
-            for (const play of this.playing) {
-                play.stand.follow();
+            this.starting.length = 0;
+            this.heedNodes();
+        },
+        beforeRefresh: () => {
+            // Asked for from inside an update, the steps are not to lose particles.
+            if (!this.updating) {
+                this.heedNodes();
             }
         },
         afterSteps: () => {
@@ -343,6 +370,18 @@ export class SharedEffect {
             }
         },
     };
+
+    /** Has the plays go by what was done to their nodes: moved, disabled, enabled again. */
+    private heedNodes(): void {
+        const {standing} = this;
+        for (const {stand} of this.playing) {
+            stand.heed(standing);
+        }
+        if (standing.size > 0) {
+            standing.forEach((emissions, system) => system._holdPlays(emissions));
+            standing.clear();
+        }
+    }
 
     /** Finishes `play` if nothing of it is left; while an update runs, that is left to its end. */
     private readonly settle = (play: SharedPlay): void => {
@@ -451,6 +490,7 @@ class SharedPlay implements EffectPlay, HostedPlay {
                         visit(particles[i], system);
                     }
                 }
+                system._heldOf(this)?.forEach((particle) => visit(particle, system));
             }
         }
     }

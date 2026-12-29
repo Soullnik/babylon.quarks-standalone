@@ -45,6 +45,7 @@ import {
     EulerGenerator,
     ForceOverLife,
     FrameOverLife,
+    type FrameOverLifeOptions,
     Gradient,
     GravityForce,
     InheritVelocity,
@@ -117,6 +118,8 @@ interface Case {
     sortMode?: SortMode;
     /** Binds a layer number and the map's offset to custom data, so the batch draws the streams. */
     bound?: boolean;
+    /** Crossfades the cells of the sheet. */
+    blended?: boolean;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -207,6 +210,41 @@ const randomCases: Array<[string, () => Behavior, RenderMode?]> = [
     ['WidthOverLength, random', () => new WidthOverLength(new IntervalValue(1, 2) as never), RenderMode.Trail],
 ];
 
+/**
+ * The options of a flipbook, each a way of its own through the compiled pass. The particles of a
+ * case hardly age, and the curve starts in the last frame, which stays wherever it does not come round.
+ */
+const flipbookCases = (
+    [
+        ['played once', {}],
+        ['looped', {loop: true}],
+        ['cycles', {cycles: 2}],
+        ['start frame', {frameCount: 16, startFrame: new IntervalValue(0, 16)}],
+        ['row', {rowLength: 4, rowCount: 4, row: 2}],
+        ['random row', {rowLength: 4, rowCount: 4, randomRow: true}],
+        ['frame rate', {fps: 12, frameCount: 16}],
+        ['random frames', {fps: 12, frameCount: 16, random: true}],
+        ['cycles, start frame', {cycles: 2, frameCount: 16, startFrame: new IntervalValue(0, 16)}],
+        ['cycles, random row', {cycles: 2, rowLength: 4, rowCount: 4, randomRow: true}],
+    ] as Array<[string, FrameOverLifeOptions]>
+).map(([name, options]): [string, () => Behavior] => [
+    `FrameOverLife, ${name}`,
+    () => new FrameOverLife(new PiecewiseBezier([[new Bezier(16, 32 / 3, 16 / 3, 0), 0]]), options),
+]);
+
+/** Flipbooks that come round within the sheet: crossfaded, the batch works out each instance's next cell. */
+const crossfadedCases = (
+    [
+        ['row', {rowLength: 4, rowCount: 4, randomRow: true, cycles: 2}],
+        ['frame rate', {fps: 12, frameCount: 5, startFrame: new IntervalValue(0, 5)}],
+    ] as Array<[string, FrameOverLifeOptions]>
+).map(([name, options]) => ({
+    name: `FrameOverLife, crossfaded ${name}`,
+    renderMode: RenderMode.BillBoard,
+    behaviors: () => [new FrameOverLife(new PiecewiseBezier([[new Bezier(9, 6, 3, 0), 0]]), options)],
+    blended: true,
+}));
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -252,11 +290,14 @@ function cases(): Case[] {
             behaviors: () => [],
             sortMode,
         })),
-        ...[...behaviorCases, ...randomCases].map(([name, behavior, renderMode = RenderMode.BillBoard]) => ({
-            name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
-            renderMode,
-            behaviors: () => [behavior()],
-        })),
+        ...[...behaviorCases, ...randomCases, ...flipbookCases].map(
+            ([name, behavior, renderMode = RenderMode.BillBoard]) => ({
+                name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
+                renderMode,
+                behaviors: () => [behavior()],
+            })
+        ),
+        ...crossfadedCases,
     ];
 }
 
@@ -292,6 +333,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
         ...(testCase.bound ? {erosion: {bind: {level: 'custom1.x'}}, mapUV: {bind: {offset: 'custom2.xy'}}} : {}),
         uTileCount: 4,
         vTileCount: 4,
+        blendTiles: testCase.blended,
     });
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);

@@ -15,6 +15,7 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
+import {disposeDrawMesh, neverFreeze} from './frozenScene';
 import {OrderedSubset} from './orderedSubset';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
 import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
@@ -118,9 +119,9 @@ export abstract class VFXBatch {
      * mesh the batch creates, since the buffers rebuild it.
      *
      * `alphaIndex` from the system's render order puts the batch where the
-     * author said among the scene's transparent meshes, and the rendering
-     * group and layer mask reach the mesh at all (they used to stop at the
-     * settings).
+     * author said among the renderer's other batches, and among the scene's
+     * transparent meshes that were given an alpha index: Babylon's default is
+     * `Number.MAX_VALUE`, which draws after every batch.
      */
     protected configureMesh(): void {
         this.configureDrawMesh(this.mesh);
@@ -145,6 +146,7 @@ export abstract class VFXBatch {
         mesh.freezeWorldMatrix(Matrix.Identity());
         const world = mesh.getWorldMatrix();
         mesh.computeWorldMatrix = () => world;
+        neverFreeze(mesh);
         mesh.setBoundingInfo(new BoundingInfo(BVector3.Zero(), BVector3.Zero()));
         mesh.layerMask = this.settings.layerMask;
         mesh.renderingGroupId = this.settings.renderingGroupId;
@@ -631,8 +633,8 @@ export abstract class VFXBatch {
 
     /**
      * The key `system` is sorted by among the renderer's transparent systems, back to front: the
-     * distance from `eye` to the centre of its world bounds (where its emitter is until it has
-     * any) plus the batch's sorting fudge.
+     * distance from `eye` to the centre of its world bounds, the last measured (where its emitter is
+     * until it has any), plus the batch's sorting fudge.
      * @internal
      */
     drawKey(system: IParticleSystem, eye: BVector3): number {
@@ -649,7 +651,7 @@ export abstract class VFXBatch {
     protected sortCentre(system: ParticleSystem, out: Vector3): Vector3 {
         const min = this.boundsMin_;
         const max = this.boundsMax_;
-        if (typeof system.getWorldBounds === 'function' && system.getWorldBounds(min, max)) {
+        if (typeof system._lastWorldBounds === 'function' && system._lastWorldBounds(min, max)) {
             return out.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
         }
         const e = system.emitter.matrixWorld.elements;
@@ -1020,7 +1022,7 @@ export abstract class VFXBatch {
     dispose(): void {
         this.unwatchLoads();
         this.releaseImageProcessing();
-        this.mesh.dispose();
+        disposeDrawMesh(this.mesh);
     }
 }
 

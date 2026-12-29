@@ -83,9 +83,11 @@ export interface BurstParameters {
  * - `'always'` keeps simulating off screen, so an effect is exactly where it
  *   would have been when it comes back into view. The default, and the only
  *   safe choice for an emitter whose particles reach the screen from off it.
- * - `'pause'` freezes the system off screen and resumes it where it left off.
+ * - `'pause'` freezes the system off screen and resumes it where it left off. The
+ *   way its emitter goes meanwhile lays no particles (`emissionOverDistance`).
  * - `'pauseAndCatchUp'` freezes it too, then runs the missed time (up to a few
- *   seconds) within the renderer's catch-up budget when it is seen again.
+ *   seconds) within the renderer's catch-up budget when it is seen again, with
+ *   the particles its emitter's way is owed.
  *
  * An empty system is never culled, so it can start emitting and grow the
  * bounds that decide its visibility. A system another one emits into is never

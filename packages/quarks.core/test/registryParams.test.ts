@@ -21,11 +21,11 @@ const OWN_UI: {[type: string]: string[]} = {
 const STATE: {[type: string]: string[]} = {
     Noise: ['duration', 'scrollOffset', 'scrollMemory', 'remapTable', 'remapOf'],
     TurbulenceField: ['timeOffset', 'initialOffset', 'generator'],
-    FrameOverLife: ['salt'],
+    FrameOverLife: ['ends', 'endsOf', 'salt', 'tileLoop'],
     OrbitOverLife: ['rotation'],
     ChangeEmitDirection: ['memory'],
     ApplySequences: ['time', 'index', 'pCount', 'states'],
-    EmitSubParticleSystem: ['subEmissions', 'spareEmissions', 'endingFrames'],
+    EmitSubParticleSystem: ['subEmissions', 'held', 'spareEmissions', 'endingFrames'],
     ApplyCollision: ['resolver'],
     CustomData: ['generators1', 'generators2', 'fills1', 'fills2'],
     circle: ['currentValue', 'memory'],

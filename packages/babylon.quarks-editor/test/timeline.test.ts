@@ -50,6 +50,11 @@ describe('timeline', () => {
         });
         expect(rows[3]).toMatchObject({removable: true, looping: false});
         expect(rows[4]).toMatchObject({removable: true});
+        // The effect itself is not a row to remove; a group is, while something is left to play.
+        expect(rows[0]).toMatchObject({removable: false});
+        expect(rows[2]).toMatchObject({removable: true});
+        main.emitter.parent = group;
+        expect(computeTimelineRows(binding)[1]).toMatchObject({kind: 'group', name: 'sparks', removable: false});
     });
 
     it('marks the root track and keeps a lone main system', () => {

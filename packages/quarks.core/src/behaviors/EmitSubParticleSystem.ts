@@ -13,7 +13,10 @@ const BASIS_EPSILON = 1e-6;
 
 /** When a sub emitter emits for a parent particle (Unity's sub emitter trigger). */
 export enum SubParticleEmitMode {
-    /** Once, when the parent particle dies. */
+    /**
+     * Once, when the parent particle dies: of age, or ended early by a collision's `lifetimeLoss`,
+     * another behavior or code.
+     */
     Death,
     /**
      * From the parent particle's birth until it dies, as Unity's Birth trigger: the sub system's own
@@ -97,6 +100,8 @@ export class EmitSubParticleSystem implements Behavior {
     private v3_ = new Vector3();
 
     private subEmissions = new Array<SubEmissionState>();
+    /** The emissions of plays that stand still, out of the way of the others, see {@link _hold}. */
+    private held = new Array<SubEmissionState>();
     /** Finished emission states, kept for reuse: a burst of deaths would otherwise allocate one plus a matrix each. */
     private spareEmissions = new Array<SubEmissionState>();
     /** While set, only the emissions of this play go on. @internal */
@@ -107,7 +112,10 @@ export class EmitSubParticleSystem implements Behavior {
     /**
      * @param particleSystem - The system this behavior belongs to (the parent).
      * @param useVelocityAsBasis - Orient the sub emitter along the parent particle's velocity
-     *   instead of by its rotation.
+     *   instead of by its rotation. A parent that stands still has it along the Z axis of the space
+     *   it moves in. One that a collision ends has the velocity the hit left it: with no bounce kept,
+     *   that is along the surface or none, so a splash that has to stand off the surface needs some
+     *   bounce, or its shape turned without this.
      * @param subParticleSystem - The emitter of the system to emit into, or the uuid of one a loader
      *   has yet to link.
      * @param mode - When to emit, see {@link SubParticleEmitMode}; every step by default.
@@ -135,9 +143,9 @@ export class EmitSubParticleSystem implements Behavior {
          * `dieWithParticle`: while the emission runs, a local-space target's particles follow
          * their parent, and they die as at the end of their life (over-life curves at their
          * end, their own Death sub emitters firing), the emission ending with them. They die
-         * in the step the parent's life runs out when the target steps after it, else in the
-         * next one, as they do when the parent is killed or aged otherwise, or replaced in a
-         * ring buffer. Particles an emission left behind when it ran its course are no longer
+         * in the step the parent dies, of age or ended early, when the target steps after it,
+         * else in the next one, as they do when the parent is replaced in a ring buffer.
+         * Particles an emission left behind when it ran its course are no longer
          * carried and live on, as do those of a parent system cleared, whose parents vanish
          * rather than die, a world-space target's, which are on their own, and a ring buffer
          * target's, which outlive their life. A Death emission has no parent left to die with.
@@ -156,16 +164,18 @@ export class EmitSubParticleSystem implements Behavior {
     initialize(particle: Particle): void {}
 
     update(particle: Particle, delta: number): void {
-        // A ring buffer's particles are held or looped at the end of their life, not killed.
-        const dying = particle.age + delta >= particle.life && !this.particleSystem.ringBufferActive;
-        if (this.mode === SubParticleEmitMode.Frame) {
-            this.emit(particle, delta);
-        } else if (this.mode === SubParticleEmitMode.Birth && particle.age === 0) {
-            this.emit(particle, delta);
-        } else if (this.mode === SubParticleEmitMode.Death && dying) {
-            this.emit(particle, delta);
+        if (
+            this.mode === SubParticleEmitMode.Frame ||
+            (this.mode === SubParticleEmitMode.Birth && particle.age === 0)
+        ) {
+            this.emit(particle);
         }
-        if (dying && this.dieWithParent && this.mode !== SubParticleEmitMode.Death) {
+    }
+
+    particleDied(particle: Particle): void {
+        if (this.mode === SubParticleEmitMode.Death) {
+            this.emit(particle);
+        } else if (this.dieWithParent) {
             this.endEmissionsOf(particle);
         }
     }
@@ -227,7 +237,7 @@ export class EmitSubParticleSystem implements Behavior {
         return system?.isDisposed ? undefined : system;
     }
 
-    private emit(particle: Particle, delta: number) {
+    private emit(particle: Particle) {
         if (!this.target) return;
         if (random() > this.emitProbability) {
             return;
@@ -282,7 +292,6 @@ export class EmitSubParticleSystem implements Behavior {
         const e = state.matrix.elements;
         (state.previousWorldPos ??= new Vector3()).set(e[12], e[13], e[14]);
         this.subEmissions.push(state);
-        //(this.subParticleSystem.system as ParticleSystem).emit(delta, particle.emissionState, m);
     }
 
     frameUpdate(delta: number): void {
@@ -433,13 +442,51 @@ export class EmitSubParticleSystem implements Behavior {
     /**
      * Drops the emissions still running, as when the parent system restarts or stops: a Death
      * emission would otherwise keep emitting where a particle of the last play died.
-     *
-     * @param play - Only those of this play's particles, see {@link Particle.play}; all by default.
      */
-    clearEmissions(play?: ParticlePlay): void {
+    clearEmissions(): void {
+        this._resume();
+        this._endEmissions();
+    }
+
+    /**
+     * Drops the emissions running for `play`, see {@link Particle.play}, or without one all but those
+     * that {@link _hold} keeps.
+     * @internal
+     */
+    _endEmissions(play?: ParticlePlay): void {
+        if (play !== undefined) {
+            this._resume(play);
+        }
         for (let i = this.subEmissions.length - 1; i >= 0; i--) {
             if (play === undefined || this.subEmissions[i].play === play) {
                 this.finishEmission(i);
+            }
+        }
+    }
+
+    /** Sets the emissions running for `plays` aside as they are, each until {@link _resume}. @internal */
+    _hold(plays: ReadonlySet<ParticlePlay>): void {
+        const stands = ({play}: SubEmissionState): boolean => play !== undefined && plays.has(play);
+        this.held = this.held.concat(this.subEmissions.filter(stands));
+        this.subEmissions = this.subEmissions.filter((state) => !stands(state));
+    }
+
+    /** Puts back what {@link _hold} set aside for `play`, or for all, to go on. @internal */
+    _resume(play?: ParticlePlay): void {
+        const isBack = (state: SubEmissionState): boolean => play === undefined || state.play === play;
+        this.subEmissions = this.subEmissions.concat(this.held.filter(isBack));
+        this.held = this.held.filter((state) => !isBack(state));
+    }
+
+    /**
+     * Has the emissions running, those of `play` or all, owe no particles to the way their parents,
+     * carried by a node that was placed anew, have come since the last step.
+     * @internal
+     */
+    _forgetWay(play?: ParticlePlay): void {
+        for (const state of this.subEmissions) {
+            if (play === undefined || state.play === play) {
+                state.previousWorldPos = undefined;
             }
         }
     }

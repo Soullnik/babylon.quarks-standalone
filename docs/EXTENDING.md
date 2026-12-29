@@ -55,8 +55,17 @@ The hooks:
     once instead of calling `update` for each particle. It covers `particles[0..count)`, it must
     skip dead particles in that range (`age >= life`), and it must give the same result as
     `update`. If a subclass overrides `update` but not `updateAll`, its `update` is called.
-- After every behavior has run, the system ages the particles and moves them by their velocity.
-  So a behavior that changes `velocity` moves the particle in the same step.
+- **`particleDied(particle)`** is optional. After every behavior has run, the system calls it for
+  each particle that dies in this step: of age, or ended early by a collision's `lifetimeLoss`, by
+  a behavior or by code that set its `age` or `life`. The particle is where it died, in the space
+  described [below](#what-a-behavior-sees); for a place in the world, take it through
+  `particle.parentMatrix ?? system.emitter.matrixWorld` unless the system is in world space. Its
+  object goes to the next particle born, so copy what you need of it. One that you give more life
+  here, a lower `age` or a longer `life`, lives on until the next call. What you emit into the system
+  from here, with `emitParticles`, is born once the step has ended. A particle in a ring buffer does
+  not die, nor does one that `clear()` or a restart removes.
+- Then the system ages the particles and moves them by their velocity. So a behavior that changes
+  `velocity` moves the particle in the same step.
 - **`reset()`** runs when the system restarts.
 - **`clone()`** must return an independent copy, so that one effect can be pooled and instanced.
 
@@ -102,6 +111,19 @@ no method set on the instance, is compiled:
 The renderer treats a custom behavior as able to change any particle value, including size and
 colour. So it copies those values for the renderer every step while the behavior is on the system.
 That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
+
+### Flipbook frames
+
+`particle.uvTile` is the cell of the sheet a particle shows, counted from 0 along the rows. With
+`blendTiles` its fraction is how far it has faded into the next one. A behavior may set it, or change
+what a `FrameOverLife` before it in the list has given: that frame then fades into the next cell of the
+sheet, whichever row or part of the sheet the flipbook plays. So does one that a subclass returns from
+its own `frameAt`.
+
+`FrameOverLife` learns how large the sheet is from the system that `initialize` and `frameUpdate` are
+given. A subclass that overrides them passes it on, and so does a behavior that runs a `FrameOverLife`
+of its own. Without it, the last frame of the sheet is known only from a `frameCount` or a
+`rowLength`, and a curve that runs up to the number of frames ends on the first one again.
 
 ### GPU simulation
 

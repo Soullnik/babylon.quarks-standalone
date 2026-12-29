@@ -1,8 +1,8 @@
 import type {Vector3ArrayJSON} from '../functions/FunctionJSON';
-import {IParticleSystem} from '../IParticleSystem';
+import {IParticleSystem, TrailSettings} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
-import {Vector3} from '../math';
-import {Particle} from '../Particle';
+import {Matrix3, Matrix4, Vector3} from '../math';
+import {Particle, TrailParticle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {EmitterFrame} from './EmitterFrame';
 
@@ -12,10 +12,20 @@ import {EmitterFrame} from './EmitterFrame';
  */
 export interface PhysicsResolver {
     /**
-     * Tests `position`, in the simulation space of the system asking. Returns
+     * The space {@link resolve} is asked and answers in:
+     *
+     * - `'world'`: the world's, whatever space a system simulates in and wherever its emitter
+     *   stands, as Unity's World collisions. For a ground, a physics engine, the scene's meshes.
+     * - `'simulation'`, the default: the space the system asking simulates in, which is the world
+     *   for a world-space system and its emitter's own space for a local-space one.
+     */
+    readonly space?: 'simulation' | 'world';
+    /**
+     * Tests `position`, in the {@link space} the resolver works in. Returns
      * true when it is inside or on a collider, with the surface's unit normal
      * written to `normal`; false otherwise, leaving `normal` alone. Both are `{x, y, z}`: read
-     * the position's components and write the normal's.
+     * the position's components and write the normal's. Asked once a step for each particle, and a few
+     * times more along the way of one that a hit ends, to find where it went in.
      */
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
 }
@@ -26,6 +36,19 @@ let physicsResolver: PhysicsResolver | undefined;
  * Registers the resolver every {@link ApplyCollision} without one of its own
  * uses, from the next step on; `undefined` unregisters it. The host owns the
  * colliders, so quarks.core registers nothing itself.
+ *
+ * ```ts
+ * // A ground at y = 0 for every effect in the scene.
+ * setPhysicsResolver({
+ *     space: 'world',
+ *     resolve(position, normal) {
+ *         if (position.y > 0) return false;
+ *         normal.x = normal.z = 0;
+ *         normal.y = 1;
+ *         return true;
+ *     },
+ * });
+ * ```
  */
 export function setPhysicsResolver(resolver: PhysicsResolver | undefined): void {
     physicsResolver = resolver;
@@ -83,6 +106,17 @@ export interface ApplyCollisionJSON extends BehaviorJSON {
 
 const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 
+/** Scratch value: what turns and scales a direction of a particle's frame into the world's, or back. */
+const turn = new Matrix3();
+/** Scratch value: the way of a particle that a hit ends, in this step or, inside a collider, the last. */
+const way = new Vector3();
+
+/** Scratch value: what takes a place in the world into the space the planes are in. */
+const fromWorld = new Matrix4();
+
+/** How often the way into a collider is halved to find the surface: to 1/64 of a step. */
+const SURFACE_HALVINGS = 6;
+
 /**
  * Bounces particles off surfaces, as Unity's Collision module.
  *
@@ -92,15 +126,17 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
  * its size, behind a plane while it moves toward it, so it never passes through.
  *
  * Without planes (Unity's World mode) every step each particle's position is handed to a
- * {@link PhysicsResolver}: the behavior's own when it was given one, otherwise whatever is
- * registered with {@link setPhysicsResolver} at that moment, so a resolver registered after the
- * effect loaded still takes effect. A particle inside a collider and moving into it collides.
+ * {@link PhysicsResolver}, in the world or in the system's own space as its `space` says: the
+ * behavior's own when it was given one, otherwise whatever is registered with
+ * {@link setPhysicsResolver} at that moment, so a resolver registered after the effect loaded still
+ * takes effect. A particle inside a collider and moving into it collides.
  * Without any resolver the behavior does nothing, so a collision-bearing effect loads and plays
  * anywhere. The resolver belongs to the host and is not saved.
  *
  * A hit turns the velocity into the surface back out of it, keeping {@link bounce} of that part;
  * the velocity along the surface is kept. Then {@link dampen} of the whole speed is lost, and the
- * particle ages by {@link lifetimeLoss} of its lifetime. Applies in every render mode.
+ * particle ages by {@link lifetimeLoss} of its lifetime. One that this ends dies where it touches
+ * the surface, and its Death sub emitters fire there. Applies in every render mode.
  */
 export class ApplyCollision implements Behavior {
     type = 'ApplyCollision';
@@ -186,10 +222,13 @@ export class ApplyCollision implements Behavior {
         }
     }
 
-    /** Turns the velocity out of the surface with unit normal `normal` and applies the losses of a hit. */
-    private hit(particle: Particle, normal: Vector3): void {
+    /**
+     * Turns the velocity, which goes at `into` along the surface's normal `normal`, out of the
+     * surface and applies the losses of a hit. Returns whether the lifetime lost leaves the
+     * particle none past this step.
+     */
+    private hit(particle: Particle, normal: Vector3, into: number, delta: number): boolean {
         const velocity = particle.velocity;
-        const into = velocity.dot(normal);
         velocity.addScaledVector(normal, -(1 + this.bounce) * into);
         const dampen = clamp01(this.dampen);
         if (dampen > 0) {
@@ -198,7 +237,13 @@ export class ApplyCollision implements Behavior {
         const loss = clamp01(this.lifetimeLoss);
         if (loss > 0) {
             particle.age += loss * particle.life;
+            if (particle.age + delta >= particle.life) {
+                // Less than a step may be left of its life: it ends here all the same, not on its way off.
+                particle.age = Math.max(particle.age, particle.life);
+                return true;
+            }
         }
+        return false;
     }
 
     update(particle: Particle, delta: number): void {
@@ -211,31 +256,136 @@ export class ApplyCollision implements Behavior {
             for (let i = 0; i < sim.length; i += 2) {
                 const point = sim[i];
                 const normal = sim[i + 1];
-                if (particle.velocity.dot(normal) >= 0) {
+                const into = particle.velocity.dot(normal);
+                if (into >= 0) {
                     continue;
                 }
-                const nextDistance = this.tempV.copy(next).sub(point).dot(normal) - radius;
-                if (nextDistance >= 0) {
+                if (this.tempV.copy(next).sub(point).dot(normal) >= radius) {
                     continue;
                 }
-                this.hit(particle, normal);
-                // A particle already behind the plane is put back on it.
+                way.copy(next).sub(particle.position);
+                const ends = this.hit(particle, normal, into, delta);
                 const distance = this.tempV.copy(particle.position).sub(point).dot(normal) - radius;
                 if (distance < 0) {
+                    // A particle already behind the plane is put back on it.
                     particle.position.addScaledVector(normal, -distance);
+                    if (ends && particle instanceof TrailParticle) {
+                        this.dropBehind(particle, point, normal, radius);
+                    }
+                }
+                if (ends) {
+                    this.goToPlane(particle, radius);
+                    return;
                 }
                 next.copy(particle.position).addScaledVector(particle.velocity, delta * particle.speedModifier);
             }
             return;
         }
         const resolver = this.resolver ?? physicsResolver;
-        if (resolver !== undefined && resolver.resolve(particle.position, this.tempV)) {
-            // Only a particle moving into the surface bounces, so one still inside after a hit
-            // is not turned back in on the next step.
-            if (particle.velocity.dot(this.tempV) < 0) {
-                this.hit(particle, this.tempV);
+        if (resolver === undefined) {
+            return;
+        }
+        const normal = this.tempV;
+        const frame = resolver.space === 'world' ? this.frameOf(particle) : undefined;
+        if (!this.isInside(resolver, particle.position, frame)) {
+            return;
+        }
+        way.copy(particle.velocity).multiplyScalar(delta * particle.speedModifier);
+        let into: number;
+        if (frame === undefined) {
+            into = particle.velocity.dot(normal);
+        } else {
+            // It bounces in the world, off the surface as it is there, however the frame is scaled.
+            turn.setFromMatrix4(frame);
+            into = this._tempNext.copy(particle.velocity).applyMatrix3(turn).dot(normal);
+            normal.applyMatrix3(turn.invert());
+        }
+        // Only a particle moving into the surface bounces, so one still inside after a hit
+        // is not turned back in on the next step.
+        if (into < 0 && this.hit(particle, normal, into, delta)) {
+            this.backToSurface(particle, resolver, frame);
+        }
+    }
+
+    /** Takes a particle that a hit ends along its {@link way}, to the first of the planes it meets. */
+    private goToPlane(particle: Particle, radius: number): void {
+        const sim = this._simPlanes;
+        let share = 1;
+        for (let i = 0; i < sim.length; i += 2) {
+            const into = way.dot(sim[i + 1]);
+            if (into < 0) {
+                const distance =
+                    this.tempV
+                        .copy(particle.position)
+                        .sub(sim[i])
+                        .dot(sim[i + 1]) - radius;
+                share = Math.min(share, Math.max(distance, 0) / -into);
             }
         }
+        particle.position.addScaledVector(way, share);
+    }
+
+    /**
+     * Drops what the ribbon of `trail`, put back on the plane at `point` and ended there, recorded
+     * behind it, by more than a hair of its way: it would go in there and fold back.
+     */
+    private dropBehind(trail: TrailParticle, point: Vector3, normal: Vector3, radius: number): void {
+        const settings = this.ps?.rendererEmitterSettings as TrailSettings | undefined;
+        const carrier = settings?.recordWorldSpace ? this.frameOf(trail) : undefined;
+        const back = carrier && fromWorld.copy(carrier).invert();
+        const near = radius - way.length() / (1 << SURFACE_HALVINGS);
+        while (trail.historyCount > 0) {
+            const at = trail.getHistoryIndex(trail.historyCount - 1) * 3;
+            const positions = trail.historyPositions;
+            const sample = this.tempV.set(positions[at], positions[at + 1], positions[at + 2]);
+            if (back !== undefined) {
+                sample.applyMatrix4(back);
+            }
+            if (sample.sub(point).dot(normal) >= near) {
+                return;
+            }
+            trail._dropNewest();
+        }
+    }
+
+    /** Asks `resolver` about `position`, which `frame` takes into the world; the normal goes to `tempV`. */
+    private isInside(resolver: PhysicsResolver, position: Vector3, frame: Matrix4 | undefined): boolean {
+        return resolver.resolve(
+            frame === undefined ? position : this._tempNext.copy(position).applyMatrix4(frame),
+            this.tempV
+        );
+    }
+
+    /**
+     * Puts a particle that the resolver found inside a collider back to where its {@link way} went
+     * in. One that was inside before it, from an emitter that stands there say, stays where it is.
+     */
+    private backToSurface(particle: Particle, resolver: PhysicsResolver, frame: Matrix4 | undefined): void {
+        const {position} = particle;
+        position.sub(way);
+        if (this.isInside(resolver, position, frame)) {
+            position.add(way);
+            return;
+        }
+        if (particle instanceof TrailParticle) {
+            // It recorded that place: the ribbon would go in there and fold back.
+            particle._dropNewest();
+        }
+        for (let i = 0; i < SURFACE_HALVINGS; i++) {
+            way.multiplyScalar(0.5);
+            position.add(way);
+            if (this.isInside(resolver, position, frame)) {
+                position.sub(way);
+            }
+        }
+    }
+
+    /** What takes the particle from the space it moves in into the world, when that is not the world. */
+    private frameOf(particle: Particle): Matrix4 | undefined {
+        const system = this.ps;
+        return system === undefined || system.worldSpace
+            ? undefined
+            : (particle.parentMatrix ?? system.emitter.matrixWorld);
     }
 
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void {

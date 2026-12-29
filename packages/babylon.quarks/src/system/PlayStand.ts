@@ -26,10 +26,17 @@ export class PlayStand {
     private readonly nodes: Array<{readonly node: TransformNode; readonly own: TransformNode}> = [];
     /** Of the world matrix of {@link root} the emissions were last brought to. */
     private flag = -1;
+    /** Whether the root was enabled or disabled, a node above it included, since {@link heed}. */
+    private switched = false;
+    /** Whether the play stands still, for its root is disabled, by itself or with a node above it. */
+    private resting = false;
 
     constructor(effect: TransformNode, systems: ReadonlySet<ParticleSystem>) {
         this.root = new TransformNode(`${effect.name}.play`, effect.getScene());
         this.root.doNotSerialize = true;
+        this.root.onEffectiveEnabledStateChangedObservable.add(() => {
+            this.switched = true;
+        });
         this.copyLayer(effect, this.root, systems);
         for (const child of effect.getChildren()) {
             this.copyUnder(child, this.root, systems);
@@ -42,6 +49,38 @@ export class PlayStand {
         for (const {node, own} of this.nodes) {
             node.scalingDeterminant = own.scalingDeterminant;
             placeEffect(node, {parent: node.parent}, restTransformOf(own));
+        }
+        this.root.setEnabled(true);
+        this.resting = false;
+        this.switched = !this.root.isEnabled();
+    }
+
+    /**
+     * Goes by what was done to the root: moved, the emissions follow; enabled again, the play goes on
+     * in its systems. Those it is to stand still in, disabled, are added to `standing` with its
+     * emissions, for the caller to tell once of all the plays that are.
+     */
+    heed(standing: Map<ParticleSystem, PlayEmission[]>): void {
+        const rests = this.switched ? !this.root.isEnabled() : this.resting;
+        if (!rests) {
+            // First: one enabled again goes on from where it is now.
+            this.follow();
+        }
+        if (this.switched) {
+            this.switched = false;
+            for (const {system, emission} of this.layers) {
+                if (!rests) {
+                    system._wakePlay(emission);
+                } else if (!this.resting) {
+                    const others = standing.get(system);
+                    if (others === undefined) {
+                        standing.set(system, [emission]);
+                    } else {
+                        others.push(emission);
+                    }
+                }
+            }
+            this.resting = rests;
         }
     }
 

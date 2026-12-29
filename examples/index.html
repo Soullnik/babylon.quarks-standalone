@@ -6,7 +6,7 @@
         <title>Babylon.quarks — Particle System &amp; VFX for Babylon.js</title>
         <meta
             name="description"
-            content="Babylon.quarks is a GPU-batched particle system and VFX library for Babylon.js: trails, beams, mesh particles, sub-emitters, 25 Shuriken-style behaviors, a browser effect editor, WebGL 2 and WebGPU, and a Unity effect exporter. Open source, MIT, TypeScript."
+            content="Babylon.quarks is a GPU-batched particle system and VFX library for Babylon.js: GPU simulation on WebGPU, trails, beams, mesh particles, sub-emitters, Shuriken-style behaviors, a browser effect editor and a Unity effect exporter. Open source, MIT, TypeScript."
         />
         <meta
             name="keywords"
@@ -25,7 +25,7 @@
         <meta property="og:title" content="Babylon.quarks — Particle System for Babylon.js" />
         <meta
             property="og:description"
-            content="GPU-batched particle system and VFX library for Babylon.js: trails, mesh particles, sub-emitters, 25 behaviors, a Shuriken-style browser editor, WebGL 2 and WebGPU, and a Unity exporter."
+            content="GPU-batched particle system and VFX library for Babylon.js: GPU simulation on WebGPU, trails, mesh particles, sub-emitters, a Shuriken-style browser editor and a Unity exporter."
         />
         <meta property="og:url" content="https://soullnik.github.io/babylon.quarks-standalone/" />
         <meta property="og:image" content="https://soullnik.github.io/babylon.quarks-standalone/og-image.png" />
@@ -37,7 +37,7 @@
         <meta name="twitter:title" content="Babylon.quarks — Particle System for Babylon.js" />
         <meta
             name="twitter:description"
-            content="GPU-batched particle system and VFX library for Babylon.js with a Shuriken-style browser editor, WebGL 2 and WebGPU, and a Unity exporter."
+            content="GPU-batched particle system and VFX library for Babylon.js with GPU simulation on WebGPU, a Shuriken-style browser editor and a Unity exporter."
         />
         <meta name="twitter:image" content="https://soullnik.github.io/babylon.quarks-standalone/og-image.png" />
 
@@ -46,7 +46,7 @@
                 "@context": "https://schema.org",
                 "@type": "SoftwareApplication",
                 "name": "Babylon.quarks",
-                "description": "A GPU-batched particle system and VFX library for Babylon.js, with a Shuriken-style visual effect editor, WebGL and WebGPU rendering, and a Unity effect exporter.",
+                "description": "A GPU-batched particle system and VFX library for Babylon.js, with WebGL and WebGPU rendering, GPU simulation on WebGPU, a Shuriken-style visual effect editor and a Unity effect exporter.",
                 "applicationCategory": "DeveloperApplication",
                 "operatingSystem": "Web",
                 "url": "https://soullnik.github.io/babylon.quarks-standalone/",
@@ -128,9 +128,9 @@
 
                         <div class="hero-copy">
                             <p class="lead">
-                                A GPU-batched particle system with Shuriken's modules, one
-                                <code>BatchedRenderer</code> per scene, WebGL 2 and WebGPU. Build effects in the browser
-                                editor, export them from Unity, or write them in TypeScript.
+                                A GPU-batched particle system with Shuriken's modules, for WebGL 2 and WebGPU, where
+                                compute shaders simulate hundreds of thousands of particles. Build effects in the
+                                browser editor, export them from Unity, or write them in TypeScript.
                             </p>
                             <div class="install" role="group" aria-label="Install">
                                 <code
@@ -213,7 +213,7 @@
                         </div>
                         <div>
                             <dt>Behaviors</dt>
-                            <dd data-count="behaviors">25</dd>
+                            <dd data-count="behaviors">26</dd>
                         </div>
                         <div>
                             <dt>Emitter shapes</dt>
@@ -340,8 +340,9 @@
                             <div class="row-text">
                                 <h3>One batched renderer per scene</h3>
                                 <p>
-                                    Systems that share a material are drawn together, so a screen full of muzzle
-                                    flashes, hits and auras costs a handful of draw calls instead of one per system. The
+                                    Systems that share a material are drawn together. With a
+                                    <code>renderOrder</code> for each layer of an effect, a screen full of muzzle
+                                    flashes, hits and auras costs a draw call per layer instead of one per system. The
                                     simulation runs on a column store with compiled behavior passes; on a CPU-only
                                     NullEngine, 100 000 particles over 16 emitters step in 9 ms where Babylon's built-in
                                     <code>ParticleSystem</code> takes 58 ms.
@@ -351,6 +352,46 @@
                             <img
                                 src="./previews/muzzle-flash.png"
                                 alt="Dozens of muzzle flashes rendered at once"
+                                loading="lazy"
+                                width="640"
+                                height="360"
+                            />
+                        </li>
+                        <li class="row">
+                            <div class="row-text">
+                                <h3>Simulated on the GPU</h3>
+                                <p>
+                                    On WebGPU, <code>simulationTarget: 'gpu'</code> runs a system in compute shaders: a
+                                    million particles take 0.4 ms of JavaScript a frame. The behaviors, shapes and
+                                    render modes are the ones the CPU has, so there is one effect to author. What a GPU
+                                    cannot run, such as trails, sorting and behaviors of your own, stays on the CPU, and
+                                    <code>simulationFallbackReasons</code> says why.
+                                </p>
+                                <a class="arrow-link" href="./babylonDemo.html?engine=webgpu#GpuSimulationDemo"
+                                    >Fly round a galaxy of 300 000 stars</a
+                                >
+                            </div>
+                            <img
+                                src="./previews/gpu-simulation.png"
+                                alt="A spiral galaxy of particles simulated in compute shaders"
+                                loading="lazy"
+                                width="640"
+                                height="360"
+                            />
+                        </li>
+                        <li class="row">
+                            <div class="row-text">
+                                <h3>One effect in many places</h3>
+                                <p>
+                                    <code>SharedEffect</code> plays an effect in any number of places on the systems of
+                                    one copy, so a field of burning tiles takes the systems and the draw calls of a
+                                    single fire. Each play is placed, moved and stopped on its own.
+                                </p>
+                                <a class="arrow-link" href="./babylonDemo.html#BurningFieldDemo">Set a field on fire</a>
+                            </div>
+                            <img
+                                src="./previews/burning-field.png"
+                                alt="Fire on dozens of tiles of a field"
                                 loading="lazy"
                                 width="640"
                                 height="360"
@@ -378,7 +419,7 @@
                         </li>
                         <li class="row">
                             <div class="row-text">
-                                <h3><span data-count="behaviors">25</span> behaviors</h3>
+                                <h3><span data-count="behaviors">26</span> behaviors</h3>
                                 <p>
                                     Each is a class you add to a system; curves are <code>PiecewiseBezier</code>,
                                     gradients are <code>Gradient</code>, and any of them can be random between two. Your
@@ -570,7 +611,10 @@ const sparks = new ParticleSystem({
 const shrink = new PiecewiseBezier([[new Bezier(1, 0.8, 0.4, 0), 0]]);
 sparks.addBehavior(new SizeOverLife(shrink));
 renderer.addSystem(sparks);
-sparks.play();</code></pre>
+
+scene.onBeforeRenderObservable.add(() => {
+    renderer.update(scene.getEngine().getDeltaTime() / 1000);
+});</code></pre>
                             </div>
                             <div
                                 class="code-panel"
@@ -824,7 +868,7 @@ const editor = QuarksEffectEditor.Show({
                             <pre class="unity-json"><code data-lang="ts">{
   "metadata": {
     "generator": "babylon.quarks Unity exporter %VITE_QUARKS_VERSION%",
-    "quarksFormat": 1
+    "quarksFormat": %VITE_QUARKS_FORMAT%
   },
   "object": {
     "type": "ParticleEmitter",

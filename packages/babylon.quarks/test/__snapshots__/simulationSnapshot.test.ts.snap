@@ -4213,9 +4213,9 @@ exports[`seeded simulation snapshot trail keeps its particles, bounds and JSON 1
           21.0251,
         ],
         "position": [
-          66.85397,
-          -14.44781,
-          65.53758,
+          66.82237,
+          -13.44735,
+          64.67289,
         ],
         "size": [
           9.84075,
@@ -4302,9 +4302,9 @@ exports[`seeded simulation snapshot trail keeps its particles, bounds and JSON 1
           "historySizes": 0.65774,
           "life": 0.93228,
           "position": [
-            1.53699,
-            -0.86225,
-            1.68346,
+            1.47955,
+            -0.61958,
+            1.51787,
           ],
           "rotation": undefined,
           "size": [
@@ -4389,9 +4389,9 @@ exports[`seeded simulation snapshot trail keeps its particles, bounds and JSON 1
           "historySizes": 0.79801,
           "life": 0.85944,
           "position": [
-            1.86086,
-            -1.4204,
-            2.3715,
+            1.79126,
+            -1.15019,
+            2.12187,
           ],
           "rotation": undefined,
           "size": [
@@ -4417,9 +4417,9 @@ exports[`seeded simulation snapshot trail keeps its particles, bounds and JSON 1
           17.51646,
         ],
         "position": [
-          16.87581,
-          -24.24232,
-          85.02441,
+          16.79051,
+          -21.96135,
+          83.24401,
         ],
         "size": [
           8.72118,
@@ -4535,9 +4535,9 @@ exports[`seeded simulation snapshot trail keeps its particles, bounds and JSON 1
           "historySizes": 0.56755,
           "life": 1.38857,
           "position": [
-            0.9039,
-            -1.83084,
-            3.64087,
+            0.89467,
+            -1.32077,
+            3.28469,
           ],
           "rotation": undefined,
           "size": [

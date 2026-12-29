@@ -85,7 +85,7 @@ function createFire({scene, addEffect}: DemoContext): TransformNode {
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 15.99],
+                [1, 16],
             ])
         )
     );

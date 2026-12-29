@@ -7,7 +7,7 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
-## [0.38.0] — 2026-12-28
+## [0.38.0] — 2026-12-29
 
 Released with babylon.quarks 1.5.0.
 
@@ -15,12 +15,68 @@ Released with babylon.quarks 1.5.0.
 
 - **Renderer module: Camera offset**, babylon.quarks' `ParticleSystem.cameraOffset`: how much nearer
   to the camera, or farther when negative, the particles are drawn.
+- **Texture Sheet Animation module: Loop in the Lifetime mode**, once Blend tiles is on. Off, as it
+  starts, the last tile stays to the end of the life, as babylon.quarks 1.5 plays a sheet; on, it fades
+  into the first there, for a sheet that loops and that one particle hands over to the next.
+- **Undo brings a deleted effect back** (Ctrl+Z, or the button), in its place in the Scene list and
+  with its own undo steps; redo deletes it again. Steps of the focused effect and removals are undone
+  in the order they were made. The last 20 removals are kept, fewer when their pictures are large,
+  until the page or the project is closed.
+- **Delete works in the curve and gradient editors**: it removes the key or the stop selected there.
+  The selected key of a curve is outlined.
+- For hosts: `EditorSession.deleteSelection()` is what the Delete key does, `EditorSession.canUndo`
+  and `canRedo` count removals too, `HistoryStacks.undoOrder` and `redoOrder` number the steps across
+  effects, and `TimelineGroupRow.removable` says whether a group can go.
 
 ### Changed
 
+- **Delete deletes what is selected.** With a system or a group selected it removes that, with
+  everything under it, and leaves the rest of the effect; it used to remove the whole effect. The
+  effect goes when it is itself the selection, picked in the Scene list. Holding the key down deletes
+  once, and in Assets, with a menu or a dialog open, it deletes nothing. On a Mac the key marked
+  "delete" does the same.
+- **Animate frames** gives each tile an equal share of the life: its curve ends on the number of tiles,
+  where it ended on the last tile, which on a sheet that does not blend hardly showed. The curve's graph
+  reaches as far.
+- Undo and redo select the system that they bring back.
+- `GroundPlaneResolver` is a ground of the world: effects that simulate in local space land on it
+  too, where they met it at their emitter's own height.
 - Effects are saved as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
 - The peer dependency on babylon.quarks is `~1.5.0`. A narrower peer is a minor, so a project
   that depends on the editor with `^0.37.0` stays on 0.37 with babylon.quarks 1.4.
+
+### Fixed
+
+- A system added in the editor stays part of its effect once another effect was focused in between. It
+  went on playing, but the inspector edited the effect's main system in its place.
+- Removing a system or a group removes the systems under it as well. They stayed on screen, out of the
+  hierarchy and out of the saved effect, until the effect was opened again.
+- A system removed or hidden while the stage is paused leaves the picture at once, not when it plays on.
+- A row ticked for grouping in the timeline is forgotten with its system. Grouping it with another
+  took the other one out of the effect and of the saved file.
+- The timeline's eye shows a hidden system as hidden after an undo and in an effect saved that way.
+- A gradient stop added between two others is the one selected, and a stop dragged against its neighbour
+  stops there; it took the neighbour's place, and the neighbour was gone.
+- `ensurePortableTextureUrl` keeps a texture drawn in code the right way up. Babylon uploads a canvas
+  upside down, and the image baked from it was saved as it lay in the GPU's memory, so a ramp or a
+  mask came out turned over in the effect that was exported with it.
+- `ensurePortableTextureUrl` bakes the image of a texture with a `blob:` URL, a file the user picked
+  say. It left the URL as it was, and the effect was then saved without the image.
+- **Export** and **Save** say when the file cannot hold a texture's image. The check behind that
+  notice looked for a URL that is never written, so an effect was saved without a picture unnoticed.
+  `EffectBinding.exportJSON` and `serializeEffectTree` take an optional `onWarning` for it.
+- The hint of **Render order** says what it does: a higher order is drawn over a lower one whatever the
+  distance. It said that it sorts within the batch.
+- Texture Sheet Animation module: the FPS mode starts from the first tile of the curve. It added the
+  whole curve of the Lifetime mode to the tiles played, so the sheet ran too fast. Back in the Lifetime
+  mode the curve is there again. A flipbook loaded at a frame rate, or that an undo has brought back at
+  one, has none: the tiles that it played play once over the life, evenly. Loop goes by the mode with
+  each switch. A file saved in the FPS mode by an earlier version holds the whole curve and still runs too
+  fast, until it is switched to Lifetime and back.
+- Texture Sheet Animation module: the frame count that the FPS mode or Start frame sets to the whole
+  sheet goes along when Tiles U or V changes, and is gone once neither is on. It kept to the sheet as it
+  was cut when they were turned on. In a flipbook that plays one row it is that of the row, which stood
+  on its last tile for as long as the rest of the sheet would have played.
 
 ## [0.37.0] — 2026-12-16
 

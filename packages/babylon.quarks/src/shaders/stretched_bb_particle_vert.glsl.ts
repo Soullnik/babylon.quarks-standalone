@@ -12,7 +12,6 @@ attribute vec3 offset;
 attribute vec4 color;
 attribute vec3 size;
 attribute float rotation;
-attribute float uvTile;
 attribute vec4 velocity;
 
 // Uniforms

@@ -54,7 +54,10 @@ export interface EmissionState {
     particle?: Particle;
     /** Bit mask of the parent's properties the spawned particles take, see `SubEmitterInheritMask`. */
     inherit?: number;
-    /** What the emission belongs to, when one system emits for several; see {@link Particle.play}. */
+    /**
+     * What the emission belongs to, when one system emits for several; see {@link Particle.play}.
+     * @internal
+     */
     play?: ParticlePlay;
     /**
      * How far through its shape the emission has got, when it keeps count of that itself. Unset, the
@@ -63,9 +66,15 @@ export interface EmissionState {
     shapeProgress?: ShapeProgress;
 }
 
-/** One of the plays of an effect a system emits for at once, when its host has it do so. */
+/**
+ * One of the plays of an effect a system emits for at once, when its host has it do so: to tell the
+ * particles of one from those of another by, see {@link Particle.play}.
+ */
 export interface ParticlePlay {
-    /** Its particles alive and its sub emissions with more to come, which add and take themselves away. */
+    /**
+     * Its particles alive and its sub emissions with more to come, which add and take themselves away.
+     * @internal
+     */
     alive: number;
 }
 
@@ -330,6 +339,17 @@ export interface IParticleSystem {
      */
     readonly ringBufferActive?: boolean;
     /**
+     * What becomes of them there, undefined while {@link ringBufferActive} is off: they `pause`, or go
+     * back from `loopEnd` to `loopStart`, both a fraction of their life.
+     * @internal
+     */
+    _ringBufferStep?(): {pause: boolean; loopStart: number; loopEnd: number} | undefined;
+    /**
+     * Whether the cells of its sheet fade into one another as they are drawn; a trail's never do.
+     * @internal
+     */
+    _blendsTiles?(): boolean;
+    /**
      * Whether the system is in world space.
      * @type {boolean}
      */
@@ -372,6 +392,14 @@ export interface IParticleSystem {
      * Absent: nothing is mirrored.
      */
     flip?: Vector2Like;
+    /**
+     * Columns of the flipbook sheet the system draws its particles from, for a behavior that goes by
+     * how many frames there are. Absent when the implementation does not say.
+     * @type {number}
+     */
+    readonly uTileCount?: number;
+    /** Rows of the flipbook sheet, see {@link uTileCount}. */
+    readonly vTileCount?: number;
     /** Emission progress: time in the cycle, burst and distance counters. */
     readonly emissionState: EmissionState;
 

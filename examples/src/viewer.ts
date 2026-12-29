@@ -5,12 +5,12 @@ import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
 import {Scene} from '@babylonjs/core/scene';
 import {BatchedRenderer} from 'babylon.quarks';
-import {ensurePortableTextureUrl, serializeEffectForest} from 'babylon.quarks-editor';
 import {SECTIONS} from './demoManifest';
 import {playQuarksJson} from './loadQuarksJson';
 import {demos} from './registry';
+import {openInEditor} from './shared/editorHandoff';
 import {createEngineFromQuery} from './shared/engineFactory';
-import {createDemoContext, effectRoots, MAX_FRAME, particleCount} from './shared/host';
+import {createDemoContext, MAX_FRAME, particleCount} from './shared/host';
 import type {DemoContext, DemoControls, DemoRun} from './types';
 
 const GITHUB_BASE = 'https://github.com/Soullnik/babylon.quarks-standalone/blob/main/';
@@ -22,6 +22,7 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const canvas = byId<HTMLCanvasElement>('renderer-canvas')!;
 const demoSelect = byId<HTMLSelectElement>('demo-select')!;
 const jsonFileInput = byId<HTMLInputElement>('json-file-input');
+const editorBtn = byId<HTMLButtonElement>('openInEditorBtn');
 const dropOverlay = byId('drop-overlay');
 const titleEl = byId('demo-name');
 const categoryEl = byId('demo-category');
@@ -224,9 +225,11 @@ function describe() {
     }
 }
 
-function showError(error: unknown) {
-    console.error('Error loading demo:', error);
-    if (titleEl) titleEl.textContent = 'Error: ' + (error as Error).message;
+function showError(error: unknown, failed = 'Error') {
+    console.error(`${failed}:`, error);
+    // Some of the browser's own errors, such as QuotaExceededError, have a name and no message.
+    const {message, name} = error as Error;
+    if (titleEl) titleEl.textContent = `${failed}: ${message || name}`;
 }
 
 /** Shows a new scene: the old one keeps rendering until the new one is built. */
@@ -362,20 +365,18 @@ function setupJsonImport() {
     });
 }
 
-async function openInEditor() {
-    if (!shown || shown.ctx.systems.length === 0) {
+async function editShown() {
+    if (!shown || shown.ctx.systems.length === 0 || editorBtn?.disabled) {
         return;
     }
-    // Some demos take a texture straight off a loaded GLB's material, whose url is Babylon's
-    // internal placeholder and does not survive the move to the editor's page: bake its pixels
-    // into a portable data URI first.
-    for (const system of shown.ctx.systems) {
-        if (system.texture) {
-            await ensurePortableTextureUrl(system.texture);
-        }
+    if (editorBtn) editorBtn.disabled = true;
+    try {
+        await openInEditor(shown.ctx, shown.name);
+    } catch (error) {
+        showError(error, 'Could not open the effect in the editor');
+    } finally {
+        if (editorBtn) editorBtn.disabled = false;
     }
-    sessionStorage.setItem('quarks-editor-effect', serializeEffectForest(effectRoots(shown.ctx), shown.name));
-    window.location.href = './editor.html?effect=session';
 }
 
 function setPaused(value: boolean) {
@@ -516,7 +517,7 @@ if (hud && topicBarEl) {
 
 fillPicker();
 setupJsonImport();
-byId('openInEditorBtn')?.addEventListener('click', () => void openInEditor());
+editorBtn?.addEventListener('click', () => void editShown());
 byId('nextBtn')?.addEventListener('click', () => step(1));
 byId('previousBtn')?.addEventListener('click', () => step(-1));
 byId('restartBtn')?.addEventListener('click', restart);
@@ -537,12 +538,14 @@ demoSelect.addEventListener('change', () => {
     }
 });
 document.addEventListener('keydown', (event) => {
-    if ((event.target as HTMLElement | null)?.closest('input, select, textarea')) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, select, textarea')) {
         return;
     }
     if (event.key === 'ArrowRight') step(1);
     if (event.key === 'ArrowLeft') step(-1);
-    if (event.key === ' ') {
+    // Space on a button presses it.
+    if (event.key === ' ' && !target?.closest('button')) {
         event.preventDefault();
         setPaused(!paused);
     }

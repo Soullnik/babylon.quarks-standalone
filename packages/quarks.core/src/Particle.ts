@@ -127,7 +127,10 @@ export interface Particle extends IParticle {
      */
     emissionState?: EmissionState;
     /**
-     * Parent matrix for transformation.
+     * The frame it was emitted in, when that is its own and not the emitter's: that of the parent
+     * particle, for a sub emission, or where the play it was emitted for stands, see {@link play}. In
+     * a local-space system the particle lives there, so this takes its position into the world:
+     * `position.clone().applyMatrix4(parentMatrix ?? system.emitter.matrixWorld)`.
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;
@@ -579,10 +582,14 @@ export class SpriteParticle implements Particle {
         return this.age >= this.life;
     }
 
+    /** Whether the behaviors have been told of its death, see `Behavior.particleDied`. @internal */
+    _told = false;
+
     /** Clears the particle's generator memory before it is reused. */
     reset() {
         this.memory.length = 0;
         resetBirth(this.memory);
+        this._told = false;
     }
 
     memory = [];
@@ -764,7 +771,11 @@ export class TrailParticle implements Particle {
      * axis (`TrailSettings.sideAxis`); see {@link ensureSideHistory}.
      */
     historySides: Float32Array = EMPTY_HISTORY;
-    /** Ring buffer of the particle's age when each sample was recorded, 1 float per sample. */
+    /**
+     * Ring buffer of how old the trail was when each sample was recorded, in seconds, 1 float per
+     * sample: the particle's age, unless something changed that, as a collision that costs lifetime
+     * does.
+     */
     historyAges: Float32Array = EMPTY_HISTORY;
     /**
      * Ring buffer of each sample's distance along the trail, 1 float per sample: the straight
@@ -778,6 +789,14 @@ export class TrailParticle implements Particle {
     historyHead = 0;
     /** Number of valid samples currently held. */
     historyCount = 0;
+    /** How long the trail has been recorded, in seconds: what the samples are stamped with. @internal */
+    _trailAge = 0;
+    /** Whether the particle had died by the end of the last step, and only its trail is left. @internal */
+    _fading = false;
+    /** Set as it dies: whether something ended it, rather than its life running out within the step. @internal */
+    _ended = false;
+    /** Whether the behaviors have been told of its death, see `Behavior.particleDied`. @internal */
+    _told = false;
 
     /**
      * @param store - Column storage to bind to. A private single-row store is
@@ -932,17 +951,24 @@ export class TrailParticle implements Particle {
         return (this.historyHead - this.historyCount + capacity + i) % capacity;
     }
 
+    /** {@link record}s the current state; once the particle is dead, drops the oldest sample instead. */
+    update(replaceHead = false, measureDistance = true) {
+        if (this.died) {
+            this.dropOldest();
+        } else {
+            this.record(replaceHead, measureDistance);
+        }
+    }
+
     /**
      * Records the current state into the trail ring buffer as a new sample, or over the newest
      * one with `replaceHead` (the head following the particle until it has moved far enough for
-     * a sample of its own, see `TrailSettings.minVertexDistance`). Once the particle is dead
-     * (`age >= life`) it drops the oldest sample instead, so the trail fades from the tail.
-     * Allocation free.
+     * a sample of its own, see `TrailSettings.minVertexDistance`). Allocation free.
      * @param replaceHead - Overwrite the newest sample rather than append one; appends when there is none.
      * @param measureDistance - Set the sample's distance along the trail; a host that moves the sample
      * after recording it passes false and calls {@link measureHeadDistance} itself.
      */
-    update(replaceHead = false, measureDistance = true) {
+    record(replaceHead = false, measureDistance = true): void {
         // Sized at spawn; this only catches a particle driven without one.
         if (this.historyCapacity === 0) {
             this.ensureHistoryCapacity(Math.max(1, Math.ceil(this.length)));
@@ -950,13 +976,6 @@ export class TrailParticle implements Particle {
         const capacity = this.historyCapacity;
         const store = this.store;
         const row = this.storeIndex;
-        const scalar = row * ParticleStore.SCALAR_STRIDE;
-        const age = store.scalars[scalar + ParticleStore.AGE];
-
-        if (age >= store.scalars[scalar + ParticleStore.LIFE]) {
-            this.dropOldest();
-            return;
-        }
 
         // Straight off the store's columns rather than through the vector views.
         const replacing = replaceHead && this.historyCount > 0;
@@ -987,7 +1006,7 @@ export class TrailParticle implements Particle {
             baseColors[colorIndex + 2] = storeColors[o4 + 2];
             baseColors[colorIndex + 3] = storeColors[o4 + 3];
         }
-        this.historyAges[head] = age;
+        this.historyAges[head] = this._trailAge;
 
         if (!replacing) {
             this.historyHead = (head + 1) % capacity;
@@ -1003,7 +1022,7 @@ export class TrailParticle implements Particle {
     /**
      * Sets the newest sample's distance along the trail: the sample before it plus the straight
      * distance between the two, in the space the positions are recorded in; 0 for a trail's
-     * first sample. {@link update} does this; a host that moves the sample after recording it
+     * first sample. {@link record} does this; a host that moves the sample after recording it
      * (babylon.quarks's world-space recording) calls it again.
      */
     measureHeadDistance(): void {
@@ -1032,6 +1051,14 @@ export class TrailParticle implements Particle {
         }
     }
 
+    /** Drops the newest sample, the one the head is drawn from, keeping the rest. @internal */
+    _dropNewest(): void {
+        if (this.historyCount > 0) {
+            this.historyCount--;
+            this.historyHead = (this.historyHead + this.historyCapacity - 1) % this.historyCapacity;
+        }
+    }
+
     /**
      * Indicates if the particle has died.
      * @type {boolean}
@@ -1048,6 +1075,10 @@ export class TrailParticle implements Particle {
         resetBirth(this.memory);
         this.headWidthScale = 1;
         this.headColorScale.fill(1);
+        this._trailAge = 0;
+        this._fading = false;
+        this._ended = false;
+        this._told = false;
         this.resetHistory();
     }
 

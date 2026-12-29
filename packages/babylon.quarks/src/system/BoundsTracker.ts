@@ -87,7 +87,10 @@ export class BoundsTracker {
     padding = 0;
     /** {@link padding} of particles that live each in a frame of its own, in the frame's units. */
     framePadding = 0;
+    /** Whether they hold all that is drawn now, as culling needs them to. */
     valid = false;
+    /** Whether there are any, {@link valid} or {@link outdate out of date}: the draw order goes by those too. */
+    known = false;
     /** Steps since the last full measurement; between them the bounds are carried and padded. */
     private stepsSince = 0;
     /** Largest particle size seen since the last full measurement. */
@@ -98,6 +101,16 @@ export class BoundsTracker {
     inWorld = false;
     private geometryRadiusFor?: Float32Array;
     private geometryRadius = 1;
+
+    /** Has the next step measure every particle: some came or went since the last one. */
+    outdate(): void {
+        this.valid = false;
+    }
+
+    /** Has none again, as with no particles left to measure. */
+    forget(): void {
+        this.valid = this.known = false;
+    }
 
     /** Whether this step should measure every particle instead of carrying the last bounds. */
     get due(): boolean {
@@ -131,7 +144,7 @@ export class BoundsTracker {
         inFrames = false
     ): void {
         if (count === 0) {
-            this.valid = false;
+            this.forget();
             return;
         }
         this.stepsSince = measured ? 0 : this.stepsSince + 1;
@@ -167,7 +180,7 @@ export class BoundsTracker {
         this.max.set(maxX, maxY, maxZ);
         this.padding = padding;
         this.inWorld = worldSpace;
-        this.valid = true;
+        this.valid = this.known = true;
     }
 
     /**
@@ -187,7 +200,7 @@ export class BoundsTracker {
         padding: number,
         space?: BoundsSpace
     ) {
-        this.valid = true;
+        this.valid = this.known = true;
         if (space !== undefined) {
             const elements = space.matrixWorld.elements;
             const scale = maxAxisScale(elements);
@@ -211,11 +224,11 @@ export class BoundsTracker {
     }
 
     /**
-     * The padded bounds in world space into `min` and `max`, for bounds kept in `space`; false
-     * while there are none.
+     * The padded bounds in world space into `min` and `max`, for bounds kept in `space`, whether they
+     * are {@link valid} or not; false while there are none.
      */
     toWorld(min: Vector3Like, max: Vector3Like, space: BoundsSpace): boolean {
-        if (!this.valid) {
+        if (!this.known) {
             return false;
         }
         const bmin = this.min;

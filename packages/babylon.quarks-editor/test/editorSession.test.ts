@@ -3,24 +3,23 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {PointerEventTypes} from '@babylonjs/core/Events/pointerEvents';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantValue, serializeEffect} from 'babylon.quarks';
+import {ConstantValue, serializeEffect, type ParticleSystem} from 'babylon.quarks';
 import {setAssetDragSession} from '../src/core/assetDragSession';
 import type {EffectAsset} from '../src/core/assets';
 import {ASSET_DRAG_MIME} from '../src/core/assetTree';
 import type {EffectBinding} from '../src/core/binding';
 import {
     createEditorSession,
-    nodeAtIndex,
-    nodeIndexInEffect,
     normalizeAssetPath,
     type EditorSession,
     type EditorSessionOptions,
     type EditorSessionView,
     type EffectEditorHostHandle,
 } from '../src/core/editorSession';
+import {buildEffectTree, collectSystems} from '../src/core/effectTree';
 import {createPlaybackState, markFocusFinished} from '../src/core/playback';
 import type {ProjectStore, StoredAsset, StoredScene} from '../src/core/projectStore';
-import {createChildSystem} from '../src/core/systems';
+import {createChildSystem, removeNode} from '../src/core/systems';
 import {notifyTransformChanged} from '../src/core/transformStore';
 import {GalleryViewportPicker} from '../src/core/viewportPicker';
 import {makeSystem} from './helpers';
@@ -541,9 +540,6 @@ describe('editor session', () => {
         const child = createChildSystem(s.binding!.system, {name: 'Child'});
         s.renderer.addSystem(child);
         s.binding!.markChanged();
-        const childNode = child.emitter as TransformNode;
-        const index = nodeIndexInEffect(first.root, childNode);
-        expect(index).toBeGreaterThan(0);
 
         s.binding!.apply((system) => (system.startLife = new ConstantValue(7)));
         const before = s.sceneEntries[0].root;
@@ -573,15 +569,396 @@ describe('editor session', () => {
         s.binding!.apply((system) => (system.startLife = new ConstantValue(3)));
         s.historyStep(false);
         expect(state.selected!.name).toBe('Child');
-        expect(nodeAtIndex(s.binding!.root, 99)).toBe(s.binding!.root);
     });
 
     it('ignores undo without a focused effect', () => {
         const {state, session: s} = open();
-        s.deleteFocused();
+        s.focusEntry(null);
+        expect([s.canUndo, s.canRedo]).toEqual([false, false]);
         const refreshes = state.refreshes;
         s.historyStep(false);
+        s.historyStep(true);
         expect(state.refreshes).toBe(refreshes);
+    });
+
+    /** Adds a system to the focused effect, as the timeline does. */
+    function addSystem(s: EditorSession, name: string, under: ParticleSystem = s.binding!.system): ParticleSystem {
+        const child = createChildSystem(under, {name});
+        s.binding!.apply(() => s.renderer.addSystem(child));
+        s.binding!.addSubSystem(child);
+        return child;
+    }
+    /** The names of an effect's systems, in tree order. */
+    const systemNames = (root: TransformNode) =>
+        collectSystems(buildEffectTree(root)).map((system) => system.emitter.name);
+
+    it('deletes the selected system with what is under it, not the effect, and undo brings it back', () => {
+        let selected: TransformNode | null = null;
+        const {state, session: s} = open({getSelectedNode: () => selected});
+        const main = s.binding!.system;
+        const sparks = addSystem(s, 'Sparks');
+        const tail = addSystem(s, 'Tail', sparks);
+        s.createDefault();
+        const other = s.sceneEntries[1];
+        s.focusEntry(s.sceneEntries[0], false);
+
+        selected = sparks.emitter;
+        expect(s.deleteSelection()).toBe(true);
+        expect(s.sceneEntries).toHaveLength(2);
+        expect(systemNames(s.sceneEntries[0].root)).toEqual(['particleEmitter']);
+        expect([sparks.isDisposed, tail.isDisposed, main.isDisposed]).toEqual([true, true, false]);
+        // Nothing of it is drawn any more, and what is left is selected.
+        expect([...s.renderer.systemToBatchIndex.keys()]).toEqual([main, ...other.systems]);
+        expect(state.selected).toBe(main.emitter);
+
+        selected = main.emitter;
+        s.historyStep(false);
+        // The rebuilt effect's lone top system is its root, under the effect's name.
+        expect(systemNames(s.sceneEntries[0].root)).toEqual(['Effect', 'Sparks', 'Tail']);
+        expect(s.binding!.subSystems).toHaveLength(2);
+    });
+
+    it('keeps the last system that plays and says how to delete the effect', () => {
+        let selected: TransformNode | null = null;
+        const {state, session: s} = open({getSelectedNode: () => selected});
+        selected = s.binding!.system.emitter;
+        expect(selected).not.toBe(s.binding!.root);
+        expect(s.deleteSelection()).toBe(true);
+        expect(s.sceneEntries).toHaveLength(1);
+        expect(s.canUndo).toBe(false);
+        expect(last(state.toasts)).toBe(
+            '“Effect” has nothing else to play — to delete the effect, select it in the Scene list'
+        );
+        // With the effect itself selected, or nothing in it, the effect goes.
+        selected = s.binding!.root;
+        expect(s.deleteSelection()).toBe(true);
+        expect(s.sceneEntries).toHaveLength(0);
+        expect(s.deleteSelection()).toBe(false);
+    });
+
+    it('brings a deleted effect back where it was, with its undo steps, and redo deletes it again', () => {
+        const {state, session: s} = open();
+        s.createDefault();
+        s.createDefault();
+        const [a, b, c] = s.sceneEntries;
+        s.focusEntry(b, false);
+        s.binding!.apply((system) => (system.duration = 7));
+        b.root.position.x = 5;
+        s.deleteEntry(b);
+        expect(last(state.toasts)).toBe(`Deleted “${b.name}” · Ctrl+Z brings it back`);
+        expect(s.sceneEntries).toEqual([a, c]);
+        expect([s.canUndo, s.canRedo]).toEqual([true, false]);
+
+        s.historyStep(false);
+        const back = s.sceneEntries[1];
+        expect(s.sceneEntries).toEqual([a, back, c]);
+        expect([back.name, back.root.name, back.path]).toEqual([b.name, b.name, b.path]);
+        expect(back.root.position.x).toBe(5);
+        expect(back.systems[0].duration).toBe(7);
+        expect(state.visible).toContain(back.root.uniqueId);
+        expect(s.binding!.root).toBe(back.root);
+        expect(state.selected).toBe(back.root);
+
+        // Its own steps go on from there, and then forward up to the removal.
+        expect([s.canUndo, s.canRedo]).toEqual([true, true]);
+        s.historyStep(false);
+        expect(s.binding!.system.duration).not.toBe(7);
+        expect([s.canUndo, s.canRedo]).toEqual([false, true]);
+        s.historyStep(true);
+        expect(s.binding!.system.duration).toBe(7);
+        s.historyStep(true);
+        expect(s.sceneEntries).toEqual([a, c]);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual([a.name, b.name, c.name]);
+
+        // Once changed, it has nothing to redo.
+        s.binding!.apply((system) => (system.duration = 3));
+        expect(s.canRedo).toBe(false);
+        s.historyStep(true);
+        expect(s.sceneEntries).toHaveLength(3);
+    });
+
+    it('undoes removals and changes in the order they were made', () => {
+        const {session: s} = open();
+        s.createDefault();
+        s.createDefault();
+        const [a, b, c] = s.sceneEntries.map((entry) => entry.name);
+        const names = () => s.sceneEntries.map((entry) => entry.name);
+        const duration = () => s.binding!.system.duration;
+        s.focusEntry(s.sceneEntries[0], false);
+        s.binding!.apply((system) => (system.duration = 11));
+        s.deleteEntry(s.sceneEntries[1]);
+        s.binding!.apply((system) => (system.duration = 12));
+        s.deleteEntry(s.sceneEntries[1]);
+        expect(names()).toEqual([a]);
+
+        s.historyStep(false);
+        expect(names()).toEqual([a, c]);
+        s.focusEntry(s.sceneEntries[0], false);
+        s.historyStep(false);
+        expect([names(), duration()]).toEqual([[a, c], 11]);
+        s.historyStep(false);
+        expect(names()).toEqual([a, b, c]);
+        s.focusEntry(s.sceneEntries[0], false);
+        s.historyStep(false);
+        expect(duration()).not.toBe(11);
+        expect(s.canUndo).toBe(false);
+    });
+
+    it('goes back and forth over the changes of the focused effect and the removals of others', () => {
+        const {session: s} = open();
+        s.createDefault();
+        const [a, b] = s.sceneEntries.map((entry) => entry.name);
+        s.focusEntry(s.sceneEntries[0], false);
+        s.binding!.apply((system) => (system.duration = 7));
+        s.deleteEntry(s.sceneEntries[1]);
+        s.binding!.apply((system) => (system.duration = 8));
+        const steps = [false, false, false, true, true, true].map((redo) => {
+            s.historyStep(redo);
+            // An effect that was not in focus when it was deleted does not take the focus.
+            expect(s.binding!.root.name).toBe(a);
+            const names = s.sceneEntries.map((entry) => entry.name);
+            return [names.join(' + '), s.binding!.system.duration, s.canUndo, s.canRedo];
+        });
+        expect(steps).toEqual([
+            [a, 7, true, true],
+            [`${a} + ${b}`, 7, true, true],
+            [`${a} + ${b}`, 4, false, true],
+            [`${a} + ${b}`, 7, true, true],
+            [a, 7, true, true],
+            [a, 8, true, false],
+        ]);
+    });
+
+    it('redoes several removals, and not a step of the focused effect that was undone before them', () => {
+        const {session: s} = open();
+        for (let i = 0; i < 3; i++) s.createDefault();
+        const names = () => s.sceneEntries.map((entry) => entry.name);
+        const [a, b, c, d] = names();
+        s.binding!.apply((system) => (system.duration = 9));
+        s.historyStep(false);
+        s.deleteEntry(s.sceneEntries[2]);
+        s.deleteEntry(s.sceneEntries[1]);
+        s.historyStep(false);
+        s.historyStep(false);
+        expect(names()).toEqual([a, b, c, d]);
+        s.historyStep(true);
+        expect(names()).toEqual([a, b, d]);
+        s.historyStep(true);
+        expect([names(), s.binding!.system.duration]).toEqual([[a, d], 4]);
+        // Then the older one.
+        s.historyStep(true);
+        expect(s.binding!.system.duration).toBe(9);
+        expect(s.canRedo).toBe(false);
+
+        // Deleted by hand instead, or with an effect added since, nothing is left to repeat.
+        s.historyStep(false);
+        s.historyStep(false);
+        expect([names(), s.canRedo]).toEqual([[a, b, d], true]);
+        s.createDefault();
+        expect(s.canRedo).toBe(false);
+    });
+
+    it('selects what an undo brought back, so the next Delete is about the same system', () => {
+        let selected: TransformNode | null = null;
+        const {session: s} = open({
+            getSelectedNode: () => selected,
+            view: {selectedNodeChanged: (node) => (selected = node)},
+        });
+        const root = s.binding!.root;
+        for (const name of ['A', 'B', 'C']) addSystem(s, name).emitter.parent = root;
+        const names = () => systemNames(s.binding!.root);
+        const all = ['particleEmitter', 'A', 'B', 'C'];
+        for (const name of all) {
+            const rest = all.filter((other) => other !== name);
+            const system = [s.binding!.system, ...s.binding!.subSystems].find((item) => item.emitter.name === name)!;
+            selected = system.emitter;
+            s.deleteSelection();
+            expect(names()).toEqual(rest);
+            s.historyStep(false);
+            expect([names(), selected!.name]).toEqual([all, name]);
+            // Redone, the main system is selected as after the removal: never the effect itself.
+            s.historyStep(true);
+            expect([names(), selected]).toEqual([rest, s.binding!.system.emitter]);
+            expect(selected).not.toBe(s.binding!.root);
+            s.historyStep(false);
+        }
+        // What was selected stays selected over any other step.
+        const change = () => s.binding!.apply((system) => (system.duration = 1 + system.duration));
+        for (const name of ['B', s.binding!.root.name]) {
+            selected = name === 'B' ? (s.binding!.root.getChildTransformNodes(true)[2] ?? null) : s.binding!.root;
+            change();
+            s.historyStep(false);
+            expect(selected!.name).toBe(name);
+            s.historyStep(true);
+            expect(selected!.name).toBe(name);
+        }
+        expect(selected).toBe(s.binding!.root);
+    });
+
+    it('selects the system that comes back beside one that was the whole effect meanwhile', () => {
+        let selected: TransformNode | null = null;
+        const {session: s} = open({
+            getSelectedNode: () => selected,
+            view: {selectedNodeChanged: (node) => (selected = node)},
+        });
+        addSystem(s, 'Other').emitter.parent = s.binding!.root;
+        selected = s.binding!.subSystems[0].emitter;
+        s.deleteSelection();
+        s.historyStep(false);
+        // Rebuilt with one system, the effect is that system, without a group around it.
+        s.historyStep(true);
+        expect(selected).toBe(s.binding!.root);
+        s.historyStep(false);
+        expect(selected!.name).toBe('Other');
+    });
+
+    it('takes a removed system out of the picture of a paused stage', () => {
+        let selected: TransformNode | null = null;
+        const {playback, session: s} = open({getSelectedNode: () => selected});
+        const extra = addSystem(s, 'Extra');
+        jest.spyOn(engine, 'getDeltaTime').mockReturnValue(100);
+        for (let i = 0; i < 5; i++) renderLoop!();
+        playback.stagePlaying = false;
+        s.syncPlayback();
+        const drawn = () =>
+            s.renderer.batches.reduce(
+                (sum, batch) => sum + (batch as unknown as {drawnInstances(): number}).drawnInstances(),
+                0
+            );
+        const main = s.binding!.system;
+        expect(extra.particleNum).toBeGreaterThan(0);
+        expect(drawn()).toBe(main.particleNum + extra.particleNum);
+        selected = extra.emitter;
+        s.deleteSelection();
+        renderLoop!();
+        expect(drawn()).toBe(main.particleNum);
+    });
+
+    it('brings an effect back into an empty scene, and one with a name taken since', () => {
+        const {session: s} = open();
+        const {name} = s.sceneEntries[0];
+        s.deleteFocused();
+        expect([s.binding, s.canUndo]).toEqual([null, true]);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual([name]);
+        s.deleteFocused();
+        s.createDefault();
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual([name]);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => [entry.name, entry.root.name])).toEqual([
+            [`${name} (2)`, `${name} (2)`],
+            [name, name],
+        ]);
+    });
+
+    it('brings an effect back hidden when it was, and lets solo hide it until solo ends', () => {
+        const {state, session: s} = open();
+        s.createDefault();
+        s.createDefault();
+        const [a, b, c] = s.sceneEntries;
+        s.toggleVisible(b);
+        s.deleteEntry(b);
+        s.historyStep(false);
+        const hidden = s.sceneEntries[1];
+        expect(state.visible).toEqual([a.root.uniqueId, c.root.uniqueId]);
+        expect(hidden.root.isEnabled()).toBe(false);
+
+        s.toggleSolo(a);
+        s.deleteEntry(c);
+        s.historyStep(false);
+        const waiting = s.sceneEntries[2];
+        expect(state.visible).toEqual([a.root.uniqueId]);
+        expect(waiting.root.isEnabled()).toBe(false);
+        s.toggleSolo(a);
+        expect(state.visible).toEqual([a.root.uniqueId, waiting.root.uniqueId]);
+        expect([hidden, waiting].map((entry) => entry.root.isEnabled())).toEqual([false, true]);
+
+        // Deleted while solo hid it, brought back after solo ended.
+        s.toggleSolo(a);
+        s.deleteEntry(waiting);
+        s.toggleSolo(a);
+        s.historyStep(false);
+        expect(state.visible).toEqual([a.root.uniqueId, s.sceneEntries[2].root.uniqueId]);
+    });
+
+    it('leaves the scene alone while a prefab is open, but deletes systems of the prefab', () => {
+        let selected: TransformNode | null = null;
+        const {state, session: s} = open({getSelectedNode: () => selected});
+        s.saveEntryAsAsset(s.sceneEntries[0], 'A');
+        s.deleteEntry(s.sceneEntries[0]);
+        s.openPrefab(state.assets[0].id);
+        expect(s.canUndo).toBe(false);
+        s.historyStep(false);
+        expect(s.sceneEntries).toHaveLength(1);
+
+        selected = s.binding!.root;
+        expect(s.deleteSelection()).toBe(false);
+        const extra = addSystem(s, 'Extra');
+        selected = extra.emitter;
+        expect(s.deleteSelection()).toBe(true);
+        expect(extra.isDisposed).toBe(true);
+
+        s.closePrefab();
+        expect(s.sceneEntries).toHaveLength(0);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.path)).toEqual(['A.json']);
+    });
+
+    it('forgets the oldest removals, and all of them when another effect replaces the scene', () => {
+        const {session: s} = open();
+        for (let i = 0; i < 24; i++) s.createDefault();
+        while (s.sceneEntries.length > 0) s.deleteFocused();
+        for (let i = 0; i < 25; i++) s.historyStep(false);
+        expect(s.sceneEntries).toHaveLength(20);
+        s.deleteFocused();
+        s.importJson(effectJson('Ice'));
+        expect(s.canUndo).toBe(false);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual(['Ice']);
+    });
+
+    it('keeps fewer removals when they are large, the last one whatever its size', () => {
+        const {session: s} = open();
+        for (let i = 0; i < 3; i++) s.createDefault();
+        const names = s.sceneEntries.map((entry) => entry.name);
+        const deleteFirst = (megabytes: number) => {
+            s.focusEntry(s.sceneEntries[0], false);
+            s.history.restoreStacks({undo: ['x'.repeat(megabytes * 1e6)], redo: []});
+            s.deleteFocused();
+        };
+        for (const megabytes of [90, 90, 90]) deleteFirst(megabytes);
+        s.historyStep(false);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual(names.slice(1));
+        s.focusEntry(null);
+        expect(s.canUndo).toBe(false);
+
+        deleteFirst(90);
+        deleteFirst(300);
+        s.historyStep(false);
+        expect(s.sceneEntries.map((entry) => entry.name)).toEqual(names.slice(2));
+        s.focusEntry(null);
+        expect(s.canUndo).toBe(false);
+    });
+
+    it('knows the systems added to an effect after another one was focused', () => {
+        const {session: s} = open();
+        s.createDefault();
+        const [a, b] = s.sceneEntries;
+        s.focusEntry(a, false);
+        const main = s.binding!.system;
+        const added = addSystem(s, 'Added');
+        const next = addSystem(s, 'Next');
+        s.focusEntry(b, false);
+        s.focusEntry(a, false);
+        expect([s.binding!.system, ...s.binding!.subSystems]).toEqual([main, added, next]);
+        // And forgets the ones that were removed, the main one too.
+        removeNode(s.binding!, main.emitter);
+        s.focusEntry(b, false);
+        s.focusEntry(a, false);
+        expect(a.systems.every((system) => !system.isDisposed)).toBe(true);
+        expect(s.binding!.system.isDisposed).toBe(false);
     });
 
     it('keeps each effect its own undo history', () => {
@@ -685,20 +1062,5 @@ describe('asset paths', () => {
         expect(normalizeAssetPath('a\\b/ c ')).toBe('a/b/c.json');
         expect(normalizeAssetPath('x.JSON')).toBe('x.JSON');
         expect(normalizeAssetPath('//')).toBe('Effect.json');
-    });
-
-    it('finds nodes by their place in an effect tree', () => {
-        const engine = new NullEngine();
-        const scene = new Scene(engine);
-        const root = new TransformNode('root', scene);
-        const child = new TransformNode('child', scene);
-        child.parent = root;
-        expect(nodeIndexInEffect(root, null)).toBe(0);
-        expect(nodeIndexInEffect(root, root)).toBe(0);
-        expect(nodeIndexInEffect(root, child)).toBe(1);
-        expect(nodeAtIndex(root, 0)).toBe(root);
-        expect(nodeAtIndex(root, 1)).toBe(child);
-        scene.dispose();
-        engine.dispose();
     });
 });

@@ -8,9 +8,11 @@
  * frame is wrapped into the sheet, so a frame past the last cell starts over
  * and a negative one counts back from the end, in both languages alike (the
  * WGSL `%` truncates where GLSL's `mod` floors, so the wrap is spelled out).
- * Under `TILE_BLEND` the next frame, wrapped the same way, is passed with the
- * fraction between the two, for the fragment to cross-fade (Unity's flipbook
- * blending).
+ * Under `TILE_BLEND` the cell it fades into, wrapped the same way, is passed
+ * with the fraction between the two, for the fragment to cross-fade (Unity's
+ * flipbook blending). `uvTile` is then the frame and the step from its cell to
+ * that one, as Unity VFX Graph's `texIndex` and `texIndexBlend`: 1 to the next
+ * of the sheet, or back to the first of a row or of the frames that play.
  */
 
 /**
@@ -29,8 +31,13 @@ function wrap(value: number, divisor: number): number {
     return value - divisor * Math.floor(value / divisor);
 }
 
-/** Vertex-side declarations, GLSL: the sheet's size and the cell varyings. */
+/** Vertex-side declarations, GLSL: the particle's frame, the sheet's size and the cell varyings. */
 export const sheetVertexDeclarationGLSL = /* glsl */ `
+#ifdef TILE_BLEND
+attribute vec2 uvTile;
+#else
+attribute float uvTile;
+#endif
 #ifdef UV_TILE
 uniform float tileCountX;
 uniform float tileCountY;
@@ -49,16 +56,21 @@ export function sheetVertexGLSL(uv: string): string {
     return /* glsl */ `
 #ifdef UV_TILE
     {
+#ifdef TILE_BLEND
+        float frame = uvTile.x;
+#else
+        float frame = uvTile;
+#endif
         vec2 tc = vec2(tileCountX, tileCountY);
         float tileTotal = tc.x * tc.y;
-        float baseTile = mod(floor(uvTile), tileTotal);
+        float baseTile = mod(floor(frame), tileTotal);
         vec2 tileUV = vec2(mod(baseTile, tc.x), tc.y - 1.0 - floor(baseTile / tc.x)) / tc;
         vUV = ${uv} / tc + tileUV;
 #ifdef TILE_BLEND
-        float nextTile = mod(baseTile + 1.0, tileTotal);
+        float nextTile = mod(baseTile + uvTile.y, tileTotal);
         vec2 nextUV = vec2(mod(nextTile, tc.x), tc.y - 1.0 - floor(nextTile / tc.x)) / tc;
         vUV2 = ${uv} / tc + nextUV;
-        vTileBlend = fract(uvTile);
+        vTileBlend = fract(frame);
 #endif
     }
 #else
@@ -67,8 +79,13 @@ export function sheetVertexGLSL(uv: string): string {
 `;
 }
 
-/** Vertex-side declarations, WGSL: the sheet's size and the cell varyings. */
+/** Vertex-side declarations, WGSL: the particle's frame, the sheet's size and the cell varyings. */
 export const sheetVertexDeclarationWGSL = /* wgsl */ `
+#ifdef TILE_BLEND
+attribute uvTile: vec2f;
+#else
+attribute uvTile: f32;
+#endif
 #ifdef UV_TILE
 uniform tileCountX: f32;
 uniform tileCountY: f32;
@@ -92,16 +109,21 @@ export function sheetVertexWGSL(uv: string): string {
     return /* wgsl */ `
 #ifdef UV_TILE
     {
+#ifdef TILE_BLEND
+        let frame = vertexInputs.uvTile.x;
+#else
+        let frame = vertexInputs.uvTile;
+#endif
         let tc = vec2f(uniforms.tileCountX, uniforms.tileCountY);
         let tileTotal = tc.x * tc.y;
-        let baseTile = quarksWrap(floor(vertexInputs.uvTile), tileTotal);
+        let baseTile = quarksWrap(floor(frame), tileTotal);
         let tileUV = vec2f(quarksWrap(baseTile, tc.x), tc.y - 1.0 - floor(baseTile / tc.x)) / tc;
         vertexOutputs.vUV = ${uv} / tc + tileUV;
 #ifdef TILE_BLEND
-        let nextTile = quarksWrap(baseTile + 1.0, tileTotal);
+        let nextTile = quarksWrap(baseTile + vertexInputs.uvTile.y, tileTotal);
         let nextUV = vec2f(quarksWrap(nextTile, tc.x), tc.y - 1.0 - floor(nextTile / tc.x)) / tc;
         vertexOutputs.vUV2 = ${uv} / tc + nextUV;
-        vertexOutputs.vTileBlend = fract(vertexInputs.uvTile);
+        vertexOutputs.vTileBlend = fract(frame);
 #endif
     }
 #else

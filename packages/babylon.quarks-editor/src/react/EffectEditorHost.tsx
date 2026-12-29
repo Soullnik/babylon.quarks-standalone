@@ -291,7 +291,7 @@ export function EffectEditorHost(props: EffectEditorHostProps): React.ReactEleme
         },
         closeDrawer: closeFloatingDrawer,
         historyStep: (redo) => session?.historyStep(redo),
-        deleteFocused: () => session?.deleteFocused() ?? false,
+        deleteSelection: () => session?.deleteSelection() ?? false,
     });
 
     /** Appends effect files to Assets without touching the scene. */
@@ -468,8 +468,8 @@ export function EffectEditorHost(props: EffectEditorHostProps): React.ReactEleme
                         prefabInfo={prefabInfo}
                         prefabDirty={prefabDirty}
                         backLink={props.backLink}
-                        canUndo={Boolean(session?.history.canUndo)}
-                        canRedo={Boolean(session?.history.canRedo)}
+                        canUndo={Boolean(session?.canUndo)}
+                        canRedo={Boolean(session?.canRedo)}
                         hasFocus={binding !== null}
                         gizmoMode={gizmoMode}
                         showWireframes={showEmitterWireframes}

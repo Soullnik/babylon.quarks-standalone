@@ -62,6 +62,7 @@ export function ChoiceDialog(props: ChoiceDialogProps): React.ReactElement {
         >
             <div
                 role="dialog"
+                data-qe-overlay=""
                 aria-label={title}
                 style={{
                     background: theme.panelBg,

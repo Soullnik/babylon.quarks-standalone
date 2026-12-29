@@ -1,5 +1,5 @@
 import {PlusIcon, XMarkIcon} from '@heroicons/react/24/solid';
-import type {Behavior} from 'babylon.quarks';
+import type {Behavior, ParticleSystem} from 'babylon.quarks';
 import {
     ApplyCollision,
     ApplyForce,
@@ -1050,11 +1050,119 @@ function startFrameCount(startFrame: FrameOverLife['startFrame']): number {
     return Math.round(state.mode === 'random' ? state.max : state.value);
 }
 
+/** The flipbooks whose frame count is not the user's own but the whole sheet's, see {@link giveSheetCount}. */
+const sheetCounts = new WeakSet<FrameOverLife>();
+
+/** What flipbooks showed over the life, a curve or a frame that stays, kept while they play at a frame rate. */
+const lifeFrames = new WeakMap<FrameOverLife, FrameOverLife['frame']>();
+
+/** The frames from `first` to `end` over the life. Up to their number, the last one has its time too. */
+function overLife(first: number, end: number): PiecewiseBezier {
+    const third = (end - first) / 3;
+    return buildScalar({
+        mode: 'curve',
+        value: first,
+        min: first,
+        max: end,
+        curve: [first, first + third, first + 2 * third, end],
+    });
+}
+
+/** Over the life, once, the frames that `behavior` goes through in a round at a frame rate. */
+function playedOverLife(behavior: FrameOverLife, system: ParticleSystem): PiecewiseBezier {
+    const {frame, frameCount, rowLength, startFrame} = behavior;
+    const all = tilesFor(behavior, system);
+    // A start frame goes round from the first tile over the life, whichever the frame is.
+    const start = frame instanceof ConstantValue && !startFrame ? Math.max(frame.value, 0) : 0;
+    // The sheet comes round, a row stays on its last tile.
+    const first = rowLength > 0 ? Math.min(start, all - 1) : start % all;
+    const past = first + (frameCount > 0 ? frameCount : all);
+    const end = rowLength > 0 ? Math.min(past, all) : past;
+    // Up to the end of the last tile where the sheet, the row or a count from the first tile on ends
+    // there. Anywhere else the tile after it would show: at the end of the life, or fading in.
+    const known = first === 0 || end % all === 0;
+    return overLife(first, known ? end : system._blendsTiles() ? end - 1 : end - 0.001);
+}
+
+/**
+ * Has `behavior` play by the particle's life, or at a frame rate. There its frame is the one to start
+ * from, which a curve over the life would add to those played. What it showed over the life waits for
+ * the way back. Whether it loops goes by the mode again, as what is set in one would count in the other.
+ */
+function playAt(behavior: FrameOverLife, fps: number, system: ParticleSystem): void {
+    const {frame} = behavior;
+    const tiles = tilesFor(behavior, system);
+    const wasAtRate = behavior.fps > 0;
+    behavior.fps = fps;
+    if (wasAtRate === fps > 0) {
+        return;
+    }
+    if (behavior.loop !== fps > 0) {
+        behavior.loop = fps > 0;
+    }
+    if (fps > 0) {
+        lifeFrames.set(behavior, frame);
+        if (frame.type === 'function') {
+            // One that runs backwards begins on the end of the last tile, which the first tile follows.
+            behavior.frame = new ConstantValue(Math.floor(Math.max(frame.genValue([], 0), 0) % tiles));
+        }
+        giveSheetCount(behavior, tiles);
+    } else {
+        if (frame.type !== 'function') {
+            behavior.frame = lifeFrames.get(behavior) ?? playedOverLife(behavior, system);
+        }
+        dropSheetCount(behavior, tiles);
+    }
+}
+
+/** A frame rate or a start frame needs a frame count: without one, `behavior` gets that of the whole sheet, or row. */
+function giveSheetCount(behavior: FrameOverLife, tiles: number): void {
+    if (behavior.frameCount <= 0) {
+        behavior.frameCount = tiles;
+        sheetCounts.add(behavior);
+    }
+}
+
+/**
+ * Takes that frame count back once neither is on. Over the life the whole sheet needs none, and one
+ * left behind would keep to the old number of frames when the sheet is cut anew. A count of fewer
+ * frames is the user's own and stays.
+ */
+function dropSheetCount(behavior: FrameOverLife, tiles: number): void {
+    if (behavior.fps > 0 || behavior.startFrame) {
+        return;
+    }
+    if (behavior.frameCount === tiles || sheetCounts.has(behavior)) {
+        behavior.frameCount = 0;
+        sheetCounts.delete(behavior);
+    }
+}
+
+/** Cuts the sheet of `system` into other tiles; a frame count of the whole sheet goes along. */
+function cutSheet(system: ParticleSystem, cut: Partial<Pick<ParticleSystem, 'uTileCount' | 'vTileCount'>>): void {
+    Object.assign(system, cut);
+    const behavior = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife');
+    if (behavior && sheetCounts.has(behavior)) {
+        behavior.frameCount = tilesFor(behavior, system);
+    }
+}
+
+/** The tiles of the sheet of `system`. */
+function tilesOf(system: ParticleSystem): number {
+    return Math.max(1, system.uTileCount * system.vTileCount);
+}
+
+/** The tiles that `behavior` has to play: those of its row, else of the sheet of `system`. */
+function tilesFor({rowLength}: FrameOverLife, system: ParticleSystem): number {
+    return rowLength > 0 ? rowLength : tilesOf(system);
+}
+
 /** The Texture Sheet Animation module (Unity's Texture Sheet Animation): plays the sheet's frames by life or by frame rate. */
 export function TextureSheetModule({binding}: ModuleProps) {
     const system = binding.system;
     const frameBehavior = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife');
-    const tiles = Math.max(1, system.uTileCount * system.vTileCount);
+    const tiles = tilesOf(system);
+    const frames = frameBehavior ? tilesFor(frameBehavior, system) : tiles;
     const textureUrl = (system.texture as {url?: string} | null)?.url;
     const u = Math.max(1, system.uTileCount);
     const v = Math.max(1, system.vTileCount);
@@ -1062,6 +1170,11 @@ export function TextureSheetModule({binding}: ModuleProps) {
     const startIdx = Math.min(Math.max(0, Math.round(readScalar(system.startTileIndex).value)), tiles - 1);
     const startCol = startIdx % u;
     const startRow = Math.floor(startIdx / u);
+    const loop = frameBehavior && (
+        <Row label="Loop">
+            <CheckboxField value={frameBehavior.loop} onChange={(v) => binding.apply(() => (frameBehavior.loop = v))} />
+        </Row>
+    );
     return (
         <ModuleSection title="Texture Sheet Animation" defaultOpen={false}>
             {textureUrl && (
@@ -1126,7 +1239,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     value={system.uTileCount}
                     min={1}
                     step={1}
-                    onChange={(v) => binding.apply((s) => (s.uTileCount = Math.round(v)))}
+                    onChange={(v) => binding.apply((s) => cutSheet(s, {uTileCount: Math.round(v)}))}
                 />
             </Row>
             <Row label="Tiles V">
@@ -1134,7 +1247,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     value={system.vTileCount}
                     min={1}
                     step={1}
-                    onChange={(v) => binding.apply((s) => (s.vTileCount = Math.round(v)))}
+                    onChange={(v) => binding.apply((s) => cutSheet(s, {vTileCount: Math.round(v)}))}
                 />
             </Row>
             <Row label="Blend tiles">
@@ -1164,17 +1277,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                         binding.apply((s) => {
                             removeBehaviorOfType(s.behaviors, 'FrameOverLife');
                             if (e.target.checked) {
-                                s.addBehavior(
-                                    new FrameOverLife(
-                                        buildScalar({
-                                            mode: 'curve',
-                                            value: 0,
-                                            min: 0,
-                                            max: tiles - 1,
-                                            curve: [0, (tiles - 1) / 3, (2 * (tiles - 1)) / 3, tiles - 1],
-                                        })
-                                    )
-                                );
+                                s.addBehavior(new FrameOverLife(overLife(0, tiles)));
                             }
                         })
                     }
@@ -1190,12 +1293,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                 {value: 'fps', label: 'FPS (frame from curve, then by age)'},
                             ]}
                             onChange={(mode) =>
-                                binding.apply(() => {
-                                    frameBehavior.fps = mode === 'fps' ? 12 : 0;
-                                    if (mode === 'fps' && frameBehavior.frameCount <= 0) {
-                                        frameBehavior.frameCount = tiles;
-                                    }
-                                })
+                                binding.apply(() => playAt(frameBehavior, mode === 'fps' ? 12 : 0, system))
                             }
                         />
                     </Row>
@@ -1209,12 +1307,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                     onChange={(v) => binding.apply(() => (frameBehavior.fps = v))}
                                 />
                             </Row>
-                            <Row label="Loop">
-                                <CheckboxField
-                                    value={frameBehavior.loop}
-                                    onChange={(v) => binding.apply(() => (frameBehavior.loop = v))}
-                                />
-                            </Row>
+                            {loop}
                             <Row label="Random frame">
                                 <CheckboxField
                                     value={frameBehavior.random}
@@ -1223,23 +1316,30 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             </Row>
                         </>
                     ) : (
-                        <Row label="Cycles">
-                            <NumberField
-                                value={frameBehavior.cycles}
-                                min={0.01}
-                                step={1}
-                                onChange={(v) => binding.apply(() => (frameBehavior.cycles = v))}
-                            />
-                        </Row>
+                        <>
+                            <Row label="Cycles">
+                                <NumberField
+                                    value={frameBehavior.cycles}
+                                    min={0.01}
+                                    step={1}
+                                    onChange={(v) => binding.apply(() => (frameBehavior.cycles = v))}
+                                />
+                            </Row>
+                            {/* Over the life it has the last tile fade into the first, which takes a blend. */}
+                            {(system.blendTiles || frameBehavior.loop) && loop}
+                        </>
                     )}
                     <Row label="Frame count">
                         <NumberField
                             value={frameBehavior.frameCount}
                             min={frameBehavior.fps > 0 || frameBehavior.startFrame ? 1 : 0}
-                            max={tiles}
+                            max={frames}
                             step={1}
                             onChange={(v) =>
-                                binding.apply(() => (frameBehavior.frameCount = Math.max(0, Math.round(v))))
+                                binding.apply(() => {
+                                    frameBehavior.frameCount = Math.max(0, Math.round(v));
+                                    sheetCounts.delete(frameBehavior);
+                                })
                             }
                         />
                     </Row>
@@ -1248,11 +1348,12 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             value={!!frameBehavior.startFrame}
                             onChange={(v) =>
                                 binding.apply(() => {
-                                    frameBehavior.startFrame = v ? new IntervalValue(0, tiles) : undefined;
+                                    frameBehavior.startFrame = v ? new IntervalValue(0, frames) : undefined;
                                     // The offset only wraps into a segment; without one it runs off the sheet.
-                                    if (v && frameBehavior.frameCount <= 0) {
-                                        frameBehavior.frameCount = tiles;
+                                    if (v) {
+                                        giveSheetCount(frameBehavior, frames);
                                     }
+                                    dropSheetCount(frameBehavior, frames);
                                 })
                             }
                         />
@@ -1260,7 +1361,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             <NumberField
                                 value={startFrameCount(frameBehavior.startFrame)}
                                 min={1}
-                                max={tiles}
+                                max={frames}
                                 step={1}
                                 onChange={(v) =>
                                     binding.apply(
@@ -1277,7 +1378,8 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     <div style={{marginTop: 6}}>
                         <LifeCurveField
                             generator={frameBehavior.frame}
-                            maxValue={Math.max(1, tiles - 1)}
+                            // Up to the end of the last tile, so that it can have its share of the life.
+                            maxValue={frames}
                             onChange={(curve) => binding.apply(() => (frameBehavior.frame = curve))}
                         />
                     </div>
