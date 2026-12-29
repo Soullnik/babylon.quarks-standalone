@@ -24,6 +24,7 @@ import {
     PointEmitter,
     RandomQuatGenerator,
     RotationGeneratorFromJSON,
+    type SizeBySpeed,
     type TextureSequencer,
     unloadPlugin,
     ValueGeneratorFromJSON,
@@ -167,6 +168,13 @@ function changed(json: unknown, path: Path, value: unknown): never {
     return copy as never;
 }
 
+/** `path` as a warning writes it, such as `functions[1].start`. */
+const named = (path: Path) =>
+    path.reduce<string>(
+        (name, key) => (typeof key === 'number' ? `${name}[${key}]` : name ? `${name}.${key}` : key),
+        ''
+    );
+
 const messages = () => warn.mock.calls.map(([message]) => message as string);
 
 describe('reading a number that is missing or none', () => {
@@ -198,18 +206,19 @@ describe('reading a number that is missing or none', () => {
     ];
 
     test.each(numbers)('%s warns and reads its default (%#)', (_name, read, json, path, fallback) => {
-        const key = path[path.length - 1];
         for (const [value, used, problem] of [
             [undefined, fallback, 'Missing number'],
             [NaN, fallback, 'NaN is not a number'],
             [null, 0, 'null is not a number'],
             ['x', fallback, '"x" is not a number'],
             ['', fallback, '"" is not a number'],
-            [{}, fallback, '{} is not a number'],
+            [{}, fallback, 'An object is not a number'],
+            [[1], fallback, 'A list is not a number'],
+            [true, fallback, 'true is not a number'],
         ] as Array<[unknown, number, string]>) {
             warn.mockClear();
             expect([value, at(read(changed(json, path, value)).toJSON(), path)]).toEqual([value, used]);
-            expect(messages()).toEqual([`[quarks] ${problem}; using ${used}. (at ${key})`]);
+            expect(messages()).toEqual([`[quarks] ${problem}; using ${used}. (at ${named(path)})`]);
         }
     });
 
@@ -222,7 +231,7 @@ describe('reading a number that is missing or none', () => {
     test('an older gradient keeps its ranges in order', () => {
         const read = ColorGeneratorFromJSON(changed(oldGradient, ['functions', 1, 'start'], undefined)) as Gradient;
         expect(read.color.keys.map(([, pos]) => pos)).toEqual([0.25, 0.25, 1]);
-        expect(messages()).toEqual(['[quarks] Missing number; using 0.25. (at start)']);
+        expect(messages()).toEqual(['[quarks] Missing number; using 0.25. (at functions[1].start)']);
     });
 
     test('a part of a colour or a vector may be left out, but is a number', () => {
@@ -238,8 +247,8 @@ describe('reading a number that is missing or none', () => {
 
         expect(color({r: 'x', g: 1, b: 1, a: 'x'})).toEqual({r: 0, g: 1, b: 1, a: 1});
         expect(messages()).toEqual([
-            '[quarks] "x" is not a number; using 0. (at r)',
-            '[quarks] "x" is not a number; using 1. (at a)',
+            '[quarks] "x" is not a number; using 0. (at color.r)',
+            '[quarks] "x" is not a number; using 1. (at color.a)',
         ]);
     });
 
@@ -255,8 +264,8 @@ describe('reading a number that is missing or none', () => {
         expect(keys('Vector3', undefined)).toEqual([{x: 0, y: 0, z: 0}]);
         expect(keys('Vector4', 5)).toEqual([{x: 0, y: 0, z: 0, w: 0}]);
         expect(messages()).toEqual([
-            '[quarks] Missing vector; using 0. (at value)',
-            '[quarks] 5 is not a vector; using 0. (at value)',
+            '[quarks] Missing vector; using 0. (at keys[0].value)',
+            '[quarks] 5 is not a vector; using 0. (at keys[0].value)',
         ]);
     });
 
@@ -316,7 +325,7 @@ describe('reading a part that is missing or no object', () => {
         for (const value of [undefined, null, 5, 'x']) {
             warn.mockClear();
             expect([value, at(read(changed(json, path, value)).toJSON(), path)]).toEqual([value, fallback]);
-            expect(messages()).toEqual([expect.stringContaining(`(at ${path[path.length - 1]})`)]);
+            expect(messages()).toEqual([expect.stringContaining(`(at ${named(path)})`)]);
         }
     });
 
@@ -328,6 +337,55 @@ describe('reading a part that is missing or no object', () => {
         expect(at(read.toJSON(), [key])).toEqual(at(blank, [key]));
         expect(messages()).toHaveLength(1);
         expect(() => read.genColor([] as never, new Vector4(), 0.5)).not.toThrow();
+    });
+
+    test.each([undefined, 'number', 'Vector3', 'Vector4', 'Color', 5])(
+        'a gradient reads its keys whatever subType they give (%s)',
+        (subType) => {
+            const json = {...gradient, color: {...gradient.color, subType}, alpha: {...gradient.alpha, subType}};
+            const read = ColorGeneratorFromJSON(json as never) as Gradient;
+            const {color, alpha} = read.toJSON();
+            expect(alpha).toEqual(gradient.alpha);
+            // The one other form a colour's keys are written in.
+            if (subType !== 'Vector3') expect(color).toEqual(gradient.color);
+            expect(read.evaluate(0.5)).toEqual({r: 1, g: 1, b: 1, a: 0.625});
+            expect(warn).not.toHaveBeenCalled();
+        }
+    );
+
+    test('colour keys said to be numbers are read as colours', () => {
+        const read = ColorGeneratorFromJSON(changed(gradient, ['color', 'subType'], 'Number'));
+        expect(read.toJSON()).toEqual(gradient);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    test.each(['SizeBySpeed', 'ColorBySpeed', 'RotationBySpeed'])('%s keeps its range of 0 to 1', (type) => {
+        const part = {type: 'ConstantValue', value: 1};
+        const color = {type: 'ConstantColor', color: white};
+        const range = (speedRange?: unknown) => {
+            const json = {type, size: part, angularVelocity: part, color, speedRange};
+            return (BehaviorFromJSON(json as never, system) as SizeBySpeed).speedRange.toJSON();
+        };
+        expect(range()).toEqual({type: 'IntervalValue', a: 0, b: 1});
+        expect(range({type: 'IntervalValue', a: 2, b: 3})).toEqual({type: 'IntervalValue', a: 2, b: 3});
+        expect(warn).not.toHaveBeenCalled();
+        for (const value of [5, 'x', [1, 2]]) expect(range(value)).toEqual({type: 'IntervalValue', a: 0, b: 1});
+        expect(range({a: 2})).toEqual({type: 'IntervalValue', a: 2, b: 0});
+        expect(messages()).toEqual([
+            '[quarks] 5 is not a speed range; using 0 to 1. (at speedRange)',
+            '[quarks] "x" is not a speed range; using 0 to 1. (at speedRange)',
+            '[quarks] A list is not a speed range; using 0 to 1. (at speedRange)',
+            '[quarks] Missing number; using 0. (at speedRange.b)',
+        ]);
+    });
+
+    test('a warning names a large part without quoting it', () => {
+        ValueGeneratorFromJSON({type: 'PiecewiseBezier', functions: {...curve.functions}} as never);
+        ValueGeneratorFromJSON({type: 'ConstantValue', value: 'x'.repeat(1000)} as never);
+        expect(messages()).toEqual([
+            '[quarks] An object is not a list of curve pieces; using 0. (at functions)',
+            `[quarks] "${'x'.repeat(40)}…" is not a number; using 0. (at value)`,
+        ]);
     });
 
     test('an older gradient without ranges, or whose range is missing, is white', () => {
@@ -347,7 +405,7 @@ describe('reading a part that is missing or no object', () => {
             [1, 1, 1],
             [1, 1, 1],
         ]);
-        expect(messages()).toEqual(['[quarks] Missing colour range; using white. (at function)']);
+        expect(messages()).toEqual(['[quarks] Missing colour range; using white. (at functions[0].function)']);
     });
 
     test('an entry of a list that is no object is skipped', () => {
@@ -370,10 +428,86 @@ describe('reading a part that is missing or no object', () => {
             (sequences.sequencers.map(([, points]) => points) as TextureSequencer[]).map((s) => s.locations)
         ).toEqual([[new Vector2(1, 2)]]);
         expect(messages()).toEqual([
-            '[quarks] This entry is not an object; it is skipped. (at [0])',
-            '[quarks] This entry is not an object; it is skipped. (at [2])',
-            '[quarks] Missing sequencer; skipping it.',
+            '[quarks] This entry is not an object; it is skipped. (at functions[0])',
+            '[quarks] This entry is not an object; it is skipped. (at alpha.keys[2])',
+            '[quarks] Missing sequencer; skipping it. (at sequencers[0])',
             '[quarks] This entry is not an object; it is skipped. (at sequencers[1].sequencer.locations[0])',
+        ]);
+    });
+});
+
+describe('the path of a warning', () => {
+    const constant = {type: 'ConstantValue', value: 1};
+
+    test.each([
+        ['a behavior', {type: 'ForceOverLife', x: constant, z: constant}, 'y'],
+        ['a force by its old name', {type: 'ApplyForce', force: {type: 'ConstantValue'}}, 'force.value'],
+        [
+            'a vector',
+            {type: 'SizeOverLife', size: {type: 'Vector3Function', x: constant, y: constant, z: {type: 'Bogus'}}},
+            'size.z',
+        ],
+        [
+            'a limit per axis',
+            {type: 'LimitSpeedOverLife', speed: {type: 'Vector3Function', x: 1, y: constant, z: constant}},
+            'speed.x',
+        ],
+        [
+            'a stream of custom data',
+            {type: 'CustomData', custom2: {x: 1, y: {type: 'ConstantValue'}}},
+            'custom2.y.value',
+        ],
+        ['a velocity', {type: 'VelocityOverLife', orbitalY: {type: 'ConstantValue'}}, 'orbitalY.value'],
+        [
+            'a rotation',
+            {
+                type: 'Rotation3DOverLife',
+                angularVelocity: {type: 'Euler', angleX: constant, angleY: constant, eulerOrder: 'XYZ'},
+            },
+            'angularVelocity.angleZ',
+        ],
+        [
+            'a sequence',
+            {type: 'ApplySequences', sequencers: [{sequencer: {type: 'TextureSequencer'}}]},
+            'sequencers[0].range',
+        ],
+    ])('is that of the missing part of %s', (_name, json, path) => {
+        BehaviorFromJSON(json as never, system);
+        expect(messages()).toEqual([expect.stringMatching(/^\[quarks\] (Missing|Unknown|Value generator)/)]);
+        expect(messages()[0]).toContain(`(at ${path})`);
+    });
+
+    test('is that of each place a document built in code holds the part in', () => {
+        const part = {type: 'ConstantValue'};
+        BehaviorFromJSON({type: 'ForceOverLife', x: part, y: part, z: part} as never, system);
+        const piece = {function: {p0: 0, p1: 0, p2: 0}, start: 0};
+        ValueGeneratorFromJSON({type: 'PiecewiseBezier', functions: [piece, piece]} as never);
+        expect(messages().map((message) => /\(at (.*)\)/.exec(message)![1])).toEqual([
+            'x.value',
+            'y.value',
+            'z.value',
+            'functions[0].function.p3',
+            'functions[1].function.p3',
+        ]);
+    });
+
+    test('is found for a part a plugin reads', () => {
+        const loadJSON = (json: {inner: {curves: never[]}}) => {
+            json.inner.curves.forEach((curve) => ValueGeneratorFromJSON(curve));
+            ValueGeneratorFromJSON({type: 'ConstantValue'} as never);
+            return new PointEmitter();
+        };
+        const shape = {type: 'curves', params: [], constructor: PointEmitter, loadJSON: loadJSON as never};
+        loadPlugin({id: 'curves', initialize: () => {}, emitterShapes: [shape], behaviors: []});
+        EmitterFromJSON(
+            {type: 'curves', inner: {curves: [constant, {type: 'IntervalValue', a: 1}]}} as never,
+            {} as never
+        );
+        unloadPlugin('curves');
+        expect(messages()).toEqual([
+            '[quarks] Missing number; using 0. (at inner.curves[1].b)',
+            // One that is not in the file has only its own.
+            '[quarks] Missing number; using 0. (at value)',
         ]);
     });
 });

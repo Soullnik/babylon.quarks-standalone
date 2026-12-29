@@ -11,6 +11,7 @@ import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {GeneratorMemory} from '../functions/GeneratorMemory';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndAge, stepEndLife} from './stepAge';
 
@@ -824,19 +825,24 @@ export class FrameOverLife implements Behavior {
 
     /** Reads {@link FrameOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: FrameOverLifeJSON): Behavior {
-        return new FrameOverLife(ValueGeneratorFromJSON(json.frame) as FunctionValueGenerator | ValueGenerator, {
-            fps: typeof json.fps === 'number' ? json.fps : undefined,
-            cycles: typeof json.cycles === 'number' ? json.cycles : undefined,
-            frameCount: typeof json.frameCount === 'number' ? json.frameCount : undefined,
-            loop: typeof json.loop === 'boolean' ? json.loop : undefined,
-            random: json.random === true,
-            startFrame:
-                json.startFrame !== undefined ? (ValueGeneratorFromJSON(json.startFrame) as ValueGenerator) : undefined,
-            rowLength: typeof json.rowLength === 'number' ? json.rowLength : undefined,
-            rowCount: typeof json.rowCount === 'number' ? json.rowCount : undefined,
-            row: typeof json.row === 'number' ? json.row : undefined,
-            randomRow: json.randomRow === true,
-        });
+        return new FrameOverLife(
+            readPart(json, 'frame', ValueGeneratorFromJSON) as FunctionValueGenerator | ValueGenerator,
+            {
+                fps: typeof json.fps === 'number' ? json.fps : undefined,
+                cycles: typeof json.cycles === 'number' ? json.cycles : undefined,
+                frameCount: typeof json.frameCount === 'number' ? json.frameCount : undefined,
+                loop: typeof json.loop === 'boolean' ? json.loop : undefined,
+                random: json.random === true,
+                startFrame:
+                    json.startFrame !== undefined
+                        ? (readPart(json, 'startFrame', ValueGeneratorFromJSON) as ValueGenerator)
+                        : undefined,
+                rowLength: typeof json.rowLength === 'number' ? json.rowLength : undefined,
+                rowCount: typeof json.rowCount === 'number' ? json.rowCount : undefined,
+                row: typeof json.row === 'number' ? json.row : undefined,
+                randomRow: json.randomRow === true,
+            }
+        );
     }
 
     clone(): Behavior {

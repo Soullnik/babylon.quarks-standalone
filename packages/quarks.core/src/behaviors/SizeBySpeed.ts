@@ -7,8 +7,10 @@ import {
 } from '../functions';
 import type {IntervalValueJSON, ValueGeneratorJSON, Vector3GeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {scaleStartSize} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a size by speed: a {@link SizeBySpeed}. */
@@ -63,8 +65,8 @@ export class SizeBySpeed implements Behavior {
     /** Reads {@link SizeBySpeed.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: SizeBySpeedJSON): Behavior {
         return new SizeBySpeed(
-            GeneratorFromJSON(json.size) as FunctionValueGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'size', GeneratorFromJSON) as FunctionValueGenerator,
+            readSpeedRange(json)
         );
     }
 

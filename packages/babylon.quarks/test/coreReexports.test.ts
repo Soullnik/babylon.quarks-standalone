@@ -55,8 +55,8 @@ const INTERNAL_MATH = new Set([
     // Internal to the spawner: how a behavior uses the particles' generator memory.
     'claimsAsStock',
     'logClaims',
-    // Internal to the readers: what a warning's path is looked up in.
-    'readWithin',
+    // Internal to the readers: a part of a JSON, its path the one a warning names.
+    'readPart',
 ]);
 
 describe('quarks.core re-exports', () => {

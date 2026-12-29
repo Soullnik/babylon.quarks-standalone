@@ -149,10 +149,13 @@ export class ContinuousLinearFunction<T extends number | Vector3 | Vector4> {
     static fromJSON(
         json: ContinuousLinearFunctionJSON
     ): ContinuousLinearFunction<number> | ContinuousLinearFunction<Vector3> | ContinuousLinearFunction<Vector4> {
-        const keys = readList<ContinuousLinearKeyJSON>(json, 'keys', 'list of keys', 'none') ?? [];
         const readKeys = <V>(readValue: (key: ContinuousLinearKeyJSON) => V): Array<[V, number]> => {
             let pos = 0;
-            return keys.map((key) => [readValue(key), (pos = readNumber(key, 'pos', pos))]);
+            const read = (key: ContinuousLinearKeyJSON): [V, number] => [
+                readValue(key),
+                (pos = readNumber(key, 'pos', pos)),
+            ];
+            return readList(json, 'keys', 'list of keys', 'none', read) ?? [];
         };
         switch (json.subType) {
             case 'Number':

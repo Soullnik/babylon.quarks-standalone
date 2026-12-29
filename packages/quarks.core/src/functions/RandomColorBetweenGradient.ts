@@ -2,7 +2,7 @@ import {Vector4} from '../math';
 import {readObject} from '../util/JSONUtil';
 import {random} from '../util/random';
 import {FunctionColorGenerator} from './ColorGenerator';
-import type {GradientJSON, RandomColorBetweenGradientJSON} from './FunctionJSON';
+import type {RandomColorBetweenGradientJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {Gradient} from './Gradient';
 import {claimSlots, isBorn, MIDWAY} from './rolls';
@@ -69,10 +69,8 @@ export class RandomColorBetweenGradient implements FunctionColorGenerator {
 
     /** Reads {@link RandomColorBetweenGradient.toJSON} output; a missing gradient warns and reads as white. */
     static fromJSON(json: RandomColorBetweenGradientJSON): RandomColorBetweenGradient {
-        const read = (key: 'gradient1' | 'gradient2'): Gradient => {
-            const gradient = readObject<GradientJSON>(json, key, 'gradient', 'white');
-            return gradient ? Gradient.fromJSON(gradient) : new Gradient();
-        };
+        const read = (key: 'gradient1' | 'gradient2') =>
+            readObject(json, key, 'gradient', 'white', Gradient.fromJSON) ?? new Gradient();
         return new RandomColorBetweenGradient(read('gradient1'), read('gradient2'));
     }
 

@@ -187,7 +187,8 @@ shared between effects (`shareResources`) keeps the url of the first effect that
     without its `function`, reads as 0 there; a colour, a gradient or a gradient's list of keys left
     out of what holds it reads as white (opaque for the alpha keys), a gradient's colour key without
     its `value` as black, and an axis as +z. An entry of a list (curve pieces, keys, bursts) that is
-    no object is skipped;
+    no object is skipped. A gradient's `color` keys are read as colours and its `alpha` keys as
+    numbers, whatever `subType` the list gives, without a warning;
   - a number of a value, a curve or a gradient's key that is missing, `null` or no number: 0. Where
     a curve's piece starts (`start`) and where a key sits (`pos`) read, when missing, as the entry
     before it. JSON has no NaN and no Infinity, so a file saved with one holds `null`. A string that

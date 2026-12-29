@@ -1,11 +1,11 @@
 import type {Color3Like, Color4Like} from '../Like';
 import {Vector3, Vector4} from '../math';
 import {vector3FromColor} from '../math/fromLike';
-import {readList, readNumber, readObject, warnPart} from '../util/JSONUtil';
+import {readList, readNumber, readObject, readPart, warnFormat} from '../util/JSONUtil';
 import {FunctionColorGenerator} from './ColorGenerator';
 import {ColorRange} from './ColorRange';
 import {ContinuousLinearFunction} from './ContinuousLinearFunction';
-import type {ColorRangeJSON, GradientJSON, GradientRangeJSON} from './FunctionJSON';
+import type {GradientJSON, GradientRangeJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 
 /** Scratch colour used while sampling the gradient into its table. */
@@ -247,43 +247,48 @@ export class Gradient implements FunctionColorGenerator {
 
     /**
      * Reads {@link Gradient.toJSON} output, and the `functions` older files wrote. Missing colour keys
-     * warn and read as white, missing alpha keys as opaque.
+     * warn and read as white, missing alpha keys as opaque. The lists' `subType` is not needed.
      */
     static fromJSON(json: GradientJSON): Gradient {
         // compatibility
-        const pieces = Array.isArray(json.functions)
-            ? readList<GradientRangeJSON>(json, 'functions', 'list of colour ranges', 'white')
-            : undefined;
-        if (pieces?.length) {
+        if (Array.isArray(json.functions)) {
             let start = 0;
-            const ranges = pieces.map((piece): [ColorRange, number] => {
-                const range = readObject<ColorRangeJSON>(piece, 'function', 'colour range', 'white');
+            const read = (piece: GradientRangeJSON): [ColorRange, number] => {
+                const range = readObject(piece, 'function', 'colour range', 'white', ColorRange.fromJSON);
                 start = readNumber(piece, 'start', start);
-                return [range ? ColorRange.fromJSON(range) : new ColorRange(WHITE, WHITE), start];
-            });
-            const keys: Array<[Vector4, number]> = ranges.map(([range, start]) => [range.a, start]);
-            keys.push([ranges[ranges.length - 1][0].b, 1]);
-            return new Gradient(
-                keys.map(([color, pos]) => [new Vector3(color.x, color.y, color.z), pos]),
-                keys.map(([color, pos]) => [color.w, pos])
-            );
-        } else {
-            const gradient = new Gradient();
-            // A gradient without a key has no colour to give, so an empty list is a missing one.
-            const alpha = Array.isArray(json.alpha?.keys) ? ContinuousLinearFunction.fromJSON(json.alpha) : undefined;
-            if (alpha?.keys.length) {
-                gradient.alpha = alpha;
-            } else {
-                warnPart(json, 'alpha', 'Gradient has no alpha keys; it is opaque.');
+                return [range ?? new ColorRange(WHITE, WHITE), start];
+            };
+            const ranges = readList(json, 'functions', 'list of colour ranges', 'white', read);
+            if (ranges?.length) {
+                const keys: Array<[Vector4, number]> = ranges.map(([range, start]) => [range.a, start]);
+                keys.push([ranges[ranges.length - 1][0].b, 1]);
+                return new Gradient(
+                    keys.map(([color, pos]) => [new Vector3(color.x, color.y, color.z), pos]),
+                    keys.map(([color, pos]) => [color.w, pos])
+                );
             }
-            const color = Array.isArray(json.color?.keys) ? ContinuousLinearFunction.fromJSON(json.color) : undefined;
-            if (color?.keys.length) {
-                gradient.color = color;
-            } else {
-                warnPart(json, 'color', 'Gradient has no color keys; it is white.');
-            }
-            return gradient;
         }
+        const gradient = new Gradient();
+        // Which list it is says what its keys hold, so a missing or wrong `subType` costs nothing. A
+        // gradient without a key has no colour to give, so an empty list is a missing one.
+        readPart(json, 'alpha', (json) => {
+            const alpha = Array.isArray(json?.keys)
+                ? ContinuousLinearFunction.fromJSON({...json, subType: 'Number'})
+                : undefined;
+            if (alpha?.keys.length) gradient.alpha = alpha;
+            else warnFormat('Gradient has no alpha keys; it is opaque.');
+        });
+        readPart(json, 'color', (json) => {
+            const color = Array.isArray(json?.keys)
+                ? ContinuousLinearFunction.fromJSON({
+                      ...json,
+                      subType: json.subType === 'Vector3' ? 'Vector3' : 'Color',
+                  })
+                : undefined;
+            if (color?.keys.length) gradient.color = color;
+            else warnFormat('Gradient has no color keys; it is white.');
+        });
+        return gradient;
     }
 
     clone(): FunctionColorGenerator {

@@ -24,8 +24,15 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A curve or colour with a part missing costs only itself**, as docs/FORMAT.md says of any part the
   loader cannot read. A curve without its pieces, a random colour without its second colour, a
   gradient's key without its colour, a rotation without its axis and the like made the whole load
-  fail with a `TypeError`, and a gradient with an empty list of keys threw at its first particle. Each now warns with its path and takes its default: 0 for a curve, white for a colour.
-- **`strict` loads throw for these files**, since they are not read as written. A check that loads a
+  fail with a `TypeError`, and a gradient with an empty list of keys threw at its first particle. Each
+  now warns with its path and takes its default: 0 for a curve, white for a colour, 0 to 1 for a
+  `speedRange` that is no range.
+- **A gradient whose list of keys has no `subType`, or a wrong one, plays.** Its alpha or colours were
+  NaN. The keys of `color` are now read as colours and those of `alpha` as numbers, whatever it says.
+- **The warning about a missing or unknown curve or colour names its own path**, such as
+  `behaviors[0].y` or `emissionBursts[1].count`, where it named the behavior, the setting or the list
+  of bursts that holds it.
+- **`strict` loads throw for the files that now warn**, since they are not read as written. A check that loads a
   set of assets with `strict: true` may fail for one it let through; the error names the parts.
 
 ## [1.5.0] — 2026-12-29

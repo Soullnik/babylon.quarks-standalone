@@ -1,5 +1,5 @@
 import {readList, readNumber, readObject} from '../util/JSONUtil';
-import {Bezier, type BezierJSON} from './Bezier';
+import {Bezier} from './Bezier';
 import type {PiecewiseBezierJSON, PiecewiseBezierSegmentJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {PiecewiseFunction} from './PiecewiseFunction';
@@ -209,17 +209,14 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
      * before it does.
      */
     static fromJSON(json: PiecewiseBezierJSON): PiecewiseBezier {
-        const pieces = readList<PiecewiseBezierSegmentJSON>(json, 'functions', 'list of curve pieces', '0');
-        if (!pieces) {
-            return new PiecewiseBezier([[new Bezier(0, 0, 0, 0), 0]]);
-        }
         let start = 0;
+        const read = (piece: PiecewiseBezierSegmentJSON): [Bezier, number] => {
+            const curve = readObject(piece, 'function', 'curve', '0', Bezier.fromJSON);
+            start = readNumber(piece, 'start', start);
+            return [curve ?? new Bezier(0, 0, 0, 0), start];
+        };
         return new PiecewiseBezier(
-            pieces.map((piece): [Bezier, number] => {
-                const curve = readObject<BezierJSON>(piece, 'function', 'curve', '0');
-                start = readNumber(piece, 'start', start);
-                return [curve ? Bezier.fromJSON(curve) : new Bezier(0, 0, 0, 0), start];
-            })
+            readList(json, 'functions', 'list of curve pieces', '0', read) ?? [[new Bezier(0, 0, 0, 0), 0]]
         );
     }
 

@@ -3,6 +3,7 @@ import type {IntervalValueJSON} from '../functions/FunctionJSON';
 import {Vector3} from '../math';
 import {Particle} from '../Particle';
 import {Sequencer, SequencerFromJSON, SequencerJSON} from '../sequencers/Sequencer';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 
 /** The JSON of sequences of target points: a {@link ApplySequences}. */
@@ -190,11 +191,14 @@ export class ApplySequences implements Behavior {
      */
     static fromJSON(json: ApplySequencesJSON): Behavior {
         const seq = new ApplySequences(typeof json.delay === 'number' ? json.delay : 0);
-        (Array.isArray(json.sequencers) ? json.sequencers : []).forEach((sequencerJson) => {
-            const sequencer = SequencerFromJSON(sequencerJson?.sequencer);
-            if (sequencer !== undefined) {
-                seq.sequencers.push([ValueGeneratorFromJSON(sequencerJson.range) as IntervalValue, sequencer]);
+        const read = (entry: SequenceJSON | null) => {
+            const sequencer = entry ? readPart(entry, 'sequencer', SequencerFromJSON) : SequencerFromJSON(entry);
+            if (entry && sequencer !== undefined) {
+                seq.sequencers.push([readPart(entry, 'range', ValueGeneratorFromJSON) as IntervalValue, sequencer]);
             }
+        };
+        readPart(json, 'sequencers', (list) => {
+            if (Array.isArray(list)) list.forEach((_, index) => readPart(list, index, read));
         });
         return seq;
     }

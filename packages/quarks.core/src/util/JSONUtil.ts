@@ -68,7 +68,14 @@ export interface FormatReadOptions {
 }
 
 let readOptions: FormatReadOptions = {};
-const readPath: string[] = [];
+/** The segments of the JSON path; one that takes a search is a function, called when the path is asked for. */
+const readPath: Array<string | (() => string)> = [];
+
+/**
+ * The JSON of the part being read, in which {@link readPart} looks up a part that a reader reached
+ * without it, as a plugin may.
+ */
+let readRoot: unknown;
 
 /**
  * Runs `read` with `options` deciding how {@link warnFormat} reports, and a JSON path that starts
@@ -78,11 +85,14 @@ const readPath: string[] = [];
 export function readFormat<T>(options: FormatReadOptions, read: () => T): T {
     const outerOptions = readOptions;
     const outerPath = readPath.splice(0);
+    const outerRoot = readRoot;
     readOptions = options;
+    readRoot = undefined;
     try {
         return read();
     } finally {
         readOptions = outerOptions;
+        readRoot = outerRoot;
         readPath.splice(0, readPath.length, ...outerPath);
     }
 }
@@ -103,10 +113,10 @@ export function readFormatPart<T>(segment: string, read: () => T): T {
 
 /** The JSON path of the part being read, such as `object.children[2].ps`; empty outside one. */
 export function currentFormatPath(): string {
-    return readPath.reduce(
-        (path, segment) => (path && !segment.startsWith('[') ? `${path}.${segment}` : path + segment),
-        ''
-    );
+    return readPath.reduce<string>((path, part) => {
+        const segment = typeof part === 'string' ? part : part();
+        return path && !segment.startsWith('[') ? `${path}.${segment}` : path + segment;
+    }, '');
 }
 
 /**
@@ -127,14 +137,10 @@ export const warnFormat = (message: string): void => {
     }
 };
 
-/** The JSON {@link readWithin} is reading, in which {@link warnPart} looks a part up to name its path. */
-let readRoot: unknown;
-
 /**
- * Runs `read` for `json`, the behavior, shape or setting at the current path, so that a warning
- * about a part anywhere inside it can name the part's own path.
+ * Runs `read` for `json`, the behavior or shape at the current path, so that a warning about a part
+ * anywhere inside it can name the part's own path.
  * @returns What `read` returns.
- * @internal
  */
 export function readWithin<T>(json: unknown, read: () => T): T {
     const outer = readRoot;
@@ -149,34 +155,57 @@ export function readWithin<T>(json: unknown, read: () => T): T {
 const joinPath = (path: string, key: string | number): string =>
     typeof key === 'number' ? `${path}[${key}]` : path ? `${path}.${key}` : key;
 
-/** The path from `from` to the object `part` inside it, or undefined when it is not in there. */
-function pathTo(part: object, from: unknown, path = ''): string | undefined {
-    if (typeof from !== 'object' || from === null) return undefined;
-    if (from === part) return path;
-    for (const [key, value] of Object.entries(from)) {
-        const found = pathTo(part, value, joinPath(path, Array.isArray(from) ? Number(key) : key));
-        if (found !== undefined) return found;
-    }
-    return undefined;
+/**
+ * The path from `from` to the object `part` inside it, empty when it is not in there. In a document
+ * built in code that holds one object in several places, it is the path of the first.
+ */
+function pathTo(part: object, from: unknown): string {
+    const find = (json: unknown, path: string): string | undefined => {
+        if (json === part) return path;
+        if (typeof json !== 'object' || json === null) return undefined;
+        for (const [key, value] of Object.entries(json)) {
+            const found = find(value, joinPath(path, Array.isArray(json) ? Number(key) : key));
+            if (found !== undefined) return found;
+        }
+        return undefined;
+    };
+    return find(from, '') ?? '';
 }
 
 /**
- * {@link warnFormat} about `json[key]`. Its path is worked out here, when something is wrong, so a
- * file without mistakes pays nothing for it.
+ * Runs `read` for the part `json[key]`, with its path as the one {@link warnFormat} reports. The
+ * path is worked out only when it is asked for, so a file without mistakes pays nothing for it.
+ * @returns What `read` returns.
+ * @internal
  */
-export function warnPart(json: object, key: string | number, message: string): void {
-    readFormatPart(joinPath(pathTo(json, readRoot) ?? '', key), () => warnFormat(message));
+export function readPart<J extends object, K extends keyof J, T>(json: J, key: K, read: (part: J[K]) => T): T {
+    const outer = readRoot;
+    const part = json[key];
+    readPath.push(() => joinPath(pathTo(json, outer), key as string | number));
+    try {
+        return readWithin(part, () => read(part));
+    } finally {
+        readPath.pop();
+    }
 }
 
-/** Warns that `json[key]` is missing, or not a `kind`, and that `used` takes its place. */
-function warnNotA(kind: string, json: object, key: string, used: string | number): void {
-    const value = (json as Record<string, unknown>)[key];
-    const problem =
-        value === undefined
-            ? `Missing ${kind}`
-            : // JSON has no NaN and would call it null.
-              `${typeof value === 'number' ? value : JSON.stringify(value)} is not a ${kind}`;
-    warnPart(json, key, `${problem}; using ${used}.`);
+/** The longest string of a file that a message quotes whole. */
+const MAX_QUOTED = 40;
+
+/**
+ * Warns that the part being read, `value`, is missing, or not a `kind`, and that `used` takes its
+ * place. A list or an object is only called one: it can be a whole curve.
+ */
+function warnNotA(kind: string, value: unknown, used: string | number): void {
+    const what =
+        typeof value === 'string'
+            ? JSON.stringify(value.length > MAX_QUOTED ? `${value.slice(0, MAX_QUOTED)}…` : value)
+            : typeof value !== 'object' || value === null
+              ? String(value)
+              : Array.isArray(value)
+                ? 'A list'
+                : 'An object';
+    warnFormat(`${value === undefined ? `Missing ${kind}` : `${what} is not a ${kind}`}; using ${used}.`);
 }
 
 /**
@@ -191,67 +220,89 @@ export function readNumber(json: object, key: string, fallback = 0, optional = f
     const parsed = typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
     if (!Number.isNaN(parsed)) return parsed;
     const used = value === null ? 0 : fallback;
-    warnNotA('number', json, key, used);
+    readPart(json as Record<string, unknown>, key, () => warnNotA('number', value, used));
     return used;
 }
 
 /**
- * The part `json[key]`, an object. A missing one, and anything else, warns, naming the `kind` of
- * part it should be and what is `used` in its place, and gives undefined.
+ * What `read` makes of the part `json[key]`, an object. A missing one, and anything else, warns,
+ * naming the `kind` of part it should be and what is `used` in its place, and gives undefined.
  */
-export function readObject<T extends object>(json: object, key: string, kind: string, used: string): T | undefined {
-    const value = (json as Record<string, unknown>)[key];
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as T;
-    warnNotA(kind, json, key, used);
-    return undefined;
+export function readObject<P extends object, T>(
+    json: object,
+    key: string,
+    kind: string,
+    used: string,
+    read: (part: P) => T
+): T | undefined {
+    return readPart(json as Record<string, unknown>, key, (part) => {
+        if (typeof part === 'object' && part !== null && !Array.isArray(part)) return read(part as P);
+        warnNotA(kind, part, used);
+        return undefined;
+    });
 }
 
 /**
- * The objects in the list `json[key]`; an entry that is no object warns and is left out. A missing
- * list, and anything else, warns as {@link readObject} does and gives undefined.
+ * What `read` makes of each object in the list `json[key]`; an entry that is no object warns and is
+ * left out. A missing list, and anything else, warns as {@link readObject} does and gives undefined.
  */
-export function readList<T extends object>(json: object, key: string, kind: string, used: string): T[] | undefined {
-    const list = (json as Record<string, unknown>)[key];
-    if (!Array.isArray(list)) {
-        warnNotA(kind, json, key, used);
-        return undefined;
-    }
-    return list.filter((entry: unknown, index) => {
-        const isObject = typeof entry === 'object' && entry !== null;
-        if (!isObject) warnPart(list, index, 'This entry is not an object; it is skipped.');
-        return isObject;
-    }) as T[];
+export function readList<P extends object, T>(
+    json: object,
+    key: string,
+    kind: string,
+    used: string,
+    read: (entry: P) => T
+): T[] | undefined {
+    return readPart(json as Record<string, unknown>, key, (list) => {
+        if (!Array.isArray(list)) {
+            warnNotA(kind, list, used);
+            return undefined;
+        }
+        const entries: T[] = [];
+        list.forEach((_, index) =>
+            readPart(list as unknown[], index, (entry) => {
+                if (typeof entry === 'object' && entry !== null) entries.push(read(entry as P));
+                else warnFormat('This entry is not an object; it is skipped.');
+            })
+        );
+        return entries;
+    });
 }
 
 /** The colour `json[key]`; its parts may be left out (0, and alpha 1), a missing colour warns and reads as white. */
 export function readColor(json: object, key: string): Vector4 {
-    const color = readObject<ColorJSON>(json, key, 'colour', 'white');
-    if (!color) return new Vector4(1, 1, 1, 1);
-    return new Vector4(
-        readNumber(color, 'r', 0, true),
-        readNumber(color, 'g', 0, true),
-        readNumber(color, 'b', 0, true),
-        readNumber(color, 'a', 1, true)
-    );
+    const read = (color: ColorJSON) =>
+        new Vector4(
+            readNumber(color, 'r', 0, true),
+            readNumber(color, 'g', 0, true),
+            readNumber(color, 'b', 0, true),
+            readNumber(color, 'a', 1, true)
+        );
+    return readObject(json, key, 'colour', 'white', read) ?? new Vector4(1, 1, 1, 1);
+}
+
+/** The parts of the vector `{x, y, z}` or colour `{r, g, b}` in `value`; one left out is 0. */
+function readParts(value: object): [number, number, number] {
+    const [x, y, z] = 'r' in value || 'g' in value || 'b' in value ? 'rgb' : 'xyz';
+    return [readNumber(value, x, 0, true), readNumber(value, y, 0, true), readNumber(value, z, 0, true)];
 }
 
 /**
  * The vector `{x, y, z}` or colour `{r, g, b}` in `json[key]`; parts left out are 0. A missing one
  * warns, naming its `kind`, and reads as zero.
  */
-export function readXYZ(json: object, key: string, kind = 'vector'): Vector3 {
-    const value = readObject(json, key, kind, '0');
-    if (!value) return new Vector3();
-    const [x, y, z] = 'r' in value || 'g' in value || 'b' in value ? 'rgb' : 'xyz';
-    return new Vector3(readNumber(value, x, 0, true), readNumber(value, y, 0, true), readNumber(value, z, 0, true));
-}
+export const readXYZ = (json: object, key: string, kind = 'vector'): Vector3 =>
+    readObject(json, key, kind, '0', (value) => new Vector3(...readParts(value))) ?? new Vector3();
 
 /** The vector `{x, y, z, w}` in `json[key]`; parts left out are 0. A missing one warns and reads as zero. */
-export function readXYZW(json: object, key: string): Vector4 {
-    const {x, y, z} = readXYZ(json, key);
-    const value = (json as Record<string, unknown>)[key];
-    return new Vector4(x, y, z, typeof value === 'object' && value !== null ? readNumber(value, 'w', 0, true) : 0);
-}
+export const readXYZW = (json: object, key: string): Vector4 =>
+    readObject(
+        json,
+        key,
+        'vector',
+        '0',
+        (value) => new Vector4(...readParts(value), readNumber(value, 'w', 0, true))
+    ) ?? new Vector4(0, 0, 0, 0);
 
 /** `[x, y, z]` from JSON as a Vector3, or `fallback` when the field is missing or not an array. */
 export const readVector3 = (json: unknown, fallback: Vector3): Vector3 =>

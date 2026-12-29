@@ -83,10 +83,9 @@ export class TextureSequencer implements Sequencer {
             ? new Vector3(p[0], p[1], p[2])
             : new Vector3(p?.x ?? 0, p?.y ?? 0, p?.z ?? 0);
         const textureSequencer = new TextureSequencer(json.scaleX ?? 0, json.scaleY ?? 0, position);
-        const locations = json.locations
-            ? readList<Vector2JSON>(json, 'locations', 'list of points', 'none')
-            : undefined;
-        textureSequencer.locations = (locations ?? []).map((loc) => new Vector2(loc.x, loc.y));
+        const read = (point: Vector2JSON) => new Vector2(point.x, point.y);
+        const locations = json.locations && readList(json, 'locations', 'list of points', 'none', read);
+        textureSequencer.locations = locations || [];
         return textureSequencer;
     }
 

@@ -1,7 +1,7 @@
 import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
-import {readXYZ} from '../util/JSONUtil';
+import {readPart, readXYZ} from '../util/JSONUtil';
 import type {AxisAngleJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {RotationGenerator} from './RotationGenerator';
@@ -73,7 +73,7 @@ export class AxisAngleGenerator implements RotationGenerator {
     static fromJSON(json: AxisAngleJSON): AxisAngleGenerator {
         return new AxisAngleGenerator(
             readXYZ(json, 'axis'),
-            ValueGeneratorFromJSON(json.angle) as FunctionValueGenerator
+            readPart(json, 'angle', ValueGeneratorFromJSON) as FunctionValueGenerator
         );
     }
 

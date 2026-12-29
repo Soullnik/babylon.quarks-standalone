@@ -185,6 +185,18 @@ describe('a missing number or part in an effect file', () => {
             },
             'emissionBursts[1].count.b',
         ],
+        [
+            'a burst without its count',
+            {emissionBursts: [{time: 0, count: 5}, {time: 1}]},
+            'emissionBursts[1].count',
+            'Missing value generator; using 0.',
+        ],
+        [
+            'a size per axis',
+            {startSize: {type: 'Vector3Function', y: constant, z: constant}},
+            'startSize.x',
+            'Missing value generator; using 0.',
+        ],
         ["a shape's speed", {shape: {type: 'circle', speed: {type: 'ConstantValue'}}}, 'shape.speed.value'],
         [
             'a behavior',
@@ -222,8 +234,8 @@ describe('a missing number or part in an effect file', () => {
             },
             'startColor.alpha.keys[1].value',
         ],
-    ])('in %s is named by its own path', (_name, ps, path) => {
-        expect(warnings({shape: {type: 'point'}, ...ps})).toEqual([[path, 'Missing number; using 0.']]);
+    ])('in %s is named by its own path', (_name, ps, path, message = 'Missing number; using 0.') => {
+        expect(warnings({shape: {type: 'point'}, ...ps})).toEqual([[path, message]]);
     });
 
     it('costs only the part it is in', () => {

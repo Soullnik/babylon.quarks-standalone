@@ -9,6 +9,7 @@ import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import {Quaternion, QuaternionView, Vector3} from '../math';
 import {Particle} from '../Particle';
 import {ParticleStore} from '../ParticleStore';
+import {readPart} from '../util/JSONUtil';
 import {randomInt} from '../util/MathUtil';
 import SimplexNoise from '../util/SimplexNoise';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -624,13 +625,13 @@ export class Noise implements Behavior {
     /** Reads {@link Noise.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: NoiseJSON): Behavior {
         return new Noise(
-            ValueGeneratorFromJSON(json.frequency),
-            ValueGeneratorFromJSON(json.power),
+            readPart(json, 'frequency', ValueGeneratorFromJSON),
+            readPart(json, 'power', ValueGeneratorFromJSON),
             // Files written before the amounts existed take the constructor's.
-            json.positionAmount ? ValueGeneratorFromJSON(json.positionAmount) : undefined,
-            json.rotationAmount ? ValueGeneratorFromJSON(json.rotationAmount) : undefined,
-            json.scrollSpeed ? ValueGeneratorFromJSON(json.scrollSpeed) : new ConstantValue(0),
-            json.remap ? (ValueGeneratorFromJSON(json.remap) as FunctionValueGenerator) : undefined
+            json.positionAmount ? readPart(json, 'positionAmount', ValueGeneratorFromJSON) : undefined,
+            json.rotationAmount ? readPart(json, 'rotationAmount', ValueGeneratorFromJSON) : undefined,
+            json.scrollSpeed ? readPart(json, 'scrollSpeed', ValueGeneratorFromJSON) : new ConstantValue(0),
+            json.remap ? (readPart(json, 'remap', ValueGeneratorFromJSON) as FunctionValueGenerator) : undefined
         );
     }
 
