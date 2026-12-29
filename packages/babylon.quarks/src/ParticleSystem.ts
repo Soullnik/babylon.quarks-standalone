@@ -438,20 +438,22 @@ export class ParticleSystem implements IParticleSystem {
      * shapes and generators can be swapped and edited there as on the CPU, and the particles alive
      * go on with the new ones; only a ring buffer that starts or ends (see
      * {@link RingBufferMode}) drops them, or an edit that has each take more memory when the system
-     * is too large for the GPU's buffers then. Other types than before compile new shaders, for which
-     * the particles stand still for a few frames, or are out of sight if a render setting changed what
-     * is drawn of each. To change one every frame, edit it in place rather than replace it: a new object
-     * has the shaders written, if not compiled, again. A speed of `VelocityOverLife`, an amount of
-     * `Noise` or a {@link cameraOffset} that leaves 0 compiles others too, so animate it from a tiny
-     * value.
+     * is too large for the GPU's buffers then. Other types than before compile new shaders, which the
+     * page waits for, a few tenths of a second at most as a rule; the particles stand still meanwhile,
+     * or are out of sight if a render setting changed what is drawn of each. To change one every
+     * frame, edit it in place rather than replace it: a new object has the shaders written, if not
+     * compiled, again. A speed of `VelocityOverLife`, an amount of `Noise` or a {@link cameraOffset}
+     * that leaves 0 compiles others too, so animate it from a tiny value.
      *
-     * While the first shaders compile the system runs unseen, for about a second at most; then it
-     * stands still until they are there, and emits nothing, not from {@link emitParticles} or a
-     * parent system either. A prewarmed system does so from the start. Should they not compile, it
-     * plays on the CPU: anew when nothing of it had been seen or, if {@link clear},
-     * {@link endEmit} or a set {@link time} changed it meanwhile, on from there without the
-     * particles of its own emission; what {@link emitParticles} had given it since the last
-     * {@link clear} is emitted again. {@link BatchedRenderer.warmUp} compiles them ahead.
+     * While its first shaders compile a system that goes on emitting runs unseen, for about a second
+     * at most; then it stands still until they are there, and emits nothing, not from
+     * {@link emitParticles} or a parent system either. A prewarmed system does so from the start. A
+     * burst could be over before it was seen, so the page waits for its shaders. Should they not
+     * compile, the system plays on the CPU: anew when nothing of it had been seen or, if
+     * {@link clear}, {@link endEmit} or a set {@link time} changed it meanwhile, on from there
+     * without the particles of its own emission; what {@link emitParticles} had given it since the
+     * last {@link clear} is emitted again. {@link BatchedRenderer.warmUp} compiles them ahead, in
+     * the background, and spares the first play all of this.
      *
      * It is a choice of the host, not a part of the effect, and is not saved in the effect JSON;
      * `clone()` copies it.
@@ -2235,7 +2237,7 @@ export class ParticleSystem implements IParticleSystem {
     update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number) {
         if (this.destroyed) return;
         if (this.paused) {
-            this._simulation.whilePaused();
+            this._simulation.leaveFailed();
             return;
         }
         const speed = this.playbackSpeed * this.timeDilationValue;

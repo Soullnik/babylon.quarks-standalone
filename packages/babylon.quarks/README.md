@@ -191,15 +191,21 @@ console.log(galaxy.activeSimulationTarget, galaxy.simulationFallbackReasons);
   those `'gpu'`.
 
 The target is a choice of the application, not a part of the effect: it is not saved in the effect
-JSON, `clone()` copies it, and it can change at any time, which drops the particles alive. The compute
-shaders compile when a system first runs, and its particles show once they have, as far along as if
-they had been there from the start. If that takes longer than about a second, the system stands still
-until they have, and a prewarmed one does from the start: its clock and bursts wait, and what
-`emitParticles()` or a parent system would give it meanwhile is not emitted. `warmUp()` compiles them
-ahead with the other shaders and avoids both. Should they not compile at all, the system plays on the
-CPU, from its start if nothing of it had been seen. One that `endEmit()`, `clear()` or a set `time`
-changed meanwhile goes on from there instead, without the particles of its own emission; what
-`emitParticles()` had given it since the last `clear()` is emitted again.
+JSON, `clone()` copies it, and it can change at any time, which drops the particles alive.
+
+The compute shaders compile when a system first runs, which takes up to a few tenths of a second. A
+system that goes on emitting does not hold the page up for that: its particles show once the shaders
+have compiled, as far along as if they had been there from the start. A burst could be over by then,
+so there the page waits. If compiling takes longer than about a second, the system stands still until
+it is done, and a prewarmed one does from the start: its clock and bursts wait, and what
+`emitParticles()` or a parent system would give it meanwhile is not emitted. `warmUp()` compiles the
+shaders ahead, in the background and with the others, and avoids all of that; once it has resolved,
+`activeSimulationTarget` is where the system plays.
+
+Should they not compile at all, the system plays on the CPU, from its start if nothing of it had been
+seen. One that `endEmit()`, `clear()` or a set `time` changed meanwhile goes on from there instead,
+without the particles of its own emission; what `emitParticles()` had given it since the last
+`clear()` is emitted again.
 
 Everything about the system can be edited while it plays, and the particles alive go on with it, with
 three exceptions that drop them: a ring buffer that starts or ends (`ringBufferMode` turned on or off,
@@ -209,7 +215,7 @@ too large for the device then ([a limit from the device](#what-differs)).
 
 Numbers and curves edited in place cost nothing. A behavior, shape or generator put in the place of
 another has the shaders written again, and a kind that was not there before has them compiled, which
-takes a few frames: the particles stand still for that long, or are out of sight if a render setting
+the page waits for: the particles stand still meanwhile, or are out of sight if a render setting
 changed what is drawn of each. So do numbers that switch something on: a speed of `VelocityOverLife`,
 an amount of `Noise` (`positionAmount`, `rotationAmount`) or a `cameraOffset` that leaves 0, and
 `fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, or its `cycles` to or from 1.

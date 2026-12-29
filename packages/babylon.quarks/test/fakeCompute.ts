@@ -38,6 +38,8 @@ import type {ParticleSystem} from '../src/ParticleSystem';
  *   disposed; the bindings of a dispatch must be those the shader declares and reads.
  * - Effects are cached by their source, failed ones too, and only the first shader made of a source
  *   is told of its errors. See {@link FakeGpu.holdsCompiles} and {@link FakeGpu.failing}.
+ * - A dispatch that finds no pipeline makes one, and the page waits: {@link FakeGpu.stalls} counts them.
+ *   An effect has one from the start unless {@link FakeGpu.holdsPipelines}.
  * - What breaks a rule is noted in {@link FakeGpu.problems}, for the test to find empty.
  *
  * The kernels of the simulation are played by TypeScript that reads the same records: a newborn gets
@@ -49,6 +51,11 @@ export class FakeComputeEngine extends NullEngine {
     readonly gpu: FakeGpu;
     /** As `WebGPUEngine.currentLimits`; WebGPU's defaults unless given. */
     readonly currentLimits: FakeLimits;
+    /** As `WebGPUEngine._device`: the little of it the library uses. */
+    readonly _device = {
+        createComputePipelineAsync: (pipeline: {layout: string; compute: FakeStage}): Promise<object> =>
+            this.gpu.makePipeline(pipeline),
+    };
 
     constructor(limits: Partial<FakeLimits> = {}) {
         super();
@@ -85,10 +92,10 @@ export class FakeComputeEngine extends NullEngine {
 
     createComputeEffect(
         path: string | {computeSource?: string},
-        options: {defines: string; onError: FakeEffect['onError']}
+        options: {defines: string; onError: FakeEffect['onError']; onCompiled: FakeEffect['onCompiled']}
     ): ComputeEffect {
         const source = typeof path === 'string' ? path : path.computeSource!;
-        return this.gpu.effect(source, options.onError) as unknown as ComputeEffect;
+        return this.gpu.effect(source, options) as unknown as ComputeEffect;
     }
 
     computeDispatch(
@@ -266,17 +273,31 @@ export class FakeKernel {
     }
 }
 
+/** What a pipeline is made of; stands in for a `GPUProgrammableStage`. */
+export interface FakeStage {
+    readonly module: FakeKernel;
+}
+
 /** A compiled shader; stands in for Babylon's `ComputeEffect`. */
 export class FakeEffect {
     state: 'compiling' | 'ready' | 'failed' = 'compiling';
+    /** As Babylon's `WebGPUComputePipelineContext`: a dispatch makes the pipeline that is not there. */
+    context: {readonly stage: FakeStage; computePipeline?: object};
 
     constructor(
         readonly kernel: FakeKernel,
-        readonly onError: ((effect: ComputeEffect, errors: string) => void) | null
-    ) {}
+        readonly onError: ((effect: ComputeEffect, errors: string) => void) | null,
+        readonly onCompiled: ((effect: ComputeEffect) => void) | null
+    ) {
+        this.context = {stage: {module: kernel}};
+    }
 
     isReady(): boolean {
         return this.state === 'ready';
+    }
+
+    getPipelineContext(): object {
+        return this.context;
     }
 }
 
@@ -333,6 +354,12 @@ export class FakeGpu {
     holdsCompiles = false;
     /** Whether a kernel does not compile; it fails at the end of the frame, or in {@link finishCompiles}. */
     failing: (kernel: FakeKernel) => boolean = () => false;
+    /** Effects compile without a pipeline, and one asked for waits for {@link finishPipelines}. */
+    holdsPipelines = false;
+    /** Every pipeline that was asked for ahead of a dispatch, by the kernel it is of. */
+    readonly pipelines: FakeKernel[] = [];
+    /** Dispatches that found no pipeline and had to make it, with the page waiting. */
+    stalls = 0;
     /** Places a particle the emit kernel writes. */
     newborn: (particle: FakeNewborn) => void = () => {};
     /** Runs a kernel of a test's own, one {@link FakeKernelKind} calls `'other'`. */
@@ -341,6 +368,7 @@ export class FakeGpu {
     interpret?: (dispatch: FakeDispatch) => void;
 
     private readonly effects = new Map<string, FakeEffect>();
+    private making: Array<(error?: Error) => void> = [];
     private recorded: Array<() => void> = [];
     /** Whether something recorded since the last submission has ended the render pass Babylon keeps open. */
     private outsidePass = false;
@@ -390,6 +418,7 @@ export class FakeGpu {
     recompile(): void {
         for (const effect of this.effects.values()) {
             effect.state = 'compiling';
+            effect.context = {stage: effect.context.stage};
         }
     }
 
@@ -406,22 +435,48 @@ export class FakeGpu {
         effect.state = this.failing(effect.kernel) ? 'failed' : 'ready';
         if (effect.state === 'failed') {
             effect.onError?.(effect as unknown as ComputeEffect, `error in the ${effect.kernel.kind} kernel`);
+            return;
         }
+        if (!this.holdsPipelines) {
+            effect.context.computePipeline = {};
+        }
+        effect.onCompiled?.(effect as unknown as ComputeEffect);
+    }
+
+    /** Has the pipelines asked for so far made, or fail with `error`, and waits for who asked for them. */
+    async finishPipelines(error?: Error): Promise<void> {
+        for (const done of this.making.splice(0)) {
+            done(error);
+        }
+        await settled();
     }
 
     // What the engine calls.
 
     /** @internal */
-    effect(source: string, onError: FakeEffect['onError']): FakeEffect {
+    effect(source: string, {onError, onCompiled}: Pick<FakeEffect, 'onError' | 'onCompiled'>): FakeEffect {
         let effect = this.effects.get(source);
         if (effect === undefined) {
-            effect = new FakeEffect(new FakeKernel(source), onError);
+            effect = new FakeEffect(new FakeKernel(source), onError, onCompiled);
             this.effects.set(source, effect);
             if (!this.holdsCompiles && !this.failing(effect.kernel)) {
-                effect.state = 'ready';
+                this.finish(effect);
             }
+        } else if (effect.isReady()) {
+            onCompiled?.(effect as unknown as ComputeEffect);
         }
         return effect;
+    }
+
+    /** @internal */
+    makePipeline({layout, compute}: {layout: string; compute: FakeStage}): Promise<object> {
+        if (layout !== 'auto') {
+            this.problems.push(`${compute.module.kind}: a pipeline of another layout than Babylon's`);
+        }
+        this.pipelines.push(compute.module);
+        return new Promise((resolve, reject) => {
+            this.making.push((error) => (error === undefined ? resolve({}) : reject(error)));
+        });
     }
 
     /** @internal */
@@ -487,6 +542,10 @@ export class FakeGpu {
         const {maxComputeWorkgroupsPerDimension: most, maxStorageBufferBindingSize: widest} = this.engine.currentLimits;
         if (!effect.isReady()) {
             this.problems.push(`${kind}: dispatched while ${effect.state}`);
+        }
+        if (effect.context.computePipeline === undefined) {
+            effect.context.computePipeline = {};
+            this.stalls++;
         }
         if (!(workgroups > 0 && workgroups <= most)) {
             this.problems.push(`${kind}: ${workgroups} workgroups`);

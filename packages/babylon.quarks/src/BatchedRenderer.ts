@@ -624,7 +624,10 @@ export class BatchedRenderer extends TransformNode {
      * the renderer is disposed or {@link releasePrograms} is called, as every program its batches
      * compile is.
      *
-     * On WebGPU this compiles the shaders; the render pipeline is still made by the first draw.
+     * On WebGPU this compiles the shaders; the render pipeline is still made by the first draw. The
+     * compute shaders of a system simulated on the GPU are compiled whole, in the background. A
+     * system whose compute shaders fail is on the CPU by the end, so
+     * {@link ParticleSystem.activeSimulationTarget} is then where each one plays.
      *
      * @example
      * ```ts
@@ -666,7 +669,7 @@ export class BatchedRenderer extends TransformNode {
             }
             return asked.names;
         };
-        const simulating: GpuSimulation[] = [];
+        const simulating = new Map<GpuSimulation, ParticleSystem>();
         const askFor = (system: ParticleSystem): void => {
             if (!this._holds(system)) {
                 // One in no renderer yet is warmed up for where it will run in this one.
@@ -678,7 +681,7 @@ export class BatchedRenderer extends TransformNode {
             }
             const simulation = system._simulation.current();
             if (simulation !== undefined) {
-                simulating.push(simulation);
+                simulating.set(simulation, system);
             }
             const batch = this.nextBatchOf(system, simulation !== undefined);
             if (batch.systems.size === 0) {
@@ -695,7 +698,7 @@ export class BatchedRenderer extends TransformNode {
                         given.push(system as ParticleSystem);
                         const simulation = (system as ParticleSystem)._simulation.current();
                         if (simulation !== undefined) {
-                            simulating.push(simulation);
+                            simulating.set(simulation, system as ParticleSystem);
                         }
                     }
                 }
@@ -728,8 +731,21 @@ export class BatchedRenderer extends TransformNode {
                     }
                 }
                 waiting = stillWaiting;
-                const simulationsReady = simulating.every((simulation) => simulation.poll() !== 'loading');
-                if (waiting.length === 0 && awaitingAtlas.length === 0 && allCompiled(effects) && simulationsReady) {
+                // Every one is asked, so that they all compile at once.
+                for (const [simulation, system] of simulating) {
+                    if (simulation.poll(true) !== 'loading') {
+                        simulating.delete(simulation);
+                        if (system._simulation.leaveFailed()) {
+                            askFor(system);
+                        }
+                    }
+                }
+                if (
+                    waiting.length === 0 &&
+                    awaitingAtlas.length === 0 &&
+                    simulating.size === 0 &&
+                    allCompiled(effects)
+                ) {
                     break;
                 }
                 // A timer rather than frames: a hidden page draws none and would never finish.

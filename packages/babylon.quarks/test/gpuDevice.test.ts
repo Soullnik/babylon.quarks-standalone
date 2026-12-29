@@ -8,7 +8,7 @@ import {
     supportsCompute,
     WORKGROUP_SIZE,
 } from '../src/gpu/ComputeDevice';
-import {computeModules, FakeComputeEngine, FakeDispatch, loadCompute, settled} from './fakeCompute';
+import {computeModules, FakeComputeEngine, FakeDispatch, FakeEffect, loadCompute, settled} from './fakeCompute';
 import {restoreContext} from './internals';
 
 /** Doubles every word; its bindings are numbered out of order, which only the mapping can tell. */
@@ -248,6 +248,92 @@ describe('a compute kernel', () => {
         engine.gpu.failing = () => false;
         expect(polls(device.createKernel('other', DOUBLE + '\n', DOUBLE_BINDINGS))).toEqual(['ready']);
         errors.mockRestore();
+    });
+
+    describe('polled ahead of its first run', () => {
+        const ahead = (kernel: ComputeKernel) => kernel.poll(true);
+
+        beforeEach(() => {
+            engine.gpu.holdsPipelines = true;
+        });
+
+        /** A kernel with its buffers, so that it can run. */
+        function runnable(): ComputeKernel {
+            const kernel = device.createKernel('double', DOUBLE, DOUBLE_BINDINGS);
+            kernel.bind('source', device.createBuffer(1, 'source'));
+            kernel.bind('doubled', device.createBuffer(1, 'doubled'));
+            return kernel;
+        }
+
+        it('is ready once its pipeline is made too, and its first run makes none', async () => {
+            engine.gpu.holdsCompiles = true;
+            const kernel = runnable();
+            expect(ahead(kernel)).toBe('compiling');
+            expect(engine.gpu.pipelines).toHaveLength(0);
+            engine.gpu.finishCompiles();
+            expect([ahead(kernel), ahead(kernel)]).toEqual(['compiling', 'compiling']);
+            expect(engine.gpu.pipelines).toHaveLength(1);
+            await engine.gpu.finishPipelines();
+            expect([ahead(kernel), kernel.poll()]).toEqual(['ready', 'ready']);
+            kernel.run(1);
+            expect(engine.gpu.stalls).toBe(0);
+        });
+
+        it('asks for one pipeline for all the kernels of a source', async () => {
+            const kernels = [runnable(), runnable()];
+            expect(kernels.map(ahead)).toEqual(['compiling', 'compiling']);
+            await engine.gpu.finishPipelines();
+            expect(kernels.map(ahead)).toEqual(['ready', 'ready']);
+            expect(ahead(runnable())).toBe('ready');
+            expect(engine.gpu.pipelines).toHaveLength(1);
+        });
+
+        it('can run before that, with the pipeline made then', async () => {
+            const kernel = runnable();
+            expect([ahead(kernel), kernel.poll()]).toEqual(['compiling', 'ready']);
+            kernel.run(1);
+            expect(engine.gpu.stalls).toBe(1);
+            expect(ahead(kernel)).toBe('ready');
+            await engine.gpu.finishPipelines();
+            expect(ahead(kernel)).toBe('ready');
+        });
+
+        it('fails with a pipeline that cannot be made, and says why once', async () => {
+            const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            const kernels = [runnable(), runnable()];
+            kernels.forEach(ahead);
+            await engine.gpu.finishPipelines(new Error('too many registers'));
+            expect(kernels.map(ahead)).toEqual(['failed', 'failed']);
+            expect(kernels.map((kernel) => kernel.poll())).toEqual(['failed', 'failed']);
+            expect(warnings.mock.calls).toEqual([
+                [expect.stringContaining('pipeline'), new Error('too many registers')],
+            ]);
+            warnings.mockRestore();
+        });
+
+        it('has another made for a device that came back', async () => {
+            ahead(runnable());
+            await engine.gpu.finishPipelines();
+            restoreContext(engine);
+            engine.gpu.finishCompiles();
+            const kernel = runnable();
+            expect(ahead(kernel)).toBe('compiling');
+            await engine.gpu.finishPipelines();
+            expect(ahead(kernel)).toBe('ready');
+            expect(engine.gpu.pipelines).toHaveLength(2);
+        });
+
+        it('is as ready as compiled where the pipeline cannot be reached', () => {
+            const kernel = runnable();
+            kernel.poll();
+            // Compiled for someone else, who alone was told; and a Babylon that keeps its pipelines elsewhere.
+            device['programs']['outcomes'].clear();
+            expect(ahead(kernel)).toBe('ready');
+            const other = device.createKernel('other', DOUBLE + '\n', DOUBLE_BINDINGS);
+            jest.spyOn(FakeEffect.prototype, 'getPipelineContext').mockReturnValueOnce({});
+            expect(ahead(other)).toBe('ready');
+            expect(engine.gpu.pipelines).toHaveLength(0);
+        });
     });
 
     it('runs whole workgroups, enough for every item, and none for no items', () => {

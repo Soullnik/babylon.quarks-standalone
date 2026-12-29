@@ -1,5 +1,6 @@
 import type {DataBuffer} from '@babylonjs/core/Buffers/dataBuffer';
 import type {StorageBuffer} from '@babylonjs/core/Buffers/storageBuffer';
+import type {ComputeEffect} from '@babylonjs/core/Compute/computeEffect';
 import type {ComputeShader} from '@babylonjs/core/Compute/computeShader';
 import type {AbstractEngine} from '@babylonjs/core/Engines/abstractEngine';
 import type {WebGPUEngine} from '@babylonjs/core/Engines/webgpuEngine';
@@ -15,6 +16,12 @@ interface ComputeModules {
 
 /** Whether a kernel can be dispatched. @internal */
 export type KernelState = 'compiling' | 'ready' | 'failed';
+
+/** What Babylon makes the pipeline of a compute effect of, and where it looks for one at a dispatch. */
+interface PipelineContext {
+    readonly stage?: GPUProgrammableStage | null;
+    computePipeline?: GPUComputePipeline;
+}
 
 /** Reads and writes from the CPU, and copies between buffers; `Constants.BUFFER_CREATIONFLAG_READWRITE`. */
 const READ_WRITE = 3;
@@ -66,10 +73,61 @@ export class ComputeBuffer {
     }
 }
 
+/** The compute shaders of an engine by their source, which Babylon compiles once however many are made of it. */
+class ComputePrograms {
+    /** What became of each source: Babylon keeps the effect, a failed one too, and tells only the first shader. */
+    private readonly outcomes = new Map<string, ComputeEffect | 'failed'>();
+    /** How far the pipelines asked for are, by where they go. */
+    private readonly pipelines = new WeakMap<PipelineContext, KernelState>();
+
+    constructor(private readonly engine: AbstractEngine) {}
+
+    settle(source: string, outcome: ComputeEffect | 'failed'): void {
+        this.outcomes.set(source, outcome);
+    }
+
+    failed(source: string): boolean {
+        return this.outcomes.get(source) === 'failed';
+    }
+
+    /**
+     * Whether the pipeline of a source that has compiled is made; asking starts it. Babylon has the
+     * driver make it within the first dispatch, and the page stands still until it is done, for a
+     * few tenths of a second with a large kernel. Here it is made off that thread and put where the
+     * dispatch looks for it. A Babylon that keeps it elsewhere finds none there, and makes its own.
+     */
+    pollPipeline(source: string): KernelState {
+        // Missing if another copy of the library had Babylon compile the same source.
+        const effect = this.outcomes.get(source) as ComputeEffect | undefined;
+        const context = effect?.getPipelineContext() as PipelineContext | null | undefined;
+        if (!context?.stage || context.computePipeline) {
+            return 'ready';
+        }
+        const {pipelines} = this;
+        let state = pipelines.get(context);
+        if (state === undefined) {
+            pipelines.set(context, (state = 'compiling'));
+            (this.engine as WebGPUEngine)._device
+                .createComputePipelineAsync({layout: 'auto', compute: context.stage})
+                .then(
+                    (pipeline) => {
+                        context.computePipeline ??= pipeline;
+                    },
+                    (error: unknown) => {
+                        pipelines.set(context, 'failed');
+                        console.warn('[babylon.quarks] A compute pipeline could not be made:', error);
+                    }
+                );
+        }
+        return state;
+    }
+}
+
 /** One compute shader with the buffers it is bound to. @internal */
 export class ComputeKernel {
     private readonly shader: ComputeShader;
     private state: KernelState = 'compiling';
+    private hasPipeline = false;
 
     constructor(
         modules: ComputeModules,
@@ -77,27 +135,37 @@ export class ComputeKernel {
         name: string,
         private readonly source: string,
         bindings: Readonly<Record<string, number>>,
-        private readonly failures: Map<string, string>
+        private readonly programs: ComputePrograms
     ) {
         const bindingsMapping: Record<string, {group: number; binding: number}> = {};
         for (const [buffer, binding] of Object.entries(bindings)) {
             bindingsMapping[buffer] = {group: 0, binding};
         }
         this.shader = new modules.ComputeShader(name, engine, {computeSource: source}, {bindingsMapping});
-        // Babylon keeps a failed effect and tells only the first shader made of its source.
-        this.shader.onError = (_effect, errors) => {
-            failures.set(source, errors);
-        };
+        this.shader.onCompiled = (effect) => programs.settle(source, effect);
+        this.shader.onError = () => programs.settle(source, 'failed');
     }
 
-    /** Whether it has compiled; asking starts it. */
-    poll(): KernelState {
+    /**
+     * Whether it has compiled; asking starts it. With `ahead` its pipeline has to be made too, which
+     * else happens at its first run and holds the page up.
+     */
+    poll(ahead = false): KernelState {
+        const {source, programs} = this;
         if (this.state === 'compiling') {
             if (this.shader.isReady()) {
                 this.state = 'ready';
-            } else if (this.failures.has(this.source)) {
+            } else if (programs.failed(source)) {
                 this.state = 'failed';
             }
+        }
+        if (ahead && !this.hasPipeline && this.state === 'ready') {
+            const pipeline = programs.pollPipeline(source);
+            if (pipeline === 'compiling') {
+                return pipeline;
+            }
+            this.state = pipeline;
+            this.hasPipeline = true;
         }
         return this.state;
     }
@@ -124,12 +192,13 @@ export class ComputeDevice {
     readonly maxWords: number;
     /** The items one {@link ComputeKernel.run} can cover. */
     readonly maxItems: number;
-    private readonly failures = new Map<string, string>();
+    private readonly programs: ComputePrograms;
 
     constructor(
         private readonly engine: AbstractEngine,
         private readonly modules: ComputeModules
     ) {
+        this.programs = new ComputePrograms(engine);
         const {currentLimits: limits} = engine as WebGPUEngine;
         this.maxWords = Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize) / 4;
         this.maxItems = limits.maxComputeWorkgroupsPerDimension * WORKGROUP_SIZE;
@@ -151,7 +220,7 @@ export class ComputeDevice {
     }
 
     createKernel(name: string, source: string, bindings: Readonly<Record<string, number>>): ComputeKernel {
-        return new ComputeKernel(this.modules, this.engine, name, source, bindings, this.failures);
+        return new ComputeKernel(this.modules, this.engine, name, source, bindings, this.programs);
     }
 
     /** Submits what is recorded, so that the next writes come after it. */

@@ -228,7 +228,9 @@ batchRenderer.onProgramCompiledObservable.add((info) => {
 });
 ```
 
-On WebGPU `warmUp` compiles the shaders; the render pipeline is still made by the first draw.
+On WebGPU `warmUp` compiles the shaders; the render pipeline is still made by the first draw. The
+compute shaders of systems simulated on the GPU are compiled whole, in the background: without a
+warm-up, the first burst of a new kind has the page wait for them, for up to a few tenths of a second.
 
 A warm-up covers the settings the effects and the scene have when it runs. Change a system's
 texture, blending, render mode or soft particles, or the scene's depth texture or image

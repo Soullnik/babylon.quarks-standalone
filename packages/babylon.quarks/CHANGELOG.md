@@ -34,8 +34,8 @@ and the package's version moves in lockstep with `quarks.core`.
     and the particles alive go on with the new ones, except that switching a ring buffer on or off,
     by `ringBufferMode` or by giving or taking away `maxParticles`, drops them, as does an edit that
     brings something a GPU cannot do, or has each particle take more memory when the system is too
-    large for the device's buffers then. An edit that needs another shader has them stand still for the
-    few frames it compiles; a render setting that changes what is drawn of each has them out of sight
+    large for the device's buffers then. An edit that needs another shader has them, and the page,
+    wait while it compiles; a render setting that changes what is drawn of each has them out of sight
     for as long.
   - On the GPU `particles` is empty and `particleNum` still exact, except that a particle ended early
     by a collision's `lifetimeLoss` counts to the end of its full life. Particles are drawn in
@@ -43,8 +43,11 @@ and the package's version moves in lockstep with `quarks.core`.
     them), and a system draws alone, in one draw call: many small systems are better left to the
     CPU's batches.
   - A setting of the application, not of the effect: it is not saved in the JSON, `clone()` copies
-    it, and it can change at any time, dropping the particles alive. `warmUp()` compiles the compute
-    shaders too.
+    it, and it can change at any time, dropping the particles alive.
+  - `warmUp()` compiles the compute shaders too, in the background, so that the first play holds
+    nothing up. Without it a system that goes on emitting shows once they have compiled, as far along
+    as if it had been there from the start, and the page waits for those of a burst: a few tenths of a
+    second with many behaviors.
   - Measured on a desktop NVIDIA GPU, one system of small additive billboards with a colour
     gradient, JavaScript time per frame / the whole frame. On the CPU: 10,000 particles 1.4 ms /
     2.5 ms, 100,000 9.8 / 11.6. On the GPU: 10,000 0.3 / 1.8, 100,000 0.4 / 1.8, 300,000 0.3 / 1.9,
