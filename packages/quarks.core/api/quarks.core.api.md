@@ -2708,6 +2708,7 @@ export class TrailParticle implements Particle {
     get died(): boolean;
     _dropNewest(): void;
     dropOldest(): void;
+    _ended: boolean;
     ensureBaseColorHistory(): void;
     ensureHistoryCapacity(capacity: number): void;
     ensureSideHistory(): void;
