@@ -19,7 +19,7 @@ export type KernelState = 'compiling' | 'ready' | 'failed';
 
 /** What Babylon makes the pipeline of a compute effect of, and where it looks for one at a dispatch. */
 interface PipelineContext {
-    readonly stage?: GPUProgrammableStage | null;
+    readonly stage: GPUProgrammableStage;
     computePipeline?: GPUComputePipeline;
 }
 
@@ -77,7 +77,7 @@ export class ComputeBuffer {
 class ComputePrograms {
     /** What became of each source: Babylon keeps the effect, a failed one too, and tells only the first shader. */
     private readonly outcomes = new Map<string, ComputeEffect | 'failed'>();
-    /** How far the pipelines asked for are, by where they go. */
+    /** How far the pipelines are, by where they go. */
     private readonly pipelines = new WeakMap<PipelineContext, KernelState>();
 
     constructor(private readonly engine: AbstractEngine) {}
@@ -91,35 +91,77 @@ class ComputePrograms {
     }
 
     /**
-     * Whether the pipeline of a source that has compiled is made; asking starts it. Babylon has the
-     * driver make it within the first dispatch, and the page stands still until it is done, for a
-     * few tenths of a second with a large kernel. Here it is made off that thread and put where the
-     * dispatch looks for it. A Babylon that keeps it elsewhere finds none there, and makes its own.
+     * How far the pipeline of a source that has compiled is, undefined for one that nobody has asked
+     * for. One out of reach counts as ready: another copy of the library had Babylon compile the
+     * same source, or this Babylon keeps its pipelines elsewhere, and makes them itself.
      */
-    pollPipeline(source: string): KernelState {
-        // Missing if another copy of the library had Babylon compile the same source.
+    pipeline(source: string): KernelState | undefined {
+        const context = this.contextOf(source);
+        return context === undefined ? 'ready' : (this.pipelines.get(context) ?? (context.computePipeline && 'ready'));
+    }
+
+    /**
+     * Has the driver make the pipeline of a source that has compiled. Babylon does so within the
+     * first dispatch, and the page stands still until it is done, for a few tenths of a second with
+     * a large kernel. Here it is made off that thread and put where the dispatch looks for it.
+     */
+    makePipeline(source: string): void {
+        const context = this.contextOf(source)!;
+        const pipeline = this.device.createComputePipelineAsync({layout: 'auto', compute: context.stage});
+        this.follow(
+            context,
+            pipeline.then((made) => {
+                context.computePipeline ??= made;
+            })
+        );
+    }
+
+    /**
+     * Dispatches `shader`, made of `source`, and learns whether the driver could make its pipeline if
+     * Babylon has it do so for that. Babylon goes on with one that is not valid, and the GPU then
+     * drops all that is submitted with it: every frame, the scene's own meshes too.
+     */
+    dispatchFirst(source: string, shader: ComputeShader, groups: number): void {
+        if (this.pipeline(source) !== undefined) {
+            shader.dispatch(groups, 1, 1);
+            return;
+        }
+        const {device} = this;
+        device.pushErrorScope('internal');
+        device.pushErrorScope('validation');
+        shader.dispatch(groups, 1, 1);
+        const errors = Promise.all([device.popErrorScope(), device.popErrorScope()]);
+        this.follow(
+            this.contextOf(source)!,
+            errors.then(([invalid, internal]) => {
+                if (invalid ?? internal) {
+                    throw invalid ?? internal;
+                }
+            })
+        );
+    }
+
+    private get device(): GPUDevice {
+        return (this.engine as WebGPUEngine)._device;
+    }
+
+    private contextOf(source: string): PipelineContext | undefined {
         const effect = this.outcomes.get(source) as ComputeEffect | undefined;
-        const context = effect?.getPipelineContext() as PipelineContext | null | undefined;
-        if (!context?.stage || context.computePipeline) {
-            return 'ready';
-        }
+        const context = effect?.getPipelineContext() as Partial<PipelineContext> | null | undefined;
+        return context?.stage ? (context as PipelineContext) : undefined;
+    }
+
+    /** Takes the pipeline that goes to `context` for one that can run once `made` resolves. */
+    private follow(context: PipelineContext, made: Promise<void>): void {
         const {pipelines} = this;
-        let state = pipelines.get(context);
-        if (state === undefined) {
-            pipelines.set(context, (state = 'compiling'));
-            (this.engine as WebGPUEngine)._device
-                .createComputePipelineAsync({layout: 'auto', compute: context.stage})
-                .then(
-                    (pipeline) => {
-                        context.computePipeline ??= pipeline;
-                    },
-                    (error: unknown) => {
-                        pipelines.set(context, 'failed');
-                        console.warn('[babylon.quarks] A compute pipeline could not be made:', error);
-                    }
-                );
-        }
-        return state;
+        pipelines.set(context, 'compiling');
+        made.then(
+            () => pipelines.set(context, 'ready'),
+            (error: unknown) => {
+                pipelines.set(context, 'failed');
+                console.warn('[babylon.quarks] A compute pipeline could not be made:', error);
+            }
+        );
     }
 }
 
@@ -148,7 +190,7 @@ export class ComputeKernel {
 
     /**
      * Whether it has compiled; asking starts it. With `ahead` its pipeline has to be made too, which
-     * else happens at its first run and holds the page up.
+     * else happens at its first run and holds the page up. A pipeline known to fail fails it either way.
      */
     poll(ahead = false): KernelState {
         const {source, programs} = this;
@@ -159,10 +201,13 @@ export class ComputeKernel {
                 this.state = 'failed';
             }
         }
-        if (ahead && !this.hasPipeline && this.state === 'ready') {
-            const pipeline = programs.pollPipeline(source);
-            if (pipeline === 'compiling') {
-                return pipeline;
+        if (!this.hasPipeline && this.state === 'ready') {
+            const pipeline = programs.pipeline(source);
+            if (pipeline === undefined && ahead) {
+                programs.makePipeline(source);
+            }
+            if (pipeline === undefined || pipeline === 'compiling') {
+                return ahead ? 'compiling' : 'ready';
             }
             this.state = pipeline;
             this.hasPipeline = true;
@@ -177,7 +222,12 @@ export class ComputeKernel {
     /** Runs the kernel over `count` items, one invocation each. */
     run(count: number): void {
         if (count > 0) {
-            this.shader.dispatch(Math.ceil(count / WORKGROUP_SIZE), 1, 1);
+            const groups = Math.ceil(count / WORKGROUP_SIZE);
+            if (this.hasPipeline) {
+                this.shader.dispatch(groups, 1, 1);
+            } else {
+                this.programs.dispatchFirst(this.source, this.shader, groups);
+            }
         }
     }
 }

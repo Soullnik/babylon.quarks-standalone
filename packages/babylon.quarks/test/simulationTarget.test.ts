@@ -2395,6 +2395,23 @@ describe('a play that was not warmed up', () => {
         expect(engine.gpu.pipelines).toHaveLength(0);
     });
 
+    it('costs a burst whose pipelines cannot be made a frame, and has its next play on the CPU', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.refusal = {error: new Error('out of registers'), filter: 'internal'};
+        const ps = play(onGpu({looping: false, emissionOverTime: new ConstantValue(0), emissionBursts: waves}));
+        frames(1);
+        expect([ps.activeSimulationTarget, engine.gpu.dropped]).toEqual(['gpu', 1]);
+        await engine.gpu.finishPipelines();
+        frames(1);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        ps.restart();
+        frames(1);
+        expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 50]);
+        expect(batchOf(ps)!.mesh.isVisible).toBe(true);
+        expect(engine.gpu.dropped).toBe(1);
+        warnings.mockRestore();
+    });
+
     it('does not stand still for an edit once it is drawn', async () => {
         const ps = play(onGpu());
         frames(1);
@@ -2641,6 +2658,26 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect(ps.particles.length).toBeGreaterThan(0);
         expect(batchOf(ps)!.mesh.isVisible).toBe(true);
         expect(compiled).toEqual([]);
+        warnings.mockRestore();
+    });
+
+    it('has the copies of a burst on the CPU from their first frame when a pipeline failed', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.holdsPipelines = true;
+        const burst = onGpu({
+            looping: false,
+            emissionOverTime: new ConstantValue(0),
+            emissionBursts: [{time: 0, count: new ConstantValue(8), cycle: 1, interval: 1, probability: 1}],
+        });
+        const warm = renderer.warmUp([burst]);
+        await settles(warm);
+        await engine.gpu.finishPipelines(new Error('out of memory'));
+        await warm;
+        const copy = play(burst.clone());
+        frames(1);
+        expect(copy.activeSimulationTarget).toBe('cpu');
+        expect(copy.particles.slice(0, copy.particleNum)).toHaveLength(8);
+        expect(engine.gpu.executed).toHaveLength(0);
         warnings.mockRestore();
     });
 });

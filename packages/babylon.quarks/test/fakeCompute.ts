@@ -39,7 +39,8 @@ import type {ParticleSystem} from '../src/ParticleSystem';
  * - Effects are cached by their source, failed ones too, and only the first shader made of a source
  *   is told of its errors. See {@link FakeGpu.holdsCompiles} and {@link FakeGpu.failing}.
  * - A dispatch that finds no pipeline makes one, and the page waits: {@link FakeGpu.stalls} counts them.
- *   An effect has one from the start unless {@link FakeGpu.holdsPipelines}.
+ *   An effect has one from the start unless {@link FakeGpu.holdsPipelines}. One the driver cannot make,
+ *   {@link FakeGpu.refusal}, has every submission with it dropped, as {@link FakeGpu.dropped} counts.
  * - What breaks a rule is noted in {@link FakeGpu.problems}, for the test to find empty.
  *
  * The kernels of the simulation are played by TypeScript that reads the same records: a newborn gets
@@ -55,6 +56,8 @@ export class FakeComputeEngine extends NullEngine {
     readonly _device = {
         createComputePipelineAsync: (pipeline: {layout: string; compute: FakeStage}): Promise<object> =>
             this.gpu.makePipeline(pipeline),
+        pushErrorScope: (filter: string): void => void this.gpu.errorScopes.push({filter, error: null}),
+        popErrorScope: (): Promise<Error | null> => Promise.resolve(this.gpu.errorScopes.pop()!.error),
     };
 
     constructor(limits: Partial<FakeLimits> = {}) {
@@ -360,6 +363,12 @@ export class FakeGpu {
     readonly pipelines: FakeKernel[] = [];
     /** Dispatches that found no pipeline and had to make it, with the page waiting. */
     stalls = 0;
+    /** What the driver has against every pipeline it is to make within a dispatch, and its `GPUErrorFilter`. */
+    refusal: {readonly error: Error; readonly filter: string} | undefined;
+    /** Submissions the GPU dropped, with everything in them, as a pipeline among them was not valid. */
+    dropped = 0;
+    /** The error scopes that are open, the innermost last. */
+    readonly errorScopes: Array<{readonly filter: string; error: Error | null}> = [];
     /** Places a particle the emit kernel writes. */
     newborn: (particle: FakeNewborn) => void = () => {};
     /** Runs a kernel of a test's own, one {@link FakeKernelKind} calls `'other'`. */
@@ -372,6 +381,9 @@ export class FakeGpu {
     private recorded: Array<() => void> = [];
     /** Whether something recorded since the last submission has ended the render pass Babylon keeps open. */
     private outsidePass = false;
+    /** The pipelines that are not valid, and whether one was used since the last submission. */
+    private readonly invalid = new WeakSet<object>();
+    private spoilt = false;
     private reads: PendingRead[] = [];
     /** Serial numbers by the seed the emit kernel made of them. */
     private readonly serials = new Map<number, number>();
@@ -546,7 +558,16 @@ export class FakeGpu {
         if (effect.context.computePipeline === undefined) {
             effect.context.computePipeline = {};
             this.stalls++;
+            const {refusal} = this;
+            if (refusal !== undefined) {
+                this.invalid.add(effect.context.computePipeline);
+                const scope = this.errorScopes.filter(({filter}) => filter === refusal.filter).pop();
+                if (scope !== undefined) {
+                    scope.error ??= refusal.error;
+                }
+            }
         }
+        this.spoilt ||= this.invalid.has(effect.context.computePipeline);
         if (!(workgroups > 0 && workgroups <= most)) {
             this.problems.push(`${kind}: ${workgroups} workgroups`);
         }
@@ -599,6 +620,11 @@ export class FakeGpu {
         this.outsidePass = false;
         const commands = this.recorded;
         this.recorded = [];
+        if (this.spoilt) {
+            this.spoilt = false;
+            this.dropped++;
+            return;
+        }
         for (const command of commands) {
             command();
         }

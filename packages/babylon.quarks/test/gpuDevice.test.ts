@@ -293,9 +293,44 @@ describe('a compute kernel', () => {
             expect([ahead(kernel), kernel.poll()]).toEqual(['compiling', 'ready']);
             kernel.run(1);
             expect(engine.gpu.stalls).toBe(1);
-            expect(ahead(kernel)).toBe('ready');
+            // Whether it can be made is not known yet.
+            expect([ahead(kernel), kernel.poll()]).toEqual(['compiling', 'ready']);
             await engine.gpu.finishPipelines();
             expect(ahead(kernel)).toBe('ready');
+        });
+
+        it('that comes first has the driver watched, once for all the kernels of a source', async () => {
+            const scopes = jest.spyOn(engine._device, 'pushErrorScope');
+            const [first, second] = [runnable(), runnable()];
+            for (const kernel of [first, second, first]) {
+                kernel.poll();
+                kernel.run(1);
+            }
+            expect([ahead(first), second.poll()]).toEqual(['compiling', 'ready']);
+            await engine.gpu.finishPipelines();
+            expect([ahead(first), ahead(runnable())]).toEqual(['ready', 'ready']);
+            first.run(1);
+            expect(scopes.mock.calls.flat().sort()).toEqual(['internal', 'validation']);
+            expect(engine.gpu.errorScopes).toHaveLength(0);
+            expect([engine.gpu.stalls, engine.gpu.pipelines.length]).toEqual([1, 0]);
+        });
+
+        it.each(['internal', 'validation'])('that comes first tells of an %s error of the driver', async (filter) => {
+            const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            engine.gpu.refusal = {error: new Error('too many registers'), filter};
+            const [first, second] = [runnable(), runnable()];
+            first.poll();
+            first.run(1);
+            engine.endFrame();
+            expect([first.poll(), second.poll(), engine.gpu.dropped]).toEqual(['ready', 'ready', 1]);
+            await engine.gpu.finishPipelines();
+            const kernels = [first, second, runnable()];
+            expect(kernels.map((kernel) => kernel.poll())).toEqual(['failed', 'failed', 'failed']);
+            expect(ahead(runnable())).toBe('failed');
+            expect(warnings.mock.calls).toEqual([
+                [expect.stringContaining('pipeline'), new Error('too many registers')],
+            ]);
+            warnings.mockRestore();
         });
 
         it('fails with a pipeline that cannot be made, and says why once', async () => {
@@ -308,6 +343,21 @@ describe('a compute kernel', () => {
             expect(warnings.mock.calls).toEqual([
                 [expect.stringContaining('pipeline'), new Error('too many registers')],
             ]);
+            warnings.mockRestore();
+        });
+
+        it('has every kernel of the source fail by then, whether it asks ahead or not', async () => {
+            const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            const [first, burst] = [runnable(), runnable()];
+            expect([ahead(first), burst.poll()]).toEqual(['compiling', 'ready']);
+            // Babylon puts a pipeline in place at this, and does not know that it is not valid.
+            burst.run(1);
+            await engine.gpu.finishPipelines(new Error('too many registers'));
+            expect([ahead(first), burst.poll(), runnable().poll(), ahead(runnable())]).toEqual(
+                Array.from({length: 4}, () => 'failed')
+            );
+            // A source of its own is not taken for it.
+            expect(device.createKernel('other', DOUBLE + '\n', DOUBLE_BINDINGS).poll()).toBe('ready');
             warnings.mockRestore();
         });
 
