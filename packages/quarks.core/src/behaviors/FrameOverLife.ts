@@ -832,8 +832,8 @@ export class FrameOverLife implements Behavior {
 
     /**
      * Reads {@link FrameOverLife.toJSON} output; a field the JSON leaves out takes its default. A
-     * curve over the life that repeats the same round, each started by a jump, as the Unity exporter
-     * wrote Cycles up to 1.5.0, is read as one round, played that many times the `cycles`.
+     * curve over the life that repeats the same round from its start, each started by a jump, as the
+     * Unity exporter wrote Cycles up to 1.5.0, is read as one round, played that many times the `cycles`.
      */
     static fromJSON(json: FrameOverLifeJSON): Behavior {
         let frame = ValueGeneratorFromJSON(json.frame) as FunctionValueGenerator | ValueGenerator;

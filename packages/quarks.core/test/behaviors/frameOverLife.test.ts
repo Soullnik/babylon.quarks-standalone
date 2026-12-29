@@ -405,6 +405,8 @@ describe('FrameOverLife', () => {
                     [new Bezier(0, 5, 10, 15), 0.6],
                 ]),
             ],
+            // As the Unity exporter wrote a first key at 0.1 up to 1.0.0-rc.1, without a piece before it.
+            ['three rounds without the wait before the first key', repeated(3, [0, 5.333, 10.666, 15.999, 0.1])],
             ['no pieces', new PiecewiseBezier([])],
             ['two curves of other counts', new RandomBetweenCurves(repeated(2, half), repeated(3, sweep))],
             ['two curves that do not jump', new RandomBetweenCurves(repeated(2, still), repeated(2, ...thereAndBack))],
