@@ -16,11 +16,12 @@ import {
     FunctionColorGenerator,
     FunctionValueGenerator,
     GeneratorFromJSON,
-    readFormatPart,
+    readPart,
     RotationGenerator,
     ValueGenerator,
     ValueGeneratorFromJSON,
     Vector3Generator,
+    warnFormat,
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
@@ -83,6 +84,29 @@ type Generator = {toJSON(): unknown; clone(): unknown};
 
 /** A burst as files hold it, any field left out. */
 type BurstJSON = Partial<BurstParametersJSON>;
+
+/** The burst a list holds at `index`, for {@link normalizeBursts}; one that is no object warns and is skipped. */
+function readBurst(list: BurstJSON[], index: number): Partial<BurstParameters>[] {
+    return readPart(list, index, (burst) => {
+        if (typeof burst !== 'object' || burst === null) {
+            warnFormat('This burst is not an object; it is skipped.');
+            return [];
+        }
+        const {count} = burst;
+        return [
+            {
+                time: burst.time,
+                count:
+                    typeof count === 'number'
+                        ? new ConstantValue(count)
+                        : readPart(burst, 'count', () => ValueGeneratorFromJSON(count)),
+                probability: burst.probability,
+                interval: burst.interval,
+                cycle: burst.cycle ?? burst.cycleCount,
+            },
+        ];
+    });
+}
 
 /** A number, boolean or string compared by value. */
 function plain<T>(
@@ -223,18 +247,7 @@ export const SETTINGS: ReadonlyArray<SettingDescriptor> = [
             })),
         fromJSON: (json) =>
             Array.isArray(json)
-                ? normalizeBursts(
-                      json.map((burst: BurstJSON) => ({
-                          time: burst.time,
-                          count:
-                              typeof burst.count === 'number'
-                                  ? new ConstantValue(burst.count)
-                                  : ValueGeneratorFromJSON(burst.count),
-                          probability: burst.probability,
-                          interval: burst.interval,
-                          cycle: burst.cycle ?? burst.cycleCount,
-                      }))
-                  )
+                ? normalizeBursts(json.flatMap((_, index) => readBurst(json as BurstJSON[], index)))
                 : undefined,
         clone: (value) => (value as BurstParameters[]).map((burst) => ({...burst, count: burst.count.clone()})),
     },
@@ -401,7 +414,7 @@ export function settingsFromJSON(json: ParticleSystemJSONParameters): Partial<Pa
             continue;
         }
         const key = settingJSONKey(setting);
-        const read = readFormatPart(key, () => setting.fromJSON(value));
+        const read = readPart(fields, key, (value) => setting.fromJSON(value));
         if (read !== undefined) {
             parameters[setting.param] = read;
         }

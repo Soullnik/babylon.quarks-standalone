@@ -3,6 +3,7 @@ import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Quaternion} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Z_VEC3} from '../util/MathUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
@@ -119,7 +120,9 @@ export class RotationOverLife implements Behavior {
      * Reads {@link RotationOverLife.toJSON} output; a field the JSON leaves out takes its default.
      */
     static fromJSON(json: RotationOverLifeJSON): Behavior {
-        return new RotationOverLife(ValueGeneratorFromJSON(json.angularVelocity) as FunctionValueGenerator);
+        return new RotationOverLife(
+            readPart(json, 'angularVelocity', ValueGeneratorFromJSON) as FunctionValueGenerator
+        );
     }
 
     frameUpdate(delta: number): void {

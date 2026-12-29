@@ -1,6 +1,7 @@
 import {ColorGeneratorFromJSON, FunctionColorGenerator} from '../functions';
 import type {ColorGeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {tintByStartColor} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
@@ -58,7 +59,7 @@ export class ColorOverLife implements Behavior {
 
     /** Reads {@link ColorOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ColorOverLifeJSON): Behavior {
-        return new ColorOverLife(ColorGeneratorFromJSON(json.color) as FunctionColorGenerator);
+        return new ColorOverLife(readPart(json, 'color', ColorGeneratorFromJSON) as FunctionColorGenerator);
     }
 
     clone(): Behavior {

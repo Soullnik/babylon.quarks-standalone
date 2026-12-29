@@ -1,6 +1,7 @@
 import {FunctionValueGenerator, GeneratorFromJSON, Vector3Function, Vector3Generator} from '../functions';
 import type {ValueGeneratorJSON, Vector3GeneratorJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {scaleStartSize} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
@@ -91,7 +92,7 @@ export class SizeOverLife implements Behavior {
 
     /** Reads {@link SizeOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: SizeOverLifeJSON): Behavior {
-        return new SizeOverLife(GeneratorFromJSON(json.size) as FunctionValueGenerator);
+        return new SizeOverLife(readPart(json, 'size', GeneratorFromJSON) as FunctionValueGenerator);
     }
 
     frameUpdate(delta: number): void {

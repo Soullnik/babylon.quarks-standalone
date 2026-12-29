@@ -2,6 +2,7 @@ import {ColorGeneratorFromJSON, FunctionColorGenerator} from '../functions';
 import type {ColorGeneratorJSON} from '../functions/FunctionJSON';
 import {Vector4} from '../math';
 import {Particle, TrailParticle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 
 /** The JSON of a trail color over length: a {@link ColorOverLength}. */
@@ -89,7 +90,7 @@ export class ColorOverLength implements Behavior {
 
     /** Reads {@link ColorOverLength.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ColorOverLengthJSON): Behavior {
-        return new ColorOverLength(ColorGeneratorFromJSON(json.color) as FunctionColorGenerator);
+        return new ColorOverLength(readPart(json, 'color', ColorGeneratorFromJSON) as FunctionColorGenerator);
     }
 
     clone(): Behavior {

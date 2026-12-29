@@ -22,6 +22,7 @@ import {
     LimitSpeedOverLife,
     loadPlugin,
     ParticleStore,
+    PiecewiseBezier,
     Quaternion,
     RandomBetweenCurves,
     Rotation3DOverLife,
@@ -524,6 +525,41 @@ describe('Unity exporter output', () => {
             (name) => system(name).blendTiles
         );
         expect(blends).toEqual(['FpsBlended', 'LifeStart']);
+    });
+
+    it('writes Cycles as cycles, which files of 1.5.0 and before are read as too', () => {
+        const flipbookOf = (system: ParticleSystem) =>
+            system.behaviors.find((b) => b instanceof FrameOverLife) as FrameOverLife;
+        const {system} = load('flipbooks.json');
+        const flipbook = (name: string) => flipbookOf(system(name));
+        expect(flipbook('LifeStart').cycles).toBe(2);
+        expect(flipbook('LifeCycles').cycles).toBe(3);
+        expect(flipbook('LifeCyclesBetween').cycles).toBe(3);
+        // A random frame is the same in every cycle, and none are read at a frame rate.
+        expect(flipbook('LifeCyclesPicked').cycles).toBe(1);
+        expect(flipbook('FpsBlended').cycles).toBe(1);
+
+        // The same systems, as the exporter of 1.5.0 wrote them: the rounds one after another in the curve.
+        const root = new QuarksLoader(scene, {strict: true}).parse(
+            read('../../../../packages/babylon.quarks/test/fixtures/unity-exporter-1.5.0.FlipbookCycles.json')
+        );
+        roots.push(root);
+        const names: string[] = [];
+        QuarksUtil.runOnAllParticleEmitters(root, (emitter: ParticleEmitter) => {
+            names.push(emitter.name);
+            const before = flipbookOf(emitter.system as ParticleSystem);
+            const today = flipbook(emitter.name);
+            expect(before.cycles).toBe(today.cycles);
+            const curves = [before, today].map(({frame}) =>
+                frame instanceof RandomBetweenCurves ? [frame.curve1, frame.curve2] : [frame as PiecewiseBezier]
+            );
+            curves[0].forEach((curve, i) => {
+                const pieces = curves[1][i].functions;
+                expect(curve.functions.map(([{p}]) => p)).toEqual(pieces.map(([{p}]) => p));
+                curve.functions.forEach(([, start], k) => expect(start).toBeCloseTo(pieces[k][1], 5));
+            });
+        });
+        expect(names).toEqual(['LifeStart', 'LifeCycles', 'LifeCyclesBetween']);
     });
 
     it('references asset files that the export wrote', () => {

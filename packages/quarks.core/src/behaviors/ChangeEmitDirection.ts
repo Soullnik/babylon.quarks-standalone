@@ -4,6 +4,7 @@ import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Quaternion, Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {random} from '../util/random';
 import {Behavior, BehaviorJSON} from './Behavior';
 /** The JSON of a turn of the start direction: a {@link ChangeEmitDirection}. */
@@ -77,7 +78,7 @@ export class ChangeEmitDirection implements Behavior {
      * default.
      */
     static fromJSON(json: ChangeEmitDirectionJSON): Behavior {
-        return new ChangeEmitDirection(ValueGeneratorFromJSON(json.angle) as ValueGenerator);
+        return new ChangeEmitDirection(readPart(json, 'angle', ValueGeneratorFromJSON) as ValueGenerator);
     }
 
     clone(): Behavior {

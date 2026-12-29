@@ -8,6 +8,7 @@ import {
 } from '../functions';
 import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {ArcShape} from './ArcShape';
 import {EmitterMode, EmitterShape, ShapeJSON} from './EmitterUtil';
 import {ShapeTransform} from './ShapeTransform';
@@ -103,7 +104,7 @@ export class EdgeEmitter extends ArcShape implements EmitterShape {
         return new EdgeEmitter({
             radius: json.radius,
             mode: json.mode,
-            speed: json.speed ? ValueGeneratorFromJSON(json.speed) : undefined,
+            speed: json.speed ? readPart(json, 'speed', ValueGeneratorFromJSON) : undefined,
             spread: json.spread,
             transform: ShapeTransform.fromJSON(json.transform),
         });

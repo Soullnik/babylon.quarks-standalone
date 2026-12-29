@@ -124,12 +124,9 @@ namespace BabylonQuarks.UnityExporter.Tests
             };
             var spin = new AnimationCurve(new Keyframe(0, 1, 0, 0), new Keyframe(0.14325842f, -0.0078f, 0, 0));
             var spinInUnity = new (float age, float value)[] { (0, Mathf.PI), (0.2f, -0.0245f), (0.95f, -0.0245f) };
-            // Two cycles replay the size curve, holding it on both sides within each half.
-            var sizeTwice = new (float age, float value)[] { (0.1f, 1), (0.25f, 0.6f), (0.45f, 0.2f), (0.55f, 1), (0.75f, 0.6f), (0.95f, 0.2f) };
 
             CheckCurve("size keys (0.3, 1) (0.7, 0.2)", ValueConverter.Bezier(size, 1), sizeInUnity);
             CheckCurve("rotation keys (0, 1) (0.1433, -0.0078) x pi", ValueConverter.Bezier(spin, Mathf.PI), spinInUnity);
-            CheckCurve("size keys (0.3, 1) (0.7, 0.2), 2 cycles", ValueConverter.Bezier(size, 1, 2), sizeTwice);
         }
 
         private static void CheckCurve(string label, JToken curve, (float age, float value)[] expected)

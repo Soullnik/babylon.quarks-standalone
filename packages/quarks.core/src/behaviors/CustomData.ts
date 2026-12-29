@@ -5,6 +5,7 @@ import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '..
 import {Vector4} from '../math';
 import {Particle} from '../Particle';
 import {ParticleStore} from '../ParticleStore';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -94,7 +95,7 @@ function streamFromJSON(json: CustomDataStreamJSON | undefined): CustomDataStrea
         if (typeof value === 'number') {
             stream[c] = new ConstantValue(value);
         } else if (value !== undefined && value !== null) {
-            stream[c] = ValueGeneratorFromJSON(value);
+            stream[c] = readPart(json, c, () => ValueGeneratorFromJSON(value));
         }
     }
     return stream;
@@ -277,7 +278,10 @@ export class CustomData implements Behavior {
      * stream or component the JSON leaves out is not filled.
      */
     static fromJSON(json: CustomDataJSON): Behavior {
-        return new CustomData({custom1: streamFromJSON(json.custom1), custom2: streamFromJSON(json.custom2)});
+        return new CustomData({
+            custom1: readPart(json, 'custom1', streamFromJSON),
+            custom2: readPart(json, 'custom2', streamFromJSON),
+        });
     }
 
     clone(): Behavior {

@@ -6,7 +6,7 @@ import type {Vector3Like} from '../Like';
 import {Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
 import {Particle} from '../Particle';
-import {readVector3} from '../util/JSONUtil';
+import {readPart, readVector3} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 
@@ -162,9 +162,11 @@ export class ApplyForce implements Behavior {
 
     /** Reads {@link ApplyForce.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ApplyForceJSON): Behavior {
+        // Files from before `magnitude` call it `force`.
+        const magnitude = !json.magnitude && json.force ? 'force' : 'magnitude';
         return new ApplyForce(
             readVector3(json.direction, new Vector3(0, 0, 0)),
-            ValueGeneratorFromJSON(json.magnitude ?? json.force) as ValueGenerator,
+            readPart(json, magnitude, ValueGeneratorFromJSON) as ValueGenerator,
             readBehaviorSpace(json.space, 'world'),
             json.scaleWithEmitter !== false
         );

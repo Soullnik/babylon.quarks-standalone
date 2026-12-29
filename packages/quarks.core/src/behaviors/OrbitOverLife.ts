@@ -6,6 +6,7 @@ import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {addAnimatedVelocity} from './animatedVelocity';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
@@ -197,7 +198,7 @@ export class OrbitOverLife implements Behavior {
     /** Reads {@link OrbitOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: OrbitOverLifeJSON): Behavior {
         return new OrbitOverLife(
-            ValueGeneratorFromJSON(json.orbitSpeed) as FunctionValueGenerator,
+            readPart(json, 'orbitSpeed', ValueGeneratorFromJSON) as FunctionValueGenerator,
             json.axis ? new Vector3(json.axis[0], json.axis[1], json.axis[2]) : undefined,
             readBehaviorSpace(json.space, 'local')
         );

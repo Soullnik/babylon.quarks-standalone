@@ -6,6 +6,7 @@ import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {addAnimatedVelocity} from './animatedVelocity';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace} from './EmitterFrame';
@@ -287,17 +288,17 @@ export class VelocityOverLife implements Behavior {
      * Reads {@link VelocityOverLife.toJSON} output; a field the JSON leaves out takes its default.
      */
     static fromJSON(json: VelocityOverLifeJSON): Behavior {
-        const readValue = (field: ValueGeneratorJSON | undefined) =>
-            field ? (ValueGeneratorFromJSON(field) as FunctionValueGenerator) : new ConstantValue(0);
+        const readValue = (key: 'linearX' | 'linearY' | 'linearZ' | 'orbitalX' | 'orbitalY' | 'orbitalZ' | 'radial') =>
+            json[key] ? (readPart(json, key, ValueGeneratorFromJSON) as FunctionValueGenerator) : new ConstantValue(0);
         return new VelocityOverLife(
-            readValue(json.linearX),
-            readValue(json.linearY),
-            readValue(json.linearZ),
-            readValue(json.orbitalX),
-            readValue(json.orbitalY),
-            readValue(json.orbitalZ),
+            readValue('linearX'),
+            readValue('linearY'),
+            readValue('linearZ'),
+            readValue('orbitalX'),
+            readValue('orbitalY'),
+            readValue('orbitalZ'),
             json.space === 'world' ? 'world' : 'local',
-            readValue(json.radial),
+            readValue('radial'),
             Array.isArray(json.orbitalOffset)
                 ? new Vector3(json.orbitalOffset[0] ?? 0, json.orbitalOffset[1] ?? 0, json.orbitalOffset[2] ?? 0)
                 : new Vector3()

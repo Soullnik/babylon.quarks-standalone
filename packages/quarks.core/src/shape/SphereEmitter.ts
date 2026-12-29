@@ -8,6 +8,7 @@ import {
 } from '../functions';
 import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
 import {ArcShape} from './ArcShape';
@@ -143,7 +144,7 @@ export class SphereEmitter extends ArcShape implements EmitterShape {
             arc: json.arc,
             thickness: json.thickness,
             mode: json.mode,
-            speed: json.speed ? ValueGeneratorFromJSON(json.speed) : undefined,
+            speed: json.speed ? readPart(json, 'speed', ValueGeneratorFromJSON) : undefined,
             transform: ShapeTransform.fromJSON(json.transform),
             spread: json.spread,
         });
