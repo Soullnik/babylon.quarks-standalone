@@ -6,7 +6,7 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
-## [1.5.0] — 2026-12-28
+## [1.5.0] — 2026-12-29
 
 ### Added
 

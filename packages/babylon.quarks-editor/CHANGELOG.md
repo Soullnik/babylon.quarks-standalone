@@ -7,7 +7,7 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
-## [0.38.0] — 2026-12-28
+## [0.38.0] — 2026-12-29
 
 Released with babylon.quarks 1.5.0.
 
