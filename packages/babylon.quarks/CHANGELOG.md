@@ -6,6 +6,16 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A flipbook exported from Unity with Cycles above 1 no longer flashes a frame from the middle of the
+  sheet** where one round ends and the next begins. The exporter wrote the rounds one after another in
+  the frame curve, and a curve is read from a table of samples, so it passed through the frames in
+  between on its way back to the first. A `FrameOverLife` in a file whose `frame` curve repeats the same
+  round, each started by a jump, is now read as that round and `cycles`, so files exported before need no
+  new export. Away from there the frames differ by about a tenth of one at most. After loading, `frame`
+  holds one round and `cycles` counts them, and the effect saves so; a curve set in code stays as it is.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

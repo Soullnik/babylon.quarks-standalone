@@ -4,6 +4,12 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Texture Sheet Animation's Cycles are written as `cycles` of `FrameOverLife`, with one round of Frame
+  over Time, instead of as that many rounds in the curve, whose jumps back flashed a frame from the
+  middle of the sheet. babylon.quarks has read `cycles` since 0.25.0.
+
 ## [1.5.0] — 2026-12-29
 
 ### Changed
