@@ -9,7 +9,8 @@
  * "Open in editor" there and in the viewer: the editor's page has to come up with every system.
  *
  * Serve the examples first (`npm run dev -w examples`, or `npm run preview -w examples` after
- * `npm run build:examples`), then `npm run check:demos`.
+ * `npm run build:examples`), then `npm run check:demos`. CI opens the built site, and so should a check
+ * before a release: which modules share a file, and run with one another, is up to the bundler.
  *
  *   EXAMPLES_PORT   port the examples are served on (default 3010)
  *   CHROMIUM_PATH   a Chromium to use instead of Playwright's own, or `CHROMIUM_CHANNEL`

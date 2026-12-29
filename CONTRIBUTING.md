@@ -261,7 +261,8 @@ visibly.
      `babylon.quarks@next` while the release is a prerelease and on `^<major>.0.0` once it is
      not.
 3. Check WebGPU on real hardware: `npm run check:demos -- --webgpu` on a machine with a GPU
-   (headless software adapters cannot run it), as STABILITY.md promises.
+   (headless software adapters cannot run it), as STABILITY.md promises. Open the built site for it,
+   as CI does, not the dev server: what goes wrong in the bundle shows only there.
 4. Verify the tarballs: `npm run check:pack` (validates both `babylon.quarks` and
    `babylon.quarks-editor`).
 5. Publish a GitHub release — the `publish.yml` workflow publishes both `babylon.quarks` and

@@ -1,5 +1,8 @@
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {type ParticleSystem, serializeEffect, SURFACE_LAYERS, type SurfaceLayerName} from 'babylon.quarks';
+// The one module, not the editor's package: the bundler keeps most of that in the file of the editor's
+// page, which starts the editor wherever it is loaded, and these pages have no place for one.
+import {ensurePortableTextureUrl} from '../../../packages/babylon.quarks-editor/src/core/textureExport';
 import type {DemoContext} from '../types';
 import {effectRoots} from './host';
 
@@ -55,7 +58,6 @@ function texturesOf(system: ParticleSystem): Texture[] {
 
 /** Leaves for the editor's page with the effect `ctx` runs, every root of it, under `name`. */
 export async function openInEditor(ctx: DemoContext, name: string): Promise<void> {
-    const {ensurePortableTextureUrl} = await import('babylon.quarks-editor');
     // Some demos draw a texture in code or take one straight off a loaded GLB's material: neither
     // has a url the editor's page could load, so its pixels go along as a data URI.
     for (const texture of new Set(ctx.systems.flatMap(texturesOf))) {
