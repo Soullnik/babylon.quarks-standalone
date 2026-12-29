@@ -174,6 +174,14 @@ describe('FrameOverLife', () => {
         const behavior = new FrameOverLife(ramp());
         behavior.frameAt = () => 7;
         expect(played(behavior)).toEqual([7, 7, 0]);
+        /** One particle is a pass of one, so `updateAll` cannot go through `update` in turn. */
+        class Passes extends Whole {
+            update(p: SpriteParticle, delta: number): void {
+                this.updateAll([p], 1, delta);
+            }
+        }
+        expect(played(new Passes(ramp()))).toEqual([100, 102, 0]);
+        expect(played(new Passes(ramp(), {frameCount: 2, clampBlending: true}))).toEqual([100, 101, 0]);
     });
 
     it('round-trips its options through JSON and clone', () => {

@@ -233,7 +233,7 @@ export class FrameOverLife implements Behavior {
                 continue;
             }
             if (overridden) {
-                this.update(particle, delta);
+                particle.uvTile = this.frameAt(particle, stepEndAge(particle, delta), stepEndLife(particle, delta));
             } else if (clamps) {
                 particle.uvTile = this.clampedFrameAt(particle, stepEndLife(particle, delta), frames, fades);
             } else {

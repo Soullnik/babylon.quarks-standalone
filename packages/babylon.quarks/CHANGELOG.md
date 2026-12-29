@@ -30,7 +30,8 @@ and the package's version moves in lockstep with `quarks.core`.
     hold. The Unity exporter does not write it.
   - The Flipbooks demo shows it under "The last frame".
 - `IParticleSystem.uTileCount` and `vTileCount`, optional: how the system's flipbook sheet is cut, for
-  a behavior that goes by how many frames there are.
+  a behavior that goes by how many frames there are. `FrameOverLife` takes the system in `initialize`
+  and `frameUpdate`; a subclass that overrides them passes it on, for `clampBlending` to know the sheet.
 
 ### Fixed
 

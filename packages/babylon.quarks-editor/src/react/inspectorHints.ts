@@ -122,7 +122,7 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Start tile': 'Atlas cell index where playback begins (0 = top-left).',
     'Animate frames': 'Enables frame-over-lifetime curve to cycle through atlas tiles.',
     'Clamp blending':
-        'In Lifetime mode, holds the last frame at the end of the life instead of blending it into the first. Raise the curve’s end to the number of tiles to give that frame its time.',
+        'In Lifetime mode, holds the last frame at the end of the life instead of blending it into the first. Raise the curve’s end to the number of frames that play to give the last one its time.',
     'Time mode':
         'Lifetime samples the curve over each particle’s life; FPS plays frames by age from the curve’s frame.',
     FPS: 'Frames per second in FPS mode.',
