@@ -833,7 +833,7 @@ export class EmitSubParticleSystem implements Behavior {
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
     hasPendingEmission(): boolean;
     // @internal
-    _hold(play: ParticlePlay): void;
+    _hold(plays: ReadonlySet<ParticlePlay>): void;
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
@@ -843,6 +843,7 @@ export class EmitSubParticleSystem implements Behavior {
     mode: SubParticleEmitMode;
     // @internal
     _onlyPlay?: ParticlePlay;
+    // (undocumented)
     particleDied(particle: Particle): void;
     // (undocumented)
     particleSystem: IParticleSystem;
@@ -2628,6 +2629,7 @@ export class SpriteParticle implements Particle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    _told: boolean;
     get uvTile(): number;
     set uvTile(value: number);
     velocity: Vector3;
@@ -2737,6 +2739,7 @@ export class TrailParticle implements Particle {
     previousPosition: Vector3;
     previousVelocity: Vector3;
     rebind(): void;
+    record(replaceHead?: boolean, measureDistance?: boolean): void;
     reset(): void;
     resetHistory(): void;
     protected scalarOffset: number;
@@ -2752,6 +2755,8 @@ export class TrailParticle implements Particle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    _told: boolean;
+    _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
     get uvTile(): number;
     set uvTile(value: number);
