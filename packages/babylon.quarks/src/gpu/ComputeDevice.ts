@@ -153,11 +153,15 @@ class ComputePrograms {
 
     /** Takes the pipeline that goes to `context` for one that can run once `made` resolves. */
     private follow(context: PipelineContext, made: Promise<void>): void {
-        const {pipelines} = this;
+        const {pipelines, device} = this;
         pipelines.set(context, 'compiling');
         made.then(
             () => pipelines.set(context, 'ready'),
-            (error: unknown) => {
+            async (error: unknown) => {
+                if (await Promise.race([device.lost, undefined])) {
+                    // What a device was making goes with it. The one that comes back is asked anew.
+                    return;
+                }
                 pipelines.set(context, 'failed');
                 console.warn('[babylon.quarks] A compute pipeline could not be made:', error);
             }

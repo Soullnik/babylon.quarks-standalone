@@ -373,6 +373,29 @@ describe('a compute kernel', () => {
             expect(engine.gpu.pipelines).toHaveLength(2);
         });
 
+        it('has the device that comes back asked for one that was lost in the making', async () => {
+            const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            const lost = runnable();
+            ahead(lost);
+            await engine.gpu.crash();
+            // Not one the driver cannot make.
+            expect([ahead(lost), lost.poll()]).toEqual(['compiling', 'ready']);
+            restoreContext(engine);
+            engine.gpu.finishCompiles();
+            const kernel = runnable();
+            expect(ahead(kernel)).toBe('compiling');
+            await engine.gpu.finishPipelines();
+            expect(ahead(kernel)).toBe('ready');
+            expect(engine.gpu.pipelines).toHaveLength(2);
+            expect(warnings).not.toHaveBeenCalled();
+            // One that the new device cannot make is.
+            const other = device.createKernel('other', DOUBLE + '\n', DOUBLE_BINDINGS);
+            ahead(other);
+            await engine.gpu.finishPipelines(new Error('too many registers'));
+            expect(ahead(other)).toBe('failed');
+            warnings.mockRestore();
+        });
+
         it('is as ready as compiled where the pipeline cannot be reached', () => {
             const kernel = runnable();
             kernel.poll();

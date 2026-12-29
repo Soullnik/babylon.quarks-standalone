@@ -52,13 +52,8 @@ export class FakeComputeEngine extends NullEngine {
     readonly gpu: FakeGpu;
     /** As `WebGPUEngine.currentLimits`; WebGPU's defaults unless given. */
     readonly currentLimits: FakeLimits;
-    /** As `WebGPUEngine._device`: the little of it the library uses. */
-    readonly _device = {
-        createComputePipelineAsync: (pipeline: {layout: string; compute: FakeStage}): Promise<object> =>
-            this.gpu.makePipeline(pipeline),
-        pushErrorScope: (filter: string): void => void this.gpu.errorScopes.push({filter, error: null}),
-        popErrorScope: (): Promise<Error | null> => Promise.resolve(this.gpu.errorScopes.pop()!.error),
-    };
+    /** As `WebGPUEngine._device`: another one once a lost device is back. */
+    _device = new FakeDevice(this);
 
     constructor(limits: Partial<FakeLimits> = {}) {
         super();
@@ -141,6 +136,7 @@ export class FakeComputeEngine extends NullEngine {
     protected override _rebuildBuffers(): void {
         super._rebuildBuffers();
         this.gpu.lose();
+        this._device = new FakeDevice(this);
         for (const buffer of this._storageBuffers) {
             buffer._rebuild();
         }
@@ -149,6 +145,32 @@ export class FakeComputeEngine extends NullEngine {
     override dispose(): void {
         super.dispose();
         this.gpu.closeReads();
+    }
+}
+
+/** The little of a `GPUDevice` the library uses. */
+class FakeDevice {
+    /** Settles in {@link FakeGpu.crash}. */
+    readonly lost: Promise<object>;
+    /** Has `lost` settle. */
+    lose!: () => void;
+
+    constructor(private readonly engine: FakeComputeEngine) {
+        this.lost = new Promise((resolve) => {
+            this.lose = () => resolve({reason: 'unknown'});
+        });
+    }
+
+    createComputePipelineAsync(pipeline: {layout: string; compute: FakeStage}): Promise<object> {
+        return this.engine.gpu.makePipeline(pipeline);
+    }
+
+    pushErrorScope(filter: string): void {
+        this.engine.gpu.errorScopes.push({filter, error: null});
+    }
+
+    popErrorScope(): Promise<Error | null> {
+        return Promise.resolve(this.engine.gpu.errorScopes.pop()!.error);
     }
 }
 
@@ -461,6 +483,12 @@ export class FakeGpu {
             done(error);
         }
         await settled();
+    }
+
+    /** The process behind the device ends: it is known to be lost, then what it was making fails. */
+    async crash(): Promise<void> {
+        this.engine._device.lose();
+        await this.finishPipelines(new Error('A valid external Instance reference no longer exists.'));
     }
 
     // What the engine calls.

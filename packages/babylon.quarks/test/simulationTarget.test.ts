@@ -2661,6 +2661,28 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         warnings.mockRestore();
     });
 
+    it('goes on with the device that comes back when it is lost meanwhile', async () => {
+        const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        engine.gpu.holdsPipelines = true;
+        const ps = onGpu();
+        const warm = renderer.warmUp([ps]);
+        await settles(warm);
+        await engine.gpu.crash();
+        expect(await settles(warm)).toBe(false);
+        restoreContext(engine);
+        engine.gpu.finishCompiles();
+        expect(await settles(warm)).toBe(false);
+        await engine.gpu.finishPipelines();
+        await warm;
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+        play(ps);
+        frames(20);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+        expect(engine.gpu.stalls).toBe(0);
+        expect(warnings).not.toHaveBeenCalled();
+        warnings.mockRestore();
+    });
+
     it('has the copies of a burst on the CPU from their first frame when a pipeline failed', async () => {
         const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
         engine.gpu.holdsPipelines = true;
