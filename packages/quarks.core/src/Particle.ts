@@ -778,6 +778,8 @@ export class TrailParticle implements Particle {
     historyHead = 0;
     /** Number of valid samples currently held. */
     historyCount = 0;
+    /** Whether the particle had died by the end of the last step, and only its trail is left. @internal */
+    _fading = false;
 
     /**
      * @param store - Column storage to bind to. A private single-row store is
@@ -1048,6 +1050,7 @@ export class TrailParticle implements Particle {
         resetBirth(this.memory);
         this.headWidthScale = 1;
         this.headColorScale.fill(1);
+        this._fading = false;
         this.resetHistory();
     }
 

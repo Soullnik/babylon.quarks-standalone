@@ -73,6 +73,44 @@ describe('EmitSubParticleSystem', () => {
         ]);
     });
 
+    test('emits for a death told of unless update has, each time anew for the object of the parent', () => {
+        const {behavior, particle, translations} = setup(SubParticleEmitMode.Death);
+        const delta = 1 / 60;
+        for (const [x, age] of [
+            [1, 0.99],
+            [2, 0.5],
+            [3, 0.99],
+        ]) {
+            particle.position.set(x, 0, 0);
+            particle.age = age;
+            behavior.update(particle, delta);
+            // What ends it by its middle comes after this behavior.
+            particle.age = 1;
+            behavior.particleDied(particle);
+        }
+        behavior.frameUpdate(delta);
+        expect(translations.map(([x]) => x)).toEqual([1, 2, 3]);
+    });
+
+    test('forgets by the next step a death that did not come', () => {
+        const {behavior, particle, translations} = setup(SubParticleEmitMode.Death);
+        particle.age = 0.99;
+        behavior.update(particle, 1 / 60);
+        particle.life = 2;
+        behavior.frameUpdate(1 / 60);
+        behavior.particleDied(particle);
+        behavior.frameUpdate(1 / 60);
+        expect(translations).toHaveLength(3);
+    });
+
+    test.each([SubParticleEmitMode.Birth, SubParticleEmitMode.Frame])('in mode %s has no use for a death', (mode) => {
+        const {behavior, particle} = setup(mode);
+        behavior.particleDied(particle);
+        expect(behavior.hasPendingEmission()).toBe(false);
+        behavior.frameUpdate(1 / 60);
+        expect(behavior['subEmissions']).toHaveLength(0);
+    });
+
     test('emits nothing into a disposed target', () => {
         const {behavior, particle, translations} = setup(SubParticleEmitMode.Frame, true);
         behavior.update(particle, 1 / 60);

@@ -183,6 +183,7 @@ export interface Behavior {
     followEmitter?(): boolean;
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    particleDied?(particle: Particle): void;
     reset(): void;
     toJSON(): BehaviorJSON;
     type: string;
@@ -835,6 +836,7 @@ export class EmitSubParticleSystem implements Behavior {
     mode: SubParticleEmitMode;
     // @internal
     _onlyPlay?: ParticlePlay;
+    particleDied(particle: Particle): void;
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
@@ -2694,6 +2696,7 @@ export class TrailParticle implements Particle {
     ensureBaseColorHistory(): void;
     ensureHistoryCapacity(capacity: number): void;
     ensureSideHistory(): void;
+    _fading: boolean;
     getHistoryIndex(i: number): number;
     readonly headColorScale: Float32Array<ArrayBuffer>;
     headWidthScale: number;

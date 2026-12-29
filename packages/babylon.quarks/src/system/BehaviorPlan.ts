@@ -53,6 +53,8 @@ export class BehaviorPlan {
     animatesVelocity = true;
     /** Whether any behavior in the plan turns the particles, or may. */
     private turns = true;
+    /** The behaviors in the plan that want to know which particles die, see `Behavior.particleDied`. */
+    toldOfDeaths: ReadonlyArray<Behavior> = [];
 
     /** The behaviors the plan was made for: another array once a step has found the list changed. */
     get behaviors(): ReadonlyArray<Behavior> | undefined {
@@ -92,6 +94,7 @@ export class BehaviorPlan {
         }
         this.plan = behaviors.slice();
         this.fusionSteps = planBehaviorFusion(behaviors);
+        this.toldOfDeaths = behaviors.filter((behavior) => behavior.particleDied !== undefined);
         let changesSize = false;
         let changesColor = false;
         let animatesVelocity = false;

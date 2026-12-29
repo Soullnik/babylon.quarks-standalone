@@ -180,6 +180,33 @@ function runStep(
 }
 
 /**
+ * Tells `behaviors` (each has a `particleDied`) of the particles among the first `count` that die in
+ * the step of `delta` seconds: once all behaviors have run, and before the motion that would take
+ * a particle on from where it ended.
+ */
+export function tellDeaths(
+    behaviors: ReadonlyArray<Behavior>,
+    particles: Particle[],
+    count: number,
+    delta: number,
+    store: ParticleStore
+): void {
+    for (let i = 0; i < count; i++) {
+        // Read anew each time: a behavior told may emit into the system, whose store then grows.
+        const {scalars} = store;
+        const scalar = i * ParticleStore.SCALAR_STRIDE;
+        const dies = scalars[scalar + ParticleStore.AGE] + delta >= scalars[scalar + ParticleStore.LIFE];
+        const particle = particles[i];
+        if (!dies || (particle as Partial<TrailParticle>)._fading === true) {
+            continue;
+        }
+        for (let j = 0; j < behaviors.length; j++) {
+            behaviors[j].particleDied!(particle);
+        }
+    }
+}
+
+/**
  * Moves a dead particle's slot and row to the end of the live range, so slot k always owns
  * row k and the live particles stay one contiguous range the renderer copies as is. Returns
  * the particle that died.
@@ -328,7 +355,9 @@ export function integrateSprites(
         // paused, or at a loop range of no length, held a hair past 0 so Birth fires only once.
         const hold = ring === undefined ? Infinity : pause ? life : holdAge(ring, life);
         const frozen = age >= hold;
-        const step = frozen ? 0 : delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
+        // One that a behavior has ended goes no further either.
+        const still = frozen || (ring === undefined && age >= life);
+        const step = still ? 0 : delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
         const vx = velocities[offset];
         const vy = velocities[offset + 1];
         const vz = velocities[offset + 2];
@@ -530,6 +559,7 @@ export function recordTrailHistory(
         const trail = particles[i] as TrailParticle;
         // A particle at the end of its life is dead: it records nothing more and its trail fades.
         const alive = trail.age < trail.life;
+        trail._fading = !alive;
         if (dieWithParticle && !alive) {
             trail.resetHistory();
             continue;

@@ -59,7 +59,9 @@ export interface BehaviorJSON {
  *    after every behavior has run. Over-life curves are read at the age the
  *    step ends at, `stepEndAge` (or `stepEndLife` as a fraction of
  *    the life), the age the particle is drawn at, as Unity reads them.
- * 4. {@link reset} when the system restarts, before it emits again: state
+ * 4. {@link particleDied}, for a behavior that has it, once for each particle that dies in the
+ *    step, after every behavior has run.
+ * 5. {@link reset} when the system restarts, before it emits again: state
  *    accumulated across steps goes back to how it was before the first one.
  *
  * Randomness is drawn through `random()` from `quarks.core`'s `util/random`,
@@ -114,6 +116,18 @@ export interface Behavior {
      * particles are updated as if the emitter was where `frameUpdate` found it.
      */
     followEmitter?(): boolean;
+    /**
+     * Optional. Called once for a particle that dies, in the step it does: after every behavior has
+     * updated the particles and before they move, so it is where it died. Either its age reaches
+     * its life by the end of the step, or something ended it early: a behavior, as a collision with
+     * `lifetimeLoss` does, or code that set its `age` or `life`. In the latter case {@link update}
+     * may not have been called for it in this step.
+     *
+     * The particle's object goes to the next one born: copy what is needed of it. Particles that a
+     * ring buffer holds or loops do not die, and one that is removed, by a `clear()` or a restart
+     * say, has not died. A trail's particle dies before its trail has faded. Not every host calls it.
+     */
+    particleDied?(particle: Particle): void;
     /** The behavior's settings as plain data, with its `type`; see the interface's description. */
     toJSON(): BehaviorJSON;
     /** A copy with the same settings that shares nothing mutable with this one. */

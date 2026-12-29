@@ -55,8 +55,13 @@ The hooks:
     once instead of calling `update` for each particle. It covers `particles[0..count)`, it must
     skip dead particles in that range (`age >= life`), and it must give the same result as
     `update`. If a subclass overrides `update` but not `updateAll`, its `update` is called.
-- After every behavior has run, the system ages the particles and moves them by their velocity.
-  So a behavior that changes `velocity` moves the particle in the same step.
+- **`particleDied(particle)`** is optional. After every behavior has run, the system calls it for
+  each particle that dies in this step: of age, or ended early by a collision's `lifetimeLoss`, by
+  a behavior or by code that set its `age` or `life`. The particle is where it died. Its object goes
+  to the next particle born, so copy what you need of it. A particle in a ring buffer does not die,
+  nor does one that `clear()` or a restart removes.
+- Then the system ages the particles and moves them by their velocity. So a behavior that changes
+  `velocity` moves the particle in the same step.
 - **`reset()`** runs when the system restarts.
 - **`clone()`** must return an independent copy, so that one effect can be pooled and instanced.
 

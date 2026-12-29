@@ -13,7 +13,10 @@ const BASIS_EPSILON = 1e-6;
 
 /** When a sub emitter emits for a parent particle (Unity's sub emitter trigger). */
 export enum SubParticleEmitMode {
-    /** Once, when the parent particle dies. */
+    /**
+     * Once, when the parent particle dies: of age, or ended early by a collision's `lifetimeLoss`,
+     * another behavior or code.
+     */
     Death,
     /**
      * From the parent particle's birth until it dies, as Unity's Birth trigger: the sub system's own
@@ -103,6 +106,8 @@ export class EmitSubParticleSystem implements Behavior {
     _onlyPlay?: ParticlePlay;
     /** The frames of the emissions {@link endCarried} ends the particles of. */
     private readonly endingFrames = new Set<Matrix4>();
+    /** The particles whose death this step's {@link update} saw coming and has emitted for. */
+    private readonly foreseen = new Set<Particle>();
 
     /**
      * @param particleSystem - The system this behavior belongs to (the parent).
@@ -159,14 +164,22 @@ export class EmitSubParticleSystem implements Behavior {
         // A ring buffer's particles are held or looped at the end of their life, not killed.
         const dying = particle.age + delta >= particle.life && !this.particleSystem.ringBufferActive;
         if (this.mode === SubParticleEmitMode.Frame) {
-            this.emit(particle, delta);
+            this.emit(particle);
         } else if (this.mode === SubParticleEmitMode.Birth && particle.age === 0) {
-            this.emit(particle, delta);
+            this.emit(particle);
         } else if (this.mode === SubParticleEmitMode.Death && dying) {
-            this.emit(particle, delta);
+            this.foreseen.add(particle);
+            this.emit(particle);
         }
         if (dying && this.dieWithParent && this.mode !== SubParticleEmitMode.Death) {
             this.endEmissionsOf(particle);
+        }
+    }
+
+    /** Emits for a particle ended in a way {@link update} did not see coming, or was not called to see. */
+    particleDied(particle: Particle): void {
+        if (this.mode === SubParticleEmitMode.Death && !this.foreseen.delete(particle)) {
+            this.emit(particle);
         }
     }
 
@@ -227,7 +240,7 @@ export class EmitSubParticleSystem implements Behavior {
         return system?.isDisposed ? undefined : system;
     }
 
-    private emit(particle: Particle, delta: number) {
+    private emit(particle: Particle) {
         if (!this.target) return;
         if (random() > this.emitProbability) {
             return;
@@ -282,10 +295,13 @@ export class EmitSubParticleSystem implements Behavior {
         const e = state.matrix.elements;
         (state.previousWorldPos ??= new Vector3()).set(e[12], e[13], e[14]);
         this.subEmissions.push(state);
-        //(this.subParticleSystem.system as ParticleSystem).emit(delta, particle.emissionState, m);
     }
 
     frameUpdate(delta: number): void {
+        if (this.foreseen.size > 0) {
+            // Something gave these more life after all, or the host does not tell of deaths.
+            this.foreseen.clear();
+        }
         const target = this.target;
         if (!target) {
             this.clearEmissions();

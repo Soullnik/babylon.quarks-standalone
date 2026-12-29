@@ -81,6 +81,9 @@ and the package's version moves in lockstep with `quarks.core`.
 - **`Behavior.frameUpdate` is passed the system** it runs in, as an optional second argument, the
   one `initialize` gets. A custom behavior that converts between the emitter's space and the world
   can take it from there; one that declares `frameUpdate(delta)` works as before.
+- **`Behavior.particleDied`**, optional, for a custom behavior that acts when a particle dies, of age
+  or ended early. It is called in the step the particle dies, where it died; for a trail, before the
+  trail has faded.
 - **`ArcShape`**, the base of the shapes that start particles along an arc (circle, cone, donut, edge,
   hemisphere, rectangle, sphere), for a custom one like them. `EmissionState.shapeProgress` and the
   optional `EmitterShape.advance` let a shape that goes through its points in order start each play
@@ -180,6 +183,13 @@ and the package's version moves in lockstep with `quarks.core`.
   - in a world-space system the planes of `ApplyCollision` stood as if the emitter were at the
     world's origin, unturned;
   - `InheritVelocity` in its `'current'` mode did nothing.
+- **A Death sub emitter fires for a particle that a collision ended.** A drop with an
+  `ApplyCollision` that takes its `lifetimeLoss` never splashed, nor did a Death sub emitter fire
+  for a particle that a behavior of your own or code ended by its `age` or `life`: only a death of
+  old age counted. Each particle now fires it once, whatever it dies of. A collision with planes
+  ends the particle where it touches the plane, which is where the splash starts and what
+  `particleDied` reports.
+  - **Breaking for a look:** effects that have both start to show the emission they ask for.
 - **An application that esbuild splits into lazily loaded parts can import the library.** Where two or
   more such parts use it, the import failed with "Cannot read properties of undefined (reading
   'includes')": esbuild may run the library before a shader of Babylon's that it read as it loaded.

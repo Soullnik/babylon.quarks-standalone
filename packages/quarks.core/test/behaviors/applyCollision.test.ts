@@ -136,6 +136,49 @@ describe('ApplyCollision planes', () => {
         expect(particle.velocity.y).toBeCloseTo(2, 6);
     });
 
+    describe('ends a particle where it touches the plane', () => {
+        const DELTA = 0.1;
+        /** A particle of radius 0.5 at height `y` that moves by (0.1, -0.4) a step, after one step of the behavior. */
+        function hit(y: number, options: object, age = 1): SpriteParticle {
+            const particle = falling(y);
+            particle.age = age;
+            const behavior = new ApplyCollision(undefined, 0.5, {
+                planes: [{position: {x: 0, y: 0, z: 0}, normal: {x: 0, y: 1, z: 0}}],
+                ...options,
+            });
+            behavior.update(particle, DELTA);
+            return particle;
+        }
+
+        it.each([
+            ['with all its life lost', {lifetimeLoss: 1}, 1],
+            ['with the rest of it lost', {lifetimeLoss: 0.5}, 1],
+            ['with less than a step of it left', {lifetimeLoss: 0.5}, 0.95],
+        ])('%s', (_name, options, age) => {
+            // Half way from 0.7 to 0.3.
+            const {position} = hit(0.7, options, age);
+            expect(position.x).toBeCloseTo(0.05, 6);
+            expect(position.y).toBeCloseTo(0.5, 6);
+        });
+
+        it('or is put on, from behind it', () => {
+            expect(hit(0.2, {lifetimeLoss: 1}).position.toArray()).toEqual([0, 0.5, 0]);
+        });
+
+        it('but one with life left goes on from where it is', () => {
+            expect(hit(0.75, {lifetimeLoss: 0.4}).position.toArray()).toEqual([0, 0.75, 0]);
+            // It dies of age in this step, not of the hit.
+            expect(hit(0.75, {}, 1.95).position.toArray()).toEqual([0, 0.75, 0]);
+        });
+
+        it('and meets no plane after that', () => {
+            const wall = {position: {x: 0, y: 0, z: 0}, normal: {x: -1, y: 0, z: 0}};
+            const floor = {position: {x: 0, y: 0, z: 0}, normal: {x: 0, y: 1, z: 0}};
+            const particle = hit(0.7, {lifetimeLoss: 1, planes: [floor, wall]});
+            expect([particle.age, particle.position.y]).toEqual([3, 0.5]);
+        });
+    });
+
     it('takes the planes with the emitter in a world-space system', () => {
         // The emitter is raised by 2, turned upside down and scaled by 3: its local up is world down.
         const matrix = new Matrix4().compose(

@@ -100,7 +100,9 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
  *
  * A hit turns the velocity into the surface back out of it, keeping {@link bounce} of that part;
  * the velocity along the surface is kept. Then {@link dampen} of the whole speed is lost, and the
- * particle ages by {@link lifetimeLoss} of its lifetime. Applies in every render mode.
+ * particle ages by {@link lifetimeLoss} of its lifetime. One that this ends dies there, where it
+ * touches the plane or where the resolver found it, and its Death sub emitters fire. Applies in
+ * every render mode.
  */
 export class ApplyCollision implements Behavior {
     type = 'ApplyCollision';
@@ -186,8 +188,11 @@ export class ApplyCollision implements Behavior {
         }
     }
 
-    /** Turns the velocity out of the surface with unit normal `normal` and applies the losses of a hit. */
-    private hit(particle: Particle, normal: Vector3): void {
+    /**
+     * Turns the velocity out of the surface with unit normal `normal` and applies the losses of a
+     * hit. Returns whether the lifetime lost leaves the particle none past this step.
+     */
+    private hit(particle: Particle, normal: Vector3, delta: number): boolean {
         const velocity = particle.velocity;
         const into = velocity.dot(normal);
         velocity.addScaledVector(normal, -(1 + this.bounce) * into);
@@ -198,7 +203,9 @@ export class ApplyCollision implements Behavior {
         const loss = clamp01(this.lifetimeLoss);
         if (loss > 0) {
             particle.age += loss * particle.life;
+            return particle.age + delta >= particle.life;
         }
+        return false;
     }
 
     update(particle: Particle, delta: number): void {
@@ -218,11 +225,17 @@ export class ApplyCollision implements Behavior {
                 if (nextDistance >= 0) {
                     continue;
                 }
-                this.hit(particle, normal);
-                // A particle already behind the plane is put back on it.
+                const ends = this.hit(particle, normal, delta);
                 const distance = this.tempV.copy(particle.position).sub(point).dot(normal) - radius;
                 if (distance < 0) {
+                    // A particle already behind the plane is put back on it.
                     particle.position.addScaledVector(normal, -distance);
+                }
+                if (ends) {
+                    if (distance > 0) {
+                        particle.position.lerp(next, distance / (distance - nextDistance));
+                    }
+                    return;
                 }
                 next.copy(particle.position).addScaledVector(particle.velocity, delta * particle.speedModifier);
             }
@@ -233,7 +246,7 @@ export class ApplyCollision implements Behavior {
             // Only a particle moving into the surface bounces, so one still inside after a hit
             // is not turned back in on the next step.
             if (particle.velocity.dot(this.tempV) < 0) {
-                this.hit(particle, this.tempV);
+                this.hit(particle, this.tempV, delta);
             }
         }
     }

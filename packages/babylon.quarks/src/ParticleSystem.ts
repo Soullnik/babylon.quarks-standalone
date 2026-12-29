@@ -72,6 +72,7 @@ import {
     RingBufferStep,
     runBehaviorSteps,
     snapshotPreviousState,
+    tellDeaths,
     type PlayParts,
 } from './system/integrate';
 import {liveAtlas, MaterialOverrides, ParticleMaterialSource, resolveMaterialSettings} from './system/materialResolve';
@@ -2841,6 +2842,7 @@ export class ParticleSystem implements IParticleSystem {
         // was born rather than from whatever the row held before, and so is drawn at the emitter
         // instead of jumping.
         const steps = this.planSteps();
+        const {toldOfDeaths} = this.behaviorPlan;
         const snapshotSize = this.behaviorPlan.changesSize;
         const snapshotColor = this.behaviorPlan.changesColor;
         snapshotPreviousState(
@@ -2857,6 +2859,11 @@ export class ParticleSystem implements IParticleSystem {
         this._runsBehaviors = true;
         try {
             runBehaviorSteps(this, steps, behaviors, particles, particleCount, delta, store, this.gatherPlays());
+            if (toldOfDeaths.length > 0 && !this.ringBufferActive) {
+                // A trail emitted by the behaviors, a sub emitter aimed at this system say, ages from the next step on.
+                const aging = isTrailMode ? Math.min(particleCount, this.particleNum) : this.particleNum;
+                tellDeaths(toldOfDeaths, particles, aging, delta, store);
+            }
         } finally {
             this._runsBehaviors = false;
         }
