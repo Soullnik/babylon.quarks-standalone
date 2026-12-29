@@ -132,6 +132,21 @@ describe('FrameOverLife', () => {
 
     const rounded = (frames: number[]) => frames.map((f) => Math.round(f * 100) / 100);
 
+    it('ends where the life does in a part of a cycle, and on the last frame after whole ones', () => {
+        // A step that takes the particle to the end of its life, where a ring buffer keeps it.
+        const end = (cycles: number) =>
+            rounded(framesOf(new FrameOverLife(upTo(16), {cycles}), [0.99], 1, {delta: 0.02}))[0];
+        expect(end(0.5)).toBe(8);
+        expect(end(2.25)).toBe(4);
+        expect(end(1)).toBe(16);
+        expect(end(3)).toBe(16);
+        // Whole but for rounding: 7.000000000000001.
+        expect(end(0.07 * 100)).toBe(16);
+        // No cycles is one.
+        expect(end(0)).toBe(16);
+        expect(end(-0.5)).toBe(16);
+    });
+
     it('plays at a frame rate by age in seconds, wrapping within the segment', () => {
         const behavior = new FrameOverLife(new ConstantValue(4), {fps: 10, frameCount: 3});
         expect(rounded(framesOf(behavior, [0, 0.1, 0.2, 0.3, 0.4], 10))).toEqual([4, 5, 6, 4, 5]);
@@ -413,13 +428,21 @@ describe('FrameOverLife', () => {
         });
 
         it('holds the frame at the very end of the life, where a ring buffer keeps it', () => {
-            // Out at both ends of a cycle, on frame 17, and cut short in the third.
+            // Out at both ends of a cycle, on frame 17.
             const dips = through([0, 17], [0.5, 5], [1, 17]);
-            const host = {system: sheet(4, 4), delta: 0.02};
-            for (const cycles of [1, 2, 2.3]) {
-                expect(framesOf(held(dips, {cycles}), [0.99], 1, host)).toEqual([15]);
-                expect(framesOf(held(through([0, -1], [1, 17]), {cycles}), [0.99], 1, host)).toEqual([15]);
+            const rises = through([0, -1], [1, 17]);
+            const end = (curve: PiecewiseBezier, cycles: number) =>
+                rounded(framesOf(held(curve, {cycles}), [0.99], 1, {system: sheet(4, 4), delta: 0.02}))[0];
+            for (const cycles of [1, 2]) {
+                expect(end(dips, cycles)).toBe(15);
+                expect(end(rises, cycles)).toBe(15);
             }
+            // The life cuts the third cycle short: among the frames, on the way in from the second
+            // cycle, and past the last frame with no other cycle to come.
+            expect(end(dips, 2.3)).toBe(9.8);
+            expect(end(rises, 2.3)).toBe(4.4);
+            expect(end(dips, 2.05)).toBe(15.8);
+            expect(end(dips, 2.95)).toBe(15);
         });
 
         it('has the shader draw no cell that is not among the frames', () => {

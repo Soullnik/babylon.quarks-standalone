@@ -360,6 +360,7 @@ function frameOverLifeFragment(k: number): Fragment {
             const plain${k} = b${k}.isPlain();
             const fps${k} = b${k}.fps > 0 ? b${k}.fps : 0;
             const cycles${k} = fps${k} === 0 && b${k}.cycles > 0 ? b${k}.cycles : 1;
+            const cycleEnd${k} = b${k}._cycleEnd();
             const starts${k} = b${k}.startFrame !== undefined;
             ${scalarSetup(`st${k}`, `b${k}.startFrame`)}
             const n${k} = b${k}.frameCount > 0 ? b${k}.frameCount : 0;
@@ -374,7 +375,7 @@ function frameOverLifeFragment(k: number): Fragment {
             const joins${k} = held${k} && b${k}._fadesRound() && cycles${k} > 1 && g${k}.type === 'function';`,
         body: `{
             const cycle = cycles${k} === 1 ? 0 : Math.floor(t * cycles${k});
-            const at = cycles${k} === 1 || t >= 1 ? t : t * cycles${k} - cycle;
+            const at = cycles${k} === 1 ? t : t >= 1 ? cycleEnd${k} : t * cycles${k} - cycle;
             ${scalarValue(`g${k}`, 'f', 'at')}
             if (!plain${k}) {
                 let first = 0;

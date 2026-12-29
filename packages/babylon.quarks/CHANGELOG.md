@@ -46,6 +46,9 @@ and the package's version moves in lockstep with `quarks.core`.
     every render mode that blends, on the CPU and on the GPU. It shares its batch with others that do,
     and the rest draw as they did. `warmUp()` compiles its shader with the others.
   - The Flipbooks demo has a row in a loop under "Frame blending".
+- A flipbook whose `cycles` end in a part of one, as `cycles: 0.5`, jumped to the end of its curve in
+  the last instant of the life, and there a particle that `ringBufferMode: 'pauseUntilReplaced'` keeps
+  stayed. It stays on the frame it had come to; after whole cycles that is the last one, as before.
 - A flipbook with a `startFrame` allocated memory for every particle in every frame, and one with a
   row, a frame rate or random frames could, depending on what else was playing. All of
   `FrameOverLife` now runs in the pass that a system's behaviors are compiled into, which allocates

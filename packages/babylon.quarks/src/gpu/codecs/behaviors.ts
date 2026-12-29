@@ -878,7 +878,10 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
         }
     } else {
         const cycles = used & CYCLES ? number(() => behavior.cycles) : '';
-        code.push(`tile = ${frame(used & CYCLES ? `select(fract(t * ${cycles}), 1.0, t >= 1.0)` : 't')};`);
+        if (used & CYCLES) {
+            code.push(`let at = select(fract(t * ${cycles}), ${number(() => behavior._cycleEnd())}, t >= 1.0);`);
+        }
+        code.push(`tile = ${frame(used & CYCLES ? 'at' : 't')};`);
         if (used & STARTS) {
             code.push(`tile += ${offset};`);
         }
@@ -900,9 +903,8 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     let end = ${frame('1.0')} + first;
     let leaves = select(end < first, last < end, past);
     let comes = select(start < first, last < start, past);
-    let turns = t * ${cycles};
-    let cycle = floor(turns);
-    let late = t >= 1.0 || turns - cycle >= 0.5;
+    let cycle = floor(t * ${cycles});
+    let late = at >= 0.5;
     let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles}, leaves && (!comes || late));
     if (joined) {
         tile = min(max(tile, first - 1.0), first + ${played});

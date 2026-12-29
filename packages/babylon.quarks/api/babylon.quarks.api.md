@@ -1319,6 +1319,8 @@ export class FrameOverLife implements Behavior {
     clampBlending: boolean;
     // (undocumented)
     clone(): Behavior;
+    // @internal
+    _cycleEnd(): number;
     cycles: number;
     // @internal
     _fadesRound(system?: IParticleSystem | undefined): boolean;

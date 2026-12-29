@@ -438,23 +438,31 @@ describe('behaviors in the kernels', () => {
         }
     });
 
-    it('hold the last frame for as long as a ring buffer keeps the particle past its life', () => {
-        // Past the frames at both ends of a cycle, of which the life cuts the third short.
+    it('keep the frame the life ended on for as long as a ring buffer keeps the particle past it', () => {
+        const kept = (frame: PiecewiseBezier, options: FrameOverLifeOptions) => {
+            const parameters = {
+                ringBufferMode: 'pauseUntilReplaced' as const,
+                maxParticles: 9,
+                startLife: constant(1),
+                uTileCount: 4,
+                vTileCount: 4,
+                behaviors: [new FrameOverLife(frame, options)],
+            };
+            expectSameAsCpu(parameters, {frames: 75});
+            return new KernelRun(system(parameters)).newborns(1).step(75).dispatch().instance(0).uvTile[0];
+        };
+        // The last frame after whole cycles, and no jump to it from where a part of one ends.
+        expect(kept(line(0, 16), {cycles: 2})).toBe(16);
+        expect(kept(line(0, 16), {cycles: 0.5})).toBeCloseTo(8, 4);
+        // Past the frames at both ends of a cycle.
         const dips = new PiecewiseBezier([
             [new Bezier(17, 13, 9, 5), 0],
             [new Bezier(5, 9, 13, 17), 0.5],
         ]);
-        const parameters = {
-            ringBufferMode: 'pauseUntilReplaced' as const,
-            maxParticles: 9,
-            startLife: constant(1),
-            uTileCount: 4,
-            vTileCount: 4,
-            behaviors: [new FrameOverLife(dips, {cycles: 2.3, clampBlending: true})],
-        };
-        expectSameAsCpu(parameters, {frames: 75});
-        const kernels = new KernelRun(system(parameters)).newborns(1).step(75).dispatch();
-        expect(kernels.instance(0).uvTile[0]).toBe(15);
+        expect(kept(dips, {cycles: 2, clampBlending: true})).toBe(15);
+        expect(kept(dips, {cycles: 2.3, clampBlending: true})).toBeCloseTo(9.8, 4);
+        expect(kept(dips, {cycles: 2.05, clampBlending: true})).toBeCloseTo(15.8, 4);
+        expect(kept(dips, {cycles: 2.95, clampBlending: true})).toBe(15);
     });
 
     it('are written without a word of the hold for a flipbook that does not ask for it', () => {
@@ -468,7 +476,8 @@ describe('behaviors in the kernels', () => {
         expect(written({})).toEqual(['tile = curve(0u, t);']);
         const part = {frameCount: 5, startFrame: constant(4.8), rowLength: 4, row: 2};
         expect(written({cycles: 2, ...part})).toEqual([
-            'tile = curve(0u, select(fract(t * u), 1.0, t >= 1.0));',
+            'let at = select(fract(t * u), u, t >= 1.0);',
+            'tile = curve(0u, at);',
             'tile += u;',
             'tile -= floor(tile / u) * u;',
             'tile = u * u + clamp(tile, 0.0, u - 0.001);',

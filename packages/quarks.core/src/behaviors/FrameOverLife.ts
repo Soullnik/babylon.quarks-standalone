@@ -325,9 +325,8 @@ export class FrameOverLife implements Behavior {
     private frameOverLife(particle: Particle, t: number): number {
         let frame: number;
         if (this.cycles !== 1 && this.cycles > 0) {
-            // The last instant of the life shows the last frame, not the first of a new cycle.
             const ct = t * this.cycles;
-            frame = this.sampleFrame(particle, t >= 1 ? 1 : ct - Math.floor(ct));
+            frame = this.sampleFrame(particle, t >= 1 ? this._cycleEnd() : ct - Math.floor(ct));
         } else {
             frame = this.sampleFrame(particle, t);
         }
@@ -341,6 +340,16 @@ export class FrameOverLife implements Behavior {
     }
 
     /**
+     * How far through its last cycle the life ends. After whole {@link cycles} that is all the way:
+     * the last instant shows the last frame, not the first of a new cycle.
+     * @internal
+     */
+    _cycleEnd(): number {
+        const part = this.cycles % 1;
+        return part > ROUNDING ? part : 1;
+    }
+
+    /**
      * {@link frameAt} with {@link clampBlending}: from the first of the `frames` that play to the
      * last, which `fades` into the first where one cycle joins the next.
      */
@@ -348,7 +357,7 @@ export class FrameOverLife implements Behavior {
         const {rowLength} = this;
         const turns = this.cycles > 0 ? t * this.cycles : t;
         const cycle = Math.floor(turns);
-        const at = t >= 1 ? 1 : turns - cycle;
+        const at = t >= 1 ? this._cycleEnd() : turns - cycle;
         const first = this.offset(particle);
         let frame = this.sampleFrame(particle, at) + first;
         // From a start frame the frames go round to the one before it. In a row without a segment
