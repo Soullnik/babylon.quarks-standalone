@@ -21,7 +21,7 @@ const OWN_UI: {[type: string]: string[]} = {
 const STATE: {[type: string]: string[]} = {
     Noise: ['duration', 'scrollOffset', 'scrollMemory', 'remapTable', 'remapOf'],
     TurbulenceField: ['timeOffset', 'initialOffset', 'generator'],
-    FrameOverLife: ['ends', 'salt', 'tileLoop'],
+    FrameOverLife: ['ends', 'endsOf', 'salt', 'tileLoop'],
     OrbitOverLife: ['rotation'],
     ChangeEmitDirection: ['memory'],
     ApplySequences: ['time', 'index', 'pCount', 'states'],

@@ -871,8 +871,6 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     const frame = scalarCode(program, update, () => behavior.frame);
     const offset = used & STARTS ? scalarCode(program, update, () => behavior.startFrame!)('0.0') : '0.0';
     const frames = number(() => behavior.frameCount);
-    /** `value` brought among the frames of the segment, as `FrameOverLife.wrap`. */
-    const wrap = (value: string) => `max(${value} - floor((${value} + 0.001) / ${frames}) * ${frames}, 0.0)`;
     const loopsAtRate = used & PLAYS && used & COUNTED && used & LOOPS && !(used & RANDOM);
     const code: string[] = [];
     if (used & PLAYS) {
@@ -891,7 +889,9 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             );
         } else {
             if (used & COUNTED) {
-                code.push(used & LOOPS ? `played = ${wrap('played')};` : `played = min(played, ${frames} - 1.0);`);
+                code.push(
+                    used & LOOPS ? `played = wrapFrame(played, ${frames});` : `played = min(played, ${frames} - 1.0);`
+                );
             }
             code.push('tile += played;');
         }
@@ -919,7 +919,7 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             `if (t >= ${stays}.z && t <= ${stays}.w) { tile = max(tile, 0.0); }`
         );
         if (used & STARTS && used & COUNTED) {
-            code.push(`tile = ${wrap('tile')};`);
+            code.push(`tile = wrapFrame(tile, ${frames});`);
         }
     }
     const step = (row: string) => {

@@ -255,10 +255,17 @@ export class FrameOverLife implements Behavior {
     };
 
     /**
-     * The curve that {@link frameAt} has worked out {@link ends} for in the step being taken, null
-     * without one. Undefined before the first step: each frame then goes by the options as they are.
+     * What {@link frameAt} has worked out {@link ends} from in the step being taken, see {@link renewEnds}.
+     * Its `frame` is null without any, and undefined before the first step, when none are kept.
      */
-    private endsOf?: FunctionValueGenerator | ValueGenerator | null;
+    private readonly endsOf = {
+        frame: undefined as FunctionValueGenerator | ValueGenerator | null | undefined,
+        start: 0,
+        cycles: 1,
+        frameCount: 0,
+        rowLength: 0,
+        loop: false,
+    };
 
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
@@ -333,15 +340,40 @@ export class FrameOverLife implements Behavior {
 
     /** The tile for `particle` at `age` seconds, `t` being that age over its life. */
     frameAt(particle: Particle, age: number, t: number): number {
-        // A subclass is asked for each particle, and they have the same but for a curve that it sets.
-        if (this.endsOf !== this._frame) {
-            const inStep = this.endsOf !== undefined;
-            this._ends();
-            if (inStep) {
-                this.endsOf = this._frame;
-            }
+        // At a frame rate it has none.
+        if (!(this.fps > 0)) {
+            this.renewEnds();
         }
         return this.frameWithin(particle, age, t, this.ends);
+    }
+
+    /**
+     * Works {@link ends} out where the options are not those it goes by. A subclass is asked for the
+     * frame of each particle, and they all have the same ends, unless it sets an option for each.
+     */
+    private renewEnds(): void {
+        const {endsOf: of, _frame: frame, startFrame, cycles, frameCount, rowLength, loop} = this;
+        const start = startFrame !== undefined ? peakOf(startFrame) : -Infinity;
+        if (
+            of.frame === frame &&
+            Object.is(of.start, start) &&
+            of.cycles === cycles &&
+            of.frameCount === frameCount &&
+            of.rowLength === rowLength &&
+            of.loop === loop
+        ) {
+            return;
+        }
+        const inStep = of.frame !== undefined;
+        this._ends();
+        if (inStep) {
+            of.frame = frame;
+            of.start = start;
+            of.cycles = cycles;
+            of.frameCount = frameCount;
+            of.rowLength = rowLength;
+            of.loop = loop;
+        }
     }
 
     /**
@@ -437,8 +469,8 @@ export class FrameOverLife implements Behavior {
      */
     _ends(system = this._system): FrameEnds {
         const {ends, startFrame, _frame: frame} = this;
-        if (this.endsOf) {
-            this.endsOf = null;
+        if (this.endsOf.frame) {
+            this.endsOf.frame = null;
         }
         ends.last = ends.lastFrom = ends.firstFrom = Infinity;
         ends.lastTo = ends.firstTo = 1;
@@ -561,9 +593,10 @@ export class FrameOverLife implements Behavior {
      */
     private addJump(drop: number, at: number, frames: number): void {
         const cycles = this.cycles > 0 ? this.cycles : 1;
-        // Where the life begins it comes from no round. Then the last cycle to get there before the life ends.
+        // Where the life begins it comes from no round, and where the life ends it leads to none: from the
+        // first cycle to have one in between to the last.
         const first = at < CURVE_STEP ? 1 : 0;
-        const last = Math.ceil(cycles - at - ROUNDING) - 1;
+        const last = Math.ceil(cycles - at - CURVE_STEP) - 1;
         if (last < first || roundsIn(drop, frames) === 0) {
             return;
         }
@@ -743,11 +776,12 @@ export class FrameOverLife implements Behavior {
     }
 
     /**
-     * `value` brought among the `n` frames from 0 on. One that is short of their end by no more than
-     * rounding is the first again: kept as a float32, it would be the frame after the last.
+     * `value` brought among the `n` frames from 0 on. One that is short of a whole frame by rounding, as
+     * the ages of particles add up to, counts as whole: just below `n`, it would be `n` as a float32.
      */
     private static wrap(value: number, n: number): number {
-        return Math.max(value - Math.floor((value + ROUNDING) / n) * n, 0);
+        const frame = Math.max(value, Math.floor(value + ROUNDING));
+        return Math.max(frame - Math.floor((frame + ROUNDING) / n) * n, 0);
     }
 
     private sampleFrame(particle: Particle, t: number): number {
@@ -761,7 +795,7 @@ export class FrameOverLife implements Behavior {
             this._system = particleSystem;
         }
         this._frame.refreshTable?.();
-        this.endsOf = null;
+        this.endsOf.frame = null;
     }
 
     /** {@link loop} as set, a property that a subclass has put in its place included; undefined while it goes by the mode. */

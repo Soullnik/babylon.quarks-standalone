@@ -560,14 +560,14 @@ describe('behaviors in the kernels', () => {
             'tile = curve(0u, at);',
             'tile += u;',
             ...ends,
-            'tile = max(tile - floor((tile + 0.001) / u) * u, 0.0);',
+            'tile = wrapFrame(tile, u);',
             'tile = u * u + clamp(tile, 0.0, u - 0.001);',
         ]);
         // Where the animation ends says nothing at a frame rate.
         expect(written({fps: 12, frameCount: 5})).toEqual([
             'tile = curve(0u, t);',
             'var played = min(p.age, life) * u + 0.0;',
-            'played = max(played - floor((played + 0.001) / u) * u, 0.0);',
+            'played = wrapFrame(played, u);',
             'tile += played;',
         ]);
     });
@@ -738,6 +738,16 @@ describe('behaviors in the kernels', () => {
                 const tiles = Array.from({length: steps - 1}, () => kernels.step().dispatch().instance(0).uvTile[0]);
                 expect(tiles.filter((tile) => tile < 0 || tile >= 10)).toEqual([]);
             }
+        }
+        // At a frame rate each frame of the part has the steps it is due: at 35 a second, what is the 63rd
+        // of them comes to 62.999996 as a float32.
+        for (const fps of [10, 12, 30, 35]) {
+            const behaviors = [new FrameOverLife(constant(3), {fps, frameCount: 5})];
+            const parameters = {startLife: constant(10), uTileCount: 5, vTileCount: 4, behaviors};
+            const kernels = new KernelRun(system(parameters)).newborns(1);
+            const frames = Array.from({length: 120}, () => Math.floor(kernels.step().dispatch().instance(0).uvTile[0]));
+            const due = frames.map((_, i) => 3 + (Math.floor(((i + 1) * fps) / 60) % 5));
+            expect(frames).toEqual(due);
         }
     });
 

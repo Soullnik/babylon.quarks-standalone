@@ -98,6 +98,12 @@ const LIBRARY = {
     }
     return clamp((value - range.x) / span, 0.0, 1.0);
 }`,
+    // `frame` brought among the `count` frames from 0 on, as `FrameOverLife.wrap`: a GPU may divide a
+    // little off, too.
+    wrapFrame: `fn wrapFrame(frame: f32, count: f32) -> f32 {
+    let played = max(frame, floor(frame + 0.001));
+    return max(played - floor((played + 0.001) / count) * count, 0.0);
+}`,
     // A frame and the step from its cell to the one it fades into, as `FrameOverLife._writeTileSteps`
     // has them: `frames` how many come round from `start` on, and whether the last stays, `row` the
     // length of the row they are counted in, or 0.

@@ -507,6 +507,28 @@ describe('the WGSL library', () => {
         expect(() => library('noise4( noise2( rotate(')).not.toThrow();
     });
 
+    it('brings a frame among those of a part as the CPU does', () => {
+        const module = library('wrapFrame(');
+        const particle = Object.assign(new SpriteParticle(), {life: Infinity});
+        for (const count of [1, 5, 7, 16]) {
+            const behavior = new FrameOverLife(constant(0), {fps: 1, frameCount: count});
+            for (let whole = -2 * count; whole <= 9 * count; whole++) {
+                // On a frame, on the way to the next, and short of it by a rounding or by more.
+                for (const off of [0, 0.5, -1e-5, -0.0009, -0.0011]) {
+                    const frame = Math.fround(whole + off);
+                    const [wrapped] = module.call('wrapFrame', frame, count);
+                    expect(wrapped).toBeCloseTo(behavior.frameAt(particle, frame, 0), 4);
+                    expect(wrapped < count).toBe(true);
+                }
+                // Right between the two it is one or the other, but never one before the first.
+                for (let i = -8; i <= 8; i++) {
+                    const [wrapped] = module.call('wrapFrame', Math.fround(whole - 0.001 + i * 2 ** -19), count);
+                    expect(wrapped >= 0 && wrapped < count).toBe(true);
+                }
+            }
+        }
+    });
+
     it('gives a frame the step to the one it fades into as the CPU does', () => {
         const module = library('stepTile(');
         const sheet = {uTileCount: 4, vTileCount: 4} as IParticleSystem;

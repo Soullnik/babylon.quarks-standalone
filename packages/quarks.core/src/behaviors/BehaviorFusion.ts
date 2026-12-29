@@ -354,9 +354,12 @@ function frameOverLifeFragment(k: number): Fragment {
     /** Statements declaring `r`, the particle's salt; 0 without one, as in `saltOf`. */
     const salt = `let r = salt${k}_col ? mem[row * ms + salt${k}_slot] : -1;
                         ${rollOr(`salt${k}`, 0)}`;
+    /** Statements bringing `frame` among those of the segment, as `FrameOverLife.wrap`. */
+    const wrap = (frame: string) => `{
+                        ${frame} = Math.max(${frame}, Math.floor(${frame} + 0.001));
+                        ${frame} = Math.max(${frame} - Math.floor((${frame} + 0.001) / n${k}) * n${k}, 0);
+                    }`;
     /** Statements keeping `f` to the frames the animation begins and ends on. */
-    /** `value` brought among the frames of the segment, as `FrameOverLife.wrap`. */
-    const wrap = (value: string) => `Math.max(${value} - Math.floor((${value} + 0.001) / n${k}) * n${k}, 0)`;
     const stay = `if (f > last${k} && t >= lastFrom${k} && t <= lastTo${k}) f = last${k};
                 if (f < 0 && t >= firstFrom${k} && t <= firstTo${k}) f = 0;`;
     return {
@@ -395,13 +398,14 @@ function frameOverLifeFragment(k: number): Fragment {
                         const x = Math.sin(Math.floor(played) * 12.9898 + r * 7833.233) * 43758.5453;
                         played = Math.floor(Math.min(x - Math.floor(x), 0.999999) * n${k});
                     } else if (n${k} > 0) {
-                        played = loop${k} ? ${wrap('played')} : Math.min(played, n${k} - 1);
+                        if (loop${k}) ${wrap('played')}
+                        else played = Math.min(played, n${k} - 1);
                     }
                     f += played;
                 } else {
                     f += start;
                     ${stay}
-                    if (starts${k} && n${k} > 0) f = ${wrap('f')};
+                    if (starts${k} && n${k} > 0) ${wrap('f')}
                 }
                 if (length${k} > 0) {
                     let line = line${k};
