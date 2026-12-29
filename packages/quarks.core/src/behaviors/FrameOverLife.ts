@@ -524,6 +524,8 @@ export class FrameOverLife implements Behavior {
      *
      * With `mayDiffer` other code may have set some since: a behavior after this one, or a `frameAt`
      * of a subclass. Which frames such a one belongs to is not known, so it fades into the next cell.
+     * Code can also set those of a paused system, which keeps them: next to the frames that come
+     * round, such a one stays as it is.
      * @internal
      */
     _writeTileSteps(
@@ -537,6 +539,7 @@ export class FrameOverLife implements Behavior {
         const {held, frames} = this._tileLoop(system);
         const {rowLength} = this;
         const atRate = this.fps > 0;
+        const paused = system?.paused === true;
         for (let i = 0, o = at; i < count; i++, o += 2) {
             if (mayDiffer && tiles[o] !== this.frameGiven(particles[i] as Particle)) {
                 tiles[o + 1] = 1;
@@ -568,12 +571,11 @@ export class FrameOverLife implements Behavior {
                 }
             }
             // One past them or before, by a first frame between two cells, a curve or rounding.
-            if (!stays && Math.floor(frame) === end) {
-                frame += first - end;
-                tiles[o] = row + frame;
-            } else if (!stays && frame < first && frame >= first - 1 - ROUNDING) {
+            const past = Math.floor(frame) === end;
+            const before = frame < first && frame >= first - 1 - ROUNDING;
+            if (!stays && (past || before) && !(paused && tiles[o] !== this.frameGiven(particles[i] as Particle))) {
                 // Brought up to the last, it must not round to the one past that.
-                frame = Math.min(frame + end - first, end - ROUNDING);
+                frame = past ? frame + first - end : Math.min(frame + end - first, end - ROUNDING);
                 tiles[o] = row + frame;
             }
             const cell = Math.floor(frame);

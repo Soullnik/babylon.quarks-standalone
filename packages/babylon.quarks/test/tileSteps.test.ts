@@ -174,6 +174,29 @@ describe('a flipbook that comes back to the first frame of a row', () => {
         expect(drawn(renderer, ps)).toEqual([expected]);
     });
 
+    it.each([
+        ['after', 0, 4],
+        ['before', 4, 3],
+    ])('stays at the cell %s those that loop, where code sets it in a paused system', (_name, first, tile) => {
+        const ps = system({behaviors: [flipbook({fps: 10, frameCount: 4}, new ConstantValue(first))]});
+        const renderer = played([ps], 21);
+        expect(drawn(renderer, ps)).toEqual([[first + 3.5, -3]]);
+        ps.pause();
+        ps.particles[0].uvTile = tile;
+        renderer.update(STEP);
+        expect(drawn(renderer, ps)).toEqual([[tile, 1]]);
+    });
+
+    it('is the first again in a paused system, too, from a first frame between two cells', () => {
+        // Cells 2 to 4 loop from 2.5 on, so that 5.33 is what comes after the last of them.
+        const ps = system({behaviors: [flipbook({fps: 10, frameCount: 3}, new ConstantValue(2.5))]});
+        const renderer = played([ps], 17);
+        expect(drawn(renderer, ps)).toEqual([[2.33, 1]]);
+        ps.pause();
+        renderer.update(STEP);
+        expect(drawn(renderer, ps)).toEqual([[2.33, 1]]);
+    });
+
     describe("beside a host's own code", () => {
         /** Moves the frame it finds on by some. */
         class Shift implements Behavior {

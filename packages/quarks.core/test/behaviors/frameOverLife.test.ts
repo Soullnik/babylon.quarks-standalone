@@ -314,7 +314,7 @@ describe('FrameOverLife', () => {
             // Part of a frame is none, and there is always one.
             expect(at(held(upTo(8), {frameCount: 7.5}), [0.5, 0.97])).toEqual([4, 6]);
             expect(at(held(upTo(8), {frameCount: 0.5}), [0.05, 0.97])).toEqual([0, 0]);
-            const random = framesOf(held(upTo(4), {...row, randomRow: true}), new Array(32).fill(0.97), 1);
+            const random = framesOf(held(upTo(4), {...row, randomRow: true}), new Array(128).fill(0.97), 1);
             expect(new Set(random.map((frame) => frame % 4))).toEqual(new Set([3]));
             expect(new Set(random.map((frame) => Math.floor(frame / 4)))).toEqual(new Set([0, 1, 2, 3]));
         });
@@ -720,7 +720,10 @@ describe('FrameOverLife', () => {
             const ages = Array.from({length: 48}, (_, i) => 0.05 + (i % 3) / 10);
             const system = sheet(4, 4);
             const particles = playedBy(behavior, ages, 10, {system});
-            const first = particles.map((p) => Math.floor((behavior.frame as IntervalValue).genValue(p.memory)));
+            // One a rounding below a frame counts as that frame.
+            const first = particles.map((p) =>
+                Math.floor((behavior.frame as IntervalValue).genValue(p.memory) + 0.001)
+            );
             expect(new Set(first).size).toBeGreaterThan(4);
             const tiles = Float32Array.from(particles.flatMap((p) => [p.uvTile, 1]));
             behavior._writeTileSteps(tiles, 0, particles, particles.length, system);
@@ -730,7 +733,7 @@ describe('FrameOverLife', () => {
                 expect(cell).toBeGreaterThanOrEqual(first[i]);
                 expect(cell).toBeLessThan(first[i] + 3);
             });
-            const rows = at(flipbook(upTo(4), {...row, randomRow: true}), new Array(32).fill(0.9));
+            const rows = at(flipbook(upTo(4), {...row, randomRow: true}), new Array(128).fill(0.9));
             expect(new Set(rows.map(([frame]) => Math.floor(frame / 4))).size).toBe(4);
             expect(rows.map(([frame, step]) => [Math.floor(frame) % 4, step])).toEqual(rows.map(() => [3, -3]));
         });
