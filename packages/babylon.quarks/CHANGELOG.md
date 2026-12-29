@@ -140,7 +140,9 @@ and the package's version moves in lockstep with `quarks.core`.
     (`'loopUntilReplaced'`).
   - The last frame is that of the part that plays (`frameCount`), else of the row, else of the sheet.
     The frame itself stops there, `uvTile` staying on its number, so it holds in every render mode, on
-    the CPU and on the GPU. A `ConstantValue`, a random frame and a generator of your own go on as before.
+    the CPU and on the GPU. A `ConstantValue`, a random frame and a generator of your own go on as
+    before, but for a generator that plays a row: it ends on the last frame of that in every cycle, or
+    goes round with `loop: true`.
   - At a frame rate (`fps`) nothing changes: the sheet goes round, and `loop: false` holds its last
     frame. A particle that lives for exactly one round of it needs that, or it ends on the first one.
   - `FrameOverLife.loop` reads false over the life until it is set, where it read true and did nothing.
@@ -199,10 +201,14 @@ and the package's version moves in lockstep with `quarks.core`.
   - **Breaking for a look:** the crossfade out of the last frame changes. Where a row or a part ends on
     its last frame, played once over the life, with `loop: false` at a frame rate or by frames that run
     past the row, that frame now stays whole; what had faded in of the cell after it is gone.
-  - `uvTile` counts the frames as it did. A part of the sheet that a frame rate plays once, not coming
-    round before the particle dies, still fades into the cell after it, blank on many a sheet. So does a
-    curve that ends within the sheet, 4 to 8 say, with no `frameCount` or row to tell that it ends
-    there, and a frame that a custom behavior or a subclass of `FrameOverLife` has set.
+  - Without `blendTiles`, a part of the sheet (`frameCount`) that plays again showed the cell after it for
+    one step where a round met the next: at 10 frames a second in most rounds, over the life when a step
+    fell there. It keeps to its own frames.
+  - `uvTile` counts the frames as it did, but for the end of an animation over the life, where it stays
+    on the last frame as told above. A part of the sheet that a frame rate plays once, not coming round
+    before the particle dies, still fades into the cell after it, blank on many a sheet. So does a curve
+    that ends within the sheet, 4 to 8 say, with no `frameCount` or row to tell that it ends there, and
+    a frame that a custom behavior or a subclass of `FrameOverLife` has set.
   - There is nothing to turn on. A system that blends its cells gives the shader the step from each
     particle's cell to the one it fades into along with its frame, as VFX Graph's `texIndexBlend` does:
     in every render mode that blends, on the CPU and on the GPU. Layers of one sheet go on sharing a

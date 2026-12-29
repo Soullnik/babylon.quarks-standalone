@@ -68,8 +68,10 @@ Released with babylon.quarks 1.5.0.
 - The hint of **Render order** says what it does: a higher order is drawn over a lower one whatever the
   distance. It said that it sorts within the batch.
 - Texture Sheet Animation module: the FPS mode starts from the first tile of the curve. It added the
-  whole curve of the Lifetime mode to the tiles played, so the sheet ran too fast and uneven. The curve
-  is there again back in the Lifetime mode, and Loop goes by the mode with each switch.
+  whole curve of the Lifetime mode to the tiles played, so the sheet ran too fast. The curve is there
+  again back in the Lifetime mode, after an undo as well. An effect that was saved at a frame rate has
+  none: there the tiles that played play once over the life, evenly. Loop goes by the mode with each
+  switch.
 - Texture Sheet Animation module: the frame count that the FPS mode or Start frame sets to the whole
   sheet goes along when Tiles U or V changes, and is gone once neither is on. It kept to the sheet as it
   was cut when they were turned on.

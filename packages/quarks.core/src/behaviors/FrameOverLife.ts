@@ -254,6 +254,12 @@ export class FrameOverLife implements Behavior {
         low: 0,
     };
 
+    /**
+     * The curve that {@link frameAt} has worked out {@link ends} for in the step being taken, null
+     * without one. Undefined before the first step: each frame then goes by the options as they are.
+     */
+    private endsOf?: FunctionValueGenerator | ValueGenerator | null;
+
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
 
@@ -327,7 +333,15 @@ export class FrameOverLife implements Behavior {
 
     /** The tile for `particle` at `age` seconds, `t` being that age over its life. */
     frameAt(particle: Particle, age: number, t: number): number {
-        return this.frameWithin(particle, age, t, this._ends());
+        // A subclass is asked for each particle, and they have the same but for a curve that it sets.
+        if (this.endsOf !== this._frame) {
+            const inStep = this.endsOf !== undefined;
+            this._ends();
+            if (inStep) {
+                this.endsOf = this._frame;
+            }
+        }
+        return this.frameWithin(particle, age, t, this.ends);
     }
 
     /**
@@ -423,6 +437,9 @@ export class FrameOverLife implements Behavior {
      */
     _ends(system = this._system): FrameEnds {
         const {ends, startFrame, _frame: frame} = this;
+        if (this.endsOf) {
+            this.endsOf = null;
+        }
         ends.last = ends.lastFrom = ends.firstFrom = Infinity;
         ends.lastTo = ends.firstTo = 1;
         ends.rounds = false;
@@ -461,8 +478,10 @@ export class FrameOverLife implements Behavior {
         if (startFrame === undefined && ends.low < 0 && ends.low > -1) {
             ends.firstFrom = 0;
         }
-        // Frames that run past their row stay on its last one, in every cycle.
-        if (wraps || !(reach > row + ROUNDING)) {
+        // Frames that run past their row stay on its last one, in every cycle. So do those of a part of the
+        // sheet where nothing fades: the cell after its last frame is none of the part.
+        const cuts = (wraps || frames === segment) && system?._blendsTiles?.() === false;
+        if (!cuts && (wraps || !(reach > row + ROUNDING))) {
             if (this.loop) {
                 this.goRound();
             } else {
@@ -507,11 +526,17 @@ export class FrameOverLife implements Behavior {
         let before = NaN;
         for (let i = 0; i < functions.length; i++) {
             const start = functions[i][1];
+            const length = curve.getEndX(i) - start;
             // A piece without a length shows nothing.
-            if (curve.getEndX(i) > start) {
+            if (length > 0) {
                 const {p} = functions[i][0];
                 this.addJump(before - p[0], start, frames);
                 before = p[3];
+                // One no longer than a step of the sampled curve is a jump itself. A saw-tooth drawn in
+                // Unity falls so, for want of two keys at one time.
+                if (length <= CURVE_STEP) {
+                    this.addJump(p[0] - p[3], start, frames);
+                }
             }
         }
         this.addJump(curve.genValue(NO_MEMORY, 1) - curve.genValue(NO_MEMORY, 0), 1, frames);
@@ -536,16 +561,17 @@ export class FrameOverLife implements Behavior {
      */
     private addJump(drop: number, at: number, frames: number): void {
         const cycles = this.cycles > 0 ? this.cycles : 1;
-        // The last cycle that gets there before the life ends.
-        const cycle = Math.ceil(cycles - at - ROUNDING) - 1;
-        if (cycle < 0 || roundsIn(drop, frames) === 0) {
+        // Where the life begins it comes from no round. Then the last cycle to get there before the life ends.
+        const first = at < CURVE_STEP ? 1 : 0;
+        const last = Math.ceil(cycles - at - ROUNDING) - 1;
+        if (last < first || roundsIn(drop, frames) === 0) {
             return;
         }
         const {ends} = this;
         ends.rounds = true;
         // A step of the sampled curve is still part of the jump.
-        const until = at / cycles - CURVE_STEP;
-        const from = (cycle + at) / cycles + CURVE_STEP;
+        const until = (first + at - CURVE_STEP) / cycles;
+        const from = (last + at + CURVE_STEP) / cycles;
         if (drop > 0) {
             ends.firstTo = Math.min(ends.firstTo, until);
             ends.lastFrom = Math.max(ends.lastFrom, from);
@@ -716,8 +742,12 @@ export class FrameOverLife implements Behavior {
         return Math.min(x - Math.floor(x), 0.999999);
     }
 
+    /**
+     * `value` brought among the `n` frames from 0 on. One that is short of their end by no more than
+     * rounding is the first again: kept as a float32, it would be the frame after the last.
+     */
     private static wrap(value: number, n: number): number {
-        return ((value % n) + n) % n;
+        return Math.max(value - Math.floor((value + ROUNDING) / n) * n, 0);
     }
 
     private sampleFrame(particle: Particle, t: number): number {
@@ -731,6 +761,7 @@ export class FrameOverLife implements Behavior {
             this._system = particleSystem;
         }
         this._frame.refreshTable?.();
+        this.endsOf = null;
     }
 
     /** {@link loop} as set, a property that a subclass has put in its place included; undefined while it goes by the mode. */

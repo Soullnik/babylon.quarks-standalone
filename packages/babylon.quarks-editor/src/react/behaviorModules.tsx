@@ -20,6 +20,7 @@ import {
     Noise,
     OrbitOverLife,
     PiecewiseBezier,
+    quarksNodeId,
     RandomQuatGenerator,
     Rotation3DOverLife,
     RotationBySpeed,
@@ -1056,15 +1057,30 @@ const sheetCounts = new WeakSet<FrameOverLife>();
 /** The curves that flipbooks played over the life, kept while they play at a frame rate. */
 const lifeCurves = new WeakMap<FrameOverLife, FrameOverLife['frame']>();
 
-/** Every tile of a sheet over the life. Up to their number, so that the last one has its time too. */
-function everyTile(tiles: number): PiecewiseBezier {
+/** The same by the id of the emitter: an undo builds the effect anew, from other objects with the same ids. */
+const lifeCurvesById = new Map<string, FrameOverLife['frame']>();
+
+/** The frames from `first` to `end` over the life. Up to their number, the last one has its time too. */
+function overLife(first: number, end: number): PiecewiseBezier {
+    const third = (end - first) / 3;
     return buildScalar({
         mode: 'curve',
-        value: 0,
-        min: 0,
-        max: tiles,
-        curve: [0, tiles / 3, (2 * tiles) / 3, tiles],
+        value: first,
+        min: first,
+        max: end,
+        curve: [first, first + third, first + 2 * third, end],
     });
+}
+
+/** Over the life, once, the frames that `behavior` goes through at a frame rate. */
+function playedOverLife({frame, frameCount, rowLength, startFrame}: FrameOverLife, system: ParticleSystem) {
+    const all = rowLength > 0 ? rowLength : tilesOf(system);
+    // A start frame goes round from the first tile over the life, whichever the frame is.
+    const first = frame instanceof ConstantValue && !startFrame ? Math.min(Math.max(frame.value, 0), all - 1) : 0;
+    const end = Math.min(first + (frameCount > 0 ? frameCount : all), all);
+    // The frame count tells where a part from the first tile on ends. One from a later tile on would
+    // fade into the tile after it, so its curve stops on the last.
+    return overLife(first, first > 0 && end < all && system.blendTiles ? end - 1 : end);
 }
 
 /**
@@ -1072,8 +1088,9 @@ function everyTile(tiles: number): PiecewiseBezier {
  * from, which a curve over the life would add to those played: the curve waits for the way back.
  * Whether it loops goes by the mode again, as what is set in one would count in the other.
  */
-function playAt(behavior: FrameOverLife, fps: number, tiles: number): void {
+function playAt(behavior: FrameOverLife, fps: number, system: ParticleSystem): void {
     const {frame} = behavior;
+    const id = quarksNodeId(system.emitter);
     const wasAtRate = behavior.fps > 0;
     behavior.fps = fps;
     if (wasAtRate === fps > 0) {
@@ -1085,14 +1102,15 @@ function playAt(behavior: FrameOverLife, fps: number, tiles: number): void {
     if (fps > 0) {
         if (frame.type === 'function') {
             lifeCurves.set(behavior, frame);
+            lifeCurvesById.set(id, frame);
             behavior.frame = new ConstantValue(frame.genValue([], 0));
         }
-        giveSheetCount(behavior, tiles);
+        giveSheetCount(behavior, tilesOf(system));
     } else {
         if (frame.type !== 'function') {
-            behavior.frame = lifeCurves.get(behavior) ?? everyTile(tiles);
+            behavior.frame = lifeCurves.get(behavior) ?? lifeCurvesById.get(id) ?? playedOverLife(behavior, system);
         }
-        dropSheetCount(behavior, tiles);
+        dropSheetCount(behavior, tilesOf(system));
     }
 }
 
@@ -1124,15 +1142,20 @@ function cutSheet(system: ParticleSystem, cut: Partial<Pick<ParticleSystem, 'uTi
     Object.assign(system, cut);
     const behavior = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife');
     if (behavior && sheetCounts.has(behavior)) {
-        behavior.frameCount = Math.max(1, system.uTileCount * system.vTileCount);
+        behavior.frameCount = tilesOf(system);
     }
+}
+
+/** The tiles of the sheet of `system`. */
+function tilesOf(system: ParticleSystem): number {
+    return Math.max(1, system.uTileCount * system.vTileCount);
 }
 
 /** The Texture Sheet Animation module (Unity's Texture Sheet Animation): plays the sheet's frames by life or by frame rate. */
 export function TextureSheetModule({binding}: ModuleProps) {
     const system = binding.system;
     const frameBehavior = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife');
-    const tiles = Math.max(1, system.uTileCount * system.vTileCount);
+    const tiles = tilesOf(system);
     const textureUrl = (system.texture as {url?: string} | null)?.url;
     const u = Math.max(1, system.uTileCount);
     const v = Math.max(1, system.vTileCount);
@@ -1247,7 +1270,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                         binding.apply((s) => {
                             removeBehaviorOfType(s.behaviors, 'FrameOverLife');
                             if (e.target.checked) {
-                                s.addBehavior(new FrameOverLife(everyTile(tiles)));
+                                s.addBehavior(new FrameOverLife(overLife(0, tiles)));
                             }
                         })
                     }
@@ -1263,7 +1286,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                 {value: 'fps', label: 'FPS (frame from curve, then by age)'},
                             ]}
                             onChange={(mode) =>
-                                binding.apply(() => playAt(frameBehavior, mode === 'fps' ? 12 : 0, tiles))
+                                binding.apply(() => playAt(frameBehavior, mode === 'fps' ? 12 : 0, system))
                             }
                         />
                     </Row>

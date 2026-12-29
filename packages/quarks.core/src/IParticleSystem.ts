@@ -345,6 +345,11 @@ export interface IParticleSystem {
      */
     _ringBufferStep?(): {pause: boolean; loopStart: number; loopEnd: number} | undefined;
     /**
+     * Whether the cells of its sheet fade into one another as they are drawn; a trail's never do.
+     * @internal
+     */
+    _blendsTiles?(): boolean;
+    /**
      * Whether the system is in world space.
      * @type {boolean}
      */

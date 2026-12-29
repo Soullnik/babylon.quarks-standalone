@@ -124,6 +124,19 @@ describe('a flipbook over the life', () => {
         expect(trail({loop: true}, 45)).toEqual([0, 0]);
     });
 
+    it('shows no cell after a part of the sheet where nothing fades that into the first, as on a trail', () => {
+        /** Right between the two rounds of a life, backwards through the first ten cells. */
+        const seam = (parameters: ParticleSystemParameters) => {
+            const flipbook = new FrameOverLife(curve(10, 20 / 3, 10 / 3, 0), {cycles: 2, frameCount: 10});
+            const behaviors = [new SizeOverLife(curve(1, 1, 1, 1)), flipbook];
+            return played(system({}, {startLife: new ConstantValue(20 / LIFE), behaviors, ...parameters}), 10);
+        };
+        expect(drawnFrame(seam({blendTiles: false}))).toBe(9);
+        expect(drawnCell(seam({renderMode: RenderMode.Trail}))).toEqual([1, 2]);
+        // Blended, it is the first cell, that the shader comes from.
+        expect(drawnFrame(seam({}))).toBe(0);
+    });
+
     it('stays on it for as long as a ring buffer keeps the particle, and goes round while that repeats its life', () => {
         const inBuffer = (ringBufferMode: 'pauseUntilReplaced' | 'loopUntilReplaced', steps: number) =>
             drawnFrame(played(system({}, {ringBufferMode, maxParticles: 1}), steps));

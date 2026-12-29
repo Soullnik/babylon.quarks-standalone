@@ -1737,6 +1737,8 @@ export interface IParticle {
 // @public
 export interface IParticleSystem {
     addEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
+    // @internal
+    _blendsTiles?(): boolean;
     clone(): IParticleSystem;
     duration: number;
     readonly emissionState: EmissionState;
@@ -2260,6 +2262,8 @@ export class ParticleSystem implements IParticleSystem {
     behaviors: Array<Behavior>;
     get blending(): number;
     set blending(blending: number);
+    // @internal
+    _blendsTiles(): boolean;
     get blendTiles(): boolean;
     set blendTiles(v: boolean);
     // Warning: (ae-forgotten-export) The symbol "BoundsTracker" needs to be exported by the entry point index.d.ts

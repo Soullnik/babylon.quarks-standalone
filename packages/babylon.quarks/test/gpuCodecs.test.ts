@@ -560,14 +560,14 @@ describe('behaviors in the kernels', () => {
             'tile = curve(0u, at);',
             'tile += u;',
             ...ends,
-            'tile -= floor(tile / u) * u;',
+            'tile = max(tile - floor((tile + 0.001) / u) * u, 0.0);',
             'tile = u * u + clamp(tile, 0.0, u - 0.001);',
         ]);
         // Where the animation ends says nothing at a frame rate.
         expect(written({fps: 12, frameCount: 5})).toEqual([
             'tile = curve(0u, t);',
             'var played = min(p.age, life) * u + 0.0;',
-            'played -= floor(played / u) * u;',
+            'played = max(played - floor((played + 0.001) / u) * u, 0.0);',
             'tile += played;',
         ]);
     });
@@ -702,6 +702,43 @@ describe('behaviors in the kernels', () => {
         // The last of twice as few, in their second round.
         ps.vTileCount = 2;
         expect(kernels.step(0).dispatch().instance(0).uvTile[0]).toBe(15);
+        // Told to go round from then on, by the same kernel.
+        (ps.behaviors[0] as FrameOverLife).loop = true;
+        expect(kernels.program.builder.current()).toBe(true);
+        expect(kernels.step(0).dispatch().instance(0).uvTile[0]).toBeCloseTo((16 * 59) / 60, 4);
+    });
+
+    it('are told of an animation without an end by a number, as they may take it that none is infinite', () => {
+        for (const [frame, options] of [
+            [line(0, 16), {loop}],
+            [line(0, 24), {}],
+            [new IntervalValue(0, 16), {}],
+        ] as Array<[FrameOverLife['frame'], FrameOverLifeOptions]>) {
+            const behaviors = [new FrameOverLife(frame, options)];
+            const {builder} = new KernelRun(system({uTileCount: 4, vTileCount: 4, behaviors})).newborns(1).program;
+            for (const block of [builder.frameBlock, builder.stepBlock]) {
+                const words = new WordWriter();
+                block.appendTo(words);
+                expect([...words.f32.subarray(0, words.length)].filter((word) => !Number.isFinite(word))).toEqual([]);
+            }
+        }
+    });
+
+    it('show no cell after a part of the sheet where nothing fades that into the first', () => {
+        for (const [frame, options] of [
+            [line(10, 0), {cycles: 2}],
+            [line(-0.5, 9.5), {cycles: 2}],
+            [rounds(0, 10), {}],
+            [line(0, 10), {loop}],
+        ] as Array<[PiecewiseBezier, FrameOverLifeOptions]>) {
+            for (const steps of [8, 20, 30]) {
+                const behaviors = [new FrameOverLife(frame, {frameCount: 10, ...options})];
+                const parameters = {startLife: constant(steps / 60), uTileCount: 5, vTileCount: 4, behaviors};
+                const kernels = new KernelRun(system(parameters)).newborns(1);
+                const tiles = Array.from({length: steps - 1}, () => kernels.step().dispatch().instance(0).uvTile[0]);
+                expect(tiles.filter((tile) => tile < 0 || tile >= 10)).toEqual([]);
+            }
+        }
     });
 
     it('fill the streams of custom data a surface reads', () => {

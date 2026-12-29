@@ -43,6 +43,7 @@ import {
     Vector4,
 } from 'quarks.core';
 import {BatchedRenderer, VFXBatchSettings} from './BatchedRenderer';
+import {blendsTiles} from './batchKey';
 import {ensureEnvAtlasFromCube, getCachedEnvAtlas} from './envAtlas';
 import {ensureTriangleIndices} from './geometryUtil';
 import {SimulationHost} from './gpu/SimulationHost';
@@ -3229,6 +3230,11 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private readonly ringStep: RingBufferStep = {pause: true, loopStart: 0, loopEnd: 1};
+
+    /** Whether the renderer fades the cells of the sheet into one another. @internal */
+    _blendsTiles(): boolean {
+        return blendsTiles(this.rendererSettings);
+    }
 
     /** Set on each finish until the {@link stopAction} has run, which waits for the sub emitters. */
     private stopActionPending = false;

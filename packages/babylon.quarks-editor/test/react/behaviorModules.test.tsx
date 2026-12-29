@@ -15,6 +15,8 @@ import {
 } from 'babylon.quarks';
 import {EffectBinding} from '../../src/core/binding';
 import {findBehavior} from '../../src/core/colors';
+import {EffectHistory} from '../../src/core/history';
+import {parseEffectFromJson} from '../../src/core/loadEffect';
 import {
     AttractorModule,
     EmitDirectionModule,
@@ -156,7 +158,7 @@ describe('Texture Sheet Animation module', () => {
         // From the first tile up to the end of the last, which the graph reaches.
         click(control('Animate frames'));
         const curve = frames().frame as PiecewiseBezier;
-        expect([curve.genValue([], 0), curve.genValue([], 0.5), curve.genValue([], 1)]).toEqual([0, 4, 8]);
+        expect([0, 0.25, 0.5, 0.75, 1].map((t) => curve.genValue([], t))).toEqual([0, 2, 4, 6, 8]);
         const [first, last] = [keys()[0], keys().pop()!];
         expect(last).toBeLessThan(first);
         type(control('Tiles V'), '4');
@@ -192,9 +194,13 @@ describe('Texture Sheet Animation module', () => {
         expect(control('Loop').checked).toBe(true);
         pick(control('Time mode'), 'life');
         expect(control('Loop').checked).toBe(false);
+        const frames = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
+        // What goes by the mode is nothing to write to a file.
+        expect(frames.toJSON()).not.toHaveProperty('loop');
         pick(control('Time mode'), 'fps');
         click(control('Loop'));
-        const frames = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
+        expect(frames.loop).toBe(false);
+        pick(control('Time mode'), 'fps');
         expect(frames.loop).toBe(false);
 
         // Set in one mode, it does not count in the other.
@@ -237,14 +243,78 @@ describe('Texture Sheet Animation module', () => {
         frames().frame = drawn;
         pick(control('Time mode'), 'life');
         expect(frames().frame).toBe(drawn);
+    });
 
-        // One that has played at a frame rate from the start, as a loaded effect can, plays every tile.
-        const loaded = new FrameOverLife(new ConstantValue(2), {fps: 10, frameCount: 4});
-        binding.apply(() => (system.behaviors = [loaded]));
-        pick(control('Time mode'), 'life');
-        const curve = loaded.frame as PiecewiseBezier;
-        expect([curve.genValue([], 0), curve.genValue([], 1)]).toEqual([0, 8]);
-        expect(loaded).toMatchObject({fps: 0, frameCount: 4, loop: false});
+    it('has its curve again over the life after an undo has built the effect anew', () => {
+        const curve = new PiecewiseBezier([[new Bezier(4, 5, 7, 8), 0]]);
+        const behaviors = [new FrameOverLife(curve)];
+        let binding = new EffectBinding(makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2, behaviors}));
+        const history = new EffectHistory();
+        history.attach(binding);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        const {container} = mounted;
+        const mode = (value: string) => {
+            openModule(container, 'Texture Sheet Animation');
+            pick(controlsOf(rowOf(container, 'Time mode'))[0], value);
+            mounted!.render(element());
+        };
+        const frames = () => findBehavior<FrameOverLife>(binding.system.behaviors, 'FrameOverLife')!;
+        /** Loads a snapshot of the history, as its host does. */
+        const load = (json: unknown) => {
+            const {systems} = parseEffectFromJson(scene.get(), null, json, {registerRenderer: false});
+            binding = new EffectBinding(systems[0]);
+            history.attach(binding);
+            mounted!.render(element());
+        };
+
+        mode('fps');
+        const before = frames();
+        load(history.undo());
+        expect(frames().frame.type).toBe('function');
+        load(history.redo());
+        expect(frames()).not.toBe(before);
+        expect(frames().frame).toEqual(new ConstantValue(4));
+        mode('life');
+        expect(frames().frame).toEqual(curve);
+    });
+
+    it('plays over the life what an effect loaded at a frame rate played there', () => {
+        const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2, blendTiles: true});
+        const binding = new EffectBinding(system);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        binding.subscribe(() => mounted!.render(element()));
+        const {container} = mounted;
+        openModule(container, 'Texture Sheet Animation');
+        const control = (label: string) => controlsOf(rowOf(container, label))[0];
+        /** Where the curve begins and ends that `loaded` gets for the life. */
+        const ends = (loaded: FrameOverLife) => {
+            binding.apply(() => (system.behaviors = [loaded]));
+            pick(control('Time mode'), 'life');
+            expect(loaded).toMatchObject({fps: 0, loop: false});
+            const curve = loaded.frame as PiecewiseBezier;
+            return [curve.genValue([], 0), curve.genValue([], 1)];
+        };
+        const still = (frame: number) => new ConstantValue(frame);
+
+        expect(ends(new FrameOverLife(still(0), {fps: 10, frameCount: 8}))).toEqual([0, 8]);
+        expect(ends(new FrameOverLife(new IntervalValue(0, 8), {fps: 10, frameCount: 8}))).toEqual([0, 8]);
+        // A part from the first tile on ends where its frames do, one from a later tile on its last.
+        expect(ends(new FrameOverLife(still(0), {fps: 10, frameCount: 3}))).toEqual([0, 3]);
+        expect(ends(new FrameOverLife(still(2), {fps: 10, frameCount: 4}))).toEqual([2, 5]);
+        expect(ends(new FrameOverLife(still(4), {fps: 10, frameCount: 4}))).toEqual([4, 8]);
+        // In a row the frames count from its first.
+        const row = {fps: 10, rowLength: 4, rowCount: 2, row: 1};
+        expect(ends(new FrameOverLife(still(0), {...row, frameCount: 4}))).toEqual([0, 4]);
+        expect(ends(new FrameOverLife(still(1), {...row, frameCount: 2}))).toEqual([1, 2]);
+        expect(ends(new FrameOverLife(still(6), row))).toEqual([3, 4]);
+        // From a start frame it goes round from the first tile on.
+        const startFrame = new IntervalValue(0, 4);
+        expect(ends(new FrameOverLife(still(4), {fps: 10, frameCount: 4, startFrame}))).toEqual([0, 4]);
+        // Without a blend the last tile of a part can have its whole share, and shows none after it.
+        system.blendTiles = false;
+        expect(ends(new FrameOverLife(still(2), {fps: 10, frameCount: 4}))).toEqual([2, 6]);
     });
 });
 

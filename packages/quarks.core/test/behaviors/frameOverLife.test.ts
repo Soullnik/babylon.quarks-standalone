@@ -160,6 +160,23 @@ describe('FrameOverLife', () => {
         expect(rounded(framesOf(behavior, [0.1, 0.375, 1.125, 3.9, 4.4], 10))).toEqual([0.4, 1.5, 4.5, 15.6, 1.6]);
     });
 
+    it('never gets to the frame after the segment, however the ages of its particles add up', () => {
+        // Step by step, as a system has them: 30 steps of 1/60 s are not quite half a second.
+        const ages: number[] = [];
+        for (let i = 0, age = 0; i < 240; i++, age += 1 / 60) {
+            ages.push(age);
+        }
+        for (const frameCount of [4, 5, 8]) {
+            for (const fps of [6, 10, 12, 15, 20, 24, 30]) {
+                const frames = framesOf(new FrameOverLife(new ConstantValue(3), {fps, frameCount}), ages, 10);
+                expect([Math.min(...frames), Math.floor(Math.max(...frames))]).toEqual([3, 2 + frameCount]);
+            }
+        }
+        // Over the life likewise, from a start frame.
+        const round = new FrameOverLife(upTo(5), {frameCount: 5, startFrame: new ConstantValue(0), loop: true});
+        expect(framesOf(round, [0.99999999, 1], 1)).toEqual([0, 0]);
+    });
+
     it('plays the frame the step ends on, wrapping below 0 as well, whatever the cycles', () => {
         const behavior = new FrameOverLife(ramp(), {
             fps: 10,
@@ -366,6 +383,12 @@ describe('FrameOverLife', () => {
             expect(at(flipbook(upTo(16.5)), [0.95, 0.99])).toEqual([15.68, 16.33]);
             // A frame or more before the first is one of the sheet's last.
             expect(at(flipbook(through([0, -2], [1, 14])), [0, 0.1, 0.5])).toEqual([-2, -0.4, 6]);
+            expect(at(flipbook(through([0, -1], [1, 15])), [0, 0.05, 0.5])).toEqual([-1, -0.2, 7]);
+            // Short of two rounds by no more than rounding, and past one only by a start frame.
+            expect(at(flipbook(upTo(31.999)), [0.49, 0.99])).toEqual([15.68, 31]);
+            expect(at(flipbook(upTo(12.5), {startFrame: from(4)}), [0.97])).toEqual([16.13]);
+            // One cell is no sheet: what counts there is for others to read.
+            expect(at(flipbook(upTo(16)), [0.5, 0.99], sheet(1, 1))).toEqual([8, 15.84]);
         });
 
         it('comes at the end of the last round, between which the last frame leads on to the first', () => {
@@ -382,6 +405,26 @@ describe('FrameOverLife', () => {
             const thrice = [15.36, 15.84, 0.32, 15.2, 15.68, 0.64, 14.56, 15];
             expect(at(flipbook(upTo(16), {cycles: 3}), more)).toEqual(thrice);
             expect(at(flipbook(teeth(3, 16)), more)).toEqual(thrice);
+            // So is a fall between two keys close together, as in Unity, which has none at one time. A
+            // slower one shows the frames it runs back through.
+            for (const [last, first] of [
+                [0.5, 0.5001],
+                [0.4999, 0.5],
+                [0.4985, 0.5015],
+            ]) {
+                const steep = through([0, 0], [last, 15.999], [first, 0], [1, 15.999]);
+                expect(at(flipbook(steep), [0.48, 0.52, 0.96, 0.99])).toEqual([
+                    expect.closeTo(15.4, 1),
+                    expect.closeTo(0.6, 1),
+                    expect.closeTo(14.7, 1),
+                    15,
+                ]);
+            }
+            const slow = through([0, 0], [0.49, 15.999], [0.51, 0], [1, 15.999]);
+            expect(at(flipbook(slow), [0.48, 0.5, 0.52, 0.99])).toEqual([15, 8, 0.33, 15]);
+            // At the end of the curve it leads on to the next cycle, and to none from the last.
+            const falls = through([0, 0], [0.9999, 15.999], [1, 0]);
+            expect(at(flipbook(falls, {cycles: 2}), [0.48, 0.52, 0.99])).toEqual([15.36, 0.64, 15]);
             // Rounds of a curve that has two of its own.
             expect(at(flipbook(teeth(2, 16), {cycles: 2}), [0.24, 0.26, 0.49, 0.51, 0.74, 0.76, 0.99])).toEqual([
                 15.36, 0.64, 15.36, 0.64, 15.36, 0.64, 15,
@@ -404,6 +447,12 @@ describe('FrameOverLife', () => {
             expect(at(flipbook(teeth(3, 0, 16)), [0.01, 0.32, 0.34, 0.65, 0.68])).toEqual([
                 15, 0.64, 15.68, 0.8, 15.36,
             ]);
+            const steep = through([0, 16], [0.5, 0], [0.5001, 16], [1, 0]);
+            expect(at(flipbook(steep), lives)).toEqual([15, 15, 0.32, 15.68, 0.32]);
+            // One that gets up to the last frame as the life begins comes from no round, as it does later.
+            const rises = through([0, 0], [0.002, 16], [1, 0]);
+            expect(at(flipbook(rises), [0.01, 0.5])).toEqual([15, 8.02]);
+            expect(at(flipbook(rises, {cycles: 2}), [0.005, 0.49, 0.505])).toEqual([15, 0.32, 15.87]);
         });
 
         it('comes in a life that ends within a cycle only where the frames get to it', () => {
@@ -445,7 +494,10 @@ describe('FrameOverLife', () => {
             const row = {rowLength: 4, rowCount: 4, row: 2};
             expect(at(flipbook(upTo(4), row), [0.5, 0.97])).toEqual([10, 11]);
             expect(at(flipbook(upTo(3), {...row, frameCount: 3}), [0.5, 0.97])).toEqual([9.5, 10]);
-            // What runs past the row stays on its last frame, however far and in every cycle.
+            // What runs past the row stays on its last frame, however far and in every cycle, and so
+            // does a curve that only swings past it.
+            const swings = through([0, 0], [0.8, 4.4], [1, 4]);
+            expect(at(flipbook(swings, {...row, cycles: 2}), [0.2, 0.35, 0.49, 0.99])).toEqual([10.2, 11, 11, 11]);
             expect(at(flipbook(upTo(8), row), [0.25, 0.45, 0.97])).toEqual([10, 11, 11]);
             expect(at(flipbook(upTo(4.5), {...row, cycles: 2}), [0.25, 0.4, 0.49, 0.75, 0.9])).toEqual([
                 10.25, 11, 11, 10.25, 11,
@@ -461,6 +513,8 @@ describe('FrameOverLife', () => {
             for (const frameCount of [0.07 * 100, 0.29 * 100]) {
                 const whole = Math.round(frameCount);
                 expect(at(flipbook(upTo(whole), {frameCount}), [0.999], sheet(8, 8))).toEqual([whole - 1]);
+                const wrapped = {frameCount, startFrame: from(0)};
+                expect(at(flipbook(upTo(whole), wrapped), [0.999], sheet(8, 8))).toEqual([whole - 1]);
             }
             expect(at(flipbook(upTo(7.5), {frameCount: 7.5}), [0.5, 0.96, 0.99])).toEqual([3.75, 7, 7]);
             expect(at(flipbook(upTo(1), {frameCount: 0.5}), [0.05, 0.97])).toEqual([0, 0]);
@@ -475,6 +529,37 @@ describe('FrameOverLife', () => {
             expect(at(flipbook(upTo(4), row), lives)).toEqual([10.88, 11.6, 8, 10.88, 11]);
             expect(at(flipbook(upTo(5), {frameCount: 5, cycles: 2}), lives)).toEqual([3.6, 4.5, 0, 3.6, 4]);
             expect(at(flipbook(teeth(2, 4), {rowLength: 4}), [0.36, 0.45, 0.86, 0.95])).toEqual([2.88, 3.6, 2.88, 3]);
+        });
+
+        it('has a part of the sheet show no cell after it in a system that does not blend them', () => {
+            const system = (blends: boolean) => ({...sheet(5, 4), _blendsTiles: () => blends}) as IParticleSystem;
+            const part = {frameCount: 10};
+            const lives = [0, 0.02, 0.49, 0.4999, 0.5, 0.501, 0.52, 0.98, 0.9999];
+            const back = through([0, 10], [1, 0]);
+            for (const [curve, options] of [
+                [upTo(10), {cycles: 2}],
+                [back, {cycles: 2}],
+                [teeth(2, 10), {}],
+                [teeth(2, 0, 10), {}],
+                [through([0, -0.5], [1, 9.5]), {cycles: 2}],
+                [upTo(10), {loop: true}],
+                [back, {loop: true, cycles: 2}],
+                [back, {cycles: 2, startFrame: from(0)}],
+            ] as Array<[PiecewiseBezier, FrameOverLifeOptions]>) {
+                const cells = (blends: boolean) =>
+                    framesOf(flipbook(curve, {...part, ...options}), lives, 1, {system: system(blends)}).map(
+                        (frame) => ((Math.floor(frame) % 20) + 20) % 20
+                    );
+                expect(Math.max(...cells(false))).toBeLessThan(10);
+                // The same but for those, and but right where the rounds meet.
+                const others = cells(true).map((cell, i) =>
+                    cell < 10 && (i < 3 || i > 5) ? cell : expect.any(Number)
+                );
+                expect(cells(false)).toEqual(others);
+            }
+            // Of the whole sheet the shader comes round, and a system that does not say is taken to blend.
+            expect(at(flipbook(back, {...part, cycles: 2}), [0.5])).toEqual([10]);
+            expect(at(flipbook(through([0, 20], [1, 0]), {cycles: 2}), [0, 0.5], system(false))).toEqual([19, 20]);
         });
 
         it('is the last of a round that a start frame leads to', () => {
@@ -655,6 +740,53 @@ describe('FrameOverLife', () => {
             segment.frameCount = 16;
             expect(segment.frameAt(p, 0.97, 0.97)).toBe(15);
             expect(flipbook(upTo(4), {rowLength: 4, rowCount: 4, row: 1}).frameAt(p, 0.97, 0.97)).toBe(7);
+        });
+
+        it('is worked out once a step for a subclass, not for each particle', () => {
+            class Later extends FrameOverLife {
+                override frameAt(p: SpriteParticle, age: number, t: number): number {
+                    return super.frameAt(p, age, t) + 100;
+                }
+            }
+            class Slower extends FrameOverLife {
+                override update(p: SpriteParticle, delta: number): void {
+                    super.update(p, delta / 2);
+                }
+            }
+            const store = new ParticleStore(8);
+            const particles = Array.from({length: 8}, (_, i) => particle(store, i, 0.97, 1));
+            for (const behavior of [new Later(upTo(16)), new Slower(upTo(16))]) {
+                const ends = jest.spyOn(behavior, '_ends');
+                const step = (system: IParticleSystem) => {
+                    ends.mockClear();
+                    behavior.frameUpdate(0, system);
+                    particles.forEach((p) => behavior.update(p, 0));
+                    expect(ends).toHaveBeenCalledTimes(1);
+                    return rounded(particles.map((p) => p.uvTile % 100));
+                };
+                expect(step(sheet(4, 4))).toEqual(new Array(8).fill(15));
+                // The next step goes by what has been set since.
+                behavior.loop = true;
+                expect(step(sheet(4, 4))).toEqual(new Array(8).fill(15.52));
+                behavior.loop = false;
+                expect(step(sheet(5, 5))).toEqual(new Array(8).fill(15.52));
+                // In between it is not left with what was asked for another system.
+                expect(step(sheet(4, 4))).toEqual(new Array(8).fill(15));
+                behavior._ends(sheet(5, 5));
+                expect(behavior.frameAt(particles[0], 0.97, 0.97) % 100).toBe(15);
+            }
+            // Particles with a curve each have the ends of their own.
+            class Own extends FrameOverLife {
+                override frameAt(p: SpriteParticle, age: number, t: number): number {
+                    this.frame = curves[particles.indexOf(p) % 2];
+                    return super.frameAt(p, age, t);
+                }
+            }
+            const curves = [upTo(16), upTo(32)];
+            const own = new Own(curves[0]);
+            own.frameUpdate(0, sheet(4, 4));
+            own.updateAll(particles, 4, 0);
+            expect(rounded(particles.slice(0, 4).map((p) => p.uvTile))).toEqual([15, 31, 15, 31]);
         });
 
         it('is a matter of `loop` alone at a frame rate', () => {

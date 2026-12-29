@@ -1458,6 +1458,8 @@ export interface IParticle {
 // @public
 export interface IParticleSystem {
     addEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
+    // @internal
+    _blendsTiles?(): boolean;
     clone(): IParticleSystem;
     duration: number;
     readonly emissionState: EmissionState;
