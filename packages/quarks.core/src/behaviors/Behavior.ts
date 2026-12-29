@@ -1,7 +1,7 @@
 import {IParticleSystem} from '../IParticleSystem';
 import {Particle} from '../Particle';
 import {Constructable, ParameterPair} from '../TypeUtil';
-import {describePart, warnFormat, withoutDefaults} from '../util/JSONUtil';
+import {describePart, readWithin, warnFormat, withoutDefaults} from '../util/JSONUtil';
 import {ApplyCollision} from './ApplyCollision';
 import {ApplyForce} from './ApplyForce';
 import {ApplySequences} from './ApplySequences';
@@ -429,7 +429,7 @@ export const BehaviorTypes: {[key: string]: BehaviorPlugin} = {
 export function BehaviorFromJSON(json: BehaviorJSON, particleSystem: IParticleSystem): Behavior | null {
     const behavior = json ? BehaviorTypes[json.type] : undefined;
     if (behavior) {
-        return behavior.loadJSON(json, particleSystem);
+        return readWithin(json, () => behavior.loadJSON(json, particleSystem));
     }
     warnFormat(`${describePart('behavior', json)}; it is skipped.`);
     return null;

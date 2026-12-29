@@ -1,15 +1,17 @@
 import type {Color3Like, Color4Like} from '../Like';
 import {Vector3, Vector4} from '../math';
 import {vector3FromColor} from '../math/fromLike';
-import {warnFormat} from '../util/JSONUtil';
+import {readList, readNumber, readObject, warnPart} from '../util/JSONUtil';
 import {FunctionColorGenerator} from './ColorGenerator';
 import {ColorRange} from './ColorRange';
 import {ContinuousLinearFunction} from './ContinuousLinearFunction';
-import type {GradientJSON} from './FunctionJSON';
+import type {ColorRangeJSON, GradientJSON, GradientRangeJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 
 /** Scratch colour used while sampling the gradient into its table. */
 const tempColor = new Vector4();
+
+const WHITE: Color4Like = {r: 1, g: 1, b: 1, a: 1};
 
 export class Gradient implements FunctionColorGenerator {
     type: 'function';
@@ -243,32 +245,42 @@ export class Gradient implements FunctionColorGenerator {
         };
     }
 
-    /** Reads {@link Gradient.toJSON} output. */
+    /**
+     * Reads {@link Gradient.toJSON} output, and the `functions` older files wrote. Missing colour keys
+     * warn and read as white, missing alpha keys as opaque.
+     */
     static fromJSON(json: GradientJSON): Gradient {
         // compatibility
-        if (json.functions) {
-            const ranges = json.functions.map(
-                ({function: range, start}) => [ColorRange.fromJSON(range), start] as const
-            );
+        const pieces = Array.isArray(json.functions)
+            ? readList<GradientRangeJSON>(json, 'functions', 'list of colour ranges', 'white')
+            : undefined;
+        if (pieces?.length) {
+            let start = 0;
+            const ranges = pieces.map((piece): [ColorRange, number] => {
+                const range = readObject<ColorRangeJSON>(piece, 'function', 'colour range', 'white');
+                start = readNumber(piece, 'start', start);
+                return [range ? ColorRange.fromJSON(range) : new ColorRange(WHITE, WHITE), start];
+            });
             const keys: Array<[Vector4, number]> = ranges.map(([range, start]) => [range.a, start]);
-            if (ranges.length > 0) {
-                keys.push([ranges[ranges.length - 1][0].b, 1]);
-            }
+            keys.push([ranges[ranges.length - 1][0].b, 1]);
             return new Gradient(
                 keys.map(([color, pos]) => [new Vector3(color.x, color.y, color.z), pos]),
                 keys.map(([color, pos]) => [color.w, pos])
             );
         } else {
             const gradient = new Gradient();
-            if (json.alpha) {
-                gradient.alpha = ContinuousLinearFunction.fromJSON(json.alpha);
+            // A gradient without a key has no colour to give, so an empty list is a missing one.
+            const alpha = Array.isArray(json.alpha?.keys) ? ContinuousLinearFunction.fromJSON(json.alpha) : undefined;
+            if (alpha?.keys.length) {
+                gradient.alpha = alpha;
             } else {
-                warnFormat('Gradient has no alpha keys; it is opaque.');
+                warnPart(json, 'alpha', 'Gradient has no alpha keys; it is opaque.');
             }
-            if (json.color) {
-                gradient.color = ContinuousLinearFunction.fromJSON(json.color);
+            const color = Array.isArray(json.color?.keys) ? ContinuousLinearFunction.fromJSON(json.color) : undefined;
+            if (color?.keys.length) {
+                gradient.color = color;
             } else {
-                warnFormat('Gradient has no color keys; it is white.');
+                warnPart(json, 'color', 'Gradient has no color keys; it is white.');
             }
             return gradient;
         }

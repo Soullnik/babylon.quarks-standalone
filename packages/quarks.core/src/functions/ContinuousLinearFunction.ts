@@ -1,6 +1,6 @@
 import {Vector3, Vector4} from '../math';
-import {JSONToNumber, JSONToVector3, JSONToVector4, ValueToJSON} from '../util/JSONUtil';
-import type {ContinuousLinearFunctionJSON} from './FunctionJSON';
+import {readList, readNumber, readXYZ, readXYZW, ValueToJSON} from '../util/JSONUtil';
+import type {ContinuousLinearFunctionJSON, ContinuousLinearKeyJSON} from './FunctionJSON';
 
 /** A value object a {@link ContinuousLinearFunction} can interpolate: a vector or a colour. */
 export interface ObjectValueType<T> {
@@ -135,7 +135,11 @@ export class ContinuousLinearFunction<T extends number | Vector3 | Vector4> {
         };
     }
 
-    /** Reads {@link ContinuousLinearFunction.toJSON} output; its `subType` decides the values' type. */
+    /**
+     * Reads {@link ContinuousLinearFunction.toJSON} output; its `subType` decides the values' type. A
+     * key without its value warns and reads as 0, one without its position as sitting where the key
+     * before it does.
+     */
     static fromJSON(json: ContinuousLinearFunctionJSON<'Number'>): ContinuousLinearFunction<number>;
     static fromJSON(json: ContinuousLinearFunctionJSON<'Vector3' | 'Color'>): ContinuousLinearFunction<Vector3>;
     static fromJSON(json: ContinuousLinearFunctionJSON<'Vector4'>): ContinuousLinearFunction<Vector4>;
@@ -145,20 +149,25 @@ export class ContinuousLinearFunction<T extends number | Vector3 | Vector4> {
     static fromJSON(
         json: ContinuousLinearFunctionJSON
     ): ContinuousLinearFunction<number> | ContinuousLinearFunction<Vector3> | ContinuousLinearFunction<Vector4> {
+        const keys = readList<ContinuousLinearKeyJSON>(json, 'keys', 'list of keys', 'none') ?? [];
+        const readKeys = <V>(readValue: (key: ContinuousLinearKeyJSON) => V): Array<[V, number]> => {
+            let pos = 0;
+            return keys.map((key) => [readValue(key), (pos = readNumber(key, 'pos', pos))]);
+        };
         switch (json.subType) {
             case 'Number':
                 return new ContinuousLinearFunction<number>(
-                    json.keys.map((key) => [JSONToNumber(key.value), key.pos]),
+                    readKeys((key) => readNumber(key, 'value')),
                     json.subType
                 );
             case 'Vector4':
                 return new ContinuousLinearFunction<Vector4>(
-                    json.keys.map((key) => [JSONToVector4(key.value), key.pos]),
+                    readKeys((key) => readXYZW(key, 'value')),
                     json.subType
                 );
             default:
                 return new ContinuousLinearFunction<Vector3>(
-                    json.keys.map((key) => [JSONToVector3(key.value), key.pos]),
+                    readKeys((key) => readXYZ(key, 'value', json.subType === 'Color' ? 'colour' : 'vector')),
                     json.subType
                 );
         }

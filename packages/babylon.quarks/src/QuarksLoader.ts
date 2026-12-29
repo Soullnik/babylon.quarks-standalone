@@ -110,8 +110,9 @@ export interface QuarksLoaderOptions {
     onResourceError?: (kind: QuarksResourceKind, url: string, error: unknown) => void;
     /**
      * Called for each part of an effect file that cannot be read as written (an unknown behavior,
-     * shape or curve type, a sub emitter or mesh surface shape whose target is not in the effect, a
-     * newer format), with what was used instead and the part's JSON path, such as
+     * shape or curve type, a value or curve point without its number, a sub emitter or mesh surface
+     * shape whose target is not in the effect, a newer format), with what was used instead and the
+     * part's JSON path, such as
      * `object.children[2].ps.behaviors[3]`. The effect still loads, with that part at its default.
      * Default: a console warning that names the path.
      */

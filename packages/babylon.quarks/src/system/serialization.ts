@@ -8,6 +8,7 @@ import {
     EmitterFromJSON,
     EmitterToJSON,
     readFormatPart,
+    readWithin,
     RendererEmitterSettings,
     StretchedBillBoardSettings,
     TrailSettings,
@@ -187,7 +188,9 @@ export function particleSystemParametersFromJSON(
         rendererEmitterSettings = {
             startLength:
                 trailSettings?.startLength !== undefined
-                    ? ValueGeneratorFromJSON(trailSettings.startLength)
+                    ? readFormatPart('rendererEmitterSettings.startLength', () =>
+                          readWithin(trailSettings.startLength, () => ValueGeneratorFromJSON(trailSettings.startLength))
+                      )
                     : new ConstantValue(30),
             followLocalOrigin: Boolean(trailSettings?.followLocalOrigin),
             ...trailFlags(trailSettings),

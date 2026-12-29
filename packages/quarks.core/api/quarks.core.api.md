@@ -2237,6 +2237,9 @@ export function readFormat<T>(options: FormatReadOptions, read: () => T): T;
 // @public
 export function readFormatPart<T>(segment: string, read: () => T): T;
 
+// @internal
+export function readWithin<T>(json: unknown, read: () => T): T;
+
 // @public
 export class RectangleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: RectangleEmitterParameters);

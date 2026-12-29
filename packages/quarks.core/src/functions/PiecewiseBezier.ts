@@ -1,5 +1,6 @@
-import {Bezier} from './Bezier';
-import type {PiecewiseBezierJSON} from './FunctionJSON';
+import {readList, readNumber, readObject} from '../util/JSONUtil';
+import {Bezier, type BezierJSON} from './Bezier';
+import type {PiecewiseBezierJSON, PiecewiseBezierSegmentJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {PiecewiseFunction} from './PiecewiseFunction';
 import {FunctionValueGenerator} from './ValueGenerator';
@@ -202,13 +203,23 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
         };
     }
 
-    /** Reads {@link PiecewiseBezier.toJSON} output. */
+    /**
+     * Reads {@link PiecewiseBezier.toJSON} output. A missing list of pieces warns and reads as a flat
+     * 0 curve, a piece without its curve as 0, and one without its start as starting where the piece
+     * before it does.
+     */
     static fromJSON(json: PiecewiseBezierJSON): PiecewiseBezier {
+        const pieces = readList<PiecewiseBezierSegmentJSON>(json, 'functions', 'list of curve pieces', '0');
+        if (!pieces) {
+            return new PiecewiseBezier([[new Bezier(0, 0, 0, 0), 0]]);
+        }
+        let start = 0;
         return new PiecewiseBezier(
-            json.functions.map((piecewiseFunction): [Bezier, number] => [
-                Bezier.fromJSON(piecewiseFunction.function),
-                piecewiseFunction.start,
-            ])
+            pieces.map((piece): [Bezier, number] => {
+                const curve = readObject<BezierJSON>(piece, 'function', 'curve', '0');
+                start = readNumber(piece, 'start', start);
+                return [curve ? Bezier.fromJSON(curve) : new Bezier(0, 0, 0, 0), start];
+            })
         );
     }
 

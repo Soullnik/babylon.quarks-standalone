@@ -1,3 +1,4 @@
+import {readNumber} from '../util/JSONUtil';
 import type {ConstantValueJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {ValueGenerator} from './ValueGenerator';
@@ -29,7 +30,7 @@ export class ConstantValue implements ValueGenerator {
 
     /** Reads {@link ConstantValue.toJSON} output. */
     static fromJSON(json: ConstantValueJSON): ConstantValue {
-        return new ConstantValue(json.value);
+        return new ConstantValue(readNumber(json, 'value'));
     }
 
     /** A copy. */

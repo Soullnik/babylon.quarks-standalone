@@ -4,14 +4,19 @@
  */
 import {
     type ApplyForceJSON,
+    type ApplySequences,
     BehaviorFromJSON,
+    BehaviorToJSON,
     BehaviorTypes,
     ColorGeneratorFromJSON,
     ConstantColor,
     ConstantValue,
+    ContinuousLinearFunction,
     EmitterFromJSON,
     EmitterShapes,
+    ForceOverLife,
     GeneratorFromJSON,
+    Gradient,
     loadPlugin,
     Noise,
     type NoiseJSON,
@@ -19,11 +24,14 @@ import {
     PointEmitter,
     RandomQuatGenerator,
     RotationGeneratorFromJSON,
+    type TextureSequencer,
     unloadPlugin,
     ValueGeneratorFromJSON,
+    Vector2,
     Vector3,
     Vector3Function,
     Vector3GeneratorFromJSON,
+    Vector4,
 } from '../src';
 
 const system = {} as never;
@@ -104,6 +112,269 @@ describe('reading an unknown or missing part', () => {
         };
         expect(turbulence.scale).toEqual(new Vector3(2, 2, 1));
         expect(turbulence.velocityMultiplier).toEqual(new Vector3(1, 1, 1));
+    });
+});
+
+/** A curve of two pieces, a gradient of two keys and the rest, each number in it a required one. */
+const bezier = (p0: number, p1: number, p2: number, p3: number) => ({p0, p1, p2, p3});
+const curve = {
+    type: 'PiecewiseBezier',
+    functions: [
+        {function: bezier(1, 2, 3, 4), start: 0},
+        {function: bezier(5, 6, 7, 8), start: 0.5},
+    ],
+};
+const white = {r: 1, g: 1, b: 1, a: 1};
+const gradient = {
+    type: 'Gradient',
+    color: {
+        type: 'CLinearFunction',
+        subType: 'Color',
+        keys: [
+            {value: {r: 1, g: 1, b: 1}, pos: 0.25},
+            {value: {r: 1, g: 1, b: 1}, pos: 0.75},
+        ],
+    },
+    alpha: {
+        type: 'CLinearFunction',
+        subType: 'Number',
+        keys: [
+            {value: 0.5, pos: 0.25},
+            {value: 0.75, pos: 0.75},
+        ],
+    },
+};
+const oldGradient = {
+    type: 'Gradient',
+    functions: [
+        {function: {type: 'ColorRange', a: white, b: white}, start: 0.25},
+        {function: {type: 'ColorRange', a: white, b: white}, start: 0.5},
+    ],
+};
+
+type Path = Array<string | number>;
+type Read = (json: never) => {toJSON(): unknown};
+const at = (json: unknown, path: Path): unknown =>
+    path.reduce((part, key) => (part as Record<string | number, unknown>)[key], json);
+
+/** `json` with the field at `path` set to `value`, or taken out when `value` is undefined. */
+function changed(json: unknown, path: Path, value: unknown): never {
+    const copy: unknown = JSON.parse(JSON.stringify(json));
+    const parent = at(copy, path.slice(0, -1)) as Record<string | number, unknown>;
+    const key = path[path.length - 1];
+    if (value === undefined) delete parent[key];
+    else parent[key] = value;
+    return copy as never;
+}
+
+const messages = () => warn.mock.calls.map(([message]) => message as string);
+
+describe('reading a number that is missing or none', () => {
+    // The JSON, the number in it, and what it reads as when it is missing.
+    const numbers: Array<[string, Read, unknown, Path, number]> = [
+        ['a constant', ValueGeneratorFromJSON, {type: 'ConstantValue', value: 2}, ['value'], 0],
+        ['a range', ValueGeneratorFromJSON, {type: 'IntervalValue', a: 2, b: 3}, ['a'], 0],
+        ['a range', ValueGeneratorFromJSON, {type: 'IntervalValue', a: 2, b: 3}, ['b'], 0],
+        ...['p0', 'p1', 'p2', 'p3'].map((p): [string, Read, unknown, Path, number] => [
+            'a curve',
+            ValueGeneratorFromJSON,
+            curve,
+            ['functions', 1, 'function', p],
+            0,
+        ]),
+        ['a curve', ValueGeneratorFromJSON, curve, ['functions', 0, 'start'], 0],
+        ['an alpha key', ColorGeneratorFromJSON, gradient, ['alpha', 'keys', 0, 'value'], 0],
+        ['an alpha key', ColorGeneratorFromJSON, gradient, ['alpha', 'keys', 0, 'pos'], 0],
+        // Where the entry before it sits, so that the entries stay in order.
+        [
+            'a curve',
+            ValueGeneratorFromJSON,
+            {...curve, functions: [...curve.functions, curve.functions[1]]},
+            ['functions', 2, 'start'],
+            0.5,
+        ],
+        ['an alpha key', ColorGeneratorFromJSON, gradient, ['alpha', 'keys', 1, 'pos'], 0.25],
+        ['a colour key', ColorGeneratorFromJSON, gradient, ['color', 'keys', 1, 'pos'], 0.25],
+    ];
+
+    test.each(numbers)('%s warns and reads its default (%#)', (_name, read, json, path, fallback) => {
+        const key = path[path.length - 1];
+        for (const [value, used, problem] of [
+            [undefined, fallback, 'Missing number'],
+            [NaN, fallback, 'NaN is not a number'],
+            [null, 0, 'null is not a number'],
+            ['x', fallback, '"x" is not a number'],
+            ['', fallback, '"" is not a number'],
+            [{}, fallback, '{} is not a number'],
+        ] as Array<[unknown, number, string]>) {
+            warn.mockClear();
+            expect([value, at(read(changed(json, path, value)).toJSON(), path)]).toEqual([value, used]);
+            expect(messages()).toEqual([`[quarks] ${problem}; using ${used}. (at ${key})`]);
+        }
+    });
+
+    test.each(numbers)('%s reads a string that holds one, and Infinity (%#)', (_name, read, json, path) => {
+        expect(at(read(changed(json, path, '1.5')).toJSON(), path)).toBe(1.5);
+        expect(at(read(changed(json, path, Infinity)).toJSON(), path)).toBe(Infinity);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('an older gradient keeps its ranges in order', () => {
+        const read = ColorGeneratorFromJSON(changed(oldGradient, ['functions', 1, 'start'], undefined)) as Gradient;
+        expect(read.color.keys.map(([, pos]) => pos)).toEqual([0.25, 0.25, 1]);
+        expect(messages()).toEqual(['[quarks] Missing number; using 0.25. (at start)']);
+    });
+
+    test('a part of a colour or a vector may be left out, but is a number', () => {
+        const color = (json: unknown) =>
+            (ColorGeneratorFromJSON({type: 'ConstantColor', color: json} as never) as ConstantColor).toJSON().color;
+        expect(color({r: 0.5})).toEqual({r: 0.5, g: 0, b: 0, a: 1});
+        expect(color({r: '0.5', g: 1, b: 1, a: 1})).toEqual({r: 0.5, g: 1, b: 1, a: 1});
+        const key = ColorGeneratorFromJSON(
+            changed(gradient, ['color', 'keys', 0, 'value'], {g: 1, b: 0.5})
+        ) as Gradient;
+        expect(key.toJSON().color!.keys[0].value).toEqual({r: 0, g: 1, b: 0.5});
+        expect(warn).not.toHaveBeenCalled();
+
+        expect(color({r: 'x', g: 1, b: 1, a: 'x'})).toEqual({r: 0, g: 1, b: 1, a: 1});
+        expect(messages()).toEqual([
+            '[quarks] "x" is not a number; using 0. (at r)',
+            '[quarks] "x" is not a number; using 1. (at a)',
+        ]);
+    });
+
+    test('vector keys read their parts', () => {
+        const keys = (subType: string, value: unknown) =>
+            ContinuousLinearFunction.fromJSON({type: 'CLinearFunction', subType, keys: [{value, pos: 0}]} as never)
+                .toJSON()
+                .keys.map((key) => key.value);
+        expect(keys('Vector3', {x: 1, z: 3})).toEqual([{x: 1, y: 0, z: 3}]);
+        expect(keys('Vector4', {x: 1, y: 2, z: 3, w: 4})).toEqual([{x: 1, y: 2, z: 3, w: 4}]);
+        expect(keys('Vector4', {x: 1})).toEqual([{x: 1, y: 0, z: 0, w: 0}]);
+        expect(warn).not.toHaveBeenCalled();
+        expect(keys('Vector3', undefined)).toEqual([{x: 0, y: 0, z: 0}]);
+        expect(keys('Vector4', 5)).toEqual([{x: 0, y: 0, z: 0, w: 0}]);
+        expect(messages()).toEqual([
+            '[quarks] Missing vector; using 0. (at value)',
+            '[quarks] 5 is not a vector; using 0. (at value)',
+        ]);
+    });
+
+    test('a live value that is not finite still saves whole, without a warning', () => {
+        for (const value of [NaN, Infinity]) {
+            const force = new ForceOverLife(new ConstantValue(value), new ConstantValue(0), new ConstantValue(0));
+            expect(BehaviorToJSON(force, system)).toEqual(force.toJSON());
+        }
+        expect(warn).not.toHaveBeenCalled();
+    });
+});
+
+describe('reading a part that is missing or no object', () => {
+    const flat = {type: 'PiecewiseBezier', functions: [{function: bezier(0, 0, 0, 0), start: 0}]};
+    const blank = new Gradient().toJSON();
+    const between = {type: 'RandomColorBetweenGradient', gradient1: gradient, gradient2: gradient};
+    const axisAngle = {type: 'AxisAngle', axis: {x: 0, y: 1, z: 0}, angle: {type: 'ConstantValue', value: 1}};
+    const parts: Array<[string, Read, unknown, Path, unknown]> = [
+        ['a curve without its pieces', ValueGeneratorFromJSON, curve, ['functions'], flat.functions],
+        [
+            'a curve piece without its curve',
+            ValueGeneratorFromJSON,
+            curve,
+            ['functions', 1, 'function'],
+            bezier(0, 0, 0, 0),
+        ],
+        [
+            'a bound without its pieces',
+            ValueGeneratorFromJSON,
+            {type: 'RandomBetweenCurves', curve1: curve, curve2: curve},
+            ['curve2', 'functions'],
+            flat.functions,
+        ],
+        ['a constant colour', ColorGeneratorFromJSON, {type: 'ConstantColor', color: white}, ['color'], white],
+        [
+            'a colour range without an end',
+            ColorGeneratorFromJSON,
+            {type: 'ColorRange', a: {...white, r: 0}, b: {...white, r: 0}},
+            ['a'],
+            white,
+        ],
+        [
+            'a random colour without its second',
+            ColorGeneratorFromJSON,
+            {type: 'RandomColor', a: {...white, r: 0}, b: {...white, r: 0}},
+            ['b'],
+            white,
+        ],
+        ['a random gradient without one', ColorGeneratorFromJSON, between, ['gradient1'], blank],
+        ['a gradient without colours', ColorGeneratorFromJSON, gradient, ['color'], blank.color],
+        ['a gradient without alphas', ColorGeneratorFromJSON, gradient, ['alpha'], blank.alpha],
+        ['a colour key', ColorGeneratorFromJSON, gradient, ['color', 'keys', 1, 'value'], {r: 0, g: 0, b: 0}],
+        ['an axis', RotationGeneratorFromJSON, axisAngle, ['axis'], {x: 0, y: 0, z: 0}],
+    ];
+
+    test.each(parts)('%s warns and takes its default', (_name, read, json, path, fallback) => {
+        for (const value of [undefined, null, 5, 'x']) {
+            warn.mockClear();
+            expect([value, at(read(changed(json, path, value)).toJSON(), path)]).toEqual([value, fallback]);
+            expect(messages()).toEqual([expect.stringContaining(`(at ${path[path.length - 1]})`)]);
+        }
+    });
+
+    test.each([
+        ['colour', {...gradient, color: {...gradient.color, keys: []}}, 'color'],
+        ['alpha', {...gradient, alpha: {...gradient.alpha, keys: []}}, 'alpha'],
+    ])('a gradient whose %s keys are an empty list takes the default, not a throw per particle', (_name, json, key) => {
+        const read = ColorGeneratorFromJSON(json as never) as Gradient;
+        expect(at(read.toJSON(), [key])).toEqual(at(blank, [key]));
+        expect(messages()).toHaveLength(1);
+        expect(() => read.genColor([] as never, new Vector4(), 0.5)).not.toThrow();
+    });
+
+    test('an older gradient without ranges, or whose range is missing, is white', () => {
+        for (const functions of [[], 5]) {
+            const read = ColorGeneratorFromJSON({type: 'Gradient', functions} as never) as Gradient;
+            expect(read.toJSON()).toEqual(blank);
+        }
+        warn.mockClear();
+        const read = ColorGeneratorFromJSON(
+            changed(
+                {...oldGradient, functions: oldGradient.functions.slice(0, 1)},
+                ['functions', 0, 'function'],
+                undefined
+            )
+        ) as Gradient;
+        expect(read.color.keys.map(([value]) => [value.x, value.y, value.z])).toEqual([
+            [1, 1, 1],
+            [1, 1, 1],
+        ]);
+        expect(messages()).toEqual(['[quarks] Missing colour range; using white. (at function)']);
+    });
+
+    test('an entry of a list that is no object is skipped', () => {
+        const read = ValueGeneratorFromJSON({...curve, functions: [null, ...curve.functions]} as never);
+        expect(read.toJSON()).toEqual(curve);
+        const alpha = {...gradient.alpha, keys: [...gradient.alpha.keys, 5]};
+        expect(ColorGeneratorFromJSON({...gradient, alpha} as never).toJSON()).toEqual(gradient);
+        const points = {
+            type: 'ApplySequences',
+            sequencers: [
+                null,
+                {
+                    range: {type: 'IntervalValue', a: 0, b: 1},
+                    sequencer: {type: 'TextureSequencer', locations: [null, {x: 1, y: 2}]},
+                },
+            ],
+        };
+        const sequences = BehaviorFromJSON(points as never, system) as ApplySequences;
+        expect(
+            (sequences.sequencers.map(([, points]) => points) as TextureSequencer[]).map((s) => s.locations)
+        ).toEqual([[new Vector2(1, 2)]]);
+        expect(messages()).toEqual([
+            '[quarks] This entry is not an object; it is skipped. (at [0])',
+            '[quarks] This entry is not an object; it is skipped. (at [2])',
+            '[quarks] Missing sequencer; skipping it.',
+            '[quarks] This entry is not an object; it is skipped. (at sequencers[1].sequencer.locations[0])',
+        ]);
     });
 });
 

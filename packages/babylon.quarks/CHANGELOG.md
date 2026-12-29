@@ -6,6 +6,28 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A number missing from an effect file no longer breaks the effect in silence.** A value, a curve or
+  a gradient's key without its number (`startSpeed` without `value`, a curve point without `p1`)
+  loaded as NaN without a word: the particles did not show, or, for `startRotation`, every update of
+  the renderer threw. The same went for a number that is no number, and for the `null` that saving a
+  NaN or an Infinity leaves. Such a number now warns, and reads as 0; where a curve's piece starts or a
+  key sits, a missing one reads as the entry before it. The warning names the number's own path, such
+  as `object.children[0].ps.behaviors[2].size.functions[0].function.p1`, in the console and through
+  `onFormatWarning`.
+  - A gradient's alpha key without its `value` was read as 0 before too, so the particles were
+    transparent; now it says so.
+  - A string that holds a number (`"0.5"`) reads as that number everywhere in a value, a curve or a
+    colour. In a colour it was joined to others as text, and in an alpha key read as 0.
+  - A gradient's colour key that leaves out `r` keeps its `g` and `b`; it was read as black.
+- **A curve or colour with a part missing costs only itself**, as docs/FORMAT.md says of any part the
+  loader cannot read. A curve without its pieces, a random colour without its second colour, a
+  gradient's key without its colour, a rotation without its axis and the like made the whole load
+  fail with a `TypeError`, and a gradient with an empty list of keys threw at its first particle. Each now warns with its path and takes its default: 0 for a curve, white for a colour.
+- **`strict` loads throw for these files**, since they are not read as written. A check that loads a
+  set of assets with `strict: true` may fail for one it let through; the error names the parts.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

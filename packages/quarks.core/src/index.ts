@@ -15,6 +15,7 @@ export {
     currentFormatPath,
     readFormat,
     readFormatPart,
+    readWithin,
     warnFormat,
     type FormatReadOptions,
 } from './util/JSONUtil';

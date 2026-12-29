@@ -171,7 +171,8 @@ shared between effects (`shareResources`) keeps the url of the first effect that
 
 - A document with no `object` throws `QuarksFormatError`.
 - Each warning names the JSON path of the part it is about, such as
-  `object.children[2].ps.behaviors[3]`. The loader's `onFormatWarning` option takes them instead of
+  `object.children[2].ps.behaviors[3]`, down to a number of a curve inside it
+  (`…behaviors[3].size.functions[0].function.p1`). The loader's `onFormatWarning` option takes them instead of
   the console, and its `strict` option makes a load throw `QuarksFormatError` for them, after reading
   the whole effect and freeing what it built, for checks that a set of assets loads cleanly.
 - A part the loader cannot read warns and takes its default, and the rest of the effect loads:
@@ -182,6 +183,16 @@ shared between effects (`shareResources`) keeps the url of the first effect that
     without a `count` therefore emits nothing; a burst without an `interval` fires its waves 0.1 s
     apart, without a `probability` always, without a `cycle` once, and bursts are kept in time
     order;
+  - a curve or colour with a part missing: a curve without its `functions`, or a piece of one
+    without its `function`, reads as 0 there; a colour, a gradient or a gradient's list of keys left
+    out of what holds it reads as white (opaque for the alpha keys), a gradient's colour key without
+    its `value` as black, and an axis as +z. An entry of a list (curve pieces, keys, bursts) that is
+    no object is skipped;
+  - a number of a value, a curve or a gradient's key that is missing, `null` or no number: 0. Where
+    a curve's piece starts (`start`) and where a key sits (`pos`) read, when missing, as the entry
+    before it. JSON has no NaN and no Infinity, so a file saved with one holds `null`. A string that
+    holds a number reads as it, without a warning;
+  - a part of a colour or of a key's vector left out, without a warning: 0, and 1 for alpha;
   - a setting left out that has a default: that default. A system's curves and shape take the
     constructor's; a behavior's plain numbers and vectors take a fixed one where the constructor
     has none (`bounce` 1, `dampen` 1, a force's `direction` and `magnitude` 0, turbulence `scale`,

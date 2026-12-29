@@ -17,10 +17,12 @@ import {
     FunctionValueGenerator,
     GeneratorFromJSON,
     readFormatPart,
+    readWithin,
     RotationGenerator,
     ValueGenerator,
     ValueGeneratorFromJSON,
     Vector3Generator,
+    warnFormat,
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
@@ -83,6 +85,13 @@ type Generator = {toJSON(): unknown; clone(): unknown};
 
 /** A burst as files hold it, any field left out. */
 type BurstJSON = Partial<BurstParametersJSON>;
+
+/** Whether an entry of a burst list can be read; one that is no object warns and is skipped. */
+function isBurst(entry: unknown, index: number): entry is BurstJSON {
+    if (typeof entry === 'object' && entry !== null) return true;
+    readFormatPart(`[${index}]`, () => warnFormat('This burst is not an object; it is skipped.'));
+    return false;
+}
 
 /** A number, boolean or string compared by value. */
 function plain<T>(
@@ -223,7 +232,7 @@ export const SETTINGS: ReadonlyArray<SettingDescriptor> = [
         fromJSON: (json) =>
             Array.isArray(json)
                 ? normalizeBursts(
-                      json.map((burst: BurstJSON) => ({
+                      json.filter(isBurst).map((burst: BurstJSON) => ({
                           time: burst.time,
                           count:
                               typeof burst.count === 'number'
@@ -400,7 +409,7 @@ export function settingsFromJSON(json: ParticleSystemJSONParameters): Partial<Pa
             continue;
         }
         const key = settingJSONKey(setting);
-        const read = readFormatPart(key, () => setting.fromJSON(value));
+        const read = readFormatPart(key, () => readWithin(value, () => setting.fromJSON(value)));
         if (read !== undefined) {
             parameters[setting.param] = read;
         }
