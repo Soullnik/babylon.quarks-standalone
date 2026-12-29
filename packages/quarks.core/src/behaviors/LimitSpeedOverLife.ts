@@ -36,7 +36,10 @@ export interface LimitSpeedOverLifeJSON extends BehaviorJSON {
  */
 export class LimitSpeedOverLife implements Behavior {
     type = 'LimitSpeedOverLife';
-    /** Learned in {@link initialize}; its space decides whether per-axis limits are converted. */
+    /**
+     * The system this behavior is run by; undefined until its first step or particle there. Its
+     * space decides whether per-axis limits are converted.
+     */
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate} for per-axis limits. */
     readonly _frame = new EmitterFrame();
@@ -184,7 +187,10 @@ export class LimitSpeedOverLife implements Behavior {
         );
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         const speed = this.speed;
         if (speed instanceof Vector3Function) {
             speed.x.refreshTable?.();

@@ -27,7 +27,7 @@ export interface InheritVelocityJSON extends BehaviorJSON {
  */
 export class InheritVelocity implements Behavior {
     type = 'InheritVelocity';
-    /** Learned in {@link initialize}, so undefined until this behavior sees a particle. */
+    /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
 
     /**
@@ -76,7 +76,10 @@ export class InheritVelocity implements Behavior {
         }
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         this.followEmitter();
     }
 
@@ -88,7 +91,7 @@ export class InheritVelocity implements Behavior {
     }
 
     update(particle: Particle, delta: number): void {
-        // ps is undefined until initialize() has run for this behavior.
+        // ps is undefined before the behavior's first step or particle in a system.
         if (this.mode !== 'current' || this.ps === undefined || !this.ps.emitterVelocity) {
             return;
         }

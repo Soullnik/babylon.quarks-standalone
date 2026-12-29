@@ -46,8 +46,9 @@ The hooks:
 - **`initialize(particle, system)`** runs once, when a particle is born. It runs after the start
   values and the shape have placed the particle.
 - Then, every simulation step, the behaviors run in their order. For each behavior:
-  - **`frameUpdate(delta)`** runs first, once. Use it to refresh values every particle reads. It
-    runs after the behaviors before it have updated their particles.
+  - **`frameUpdate(delta, system)`** runs first, once. Use it to refresh values every particle
+    reads. It runs after the behaviors before it have updated their particles. `system` is the one
+    `initialize` gets.
   - **`update(particle, delta)`** then runs for each live particle. `delta` is in seconds of the
     system's own time.
   - **`updateAll(particles, count, delta)`** is optional. If you define it, the system calls it
@@ -73,8 +74,9 @@ behavior takes from users, such as an axis or a colour, should be typed `Vector3
 
 `position` and `velocity` are in the system's simulation space. That is the emitter's local space
 for a local-space system, and the world for a `worldSpace` system. To work in another space, take
-the emitter's frame from `system.emitter.matrixWorld`. Keep `system` from `initialize`, and
-read the matrix in `frameUpdate`, because the emitter can move.
+the emitter's frame from `system.emitter.matrixWorld`. Read the matrix in `frameUpdate`, because
+the emitter can move, and take `system` from its second argument rather than only from
+`initialize`: a behavior added to a system that is already playing may never see a particle born.
 
 An effect played by a `SharedEffect` has its emitter in many places in one step. For a behavior that
 reads the emitter's frame, define **`followEmitter()`** too: read the frame there, call it from

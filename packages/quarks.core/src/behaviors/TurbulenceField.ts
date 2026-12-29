@@ -1,3 +1,4 @@
+import type {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Particle} from '../Particle';
 import {ParticleStore} from '../ParticleStore';
@@ -237,9 +238,10 @@ export class TurbulenceField implements Behavior {
         };
     }
 
-    /** Sets its clock back, for steps that lead up to now. @internal */
-    _rewind(seconds: number): void {
-        this.frameUpdate(-seconds);
+    /** Sets its clock back, for steps of `system` that lead up to now. @internal */
+    _rewind(seconds: number, system: IParticleSystem): void {
+        // As the steps will set it forward, which a subclass may do its own way.
+        (this as Behavior).frameUpdate(-seconds, system);
     }
 
     frameUpdate(delta: number): void {

@@ -53,7 +53,7 @@ export interface VelocityOverLifeJSON extends BehaviorJSON {
  */
 export class VelocityOverLife implements Behavior {
     type = 'VelocityOverLife';
-    /** Learned in {@link initialize}, so undefined until this behavior sees a particle. */
+    /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
 
     private _orbitalOffsetValue: Vector3;
@@ -166,7 +166,10 @@ export class VelocityOverLife implements Behavior {
         this.radial.startGen(particle.memory);
     }
 
-    frameUpdate(delta: number): void {
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void {
+        if (particleSystem !== undefined) {
+            this.ps = particleSystem;
+        }
         this.followEmitter();
     }
 
@@ -200,9 +203,8 @@ export class VelocityOverLife implements Behavior {
             this.linearY.genValue(particle.memory, t),
             this.linearZ.genValue(particle.memory, t)
         );
-        // The system is undefined until initialize() has run for this behavior;
-        // an unknown one is treated as world space rather than throwing, which
-        // is also what frameUpdate's guard assumes.
+        // The system is undefined before the behavior's first step or particle in one: the
+        // velocities are then taken as they are, rather than throwing.
         const worldSpace = this.ps !== undefined && this.ps.worldSpace;
         // Convert the authored space into the particle simulation space.
         if (worldSpace && this.space === 'local') {

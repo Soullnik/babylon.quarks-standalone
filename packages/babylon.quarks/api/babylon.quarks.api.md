@@ -74,7 +74,7 @@ export class ApplyCollision implements Behavior {
     followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: ApplyCollisionJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
@@ -127,7 +127,7 @@ export class ApplyForce implements Behavior {
     followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: ApplyForceJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
@@ -327,7 +327,7 @@ export type BeamEnd = {
 export interface Behavior {
     clone(): Behavior;
     followEmitter?(): boolean;
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     reset(): void;
     toJSON(): BehaviorJSON;
@@ -1270,7 +1270,7 @@ export class ForceOverLife implements Behavior {
     followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: ForceOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
@@ -1623,7 +1623,7 @@ export class InheritVelocity implements Behavior {
     // (undocumented)
     followEmitter(): boolean;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: InheritVelocityJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
@@ -1774,7 +1774,7 @@ export class LimitSpeedOverLife implements Behavior {
     followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: LimitSpeedOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem?: IParticleSystem): void;
@@ -1987,7 +1987,7 @@ export class OrbitOverLife implements Behavior {
     followEmitter(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: OrbitOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
@@ -4087,7 +4087,7 @@ export class TurbulenceField implements Behavior {
     octaves: number;
     reset(): void;
     // @internal
-    _rewind(seconds: number): void;
+    _rewind(seconds: number, system: IParticleSystem): void;
     get scale(): Vector3;
     set scale(value: Vector3Like);
     seed: number;
@@ -4248,7 +4248,7 @@ export class VelocityOverLife implements Behavior {
     // (undocumented)
     followEmitter(): boolean;
     // (undocumented)
-    frameUpdate(delta: number): void;
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: VelocityOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;

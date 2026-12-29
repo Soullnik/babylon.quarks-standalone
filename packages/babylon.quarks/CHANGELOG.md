@@ -75,6 +75,9 @@ and the package's version moves in lockstep with `quarks.core`.
 - **`Behavior.followEmitter`**, optional, for a custom behavior that goes by where the emitter is, so
   that it can follow each play of a `SharedEffect`; the built-in ones do. A behavior without it works
   as before.
+- **`Behavior.frameUpdate` is passed the system** it runs in, as an optional second argument, the
+  one `initialize` gets. A custom behavior that converts between the emitter's space and the world
+  can take it from there; one that declares `frameUpdate(delta)` works as before.
 - **`ArcShape`**, the base of the shapes that start particles along an arc (circle, cone, donut, edge,
   hemisphere, rectangle, sphere), for a custom one like them. `EmissionState.shapeProgress` and the
   optional `EmitterShape.advance` let a shape that goes through its points in order start each play
@@ -134,6 +137,19 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A size below 0 that is meant is drawn between two simulation steps too.** A particle mirrored by a
   negative start size, or by a behavior of your own, was only drawn on frames that ended exactly on a
   step, once any behavior set its size. In a sub emitter in local space it always was.
+- **A behavior added to a system that is already playing works in the right space at once.** The
+  behaviors that convert between the emitter's space and the one the system simulates in learned
+  their system from the next particle born. Until then, and for good in a system that emits no more:
+  - a world-space `ApplyForce` or `ForceOverLife` pushed a local-space system's particles along the
+    emitter's axes, and a local-space one a world-space system's along the world's;
+  - their strength was off under a scaled emitter: a force that scales with it did not in a
+    world-space system, and one with `scaleWithEmitter: false` did in a local-space system;
+  - `VelocityOverLife` and `OrbitOverLife` took the same wrong axes, and in a world-space system
+    turned the particles about the world's origin instead of the emitter;
+  - `LimitSpeedOverLife` with limits per axis limited along the wrong ones;
+  - in a world-space system the planes of `ApplyCollision` stood as if the emitter were at the
+    world's origin, unturned;
+  - `InheritVelocity` in its `'current'` mode did nothing.
 - **`ApplyCollision` lets go of planes taken away while it plays.** With `planes` emptied, the
   particles went on hitting the last ones and a physics resolver was never asked.
 - **A stretched billboard with `OrbitOverLife` points and stretches along its way round.** The

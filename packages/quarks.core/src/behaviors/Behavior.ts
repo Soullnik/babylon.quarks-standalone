@@ -48,9 +48,11 @@ export interface BehaviorJSON {
  *    emitter shape, and converted to the simulation space; `particleSystem` is
  *    the system it belongs to. A behavior that reads a per-particle random
  *    sample starts its generators on `particle.memory` here.
- * 2. {@link frameUpdate} once per step, with the step's length, just before this behavior
- *    updates its particles (after the behaviors before it have updated theirs). Per-step work
- *    (decomposing the emitter's transform, advancing a time offset) belongs here.
+ * 2. {@link frameUpdate} once per step, with the step's length and the system, just before this
+ *    behavior updates its particles (after the behaviors before it have updated theirs). Per-step
+ *    work (decomposing the emitter's transform, advancing a time offset) belongs here. A behavior
+ *    may join a system that already plays: its particles were born before and never pass through
+ *    `initialize`, so what this behavior needs of the system it takes here.
  * 3. {@link update} once per live particle, or {@link updateAll} once for the
  *    whole pool when it is implemented. The particle's `age` is the age at the
  *    start of the step; the host adds `delta` and integrates the velocity
@@ -94,8 +96,13 @@ export interface Behavior {
      * `update` but not `updateAll` has its `update` called, not the inherited `updateAll`.
      */
     updateAll?(particles: Array<Particle>, count: number, delta: number): void;
-    /** Called once per step before this behavior updates the particles, with the step's length in seconds. */
-    frameUpdate(delta: number): void;
+    /**
+     * Called once per step before this behavior updates the particles, with the step's length in
+     * seconds and the system it runs in. {@link initialize} has not told a behavior its system yet
+     * when it joined one already playing. Optional, as not every host passes it: a behavior that is
+     * not told keeps the system it knows.
+     */
+    frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     /**
      * Optional, for a behavior whose {@link update} goes by where the emitter is: its matrix, its
      * velocity or the system's `motionScale`. Takes in where it is now, for the updates to come,

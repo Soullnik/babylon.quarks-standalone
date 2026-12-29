@@ -315,6 +315,16 @@ describe('a system on the GPU', () => {
         expect(particlesOf(ps)).toHaveLength(particleNum);
         expect(ps.activeSimulationTarget).toBe('gpu');
     });
+
+    it('is known to a behavior that joins it as it plays, and sees no particle born', () => {
+        const ps = play(onGpu({looping: false, emissionOverTime: seconds(0), emissionBursts: [burst(5)]}));
+        frames(3);
+        const force = new ApplyForce(new Vector3(0, -1, 0), seconds(1));
+        ps.addBehavior(force);
+        frames(3);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        expect(force.ps).toBe(ps);
+    });
 });
 
 describe('the random numbers of a system on the GPU', () => {

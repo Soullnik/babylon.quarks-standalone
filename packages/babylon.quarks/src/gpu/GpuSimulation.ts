@@ -703,7 +703,7 @@ export class GpuSimulation {
         const {system, program} = this;
         const {behaviors} = system;
         for (let i = 0; i < behaviors.length; i++) {
-            behaviors[i].frameUpdate(delta);
+            behaviors[i].frameUpdate(delta, system);
         }
         if (program.builder.readsFrame) {
             program.frame.refresh(system);
