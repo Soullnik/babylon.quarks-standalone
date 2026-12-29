@@ -41,6 +41,9 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     /** The curve's highest value, as {@link refreshTable} last sampled it. @internal */
     _peak = 0;
 
+    /** The curve's lowest value, as {@link refreshTable} last sampled it. @internal */
+    _low = 0;
+
     /**
      * Rebuilds the sampled table when the curve changed, otherwise does nothing.
      *
@@ -63,6 +66,7 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
             this.table = null;
             this.tableSignature = null;
             this._peak = 0;
+            this._low = 0;
             return;
         }
 
@@ -101,11 +105,14 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
         const table = this.table !== null && this.table.length === size ? this.table : new Float32Array(size);
         const step = 1 / (size - 1);
         let peak = -Infinity;
+        let low = Infinity;
         for (let i = 0; i < size; i++) {
             table[i] = this.genValueExact(i * step);
             peak = Math.max(peak, table[i]);
+            low = Math.min(low, table[i]);
         }
         this._peak = peak;
+        this._low = low;
         this.table = table;
         this._tableRevision++;
     }

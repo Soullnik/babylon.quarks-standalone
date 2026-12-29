@@ -107,11 +107,10 @@ const LIBRARY = {
     let held = past || frames.y > 0.0;
     let first = select(start, max(start, 0.0), inRow);
     let end = select(start + frames.x, row, past);
-    let cell = floor(tile);
     var frame = tile;
-    if (!held && cell == end) {
+    if (!held && floor(tile) == end) {
         frame = tile - end + first;
-    } else if (!held && cell == first - 1.0) {
+    } else if (!held && tile < first && tile >= first - 1.001) {
         frame = min(tile - first + end, end - 0.001);
     }
     let isLast = floor(frame) == end - 1.0;

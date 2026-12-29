@@ -1,14 +1,12 @@
 import {FrameOverLife, type IParticleSystem} from 'quarks.core';
-import {tilesSheet} from './batchKey';
-import {RenderMode} from './batchSettings';
 import type {ParticleSystem} from './ParticleSystem';
 
 // A flipbook that plays a row or a part of its sheet comes back to a first frame that is not the
-// next cell of the sheet. A system that blends its cells then gives each instance the step from the
-// frame's cell to the one it fades into, beside the frame, as Unity VFX Graph's `texIndexBlend`.
+// next cell of the sheet. Where the cells blend, each instance therefore has the step from the
+// frame's cell to the one it fades into beside the frame, as Unity VFX Graph's `texIndexBlend`.
 
 /** The flipbook whose frames the particles of `system` show: the last of its behaviors to set them. */
-export function flipbookOf(system: IParticleSystem): FrameOverLife | undefined {
+function flipbookOf(system: IParticleSystem): FrameOverLife | undefined {
     const {behaviors = []} = system as Partial<ParticleSystem>;
     for (let i = behaviors.length - 1; i >= 0; i--) {
         const behavior = behaviors[i];
@@ -19,14 +17,14 @@ export function flipbookOf(system: IParticleSystem): FrameOverLife | undefined {
     return undefined;
 }
 
-/** Whether the instances of `system` need that step, see {@link VFXBatchSettings.tileSteps}. */
-export function stepsTiles(system: ParticleSystem): boolean {
-    const {rendererSettings: settings} = system;
-    // A trail cuts its cell on the CPU and does not blend.
-    return (
-        settings.blendTiles &&
-        settings.renderMode !== RenderMode.Trail &&
-        tilesSheet(settings) &&
-        flipbookOf(system)?._stepsTiles(system) === true
-    );
+/**
+ * Puts that step after each of the `count` frames of `system`, every other number of `tiles` from
+ * `at` on, where it may be another than the 1 to the next cell that is there.
+ */
+export function writeTileSteps(system: IParticleSystem, tiles: Float32Array, at: number, count: number): void {
+    const flipbook = flipbookOf(system);
+    if (flipbook?._stepsTiles(system)) {
+        const {_changesFrames: mayDiffer} = system as ParticleSystem;
+        flipbook._writeTileSteps(tiles, at, system.particles, count, system, mayDiffer);
+    }
 }

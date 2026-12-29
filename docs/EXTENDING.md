@@ -112,6 +112,18 @@ The renderer treats a custom behavior as able to change any particle value, incl
 colour. So it copies those values for the renderer every step while the behavior is on the system.
 That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
 
+### Flipbook frames
+
+`particle.uvTile` is the cell of the sheet a particle shows, counted from 0 along the rows. With
+`blendTiles` its fraction is how far it has faded into the next one. A behavior may set it, or change
+what a `FrameOverLife` before it in the list has given: that frame then fades into the next cell of the
+sheet, whichever row or part of the sheet the flipbook plays. So does one that a subclass returns from
+its own `frameAt`.
+
+`FrameOverLife` learns how large the sheet is from the system that `initialize` and `frameUpdate` are
+given. A subclass that overrides them passes it on, and so does a behavior that runs a `FrameOverLife`
+of its own; otherwise `clampBlending` needs a `frameCount` to find the last frame.
+
 ### GPU simulation
 
 Custom behaviors, emitter shapes and value generators run on the CPU. A system told to simulate on

@@ -568,6 +568,8 @@ describe('behaviors in the kernels', () => {
         ['a part in cycles', {frameCount: 5, cycles: 3}, line(0, 5)],
         ['a part in cycles, from half a frame before it', {frameCount: 5, cycles: 3}, line(-0.5, 4.5)],
         ['a part in cycles, held at the end', {frameCount: 5, cycles: 3, clampBlending}, line(-0.5, 4.5)],
+        ['one in cycles whole but for rounding, held', {frameCount: 5, cycles: 3 + 4e-16, clampBlending}, line(0, 5)],
+        ['frames whole but for rounding at a rate', {...rate, frameCount: 0.07 * 100}, constant(0)],
         ['a part, from another frame', {frameCount: 5, startFrame: constant(2.6)}, line(0, 5)],
         ['a part, from another frame, held', {frameCount: 5, startFrame: constant(2), clampBlending}, line(0, 5)],
         ['a part of part of a frame', {frameCount: 4.5, startFrame: constant(2)}, line(0, 9)],
@@ -580,6 +582,13 @@ describe('behaviors in the kernels', () => {
         ['a part at a rate, held from half a frame', {...rate, loop: false}, constant(3.5)],
         ['a random frame of one', {...rate, frameCount: 1, random: true}, constant(3.5)],
         ['a sheet and a bit', {...rate, frameCount: 20}, constant(0)],
+        ['a sheet held from half a frame', {fps: 17, frameCount: 16, loop: false}, constant(0.5)],
+        ['a part at a rate, played once', {fps: 5, frameCount: 5}, constant(0)],
+        ['a part at a rate, played once from half a frame', {fps: 5, frameCount: 5}, constant(3.5)],
+        ['a part at a rate that starts over late', {fps: 5, frameCount: 5, startFrame: constant(1.5)}, constant(0)],
+        ['a row at a rate, played once', {...row, fps: 4, frameCount: 4}, constant(0)],
+        ['a part of a row at a rate, played once', {...row, fps: 3, frameCount: 3}, constant(1)],
+        ['a part in cycles, backwards into the one before', {frameCount: 5, cycles: 3}, line(4, -1)],
     ])('fade the last frame of %s into the one it comes back to as on the CPU', (_name, options, frame) => {
         const parameters = {
             startLife: constant(1),
@@ -617,19 +626,35 @@ describe('behaviors in the kernels', () => {
         expect([Math.floor(tile), step]).toEqual([11, -3]);
     });
 
-    it('are written without a step for a flipbook whose cells all fade into the next, or do not blend', () => {
+    it('work the step out only for a flipbook that needs one, and give 1 for the others', () => {
         const sheet = {uTileCount: 4, vTileCount: 4, blendTiles: true};
-        const source = (options: FrameOverLifeOptions, parameters: Parameters = sheet) =>
-            programOf(system({...parameters, behaviors: [new FrameOverLife(line(0, 4), options)]})).updateSource;
-        const steps = (...given: [FrameOverLifeOptions, Parameters?]) => /stepTile|tileStep/.test(source(...given));
-        expect(steps({...row, cycles: 2})).toBe(true);
-        expect(steps({cycles: 2})).toBe(false);
-        expect(steps({...row, clampBlending})).toBe(false);
-        expect(steps({...row, cycles: 2}, {...sheet, vTileCount: 1})).toBe(false);
-        expect(steps({...row, cycles: 2}, {...sheet, blendTiles: false})).toBe(false);
-        // Not a word else is written otherwise.
-        const instances = (parameters: Parameters) => source({cycles: 2}, parameters);
-        expect(instances(sheet)).toBe(instances({...sheet, blendTiles: false}));
+        const make = (options: FrameOverLifeOptions, parameters: Parameters) =>
+            system({...parameters, startLife: constant(1), behaviors: [new FrameOverLife(line(0, 4), options)]});
+        const steps = (options: FrameOverLifeOptions, parameters: Parameters = sheet) => {
+            const works = programOf(make(options, parameters)).updateSource.includes('stepTile(');
+            const kernels = new KernelRun(make(options, parameters)).newborns(1).step(28).dispatch();
+            return [works, kernels.instance(0).uvTile.length];
+        };
+        expect(steps({...row, cycles: 2})).toEqual([true, 2]);
+        expect(steps({cycles: 2})).toEqual([false, 2]);
+        expect(steps({...row, clampBlending})).toEqual([false, 2]);
+        expect(steps({...row, cycles: 2}, {...sheet, vTileCount: 1})).toEqual([false, 2]);
+        expect(steps({...row, cycles: 2}, {...sheet, blendTiles: false})).toEqual([false, 1]);
+        for (const behaviors of [[], [new FrameOverLife(line(0, 4), {cycles: 2})]]) {
+            expectSameAsCpu({...sheet, behaviors}, {frames: 13});
+        }
+    });
+
+    it('have the step to the next cell written once a flipbook needs one, and leave it there', () => {
+        const flipbook = new FrameOverLife(constant(0), {...rate, frameCount: 16});
+        const ps = system({uTileCount: 4, vTileCount: 4, blendTiles: true, behaviors: [flipbook]});
+        const without = programOf(ps).builder;
+        expect(without.current()).toBe(true);
+        flipbook.frameCount = 5;
+        expect(without.current()).toBe(false);
+        const {builder} = programOf(ps);
+        flipbook.frameCount = 16;
+        expect([builder.current(), without.current()]).toEqual([true, true]);
     });
 
     it('hold the last frame of a sheet cut otherwise while it plays', () => {

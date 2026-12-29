@@ -1,5 +1,5 @@
 import {PlusIcon, XMarkIcon} from '@heroicons/react/24/solid';
-import type {Behavior} from 'babylon.quarks';
+import type {Behavior, ParticleSystem} from 'babylon.quarks';
 import {
     ApplyCollision,
     ApplyForce,
@@ -1050,14 +1050,38 @@ function startFrameCount(startFrame: FrameOverLife['startFrame']): number {
     return Math.round(state.mode === 'random' ? state.max : state.value);
 }
 
+/** The flipbooks whose frame count is not the user's own but the whole sheet's, see {@link giveSheetCount}. */
+const sheetCounts = new WeakSet<FrameOverLife>();
+
+/** A frame rate or a start frame needs a frame count: without one, `behavior` gets that of the whole sheet. */
+function giveSheetCount(behavior: FrameOverLife, tiles: number): void {
+    if (behavior.frameCount <= 0) {
+        behavior.frameCount = tiles;
+        sheetCounts.add(behavior);
+    }
+}
+
 /**
- * Takes back the frame count that a frame rate or a start frame was given, once neither is on. Over
- * the life the whole sheet needs none, and one left behind would keep to the old number of frames
- * when the sheet is cut anew. A count of fewer frames is the user's own and stays.
+ * Takes that frame count back once neither is on. Over the life the whole sheet needs none, and one
+ * left behind would keep to the old number of frames when the sheet is cut anew. A count of fewer
+ * frames is the user's own and stays.
  */
-function dropWholeSheetCount(behavior: FrameOverLife, tiles: number): void {
-    if (!(behavior.fps > 0) && !behavior.startFrame && behavior.frameCount === tiles) {
+function dropSheetCount(behavior: FrameOverLife, tiles: number): void {
+    if (behavior.fps > 0 || behavior.startFrame) {
+        return;
+    }
+    if (behavior.frameCount === tiles || sheetCounts.has(behavior)) {
         behavior.frameCount = 0;
+        sheetCounts.delete(behavior);
+    }
+}
+
+/** Cuts the sheet of `system` into other tiles; a frame count of the whole sheet goes along. */
+function cutSheet(system: ParticleSystem, cut: Partial<Pick<ParticleSystem, 'uTileCount' | 'vTileCount'>>): void {
+    Object.assign(system, cut);
+    const behavior = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife');
+    if (behavior && sheetCounts.has(behavior)) {
+        behavior.frameCount = Math.max(1, system.uTileCount * system.vTileCount);
     }
 }
 
@@ -1137,7 +1161,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     value={system.uTileCount}
                     min={1}
                     step={1}
-                    onChange={(v) => binding.apply((s) => (s.uTileCount = Math.round(v)))}
+                    onChange={(v) => binding.apply((s) => cutSheet(s, {uTileCount: Math.round(v)}))}
                 />
             </Row>
             <Row label="Tiles V">
@@ -1145,7 +1169,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     value={system.vTileCount}
                     min={1}
                     step={1}
-                    onChange={(v) => binding.apply((s) => (s.vTileCount = Math.round(v)))}
+                    onChange={(v) => binding.apply((s) => cutSheet(s, {vTileCount: Math.round(v)}))}
                 />
             </Row>
             <Row label="Blend tiles">
@@ -1203,10 +1227,10 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             onChange={(mode) =>
                                 binding.apply(() => {
                                     frameBehavior.fps = mode === 'fps' ? 12 : 0;
-                                    if (mode === 'fps' && frameBehavior.frameCount <= 0) {
-                                        frameBehavior.frameCount = tiles;
+                                    if (mode === 'fps') {
+                                        giveSheetCount(frameBehavior, tiles);
                                     }
-                                    dropWholeSheetCount(frameBehavior, tiles);
+                                    dropSheetCount(frameBehavior, tiles);
                                 })
                             }
                         />
@@ -1261,7 +1285,10 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             max={tiles}
                             step={1}
                             onChange={(v) =>
-                                binding.apply(() => (frameBehavior.frameCount = Math.max(0, Math.round(v))))
+                                binding.apply(() => {
+                                    frameBehavior.frameCount = Math.max(0, Math.round(v));
+                                    sheetCounts.delete(frameBehavior);
+                                })
                             }
                         />
                     </Row>
@@ -1272,10 +1299,10 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                 binding.apply(() => {
                                     frameBehavior.startFrame = v ? new IntervalValue(0, tiles) : undefined;
                                     // The offset only wraps into a segment; without one it runs off the sheet.
-                                    if (v && frameBehavior.frameCount <= 0) {
-                                        frameBehavior.frameCount = tiles;
+                                    if (v) {
+                                        giveSheetCount(frameBehavior, tiles);
                                     }
-                                    dropWholeSheetCount(frameBehavior, tiles);
+                                    dropSheetCount(frameBehavior, tiles);
                                 })
                             }
                         />

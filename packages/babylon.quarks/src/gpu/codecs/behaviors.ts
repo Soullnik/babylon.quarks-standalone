@@ -31,6 +31,7 @@ import {
     getPhysicsResolver,
     stockBehaviorType,
 } from 'quarks.core';
+import {blendsTiles} from '../../batchKey';
 import type {ParticleSystem} from '../../ParticleSystem';
 import {SIMULATION_STEP} from '../../system/SimulationClock';
 import {NOISE_PARTS, NoiseLineage} from '../gpuRandom';
@@ -849,7 +850,6 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     const ROWS = 64;
     const RANDOM_ROW = 128;
     const CLAMPS = 256;
-    const STEPS = 512;
     const used = structure(
         program,
         () =>
@@ -861,9 +861,11 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             (behavior.cycles !== 1 && behavior.cycles > 0 ? CYCLES : 0) |
             (behavior.rowLength > 0 ? ROWS : 0) |
             (behavior.randomRow ? RANDOM_ROW : 0) |
-            (behavior.clampBlending ? CLAMPS : 0) |
-            (system.rendererSettings.tileSteps ? STEPS : 0)
+            (behavior.clampBlending ? CLAMPS : 0)
     );
+    // The step from a frame's cell to the one it fades into, where that may be another than the next.
+    const steps =
+        parts(program, () => (blendsTiles(system.rendererSettings) && behavior._stepsTiles(system) ? 1 : 0)) > 0;
     const number = (read: () => number) =>
         update.frame('f32', (out, at) => {
             out[at] = read();
@@ -871,13 +873,16 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     const frame = scalarCode(program, update, () => behavior.frame);
     const offset = used & STARTS ? scalarCode(program, update, () => behavior.startFrame!)('0.0') : '0.0';
     const frames = number(() => behavior.frameCount);
+    const loopsAtRate = used & PLAYS && used & COUNTED && used & LOOPS && !(used & RANDOM);
     const code: string[] = [];
     if (used & PLAYS) {
         // Frames a step, so that a rate the step divides lands on whole frames.
         const rate = number(() => behavior.fps * SIMULATION_STEP);
         code.push(
             `tile = ${frame('t')};`,
-            used & STEPS ? 'let start = floor(tile + 0.001);' : '',
+            steps ? 'let start = floor(tile + 0.001);' : '',
+            // As `FrameOverLife._startsOver`.
+            steps && loopsAtRate ? `let startsOver = life * ${rate} + ${offset} > ${frames} + 0.001;` : '',
             `var played = min(p.age, life) * ${rate} + ${offset};`
         );
         if (used & RANDOM && used & COUNTED) {
@@ -923,7 +928,7 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     let comes = select(start < first, last < start, past);
     let cycle = floor(t * ${cycles});
     let late = at >= 0.5;
-    let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles}, leaves && (!comes || late));
+    let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles} - 0.001, leaves && (!comes || late));
     if (joined) {
         tile = min(max(tile, first - 1.0), first + ${played});
         ${wraps ? '' : wrap}
@@ -940,13 +945,16 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
         }
     }
-    const steps = (row: string) => {
+    const step = (row: string) => {
         const loop = update.frame('vec2f', (out, at) => {
             const {frames, held} = behavior._tileLoop(system);
             out[at] = frames;
             out[at + 1] = held ? 1 : 0;
         });
-        return `let stepped = stepTile(tile, ${used & PLAYS ? 'start' : '0.0'}, ${loop}, ${row});
+        // Played once, only the row comes round, or nothing does.
+        const once = used & ROWS ? `vec2f(${row}, 0.0)` : 'vec2f(1e38, 1.0)';
+        const played = loopsAtRate ? `select(${once}, ${loop}, startsOver)` : loop;
+        return `let stepped = stepTile(tile, ${used & PLAYS ? 'start' : '0.0'}, ${played}, ${row});
 tile = stepped.x;
 tileStep = stepped.y;`;
     };
@@ -959,12 +967,12 @@ tileStep = stepped.y;`;
                 : number(() => behavior.row);
         const kept = `clamp(tile, 0.0, ${length} - 0.001)`;
         code.push(
-            used & STEPS
-                ? `tile = ${kept};\n${steps(length)}\ntile += ${row} * ${length};`
+            steps
+                ? `tile = ${kept};\n${step(length)}\ntile += ${row} * ${length};`
                 : `tile = ${row} * ${length} + ${kept};`
         );
-    } else if (used & STEPS) {
-        code.push(steps('0.0'));
+    } else if (steps) {
+        code.push(step('0.0'));
     }
     program.tile = code.filter(Boolean).join('\n');
 }

@@ -63,6 +63,18 @@ export function tilesSheet(settings: {uTileCount: number; vTileCount: number}): 
     return settings.uTileCount > 1 || settings.vTileCount > 1;
 }
 
+/**
+ * Whether the settings cross-fade a flipbook's cells. A 1×1 sheet has no second cell to blend into,
+ * and a trail cuts its cell on the CPU.
+ */
+export function blendsTiles(
+    settings: Pick<VFXBatchSettings, 'renderMode' | 'uTileCount' | 'vTileCount' | 'blendTiles'>
+): boolean {
+    const uTileCount = validTileCount(settings.uTileCount);
+    const vTileCount = validTileCount(settings.vTileCount);
+    return settings.blendTiles && settings.renderMode !== RenderMode.Trail && tilesSheet({uTileCount, vTileCount});
+}
+
 /** Whether the settings put a screen-size limit on the particles. */
 export function hasSizeLimits(settings: {minParticleSize: number; maxParticleSize: number}): boolean {
     return settings.minParticleSize > 0 || settings.maxParticleSize !== Infinity;
@@ -82,10 +94,6 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
     const transparent = settings.materialTransparent;
     const pivot = settings.pivot;
     const layers = normalizeSurfaceLayers(settings);
-    const uTileCount = validTileCount(settings.uTileCount);
-    const vTileCount = validTileCount(settings.vTileCount);
-    // A trail cuts its cell on the CPU; a 1×1 sheet has no second cell to blend into.
-    const blendTiles = !isTrail && settings.blendTiles && tilesSheet({uTileCount, vTileCount});
     const stored: StoredBatchSettings = {
         renderMode,
         // A trail draws its own strip and reads none of the instanced geometry.
@@ -99,10 +107,9 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
         // The mesh's vertex colours multiply the particle's colour, and go with it.
         instancingColors: isMesh && settings.particleColor !== false ? settings.instancingColors : undefined,
         renderOrder: settings.renderOrder,
-        uTileCount,
-        vTileCount,
-        blendTiles,
-        tileSteps: blendTiles && settings.tileSteps === true,
+        uTileCount: validTileCount(settings.uTileCount),
+        vTileCount: validTileCount(settings.vTileCount),
+        blendTiles: blendsTiles(settings),
         softParticles,
         premultipliedMap: settings.premultipliedMap === true && settings.texture !== null,
         particleColor: settings.particleColor !== false,
@@ -170,7 +177,6 @@ export function shaderKeyEqual(a: StoredBatchSettings, b: StoredBatchSettings): 
         a.uTileCount === b.uTileCount &&
         a.vTileCount === b.vTileCount &&
         a.blendTiles === b.blendTiles &&
-        a.tileSteps === b.tileSteps &&
         a.softParticles === b.softParticles &&
         a.premultipliedMap === b.premultipliedMap &&
         a.particleColor === b.particleColor &&

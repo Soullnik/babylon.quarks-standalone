@@ -472,6 +472,8 @@ const rounds: Record<string, () => FrameOverLife> = {
     'a segment': () => new FrameOverLife(curve(0, 1.7, 3.3, 5), {startFrame: constant(2.6), frameCount: 5}),
     'a segment, fps': () => new FrameOverLife(constant(2.4), {fps: 23.7, frameCount: 5}),
     'a segment, fps, once': () => new FrameOverLife(constant(1.6), {fps: 23.7, frameCount: 5, loop: false}),
+    // On to the next cell always: the shader itself goes from the last of the sheet to the first.
+    'the whole sheet, fps': () => new FrameOverLife(constant(0), {fps: 23.7, frameCount: 16}),
 };
 for (const [name, make] of Object.entries(rounds)) {
     each(

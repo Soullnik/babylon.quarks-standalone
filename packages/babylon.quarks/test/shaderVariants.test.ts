@@ -120,15 +120,14 @@ describe('the shader variants cover the shaders', () => {
         expect([...declaredAttributes].sort()).toEqual([...listedAttributes].sort());
     });
 
-    it('say into which cell a frame fades in every mode that blends, a mesh with all its attributes too', () => {
-        const stepping = programs.filter(({defines}) => defines.includes('TILE_STEP'));
-        expect(new Set(stepping.map(({name}) => name))).toEqual(
+    it('read the step to the cell a frame fades into in every mode that blends', () => {
+        const blending = programs.filter(({defines}) => defines.includes('TILE_BLEND'));
+        expect(new Set(blending.map(({name}) => name))).toEqual(
             new Set(programs.map(({name}) => name).filter((name) => name !== 'quarksTrail'))
         );
-        expect(stepping.every(({defines}) => defines.includes('TILE_BLEND'))).toBe(true);
-        // WebGL and WebGPU promise sixteen.
+        // With all the attributes a mesh can have beside it, too. WebGL and WebGPU promise sixteen.
         expect(Math.max(...programs.map(({attributes}) => attributes.length))).toBe(15);
-        expect(Math.max(...stepping.map(({attributes}) => attributes.length))).toBe(15);
+        expect(Math.max(...blending.map(({attributes}) => attributes.length))).toBe(15);
     });
 
     it('never blend a second cell without a sheet', () => {
@@ -293,8 +292,11 @@ describe('the sheet cell', () => {
             if (program.defines.includes('UV_TILE') && program.name !== 'quarksTrail') {
                 expect(program.vertex.glsl).toContain('mod(floor(frame), tileTotal)');
                 expect(program.vertex.wgsl).toContain('quarksWrap(floor(frame), tileTotal)');
-                expect(program.vertex.glsl).toContain('mod(baseTile + toNext, tileTotal)');
-                expect(program.vertex.wgsl).toContain('quarksWrap(baseTile + toNext, tileTotal)');
+                expect(program.vertex.glsl).toContain('mod(baseTile + uvTile.y, tileTotal)');
+                expect(program.vertex.wgsl).toContain('quarksWrap(baseTile + vertexInputs.uvTile.y, tileTotal)');
+                // The frame first and its step after it, as the instances have them.
+                expect(program.vertex.glsl).toContain('float frame = uvTile.x;');
+                expect(program.vertex.wgsl).toContain('let frame = vertexInputs.uvTile.x;');
             }
         }
     });

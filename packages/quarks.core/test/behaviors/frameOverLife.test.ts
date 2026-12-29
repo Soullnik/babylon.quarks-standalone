@@ -379,6 +379,21 @@ describe('FrameOverLife', () => {
             expect(at(from, [0.49, 0.5, 0.99])).toEqual([3.68, 4, 3]);
         });
 
+        it('ends with the last of cycles that are whole but for rounding, and on the last of such frames', () => {
+            // A life of 2.2 seconds over the 0.2 that five frames take: 11.000000000000002.
+            const cycles = (2.2 * 25) / 5;
+            expect(cycles).toBeGreaterThan(11);
+            const inLast = [10.7, 10.9, 10.99].map((played) => played / 11);
+            expect(at(held(upTo(5), {frameCount: 5, cycles}), inLast)).toEqual([3.5, 4, 4]);
+            expect(at(held(upTo(5), {frameCount: 5, cycles}), [9.9 / 11])).toEqual([4.5]);
+            expect(at(held(upTo(16), {cycles: 1 + Number.EPSILON}), [0.9, 0.97])).toEqual([14.4, 15]);
+            // 7.000000000000001 and 28.999999999999996 frames, on a sheet of more.
+            for (const frameCount of [0.07 * 100, 0.29 * 100]) {
+                const whole = Math.round(frameCount);
+                expect(at(held(upTo(whole), {frameCount}), [0.999], sheet(8, 8))).toEqual([whole - 1]);
+            }
+        });
+
         it('lets the cycles of a row or of a part of the sheet run on into one another too', () => {
             const lives = [0.36, 0.45, 0.5, 0.86, 0.95];
             const row = {rowLength: 4, rowCount: 4, row: 2, cycles: 2};
@@ -582,13 +597,24 @@ describe('FrameOverLife', () => {
                 [0.5, 1],
                 [1, 1],
             ]);
-            // Whatever the first is, and round the end of the sheet.
+            // Whatever the first is, also where it changes over the life, and round the end of the sheet.
             expect(at(flipbook(from(14), {...rate, frameCount: 4}), ages, 10)).toEqual([
                 [14, 1],
                 [16, 1],
                 [17.5, -3],
                 [14, 1],
             ]);
+            expect(at(flipbook(upTo(8), {...rate, frameCount: 4}), [5, 5.1], 10)).toEqual([
+                [6, 1],
+                [7.08, -3],
+            ]);
+            // Of a last frame that plays in part, and not of one that is there by rounding alone.
+            expect(at(flipbook(zero(), {...rate, frameCount: 2.5}), [0.12, 0.22, 0.3], 10)).toEqual([
+                [1.2, 1],
+                [2.2, -2],
+                [0.5, 1],
+            ]);
+            expect(at(flipbook(zero(), {...rate, frameCount: 0.07 * 100}), [0.65], 10)).toEqual([[6.5, -6]]);
             expect(at(flipbook(from(1), {...row, ...rate, frameCount: 2}), [0, 0.15], 10)).toEqual([
                 [9, 1],
                 [10.5, -1],
@@ -615,6 +641,77 @@ describe('FrameOverLife', () => {
             expect(at(flipbook(upTo(4), row), [0.5, 0.95])).toEqual([
                 [10, 1],
                 [11.8, -3],
+            ]);
+            // What rounding adds to the end of a curve does not run past the frames.
+            expect(at(flipbook(upTo(4.0004), row), [0.95])).toEqual([[11.8, -3]]);
+            expect(at(flipbook(upTo(5.0004), {frameCount: 5, cycles: 2}), [0.45])).toEqual([[4.5, -4]]);
+        });
+
+        it('leads back to the first only where a part plays again, and to the first of a row always', () => {
+            // Over the life once, the last frame runs on into the cell after the part, blank on many a sheet.
+            expect(at(flipbook(upTo(5), {frameCount: 5}), [0.5, 0.95, 0.99])).toEqual([
+                [2.5, 1],
+                [4.75, 1],
+                [4.95, 1],
+            ]);
+            expect(at(flipbook(upTo(3), {...row, frameCount: 3}), [0.9])).toEqual([[10.7, 1]]);
+            // At a frame rate it goes by how long each particle lives, from its own start frame.
+            const rate = {fps: 10, frameCount: 5};
+            const once = flipbook(zero(), rate);
+            expect([0.4, 0.5, 0.6].flatMap((life) => at(once, [0.35, 0.39], life))).toEqual([
+                [3.5, 1],
+                [3.9, 1],
+                [3.5, 1],
+                [3.9, 1],
+                [3.5, 1],
+                [3.9, 1],
+            ]);
+            expect([0.45, 0.5, 0.51].flatMap((life) => at(once, [0.43], life))).toEqual([
+                [4.3, 1],
+                [4.3, 1],
+                [4.3, -4],
+            ]);
+            expect(at(flipbook(zero(), {...rate, startFrame: from(1)}), [0.33], 0.4)).toEqual([[4.3, 1]]);
+            expect(at(flipbook(zero(), {...rate, startFrame: from(1)}), [0.33], 0.41)).toEqual([[4.3, -4]]);
+            // From another frame of the sheet as from its first.
+            expect(at(flipbook(from(3.5), rate), [0.43], 0.5)).toEqual([[7.8, 1]]);
+            // A row is a sheet of its own; a part of one runs on within it, and stays where it ends.
+            const inRow = {...row, fps: 10};
+            expect(at(flipbook(zero(), {...inRow, frameCount: 4}), [0.35], 0.4)).toEqual([[11.5, -3]]);
+            expect(at(flipbook(zero(), {...inRow, frameCount: 3}), [0.25], 0.3)).toEqual([[10.5, 1]]);
+            expect(at(flipbook(from(1), {...inRow, frameCount: 3}), [0.25], 0.3)).toEqual([[11.5, 0]]);
+            expect(at(flipbook(from(1), {...inRow, frameCount: 3}), [0.25], 0.31)).toEqual([[11.5, -2]]);
+        });
+
+        it('leads to the next cell from a frame that other code has set since', () => {
+            const behavior = flipbook(new IntervalValue(0, 0.9), {...row, fps: 10, frameCount: 4, randomRow: true});
+            const system = sheet(4, 4);
+            // By steps of a sixtieth, whose sums round otherwise in the numbers the frames are kept in.
+            const ages = Array.from({length: 240}, (_, i) => i / 60);
+            const particles = playedBy(behavior, ages, 10, {system});
+            const steps = (mayDiffer: boolean) => {
+                const tiles = Float32Array.from(particles.flatMap((p) => [p.uvTile, 1]));
+                behavior._writeTileSteps(tiles, 0, particles, particles.length, system, mayDiffer);
+                return [...tiles];
+            };
+            // None has: the same as without being told.
+            const own = steps(false);
+            expect(steps(true)).toEqual(own);
+            expect(new Set(own.filter((_, i) => i % 2 === 1))).toEqual(new Set([1, -3]));
+            // Every third has another frame: one cell or four on, the last frame of another row too.
+            const moved = particles.filter((_, i) => i % 3 === 0);
+            moved.forEach((p, i) => (p.uvTile += i % 2 === 0 ? 1 : 4));
+            expect(steps(true)).toEqual(
+                particles.flatMap((p, i) => (i % 3 === 0 ? [p.uvTile, 1] : own.slice(i * 2, i * 2 + 2)))
+            );
+        });
+
+        it('counts the frames of a row from its first, however far below it they begin', () => {
+            const below = flipbook(from(-2), {...row, fps: 10, frameCount: 4});
+            expect(at(below, [0.1, 0.25, 0.35], 10)).toEqual([
+                [8, 1],
+                [8.5, 1],
+                [9.5, -1],
             ]);
         });
 
@@ -657,12 +754,14 @@ describe('FrameOverLife', () => {
                     expect([frame, step]).toEqual([frame, frame === 2.5 ? 0 : 1]);
                 }
             }
-            // One longer than its row ends with it.
-            expect(at(flipbook(from(2), {...row, fps: 10, frameCount: 4}), [0, 0.15, 0.35], 10)).toEqual([
-                [10, 1],
-                [11.5, 0],
-                [12, 0],
-            ]);
+            // One longer than its row ends with it, and begins as it is, a rounding below a frame too.
+            for (const first of [2, 1.9996]) {
+                expect(at(flipbook(from(first), {...row, fps: 10, frameCount: 4}), [0, 0.15, 0.35], 10)).toEqual([
+                    [10, 1],
+                    [11.5, 0],
+                    [12, 0],
+                ]);
+            }
         });
 
         it('takes a frame past the last, or before the first, for the one it comes back to', () => {
@@ -684,21 +783,46 @@ describe('FrameOverLife', () => {
                 [0.4, 1],
                 [0.5, 1],
             ]);
+            // Within its row.
+            const inRow = flipbook(from(1.5), {fps: 10, frameCount: 4, rowLength: 8, rowCount: 4, row: 1});
+            expect(at(inRow, [0.3, 0.38], 10, sheet(8, 4))).toEqual([
+                [12.5, -3],
+                [9.3, 1],
+            ]);
+            // A first frame a rounding below a cell is that cell, and the last is counted from there.
+            expect(at(flipbook(from(2.9996), {fps: 10, frameCount: 4}), [0, 0.35], 10)).toEqual([
+                [7, -3],
+                [6.5, -3],
+            ]);
             // A cycle that ends on the frame after the last ends on the first, and a frame a rounding
             // below the first is all but the first again, not the cell after the last.
             const p = particle(new ParticleStore(1), 0, 1, 1);
-            const cycles = flipbook(upTo(5), {frameCount: 5, cycles: 2});
-            const given = (frame: number) => {
+            const given = (frame: number, behavior = flipbook(upTo(5), {frameCount: 5, cycles: 2})) => {
                 const tiles = Float32Array.of(frame, 1);
-                cycles._writeTileSteps(tiles, 0, [p], 1, sheet(4, 4));
+                behavior._writeTileSteps(tiles, 0, [p], 1, sheet(4, 4));
                 return [...tiles];
             };
-            expect([given(5), given(-1e-8), given(-1), given(-1.5), given(6)]).toEqual([
+            // Where the frames do not come round, none is past them.
+            expect([given(-0.5, flipbook(upTo(16))), given(16.5, flipbook(upTo(16)))]).toEqual([
+                [-0.5, 1],
+                [16.5, 1],
+            ]);
+            expect([given(5), given(-1e-8), given(-1), given(-1.0004), given(-1.5), given(6)]).toEqual([
                 [0, 1],
                 [Math.fround(4.999), -4],
                 [4, -4],
+                [Math.fround(5 - Math.fround(1.0004)), 1],
                 [-1.5, 1],
                 [6, 1],
+            ]);
+            // Backwards, down to the frame before the first, which is the last again.
+            const backwards = flipbook(through([0, 4], [1, -1]), {frameCount: 5, cycles: 2});
+            expect(at(backwards, [0, 0.35, 0.45, 0.4999, 0.5])).toEqual([
+                [4, -4],
+                [0.5, 1],
+                [4.5, -4],
+                [4, -4],
+                [4, -4],
             ]);
         });
 
@@ -718,6 +842,12 @@ describe('FrameOverLife', () => {
                 ['cycles of a row', flipbook(upTo(4), {...row, ...cycles}), 8, 11],
                 ['cycles of a row, backwards', flipbook(through([0, 4], [1, 0]), {...row, ...cycles}), 8, 11],
                 ['cycles of a part of the sheet', flipbook(upTo(5), {frameCount: 5, ...cycles}), 0, 4],
+                [
+                    'cycles of a part of the sheet, backwards',
+                    flipbook(through([0, 4], [1, -1]), {frameCount: 5, ...cycles}),
+                    0,
+                    4,
+                ],
                 [
                     'cycles from half a frame before it',
                     flipbook(through([0, -0.5], [1, 4.5]), {frameCount: 5, ...cycles}),
@@ -764,6 +894,8 @@ describe('FrameOverLife', () => {
             const steps = (behavior: FrameOverLife, system = sheet(4, 4)) => behavior._stepsTiles(system);
             const rate = {fps: 10, frameCount: 4};
             const clampBlending = true;
+            const other = {type: 'function', genValue: () => 1} as unknown as FunctionValueGenerator;
+            const down = (to: number, from = 4) => through([0, from], [1, to]);
             const without: Array<[string, FrameOverLife, IParticleSystem?]> = [
                 ['the sheet', flipbook(upTo(16))],
                 ['the sheet in cycles', flipbook(upTo(16), {cycles: 3, clampBlending})],
@@ -774,8 +906,11 @@ describe('FrameOverLife', () => {
                 ['a row of a sheet of one', flipbook(upTo(4), {rowLength: 4, cycles: 2}), sheet(4, 1)],
                 ['a row to its last frame', flipbook(upTo(3), {...row, cycles: 2})],
                 ['a part to its last frame', flipbook(upTo(4), {frameCount: 5, cycles: 2})],
+                ['a part to a rounding past its last frame', flipbook(upTo(4.0004), {frameCount: 5, cycles: 2})],
                 ['a frame that stays', flipbook(from(2.5), {...row, cycles: 2})],
+                ['a frame of a part that stays, held', flipbook(from(2.5), {frameCount: 5, cycles: 2, clampBlending})],
                 ['a part held at a rate', flipbook(from(2), {...rate, loop: false})],
+                ['a held part from a rounding below a frame', flipbook(from(1.9996), {...rate, loop: false})],
                 ['a row held at a rate', flipbook(zero(), {...row, ...rate, loop: false})],
                 ['random frames', flipbook(from(2), {...rate, random: true})],
                 ['a row played once, held', flipbook(upTo(4), {...row, clampBlending})],
@@ -786,10 +921,21 @@ describe('FrameOverLife', () => {
                     flipbook(upTo(4), {...row, cycles: 2, startFrame: from(2), clampBlending}),
                 ],
                 ['a curve that leaves its part', flipbook(upTo(16), {frameCount: 5, cycles: 2})],
+                ['a curve that leaves its part below', flipbook(down(-3, 4.5), {frameCount: 5, cycles: 2})],
+                [
+                    'curves one of which does',
+                    flipbook(new RandomBetweenCurves(down(-3), down(-1)), {frameCount: 5, cycles: 2}),
+                ],
+                ['a part played once', flipbook(upTo(5), {frameCount: 5})],
+                ['a part played once but for rounding', flipbook(upTo(5), {frameCount: 5, cycles: 1 + Number.EPSILON})],
+                ['a part played once, backwards', flipbook(down(-1), {frameCount: 5})],
+                ['a frame of a part that stays', flipbook(from(4.5), {frameCount: 5, cycles: 2})],
+                ['a part of a row played once', flipbook(upTo(3), {...row, frameCount: 3})],
+                ['a generator of another kind for a part', flipbook(other, {frameCount: 5, cycles: 2})],
+                ['a generator of another kind for the sheet', flipbook(other, {cycles: 2})],
                 ['no curve', flipbook(new PiecewiseBezier([]), row)],
             ];
             expect(without.filter(([, behavior, system]) => steps(behavior, system)).map(([name]) => name)).toEqual([]);
-            const other = {type: 'function', genValue: () => 1} as unknown as FunctionValueGenerator;
             const withSteps: Array<[string, FrameOverLife, IParticleSystem?]> = [
                 ['a row', flipbook(upTo(4), row)],
                 ['a row in cycles, held at the end', flipbook(upTo(4), {...row, cycles: 2, clampBlending})],
@@ -802,6 +948,12 @@ describe('FrameOverLife', () => {
                 ],
                 ['a part in cycles', flipbook(upTo(5), {frameCount: 5, cycles: 2})],
                 ['a part written just short of its end', flipbook(upTo(4.999), {frameCount: 5, cycles: 2})],
+                ['a part down to the frame before its first', flipbook(down(-1), {frameCount: 5, cycles: 2})],
+                [
+                    'curves one of which goes there',
+                    flipbook(new RandomBetweenCurves(down(0), down(-1)), {frameCount: 5, cycles: 2}),
+                ],
+                ['the sheet held from half a frame', flipbook(from(0.5), {fps: 10, frameCount: 16, loop: false})],
                 ['a part from a start frame', flipbook(upTo(4), {frameCount: 5, startFrame: from(1)})],
                 ['one held at the end', flipbook(upTo(4), {frameCount: 5, startFrame: from(1), clampBlending})],
                 ['a part at a rate', flipbook(zero(), rate)],
@@ -832,11 +984,24 @@ describe('FrameOverLife', () => {
             behavior.rowLength = 0;
             expect(behavior._stepsTiles()).toBe(false);
             behavior.frameCount = 4;
-            expect(behavior._stepsTiles()).toBe(true);
-            behavior.clampBlending = true;
             expect(behavior._stepsTiles()).toBe(false);
+            behavior.cycles = 2;
+            expect(behavior._stepsTiles()).toBe(true);
+            curve.functions[0][0].p[0] = -2;
+            expect(behavior._stepsTiles()).toBe(false);
+            curve.functions[0][0].p[0] = 0;
+            expect(behavior._stepsTiles()).toBe(true);
+            curve.functions.length = 0;
+            expect(behavior._stepsTiles()).toBe(false);
+            // Held at a rate, and then no longer.
+            const changed = flipbook(zero(), {fps: 10, frameCount: 4, loop: false, cycles: 2});
+            expect(at(changed, [0.35], 10)).toEqual([[3, 1]]);
+            changed.fps = 0;
+            changed.frame = upTo(4);
+            expect(at(changed, [0.45])).toEqual([[3.6, -3]]);
             // Of a system that does not say how large its sheet is, any part comes back to its first frame.
-            expect(at(flipbook(upTo(16), {frameCount: 16}), [0.97], 1, {} as IParticleSystem)).toEqual([[15.52, -15]]);
+            const sheetWide = flipbook(upTo(16), {frameCount: 16, cycles: 2});
+            expect(at(sheetWide, [0.485], 1, {} as IParticleSystem)).toEqual([[15.52, -15]]);
         });
     });
 

@@ -510,7 +510,8 @@ describe('the WGSL library', () => {
     it('gives a frame the step to the one it fades into as the CPU does', () => {
         const module = library('stepTile(');
         const sheet = {uTileCount: 4, vTileCount: 4} as IParticleSystem;
-        const particles = [new SpriteParticle()];
+        // One that lives to see any frames start over.
+        const particles = [Object.assign(new SpriteParticle(), {life: Infinity})];
         const given = new Set<string>();
         for (const rowLength of [0, 4]) {
             for (const frameCount of [0, 1, 3, 4, 20]) {
@@ -538,6 +539,14 @@ describe('the WGSL library', () => {
                     }
                 }
             }
+        }
+        // A rounding below the first, the last frame all but over, and not the cell after it; one
+        // below the frame before, that frame; and from there on, left alone.
+        const cycles = new FrameOverLife(curve(0, 2, 4, 5), {frameCount: 5, cycles: 2});
+        for (const frame of [-1e-8, -1, -1.0004, -1.5]) {
+            const below = Float32Array.of(frame, 1);
+            cycles._writeTileSteps(below, 0, particles, 1, sheet);
+            expectNear([...module.call('stepTile', frame, 0, [5, 0], 0)], [...below], 1e-6);
         }
         // Left as it is or brought in, on to the next, back to an earlier one or to none.
         expect([...given].sort()).toEqual([

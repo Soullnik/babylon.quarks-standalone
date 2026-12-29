@@ -5,11 +5,14 @@ import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    Behavior,
+    BehaviorJSON,
     Bezier,
     ConstantColor,
     ConstantValue,
     FrameOverLife,
     FrameOverLifeOptions,
+    Particle,
     PiecewiseBezier,
     PointEmitter,
     SizeOverLife,
@@ -17,16 +20,15 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
-import {serializeEffect} from '../src/QuarksSerializer';
 import {instanceLayoutOf} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
-import {emptyMeta, shaderOptions} from './internals';
+import {shaderOptions} from './internals';
 
 /**
  * A flipbook that comes back to the first frame of a row or of a part of its sheet, in a system that
- * blends its cells: what each render mode gives the shader, which systems do, and what batches they
- * share. Which cell a frame fades into is tested with the behavior, in quarks.core, and the kernels
- * that write it on the GPU in gpuCodecs.test.ts.
+ * blends its cells: what each render mode gives the shader, and that systems share their batches
+ * whatever they play. Which cell a frame fades into is tested with the behavior, in quarks.core, and
+ * the kernels that write it on the GPU in gpuCodecs.test.ts.
  */
 const STEP = 1 / 60;
 let engine: NullEngine;
@@ -83,10 +85,13 @@ function played(systems: ParticleSystem[], steps = 1): BatchedRenderer {
     return renderer;
 }
 
-/** What the shader is given of the frame of each particle `ps` draws, all rounded to a hundredth. */
-function drawn(renderer: BatchedRenderer, ps: ParticleSystem): number[][] {
+/**
+ * What the shader is given of the frame of each particle in the batch of `ps`, or of another
+ * attribute, all rounded to a hundredth.
+ */
+function drawn(renderer: BatchedRenderer, ps: ParticleSystem, attribute = 'uvTile'): number[][] {
     const {mesh} = renderer.batches[renderer.systemToBatchIndex.get(ps)!];
-    const buffer = mesh.getVertexBuffer('uvTile')!;
+    const buffer = mesh.getVertexBuffer(attribute)!;
     const data = buffer.getData() as Float32Array;
     return Array.from({length: mesh.forcedInstanceCount}, (_, i) => {
         const at = (buffer.byteOffset + i * buffer.byteStride) / 4;
@@ -115,26 +120,21 @@ describe('a flipbook that comes back to the first frame of a row', () => {
         expect(drawn(renderer, ps)).toEqual([[8.5, 1]]);
     });
 
-    it('says nothing as a trail, which does not blend', () => {
-        const ps = system({renderMode: RenderMode.Trail});
-        const renderer = played([ps], 21);
-        expect(ps.getRendererSettings().tileSteps ?? false).toBe(false);
-        expect(renderer.batches[0].settings.tileSteps).toBe(false);
-    });
-
     it.each(['none', 'distance', 'oldestInFront', 'youngestInFront'] as const)(
         'says so for each particle of each system of a batch, sorted by %s',
         (sortMode) => {
-            const systems = [0, 1].map((index) =>
+            const systems = [2, 1, 2].map((count, index) =>
                 system({
                     sortMode,
-                    emissionBursts: [{time: 0, count: new ConstantValue(2), probability: 1, interval: 0.1, cycle: 2}],
+                    emissionBursts: [
+                        {time: 0, count: new ConstantValue(count), probability: 1, interval: 0.1, cycle: count},
+                    ],
                     startSpeed: new ConstantValue(0),
                     behaviors: [flipbook({...row, row: index})],
                 })
             );
-            systems[1].emitter.position.z = 5;
-            // Two particles of each are 21 steps old, the other two 14.
+            systems[2].emitter.position.z = 5;
+            // One or two particles of each are 21 steps old, the other two of the outer ones 14.
             const renderer = played(systems, 21);
             expect(renderer.batches).toHaveLength(1);
             expect(drawn(renderer, systems[0]).sort(([a], [b]) => a - b)).toEqual([
@@ -142,144 +142,203 @@ describe('a flipbook that comes back to the first frame of a row', () => {
                 [2.33, 1],
                 [3.5, -3],
                 [3.5, -3],
-                [6.33, 1],
-                [6.33, 1],
                 [7.5, -3],
-                [7.5, -3],
+                [10.33, 1],
+                [10.33, 1],
+                [11.5, -3],
+                [11.5, -3],
             ]);
         }
     );
 
-    it('goes by the frame a behavior after it has given the particle', () => {
-        class NextFrame extends SizeOverLife {
-            override update(particle: {uvTile: number}): void {
-                particle.uvTile += 1;
+    it('says so for as many as there are, in a batch that grows with them', () => {
+        const count = new ConstantValue(1500);
+        const ps = system({emissionBursts: [{time: 0, count, probability: 1, interval: 0, cycle: 1}]});
+        const frames = drawn(played([ps], 21), ps);
+        expect(frames).toHaveLength(1500);
+        expect(frames.filter(([frame, step]) => frame !== 11.5 || step !== -3)).toEqual([]);
+    });
+
+    it.each<[string, ParticleSystemParameters, number[]]>([
+        ['back to the first of its row', {}, [11.25, -3]],
+        ['on to the next cell', {behaviors: [flipbook({fps: 10, frameCount: 16})]}, [5, 1]],
+        ['cell by cell', {blendTiles: false}, [11.25]],
+    ])('is drawn %s for a host that keeps its particles in no store', (_name, parameters, expected) => {
+        const ps = system(parameters);
+        const renderer = played([ps], 21);
+        // Another frame than the one it was at, for the batch to take from the particle.
+        ps.pause();
+        Object.defineProperty(ps, 'store', {value: undefined});
+        ps.particles[0].uvTile = expected[0];
+        renderer.update(STEP);
+        expect(drawn(renderer, ps)).toEqual([expected]);
+    });
+
+    describe("beside a host's own code", () => {
+        /** Moves the frame it finds on by some. */
+        class Shift implements Behavior {
+            type = 'test.Shift';
+            constructor(private readonly frames: number) {}
+            initialize(): void {}
+            update(particle: Particle): void {
+                particle.uvTile += this.frames;
             }
-            override updateAll(particles: Array<{uvTile: number}>, count: number): void {
-                particles.slice(0, count).forEach((particle) => this.update(particle));
+            frameUpdate(): void {}
+            toJSON(): BehaviorJSON {
+                return {type: this.type};
+            }
+            clone(): Behavior {
+                return new Shift(this.frames);
+            }
+            reset(): void {}
+        }
+        /** The same, by a flipbook of its own kind. */
+        class Shifted extends FrameOverLife {
+            frames = 0;
+            override frameAt(particle: Particle, age: number, t: number): number {
+                return super.frameAt(particle, age, t) + this.frames;
             }
         }
-        const ps = system({behaviors: [flipbook(), new NextFrame(line(1, 1))]});
-        expect(drawn(played([ps], 15), ps)).toEqual([[11.5, -3]]);
+        const shifted = (frames: number) => Object.assign(new Shifted(new ConstantValue(0), row), {frames});
+        /** What is drawn in each of the first 60 steps: the row plays two and a half times. */
+        const film = (behaviors: Behavior[]) => {
+            const ps = system({behaviors});
+            const renderer = played([ps], 0);
+            return Array.from({length: 60}, () => {
+                renderer.update(STEP);
+                return drawn(renderer, ps)[0];
+            });
+        };
+
+        it('plays as it does alone where that leaves its frame, or sets one before it', () => {
+            const alone = film([flipbook()]);
+            expect(new Set(alone.map(([, step]) => step))).toEqual(new Set([1, -3]));
+            expect(film([flipbook(), new Shift(0)])).toEqual(alone);
+            expect(film([new Shift(4), flipbook()])).toEqual(alone);
+            expect(film([shifted(0)])).toEqual(alone);
+        });
+
+        it.each([1, 4])('fades a frame that it has moved on by %d into the next cell of the sheet', (frames) => {
+            // Which frames that one belongs to is not known, such as another row's.
+            const expected = Array.from({length: 60}, (_, i) => {
+                const frame = 8 + (((i + 1) / 6) % 4) + frames;
+                return [Math.round(frame * 100) / 100, 1];
+            });
+            expect(film([flipbook(), new Shift(frames)])).toEqual(expected);
+            expect(film([shifted(frames)])).toEqual(expected);
+        });
     });
 });
 
 describe('the step to the next cell', () => {
-    /** Whether the instances of `ps` have it, which its settings and its batch must agree on. */
-    const steps = (ps: ParticleSystem) => {
-        const renderer = played([ps]);
-        const {settings, mesh} = renderer.batches[0];
-        expect(settings.tileSteps).toBe(ps.getRendererSettings().tileSteps === true);
-        const defines = shaderOptions(mesh.material).defines!.join();
-        expect([defines.includes('TILE_BLEND'), defines.includes('TILE_STEP')]).toEqual([
-            settings.blendTiles,
-            settings.tileSteps,
-        ]);
-        expect(mesh.getVertexBuffer('uvTile')!.getSize()).toBe(settings.tileSteps ? 2 : 1);
-        return settings.tileSteps;
-    };
+    it('goes along with the frame wherever cells blend, in no attribute of its own', () => {
+        const sizes = (parameters: ParticleSystemParameters) =>
+            instanceLayoutOf(system(parameters).getRendererSettings()).map(([kind, size]) => `${kind} ${size}`);
+        const blended = ['offset 3', 'size 3', 'color 4', 'uvTile 2', 'rotation 1'];
+        // Whatever plays, so that a flipbook changes nothing of a batch.
+        for (const behaviors of [[flipbook()], [flipbook({fps: 10, frameCount: 16})], []]) {
+            expect(sizes({behaviors})).toEqual(blended);
+        }
+        const cut = blended.map((attribute) => attribute.replace('uvTile 2', 'uvTile 1'));
+        expect(sizes({blendTiles: false})).toEqual(cut);
+        // A sheet of one cell has no other to blend into, and a trail cuts its own.
+        expect(sizes({uTileCount: 1, vTileCount: 1})).toEqual(cut);
+        expect(sizes({renderMode: RenderMode.Trail})).toContain('uvTile 1');
+    });
 
-    it('is given only by a system that blends its cells and comes back to another than the next', () => {
+    it('is what the shader reads where it blends', () => {
+        for (const blendTiles of [true, false]) {
+            const {mesh, settings} = played([system({blendTiles})]).batches[0];
+            expect(settings.blendTiles).toBe(blendTiles);
+            expect(shaderOptions(mesh.material).defines!.join().includes('TILE_BLEND')).toBe(blendTiles);
+            expect(mesh.getVertexBuffer('uvTile')!.getSize()).toBe(blendTiles ? 2 : 1);
+        }
+    });
+
+    it('is 1 for a system that plays no part of its sheet', () => {
         const sheetWide = flipbook({fps: 10, frameCount: 16});
-        expect(steps(system())).toBe(true);
-        expect(steps(system({blendTiles: false}))).toBe(false);
-        expect(steps(system({behaviors: []}))).toBe(false);
-        expect(steps(system({behaviors: [sheetWide]}))).toBe(false);
-        expect(steps(system({behaviors: [flipbook({...row, loop: false})]}))).toBe(false);
-        // The row is the sheet, or there is no sheet.
-        expect(steps(system({vTileCount: 1}))).toBe(false);
-        expect(steps(system({uTileCount: 1, vTileCount: 1}))).toBe(false);
+        const steps = (behaviors: Behavior[]) => {
+            const ps = system({behaviors});
+            const renderer = played([ps], 0);
+            const seen = new Set<number>();
+            for (let i = 0; i < 100; i++) {
+                renderer.update(STEP);
+                seen.add(drawn(renderer, ps)[0][1]);
+            }
+            return [...seen].sort();
+        };
+        expect(steps([])).toEqual([1]);
+        // The shader wraps the frame after the last of the sheet by itself.
+        expect(steps([sheetWide])).toEqual([1]);
+        expect(steps([flipbook({...row, loop: false})])).toEqual([1]);
         // The last flipbook sets the frame.
-        expect(steps(system({behaviors: [flipbook(), sheetWide]}))).toBe(false);
-        expect(steps(system({behaviors: [sheetWide, flipbook(), new SizeOverLife(line(1, 1))]}))).toBe(true);
+        expect(steps([flipbook(), sheetWide])).toEqual([1]);
+        expect(steps([sheetWide, flipbook(), new SizeOverLife(line(1, 1))])).toEqual([-3, 1]);
     });
 
-    it('splits no batch of systems that need none, and is shared by those that do', () => {
-        const others = [system({behaviors: []}), system({behaviors: [flipbook({fps: 10, frameCount: 16})]})];
-        const withSteps = [system(), system({behaviors: [flipbook({fps: 5, frameCount: 3})]})];
-        const renderer = played([others[0], withSteps[0], others[1], withSteps[1]], 2);
-        const drawnBy = renderer.batches.map(({systems}) =>
-            [others, withSteps].map((some) => some.filter((ps) => systems.has(ps)).length)
-        );
-        expect(drawnBy).toEqual([
-            [2, 0],
-            [0, 2],
-        ]);
+    it('leaves the layers of one sheet in one draw and in their order, whatever each of them plays', () => {
+        // Flames that loop a row and smoke that plays another one once, as torches have them.
+        const flame = () => [flipbook({...row, row: 0})];
+        const smoke = () => [new FrameOverLife(line(0, 3), {rowLength: 4, rowCount: 4, row: 1})];
+        const sheetWide = () => [flipbook({fps: 10, frameCount: 16})];
+        /** The layers in the order one draw has them in, each marked by its colour, and its step. */
+        const layers = (plays: Array<() => Behavior[]>) => {
+            const systems = plays.map((behaviors, i) => {
+                const startColor = new ConstantColor(new Vector4(i, 1, 1, 1));
+                return system({behaviors: behaviors(), startColor, startSpeed: new ConstantValue(0)});
+            });
+            const renderer = played(systems, 21);
+            expect(renderer.batches).toHaveLength(1);
+            const [batch] = renderer.batches;
+            expect([batch.drawnInstances(), batch.mesh.forcedInstanceCount]).toEqual([plays.length, plays.length]);
+            const steps = drawn(renderer, systems[0]).map(([, step]) => step);
+            return {order: drawn(renderer, systems[0], 'color').map(([red]) => red), steps};
+        };
+        const {order, steps} = layers([flame, smoke, sheetWide, () => [], flame, smoke]);
+        expect(order).toEqual(layers(Array(6).fill(sheetWide)).order);
+        // Each flame is in the last frame of its row.
+        expect(steps).toEqual(order.map((layer) => (layer === 0 || layer === 4 ? -3 : 1)));
     });
 
-    it('comes and goes with what the flipbook is while it plays', () => {
+    it('changes no batch, buffer or shader when a flipbook that plays is edited', () => {
         const curve = line(0, 3);
         const behavior = new FrameOverLife(curve, {rowLength: 4, rowCount: 4, row: 2, cycles: 10});
-        const ps = system({behaviors: []});
-        const renderer = played([ps], 3);
-        const now = () => {
-            renderer.update(STEP);
-            const [frame] = drawn(renderer, ps);
-            const {settings, systems} = renderer.batches[renderer.systemToBatchIndex.get(ps)!];
-            expect(systems.has(ps)).toBe(true);
-            expect(frame).toHaveLength(settings.tileSteps ? 2 : 1);
-            return settings.tileSteps;
-        };
-        expect(now()).toBe(false);
-        // Ends on the last frame of the row, whole.
-        ps.addBehavior(behavior);
-        expect(now()).toBe(false);
-        curve.functions[0][0].p[3] = 4;
-        expect(now()).toBe(true);
-        ps.blendTiles = false;
-        expect(now()).toBe(false);
-        ps.blendTiles = true;
-        expect(now()).toBe(true);
-        ps.vTileCount = 1;
-        expect(now()).toBe(false);
-        ps.vTileCount = 4;
-        expect(now()).toBe(true);
-        behavior.rowLength = 0;
-        expect(now()).toBe(false);
-        behavior.frameCount = 4;
-        expect(now()).toBe(true);
-        // Another number of frames is no other shader.
-        const batch = renderer.systemToBatchIndex.get(ps);
-        behavior.frameCount = 3.5;
-        behavior.frame = line(0, 3.5);
-        expect(now()).toBe(true);
-        expect(renderer.systemToBatchIndex.get(ps)).toBe(batch);
-        ps.behaviors.length = 0;
-        expect(now()).toBe(false);
-    });
-
-    it('stays for a system that is paused until it plays on, whatever its flipbook is meanwhile', () => {
-        const behavior = flipbook();
         const ps = system({behaviors: [behavior]});
+        const renderer = played([ps], 3);
+        const seen = () => {
+            renderer.update(STEP);
+            const batch = renderer.batches[renderer.systemToBatchIndex.get(ps)!];
+            const {mesh} = batch;
+            return [renderer.batches.length, batch, mesh, mesh.material, mesh.getVertexBuffer('uvTile')!.getBuffer()];
+        };
+        const before = seen();
+        const edits: Array<() => void> = [
+            // The last frame of the row fades into its first now, and then stays.
+            () => (curve.functions[0][0].p[3] = 4),
+            () => (behavior.clampBlending = true),
+            () => (behavior.rowLength = 0),
+            () => (behavior.frameCount = 4),
+            () => (behavior.fps = 10),
+            () => (behavior.loop = false),
+            () => (behavior.frameCount = 16),
+            () => (ps.behaviors.length = 0),
+            () => ps.addBehavior(flipbook()),
+        ];
+        for (const edit of edits) {
+            edit();
+            expect(ps.neededToUpdateRender).toBe(false);
+            seen().forEach((now, i) => expect(now).toBe(before[i]));
+        }
+        expect(drawn(renderer, ps)[0]).toHaveLength(2);
+    });
+
+    it('is one for a system that lost its flipbook while it was paused', () => {
+        const ps = system();
         const renderer = played([ps], 21);
+        expect(drawn(renderer, ps)).toEqual([[11.5, -3]]);
         ps.pause();
-        behavior.loop = false;
-        renderer.update(STEP);
-        // Its last frame is held now, so it fades into no other; the frame itself is the last step's.
-        expect(drawn(renderer, ps)).toEqual([[11.5, 0]]);
-        ps.play();
-        renderer.update(STEP);
-        expect(drawn(renderer, ps)).toEqual([[11]]);
-    });
-
-    it('is not saved: a loaded system and a copy each work it out for themselves', () => {
-        const ps = system({texture: null});
-        expect(ps.getRendererSettings().tileSteps).toBe(true);
-        const meta = emptyMeta();
-        const json = JSON.parse(JSON.stringify(ps.toJSON(meta)));
-        expect(JSON.stringify([json, serializeEffect(ps.emitter)])).not.toContain('tileSteps');
-        const copies = [ParticleSystem.fromJSON(json, meta, scene), ps.clone()];
-        expect(copies.map((copy) => copy.getRendererSettings().tileSteps)).toEqual([true, true]);
         ps.behaviors.length = 0;
-        expect(ps.getRendererSettings().tileSteps).toBe(false);
-        expect(copies.map((copy) => copy.getRendererSettings().tileSteps)).toEqual([true, true]);
-    });
-
-    it('goes along with the frame, in no attribute of its own', () => {
-        const settings = system().getRendererSettings();
-        const sizes = (tileSteps: boolean) =>
-            instanceLayoutOf({...settings, tileSteps}).map(([kind, size]) => `${kind} ${size}`);
-        expect(sizes(true)).toEqual(['offset 3', 'size 3', 'color 4', 'uvTile 2', 'rotation 1']);
-        expect(sizes(false)).toEqual(['offset 3', 'size 3', 'color 4', 'uvTile 1', 'rotation 1']);
+        renderer.update(STEP);
+        expect(drawn(renderer, ps)).toEqual([[11.5, 1]]);
     });
 });

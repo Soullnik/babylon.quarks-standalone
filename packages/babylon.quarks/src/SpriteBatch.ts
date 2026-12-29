@@ -18,7 +18,7 @@ import {
     Vector3,
 } from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
-import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
+import {alignsBillboards, blendsTiles, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {disposeDrawMesh, joinFrozenDraws} from './frozenScene';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
@@ -31,14 +31,14 @@ import {drawsAlongVelocity, shaderProgram} from './shaderProgram';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
 import {surfaceReadsCustomData} from './surface/shader';
-import {flipbookOf} from './tileSteps';
+import {writeTileSteps} from './tileSteps';
 import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
 /** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
 type InstanceSettings = Parameters<typeof alignsBillboards>[0] &
     Parameters<typeof surfaceReadsCustomData>[0] &
-    Pick<VFXBatchSettings, 'tileSteps'>;
+    Parameters<typeof blendsTiles>[0];
 
 /** Whether each instance turns by a quaternion rather than an angle; see `SpriteBatch.turnsByQuaternion`. */
 function turnsByQuaternion(settings: InstanceSettings): boolean {
@@ -51,7 +51,8 @@ export function instanceLayoutOf(settings: InstanceSettings): readonly InstanceA
         ['offset', 3],
         ['size', 3],
         ['color', 4],
-        ['uvTile', settings.tileSteps ? 2 : 1],
+        // The frame, and where cells blend the step to the one it fades into, see `writeTiles`.
+        ['uvTile', blendsTiles(settings) ? 2 : 1],
         ['rotation', turnsByQuaternion(settings) ? 4 : 1],
     ];
     if (drawsAlongVelocity(settings.renderMode)) {
@@ -102,7 +103,7 @@ export class SpriteBatch extends VFXBatch {
     private rotationBuffer!: Float32Array;
     private sizeBuffer!: Float32Array;
     private colorBuffer!: Float32Array;
-    /** Each instance's frame, and after it, where the settings have `tileSteps`, the step to its next cell. */
+    /** Each instance's frame, and after it, where the cells blend, the step to the cell it fades into. */
     private uvTileBuffer!: Float32Array;
     private velocityBuffer?: Float32Array;
     /**
@@ -454,7 +455,7 @@ export class SpriteBatch extends VFXBatch {
         this.offsetBuffer = new Float32Array(this.maxParticles * 3);
         this.colorBuffer = new Float32Array(this.maxParticles * 4);
         this.sizeBuffer = new Float32Array(this.maxParticles * 3);
-        this.uvTileBuffer = new Float32Array(this.maxParticles * (this.settings.tileSteps ? 2 : 1));
+        this.uvTileBuffer = new Float32Array(this.maxParticles * (this.settings.blendTiles ? 2 : 1));
         this.rotationBuffer = new Float32Array(this.maxParticles * (this.turnsByQuaternion() ? 4 : 1));
         if (drawsAlongVelocity(this.settings.renderMode)) {
             this.velocityBuffer = new Float32Array(this.maxParticles * 4);
@@ -568,7 +569,7 @@ export class SpriteBatch extends VFXBatch {
             spares[7] = this.spareFor(7, this.customDataBuffer!);
         }
         const rotationStride = turnsByQuaternion ? 4 : 1;
-        const tileStride = this.settings.tileSteps ? 2 : 1;
+        const tileStride = this.settings.blendTiles ? 2 : 1;
         const starts = this.systemStarts;
         for (let s = 0; s < systems.length; s++) {
             const first = starts[s];
@@ -1569,17 +1570,19 @@ export class SpriteBatch extends VFXBatch {
 
     /**
      * Writes the frames of a system's `count` particles, each with the step from its cell to the one
-     * it fades into where the batch has them; see {@link VFXBatchSettings.tileSteps}.
+     * it fades into where the cells blend: to the next of the sheet, but for the last frame of a
+     * flipbook that plays a row or a part of it.
      */
     private writeTiles(system: IParticleSystem, first: number, count: number): void {
         const tiles = this.uvTileBuffer;
         const {particles, store} = system;
-        if (this.settings.tileSteps) {
+        if (this.settings.blendTiles) {
+            const frames = store?.uvTile;
             for (let i = 0, o = first * 2; i < count; i++, o += 2) {
-                tiles[o] = (particles[i] as SpriteParticle).uvTile;
+                tiles[o] = frames !== undefined ? frames[i] : (particles[i] as SpriteParticle).uvTile;
                 tiles[o + 1] = 1;
             }
-            flipbookOf(system)?._writeTileSteps(tiles, first * 2, particles, count, system);
+            writeTileSteps(system, tiles, first * 2, count);
         } else if (store !== undefined) {
             copyPrefix(tiles, first, store.uvTile, count);
         } else {

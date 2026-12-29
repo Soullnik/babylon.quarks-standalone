@@ -53,6 +53,11 @@ export class BehaviorPlan {
     animatesVelocity = true;
     /** Whether any behavior in the plan goes by the emitter's speed: an InheritVelocity, or a custom one, which may. */
     inheritsVelocity = true;
+    /**
+     * Whether a particle may show another frame than the last flipbook of the plan has given it: a
+     * custom behavior after it, or a flipbook that is custom itself, may have set one of its own.
+     */
+    changesFrames = true;
     /** Whether any behavior in the plan turns the particles, or may. */
     private turns = true;
     /** The behaviors in the plan that want to know which particles die, see `Behavior.particleDied`. */
@@ -101,6 +106,7 @@ export class BehaviorPlan {
         let changesColor = false;
         let animatesVelocity = false;
         let inheritsVelocity = false;
+        let changesFrames = false;
         let turns = false;
         for (let i = 0; i < behaviors.length; i++) {
             // Only a built-in running its own update is known to write what its type says; a
@@ -111,6 +117,9 @@ export class BehaviorPlan {
             }
             if (type === undefined || type === 'InheritVelocity') {
                 inheritsVelocity = true;
+            }
+            if (type === undefined || type === 'FrameOverLife') {
+                changesFrames = type === undefined;
             }
             if (type === undefined || (isMesh ? MESH_TURNING_BEHAVIORS : TURNING_BEHAVIORS).has(type)) {
                 turns = true;
@@ -132,6 +141,7 @@ export class BehaviorPlan {
         this.changesColor = changesColor;
         this.animatesVelocity = animatesVelocity;
         this.inheritsVelocity = inheritsVelocity;
+        this.changesFrames = changesFrames;
         this.turns = turns;
         if (store !== undefined && particles !== undefined) {
             this.seeTo(cached, store, particles, count);

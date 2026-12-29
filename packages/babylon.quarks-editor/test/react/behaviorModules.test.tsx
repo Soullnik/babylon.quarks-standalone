@@ -118,11 +118,26 @@ describe('Texture Sheet Animation module', () => {
         click(control('Start frame'));
         expect(count()).toBe(0);
 
-        // Fewer frames than the sheet has are the user's own.
-        type(control('Frame count'), '5');
+        // The sheet cut anew, it counts that one's frames, and goes as well.
         pick(control('Time mode'), 'fps');
+        type(control('Tiles V'), '4');
+        expect(count()).toBe(16);
+        type(control('Tiles U'), '2');
+        expect(count()).toBe(8);
         pick(control('Time mode'), 'life');
-        expect(count()).toBe(5);
+        expect(count()).toBe(0);
+        type(control('Tiles U'), '4');
+        expect(count()).toBe(0);
+
+        // Fewer frames than the sheet has are the user's own, and stay when it comes to have as many
+        // on the way, here with the first digit typed.
+        type(control('Frame count'), '4');
+        pick(control('Time mode'), 'fps');
+        type(control('Tiles U'), '1');
+        type(control('Tiles U'), '12');
+        expect(count()).toBe(4);
+        pick(control('Time mode'), 'life');
+        expect(count()).toBe(4);
     });
 
     it('holds the last frame of a sheet played over the life, once its frames blend', () => {

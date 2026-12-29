@@ -405,7 +405,9 @@ function frameOverLifeFragment(k: number): Fragment {
                             const end = (g${k}_tbl !== null ? g${k}_tbl[g${k}_last] : g${k}.genValue(p.memory, 1)) + first;
                             const leaves = past ? end > last : end < first;
                             const comes = past ? start > last : start < first;
-                            joined = leaves && (!comes || at >= 0.5) ? cycle + 1 < cycles${k} : comes && cycle > 0;
+                            joined = leaves && (!comes || at >= 0.5)
+                                ? cycle + 1 < cycles${k} - 0.001
+                                : comes && cycle > 0;
                         }
                         f = joined
                             ? Math.min(Math.max(f, first - 1), first + frames${k})

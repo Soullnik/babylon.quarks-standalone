@@ -1360,6 +1360,8 @@ export class FrameOverLife implements Behavior {
     rowLength: number;
     startFrame?: ValueGenerator;
     // @internal
+    _startsOver(particle: Particle): boolean;
+    // @internal
     _stepsTiles(system?: IParticleSystem | undefined): boolean;
     // Warning: (ae-forgotten-export) The symbol "TileLoop" needs to be exported by the entry point index.d.ts
     //
@@ -1374,7 +1376,7 @@ export class FrameOverLife implements Behavior {
     // (undocumented)
     updateAll(particles: Array<Particle>, count: number, delta: number): void;
     // @internal
-    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined): void;
+    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined, mayDiffer?: boolean): void;
 }
 
 // @public
@@ -2262,6 +2264,8 @@ export class ParticleSystem implements IParticleSystem {
     get cameraOffset(): number;
     set cameraOffset(offset: number);
     static catchUpBudgetMs: number;
+    // @internal
+    get _changesFrames(): boolean;
     clear(): void;
     // @internal
     _clearPlay(play: ParticlePlay): void;
@@ -2411,8 +2415,6 @@ export class ParticleSystem implements IParticleSystem {
     set renderMode(renderMode: RenderMode);
     get renderOrder(): number;
     set renderOrder(renderOrder: number);
-    // @internal
-    _renderSettingsChanged(): boolean;
     // @internal
     get _reportsDeaths(): boolean;
     restart(): void;
@@ -2698,6 +2700,8 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     static fromJSON(json: PiecewiseBezierJSON): PiecewiseBezier;
     genValue(memory: GeneratorMemory, t?: number): number;
     genValueExact(t: number): number;
+    // @internal
+    _low: number;
     // @internal
     _peak: number;
     refreshTable(): void;
@@ -3458,7 +3462,7 @@ export interface ShaderProgram {
 export function shaderProgram(settings: ShaderSettings, context: ShaderContext): ShaderProgram;
 
 // @public
-export type ShaderSettings = Partial<Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor' | 'tileSteps'>> & Pick<StoredBatchSettings, 'renderMode' | 'texture' | 'reflectionAtlas' | 'uTileCount' | 'vTileCount' | 'blendTiles' | 'softParticles' | 'materialAlphaTest' | 'materialTransparent' | 'materialBlendMode' | 'applyFog' | 'applyImageProcessing' | 'pivot' | 'minParticleSize' | 'maxParticleSize' | 'lighting' | 'rim'> & SurfaceLayerSettings;
+export type ShaderSettings = Partial<Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor'>> & Pick<StoredBatchSettings, 'renderMode' | 'texture' | 'reflectionAtlas' | 'uTileCount' | 'vTileCount' | 'blendTiles' | 'softParticles' | 'materialAlphaTest' | 'materialTransparent' | 'materialBlendMode' | 'applyFog' | 'applyImageProcessing' | 'pivot' | 'minParticleSize' | 'maxParticleSize' | 'lighting' | 'rim'> & SurfaceLayerSettings;
 
 // @public
 export interface ShaderSources {
@@ -3781,8 +3785,6 @@ export interface StoredBatchSettings extends SurfaceLayerSettings {
     sortingFudge: number;
     sortMode: SortMode;
     texture: BaseTexture | null;
-    // @internal
-    tileSteps: boolean;
     uTileCount: number;
     vTileCount: number;
 }
@@ -4565,8 +4567,6 @@ export interface VFXBatchSettings extends SurfaceLayerSettings {
     sortingFudge?: number;
     sortMode?: SortMode;
     texture: Texture | null;
-    // @internal
-    tileSteps?: boolean;
     uTileCount: number;
     vTileCount: number;
 }

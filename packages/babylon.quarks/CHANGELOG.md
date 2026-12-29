@@ -6,54 +6,6 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
-### Added
-
-- **`FrameOverLife.clampBlending`: a flipbook that ends on its last frame** instead of fading it into
-  the first, VFX Graph's Clamp Blending. With `blendTiles` a sheet's last cell cross-fades into its
-  first one, as a loop needs. A puff of smoke or an explosion played once over the particle's life
-  was back whole for a moment before it died, unless its curve ended right on the last frame (15 of
-  a sheet of 16), which then had no time of its own. With this on, the curve can go up to the number
-  of frames: the last frame stays, whole, for its share of the life. A curve from -0.5 to 15.5 gives
-  the first and the last frame half a share each, as VFX Graph plays a sheet.
-  - The last frame is the segment's (`frameCount`), else the row's (`rowLength`), else the sheet's.
-    From a `startFrame` the frames go round to the one before it; in a row without a segment they end
-    with the row. At a frame rate (`fps`), `loop: false` holds the last frame, as before.
-  - Between two `cycles` the last frame still fades into the first, as in VFX Graph.
-  - The frame itself stops there, so it works in every render mode, on the CPU and on the GPU. Without
-    `blendTiles` it keeps a curve that goes past the last frame from starting the sheet over.
-  - Off by default; saved only when on (`clampBlending: true`), cloned and loaded, with a checkbox in
-    the editor's Texture Sheet Animation module. Effect files stay format 5: the schema leaves the
-    fields of a behavior open, and a release that does not know this one plays the sheet without the
-    hold. The Unity exporter does not write it.
-  - The Flipbooks demo shows it under "The last frame".
-- `IParticleSystem.uTileCount` and `vTileCount`, optional: how the system's flipbook sheet is cut, for
-  a behavior that goes by how many frames there are. `FrameOverLife` takes the system in `initialize`
-  and `frameUpdate`; a subclass that overrides them passes it on, for `clampBlending` to know the sheet.
-
-### Fixed
-
-- **A row or a part of a sheet that plays in a loop fades its last frame into its own first one.**
-  With `blendTiles` it faded into the next cell of the sheet, which belongs to another row or does not
-  play at all, and then jumped back: on a sheet of 4 by 4, `row: 2` showed the first frame of the last
-  row, and `frameCount: 5` the sixth frame, once a loop. That goes for `rowLength` and `frameCount` of
-  `FrameOverLife`, over life, in `cycles` or from a `startFrame`, and at a frame rate (`fps`).
-  - On screen, the crossfade out of the last frame changes, and no more than that. Where a row or a
-    part ends on its last frame, as with `loop: false` or a curve that runs past the row, that frame
-    now stays whole; what had faded in of the cell after it is gone. A flipbook over the whole sheet
-    and one without `blendTiles` look as before, and `uvTile` counts the frames as it did.
-  - There is nothing to turn on. A system that plays its sheet like that gives the shader the step from
-    each particle's cell to the next one along with its frame, as VFX Graph's `texIndexBlend` does: in
-    every render mode that blends, on the CPU and on the GPU. It shares its batch with others that do,
-    and the rest draw as they did. `warmUp()` compiles its shader with the others.
-  - The Flipbooks demo has a row in a loop under "Frame blending".
-- A flipbook whose `cycles` end in a part of one, as `cycles: 0.5`, jumped to the end of its curve in
-  the last instant of the life, and there a particle that `ringBufferMode: 'pauseUntilReplaced'` keeps
-  stayed. It stays on the frame it had come to; after whole cycles that is the last one, as before.
-- A flipbook with a `startFrame` allocated memory for every particle in every frame, and one with a
-  row, a frame rate or random frames could, depending on what else was playing. All of
-  `FrameOverLife` now runs in the pass that a system's behaviors are compiled into, which allocates
-  none.
-
 ## [1.5.0] — 2026-12-28
 
 ### Added
@@ -124,6 +76,25 @@ and the package's version moves in lockstep with `quarks.core`.
   every render mode, to both ends of a beam, on the CPU and the GPU, splits no batch and moves
   neither the simulation nor collisions, nor the order the system is drawn in among others. Saved
   only when set (`cameraOffset`), with a field in the editor's Renderer module.
+- **`FrameOverLife.clampBlending`: a flipbook that ends on its last frame** instead of fading it into
+  the first, VFX Graph's Clamp Blending. With `blendTiles` a sheet's last cell cross-fades into its
+  first one, as a loop needs. A puff of smoke or an explosion played once over the particle's life
+  was back whole for a moment before it died, unless its curve ended right on the last frame (15 of
+  a sheet of 16), which then had no time of its own. With this on, the curve can go up to the number
+  of frames: the last frame stays, whole, for its share of the life. A curve from -0.5 to 15.5 gives
+  the first and the last frame half a share each, as VFX Graph plays a sheet.
+  - The last frame is the segment's (`frameCount`), else the row's (`rowLength`), else the sheet's.
+    From a `startFrame` the frames go round to the one before it; in a row without a segment they end
+    with the row. At a frame rate (`fps`), `loop: false` holds the last frame, as before.
+  - Between two `cycles` the last frame still fades into the first, as in VFX Graph.
+  - The frame itself stops there, so it works in every render mode, on the CPU and on the GPU. Without
+    `blendTiles` it keeps a curve that goes past the last frame from starting the sheet over.
+  - Off by default; saved only when on (`clampBlending: true`), cloned and loaded, with a checkbox in
+    the editor's Texture Sheet Animation module. The Unity exporter does not write it.
+  - The Flipbooks demo shows it under "The last frame".
+- `IParticleSystem.uTileCount` and `vTileCount`, optional: how the system's flipbook sheet is cut, for
+  a behavior that goes by how many frames there are. `FrameOverLife` takes the system in `initialize`
+  and `frameUpdate`; a subclass that overrides them passes it on, for `clampBlending` to know the sheet.
 - **`Behavior.followEmitter`**, optional, for a custom behavior that goes by where the emitter is, so
   that it can follow each play of a `SharedEffect`; the built-in ones do. A behavior without it works
   as before.
@@ -146,12 +117,13 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Changed
 
-- **Effect files are written as format 5**, for `cameraOffset`. Files of format 4 and older load and
-  look as they did. babylon.quarks 1.2 to 1.4 read a format-5 file after a newer-format warning,
-  without the offset. The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
+- **Effect files are written as format 5**, for `cameraOffset` and `clampBlending`. Files of format 4
+  and older load and mean what they did, and look different only where a fix below says so.
+  babylon.quarks 1.2 to 1.4 read a format-5 file after a newer-format warning, without the two.
+  The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
 - A frame passes over the batches whose systems are all parked, so a scene that keeps many effects
   ready (`EffectPool`, `SharedEffect`) no longer pays for each of their materials.
-- The bundle grows by about 45 kB gzipped, to 173 kB, mostly for the GPU simulation. Babylon's compute
+- The bundle grows by about 48 kB gzipped, to 177 kB, mostly for the GPU simulation. Babylon's compute
   classes are imported only once a system runs on the GPU, so an application on WebGL that is built
   with code splitting does not load them. One bundled into a single file has them in it, and with
   them parts of Babylon's WebGPU engine: about 60 kB gzipped more.
@@ -198,13 +170,41 @@ and the package's version moves in lockstep with `quarks.core`.
 - `ParticleSystem.emitParticles` called while a particle of the same system is born, from the
   `initialize` of a behavior, no longer takes the system past its `maxParticles`: what it emits
   leaves the rest of that emission less room.
-- **The demos' smoke and flames no longer pop in and out.** In Render Modes a puff that had
-  dissolved came back whole for a moment before it died: its frames ran past the last one of the
-  sheet, which `blendTiles` fades into the first. End a `FrameOverLife` curve on the last frame (15
-  of a sheet of 16) for an animation that plays once. Puffs that cover one another keep their order
+- **The demos' smoke and flames no longer pop in and out.** In Render Modes, Blending and Material
+  Colour and Timeline a puff that had dissolved came back whole for a moment before it died: its
+  frames ran past the last one of the sheet, which `blendTiles` fades into the first. End a
+  `FrameOverLife` curve on the last frame (15 of a sheet of 16) for an animation that plays once, or
+  give it the new `clampBlending`. Puffs that cover one another keep their order
   (`sortMode: 'oldestInFront'`) there and in Blending and Material Colour, whose flame without the
   particle colour now grows in and shrinks away; the flames of Renderer Options' Flip fade in and
   out.
+- **A row or a part of a sheet that plays in a loop fades its last frame into its own first one.**
+  With `blendTiles` it faded into the next cell of the sheet, which belongs to another row or does not
+  play at all, and then jumped back: on a sheet of 4 by 4, `row: 2` showed the first frame of the last
+  row, and `frameCount: 5` the sixth frame, once a loop. That goes for a row (`rowLength` of
+  `FrameOverLife`) however it plays, and for a part of a sheet or of a row (`frameCount`) where it
+  plays again: in `cycles`, from a `startFrame`, and at a frame rate (`fps`).
+  - **Breaking for a look:** the crossfade out of the last frame changes. Where a row or a part ends on
+    its last frame, as with `loop: false` or a curve that runs past the row, that frame now stays
+    whole; what had faded in of the cell after it is gone. A particle that a curve has brought to the
+    very end of the row or part, and `ringBufferMode: 'pauseUntilReplaced'` keeps there, shows the first
+    frame of it instead of the cell after it; `clampBlending` keeps it on the last.
+  - A flipbook over the whole sheet and one without `blendTiles` look as before, and `uvTile` counts
+    the frames as it did. A part of the sheet that plays once, over the life or at a frame rate that
+    does not come round before the particle dies, still fades into the cell after it, blank on many a
+    sheet; so does a frame that a custom behavior or a subclass of `FrameOverLife` has set.
+  - There is nothing to turn on. A system that blends its cells gives the shader the step from each
+    particle's cell to the one it fades into along with its frame, as VFX Graph's `texIndexBlend` does:
+    in every render mode that blends, on the CPU and on the GPU. Layers of one sheet go on sharing a
+    draw call, whatever each of them plays.
+  - The Flipbooks demo has a row in a loop under "Frame blending".
+- A flipbook whose `cycles` end in a part of one, as `cycles: 0.5`, jumped to the end of its curve in
+  the last instant of the life, and there a particle that `ringBufferMode: 'pauseUntilReplaced'` keeps
+  stayed. It stays on the frame it had come to; after whole cycles that is the curve's end, as before.
+- A flipbook with a `startFrame` allocated memory for every particle in every frame, and one with a
+  row, a frame rate or random frames could, depending on what else was playing. All of
+  `FrameOverLife` now runs in the pass that a system's behaviors are compiled into, which allocates
+  none.
 - **A particle that nothing turns any more no longer trembles by its last spin.** Between two
   simulation steps the renderer carries each particle on along its spin, and some particles kept the
   spin of the last step they turned in, so they swung by up to a step's turn from frame to frame
@@ -316,7 +316,8 @@ and the package's version moves in lockstep with `quarks.core`.
   compiled pass that runs the behaviors turned the particle without adding the turn to its
   `animatedVelocity`, so such a billboard ignored the orbit: it pointed, and with a `speedFactor`
   stretched, along the rest of its velocity only. Pages whose Content-Security-Policy forbids
-  generated code already drew it right. Existing effects of this kind look different.
+  generated code already drew it right.
+  - **Breaking for a look:** existing effects of this kind look different.
 
 ## [1.4.2] — 2026-12-27
 
