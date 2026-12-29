@@ -127,7 +127,10 @@ export interface Particle extends IParticle {
      */
     emissionState?: EmissionState;
     /**
-     * Parent matrix for transformation.
+     * The frame it was emitted in, when that is its own and not the emitter's: that of the parent
+     * particle, for a sub emission, or where the play it was emitted for stands, see {@link play}. In
+     * a local-space system the particle lives there, so this takes its position into the world:
+     * `position.clone().applyMatrix4(parentMatrix ?? system.emitter.matrixWorld)`.
      * @type {Matrix4}
      */
     parentMatrix?: Matrix4;

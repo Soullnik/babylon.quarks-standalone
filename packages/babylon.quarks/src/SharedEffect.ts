@@ -13,10 +13,11 @@ import {PlayStand} from './system/PlayStand';
 export interface EffectPlay {
     /**
      * Where the effect plays: move, turn, scale or parent it, and what the play emits, and its
-     * local-space particles, go with it, as they do with an effect's root. Disposing it, or a node
-     * it is under, drops the play at once. Its enabled state is not read: the particles of every
-     * play are drawn together. Once the play is finished the node goes to a later one, so let go
-     * of it.
+     * local-space particles, go with it, as they do with an effect's root. While it is disabled, by
+     * itself or with a node it is under, the play is neither drawn nor simulated, and it picks up
+     * where it left off when the node is enabled again; what it has in systems outside the effect
+     * lives on. Disposing it, or a node it is under, drops the play at once. Once the play is
+     * finished the node goes to a later one, so let go of it.
      */
     readonly root: TransformNode;
     /** Whether the play emits nothing more and its last particle is gone. */
@@ -43,7 +44,8 @@ export interface EffectPlay {
     /**
      * Calls `visit` with each particle the play has alive, its sub emitters' included: what its own
      * systems' `particles` would be in a copy of the effect, for a light that breathes with this
-     * flame, say. Not from inside the renderer's update.
+     * flame, say. Not from inside the renderer's update. As `particles`, it has none of a system
+     * that is simulated on the GPU: set `simulationTarget: 'cpu'` on one whose particles you read.
      */
     forEachParticle(visit: (particle: Particle, system: ParticleSystem) => void): void;
 }
@@ -90,8 +92,8 @@ export interface EffectPlay {
  * - A system with a `seed` emits the same for every play. What its behaviors roll while particles
  *   live, sub emissions among it, all the plays draw from one sequence, which starts over with a
  *   play that starts while no other runs.
- * - Its systems are simulated on the CPU, whatever their `simulationTarget`, and so are systems
- *   outside the effect that they emit into, whose particles are a play's too. What the plays emit
+ * - For now its systems are simulated on the CPU, whatever their `simulationTarget`, and so are
+ *   systems outside the effect that they emit into, whose particles are a play's too. What the plays emit
  *   into a ring buffer outside the effect, such as decals that stay, is that system's own: no play
  *   waits for it or clears it, and the system runs where it did.
  * - The effect's own node places nothing meanwhile, those under it each play as it starts, and
@@ -283,6 +285,9 @@ export class SharedEffect {
         const plays = [...this.starting.splice(0), ...this.playing.splice(0)];
         for (const play of plays) {
             play.end();
+            for (const {system, emission} of play.stand.layers) {
+                system._removePlay(emission);
+            }
             this.spare.push(play.stand);
         }
         for (const {root} of this.spare.splice(0)) {
@@ -324,8 +329,10 @@ export class SharedEffect {
                 this.playing.push(play);
             }
             this.starting.length = 0;
-            for (const play of this.playing) {
-                play.stand.follow();
+            for (const {stand} of this.playing) {
+                if (!stand.rests()) {
+                    stand.follow();
+                }
             }
         },
         afterSteps: () => {
@@ -452,6 +459,7 @@ class SharedPlay implements EffectPlay, HostedPlay {
                         visit(particles[i], system);
                     }
                 }
+                system._heldOf(this)?.forEach((particle) => visit(particle, system));
             }
         }
     }

@@ -1081,6 +1081,7 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    // @internal
     play?: ParticlePlay;
     previousWorldPos?: Vector3;
     shapeProgress?: ShapeProgress;
@@ -1104,18 +1105,22 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(play?: ParticlePlay): void;
+    clearEmissions(): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
     // @internal
-    _forgetWay(): void;
+    _endEmissions(play?: ParticlePlay): void;
+    // @internal
+    _forgetWay(play?: ParticlePlay): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
     hasPendingEmission(): boolean;
+    // @internal
+    _hold(play: ParticlePlay): void;
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
@@ -1129,6 +1134,8 @@ export class EmitSubParticleSystem implements Behavior {
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
+    // @internal
+    _resume(play?: ParticlePlay): void;
     // (undocumented)
     subParticleSystem: IEmitter | string | undefined;
     get targetSystem(): IParticleSystem | undefined;
@@ -1154,6 +1161,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    // @internal
     static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
@@ -2152,6 +2160,7 @@ export interface ParticleMaterialSource {
 
 // @public
 export interface ParticlePlay {
+    // @internal
     alive: number;
 }
 
@@ -2283,6 +2292,10 @@ export class ParticleSystem implements IParticleSystem {
     get gradientMap(): ParticleGradientMap | undefined;
     set gradientMap(gradientMap: Partial<ParticleGradientMap> | undefined);
     hasPendingEmission(state?: EmissionState): boolean;
+    // @internal
+    _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined;
+    // @internal
+    _holdPlay(emission: PlayEmission): void;
     ignoreStopAction: boolean;
     get instancingColors(): Float32Array | undefined;
     set instancingColors(colors: Float32Array | undefined);
@@ -2355,7 +2368,7 @@ export class ParticleSystem implements IParticleSystem {
     _refills(): boolean;
     removeAllEventListeners(event?: ParticleSystemEventType): void;
     removeEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
-    // @internal (undocumented)
+    // @internal
     _removePlay(emission: PlayEmission): void;
     get renderAlignment(): RenderAlignment;
     set renderAlignment(alignment: RenderAlignment);
@@ -2466,6 +2479,8 @@ export class ParticleSystem implements IParticleSystem {
     set vTileCount(v: number);
     // @internal
     _wake(): void;
+    // @internal
+    _wakePlay(emission: PlayEmission): void;
     worldSpace: boolean;
 }
 

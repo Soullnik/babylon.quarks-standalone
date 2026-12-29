@@ -804,6 +804,7 @@ export interface EmissionState {
     inherit?: number;
     isBursting: boolean;
     particle?: Particle;
+    // @internal
     play?: ParticlePlay;
     previousWorldPos?: Vector3;
     shapeProgress?: ShapeProgress;
@@ -817,18 +818,22 @@ export class EmitSubParticleSystem implements Behavior {
     constructor(particleSystem: IParticleSystem, useVelocityAsBasis: boolean, subParticleSystem: IEmitter | string | undefined, mode?: SubParticleEmitMode, emitProbability?: number,
     inherit?: SubEmitterInheritance[],
     dieWithParent?: boolean);
-    clearEmissions(play?: ParticlePlay): void;
+    clearEmissions(): void;
     // (undocumented)
     clone(): Behavior;
     dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
     // @internal
-    _forgetWay(): void;
+    _endEmissions(play?: ParticlePlay): void;
+    // @internal
+    _forgetWay(play?: ParticlePlay): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
     hasPendingEmission(): boolean;
+    // @internal
+    _hold(play: ParticlePlay): void;
     inherit: SubEmitterInheritance[];
     // (undocumented)
     initialize(particle: Particle): void;
@@ -842,6 +847,8 @@ export class EmitSubParticleSystem implements Behavior {
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
+    // @internal
+    _resume(play?: ParticlePlay): void;
     // (undocumented)
     subParticleSystem: IEmitter | string | undefined;
     get targetSystem(): IParticleSystem | undefined;
@@ -867,6 +874,7 @@ export interface EmitSubParticleSystemJSON extends BehaviorJSON {
 
 // @public
 export class EmitterFrame {
+    // @internal
     static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     static forceReadsFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean;
     forceToSimulation(vector: Vector3, space: BehaviorSpace, worldSpace: boolean, scaled: boolean): Vector3;
@@ -1804,6 +1812,7 @@ export interface Particle extends IParticle {
 
 // @public
 export interface ParticlePlay {
+    // @internal
     alive: number;
 }
 

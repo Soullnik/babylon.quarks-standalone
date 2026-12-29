@@ -100,6 +100,8 @@ export class EmitSubParticleSystem implements Behavior {
     private v3_ = new Vector3();
 
     private subEmissions = new Array<SubEmissionState>();
+    /** The emissions of plays that stand still, out of the way of the others, see {@link _hold}. */
+    private held = new Array<SubEmissionState>();
     /** Finished emission states, kept for reuse: a burst of deaths would otherwise allocate one plus a matrix each. */
     private spareEmissions = new Array<SubEmissionState>();
     /** While set, only the emissions of this play go on. @internal */
@@ -449,10 +451,21 @@ export class EmitSubParticleSystem implements Behavior {
     /**
      * Drops the emissions still running, as when the parent system restarts or stops: a Death
      * emission would otherwise keep emitting where a particle of the last play died.
-     *
-     * @param play - Only those of this play's particles, see {@link Particle.play}; all by default.
      */
-    clearEmissions(play?: ParticlePlay): void {
+    clearEmissions(): void {
+        this._resume();
+        this._endEmissions();
+    }
+
+    /**
+     * Drops the emissions running for `play`, see {@link Particle.play}, or without one all but those
+     * that {@link _hold} keeps.
+     * @internal
+     */
+    _endEmissions(play?: ParticlePlay): void {
+        if (play !== undefined) {
+            this._resume(play);
+        }
         for (let i = this.subEmissions.length - 1; i >= 0; i--) {
             if (play === undefined || this.subEmissions[i].play === play) {
                 this.finishEmission(i);
@@ -460,14 +473,29 @@ export class EmitSubParticleSystem implements Behavior {
         }
     }
 
+    /** Sets the emissions running for `play` aside as they are, until {@link _resume}. @internal */
+    _hold(play: ParticlePlay): void {
+        this.held = this.held.concat(this.subEmissions.filter((state) => state.play === play));
+        this.subEmissions = this.subEmissions.filter((state) => state.play !== play);
+    }
+
+    /** Puts back what {@link _hold} set aside for `play`, or for all, to go on. @internal */
+    _resume(play?: ParticlePlay): void {
+        const isBack = (state: SubEmissionState): boolean => play === undefined || state.play === play;
+        this.subEmissions = this.subEmissions.concat(this.held.filter(isBack));
+        this.held = this.held.filter((state) => !isBack(state));
+    }
+
     /**
-     * Has the emissions running owe no particles to the way their parents, carried by a node that
-     * was placed anew, have come since the last step.
+     * Has the emissions running, those of `play` or all, owe no particles to the way their parents,
+     * carried by a node that was placed anew, have come since the last step.
      * @internal
      */
-    _forgetWay(): void {
+    _forgetWay(play?: ParticlePlay): void {
         for (const state of this.subEmissions) {
-            state.previousWorldPos = undefined;
+            if (play === undefined || state.play === play) {
+                state.previousWorldPos = undefined;
+            }
         }
     }
 

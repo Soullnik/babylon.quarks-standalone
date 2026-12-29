@@ -1,4 +1,5 @@
 import {
+    type Behavior,
     EmissionState,
     EulerGenerator,
     FunctionValueGenerator,
@@ -22,6 +23,7 @@ import {
 } from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
+import type {BehaviorPlan} from './BehaviorPlan';
 import {stopTurning} from './integrate';
 import {MemoryLayout} from './MemoryLayout';
 import {leavePlay, PlayEmission} from './PlayEmission';
@@ -57,7 +59,19 @@ export interface SpawnOverrides {
 }
 
 /** Particle backed by a `ParticleStore` row, as a system always creates. */
-type StoreBackedParticle = Particle & {storeIndex: number; setStoreIndex(index: number): void};
+type StoreBackedParticle = Particle & {
+    storeIndex: number;
+    setStoreIndex(index: number): void;
+    moveTo(store: ParticleStore, index: number): void;
+};
+
+/** The particles of a play that stands still, each in the row of its place in the list. */
+interface HeldParticles {
+    readonly particles: StoreBackedParticle[];
+    readonly store: ParticleStore;
+    /** The behaviors they went by. */
+    readonly behaviors: ReadonlyArray<Behavior> | undefined;
+}
 
 const UP = new Vector3(0, 0, 1);
 const twistQ = new Quaternion();
@@ -78,8 +92,11 @@ const unscaledDirection = new Vector3();
  */
 export class ParticleSpawner {
     constructor(private readonly system: ParticleSystem) {
-        this.memoryLayout = new MemoryLayout(system);
+        this.memoryLayout = new MemoryLayout(system, () => [...this.held.values()].flatMap(({particles}) => particles));
     }
+
+    /** What {@link hold} took out of the system, by play. */
+    private readonly held = new Map<ParticlePlay, HeldParticles>();
 
     /**
      * The row a full ring buffer replaces next, the oldest. Particles of a ring buffer never die,
@@ -154,25 +171,94 @@ export class ParticleSpawner {
         this.system.liveCount = Math.min(count, liveCount);
     }
 
-    /** Removes the live particles emitted for `play`, with no death; the others keep their order. */
-    dropPlay(play: ParticlePlay): void {
-        const system = this.system;
-        const particles = system.particles;
-        const count = system.liveCount;
-        if (system.ringBufferActive) {
-            this.rotateRows(this.ringCursor % Math.max(1, count), count);
-            this.ringCursor = 0;
+    /** Removes all particles, held ones too, with no death. */
+    dropAll(): void {
+        this.dropAfter(0);
+        for (const play of this.held.keys()) {
+            this.dropHeld(play);
         }
-        let kept = 0;
-        for (let i = 0; i < count; i++) {
+    }
+
+    /** Removes the particles emitted for `play`, held or live, with no death; the others keep their order. */
+    dropPlay(play: ParticlePlay): void {
+        this.dropHeld(play);
+        this.dropAfter(this.putLast(play));
+    }
+
+    private dropHeld(play: ParticlePlay): void {
+        this.held.get(play)?.particles.splice(0).forEach(leavePlay);
+    }
+
+    /** Puts the live particles emitted for `play` behind the others, which keep their order; returns the first's row. */
+    private putLast(play: ParticlePlay): number {
+        const {particles, liveCount} = this.system;
+        this.startRing();
+        let others = 0;
+        for (let i = 0; i < liveCount; i++) {
             if (particles[i].play !== play) {
-                if (kept !== i) {
-                    this.swapRows(kept, i);
+                if (others !== i) {
+                    this.swapRows(others, i);
                 }
-                kept++;
+                others++;
             }
         }
-        this.dropAfter(kept);
+        return others;
+    }
+
+    /** Puts the oldest particle of a ring buffer in row 0, so that they lie in the order they were born. */
+    private startRing(): void {
+        const {ringBufferActive, liveCount} = this.system;
+        if (ringBufferActive) {
+            this.rotateRows(this.ringCursor % Math.max(1, liveCount), liveCount);
+            this.ringCursor = 0;
+        }
+    }
+
+    /** The particles that {@link hold} took out for `play`; undefined for one that does not stand still. */
+    heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined {
+        return this.held.get(play)?.particles;
+    }
+
+    /** Drops what {@link hold} took for `play`, which is over. */
+    letGo(play: ParticlePlay): void {
+        this.dropHeld(play);
+        this.held.delete(play);
+    }
+
+    /**
+     * Takes the live particles emitted for `play` out of the system as they are, until
+     * {@link resume}: for a play that stands still. They have gone by `behaviors`.
+     */
+    hold(play: ParticlePlay, behaviors: ReadonlyArray<Behavior> | undefined): void {
+        const system = this.system;
+        const {store} = system;
+        const pool = system.particles as StoreBackedParticle[];
+        const particles = pool.slice(0, system.liveCount).filter((particle) => particle.play === play);
+        const apart = new ParticleStore(particles.length);
+        apart.keepColumnsOf(store);
+        particles.forEach(({storeIndex}, row) => apart.copyRow(store, storeIndex, row));
+        const others = this.putLast(play);
+        pool.splice(others, particles.length);
+        system.liveCount = others;
+        // The dead ones move up to the rows left empty.
+        for (let row = others; row < pool.length; row++) {
+            pool[row].setStoreIndex(row);
+        }
+        particles.forEach((particle, row) => particle.moveTo(apart, row));
+        this.held.set(play, {particles, store: apart, behaviors});
+    }
+
+    /** Puts back what {@link hold} took for `play`, behind the live particles, to go on by the behaviors of `plan`. */
+    resume(play: ParticlePlay, plan: BehaviorPlan): void {
+        const held = this.held.get(play);
+        if (held === undefined) {
+            return;
+        }
+        this.held.delete(play);
+        const {particles, store, behaviors} = held;
+        plan.seeTo(behaviors, store, particles, particles.length);
+        this.startRing();
+        this.takeIn(store, particles, particles.length);
     }
 
     /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
@@ -210,6 +296,8 @@ export class ParticleSpawner {
         if (store.keepColumnsOf(from)) {
             this.rebind();
         }
+        // Or a row would keep what the dead particle it had left in them.
+        from.keepColumnsOf(store);
         for (let i = 0; i < count; i++) {
             const particle = particles[i];
             const row = system.liveCount++;

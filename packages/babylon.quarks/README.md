@@ -244,10 +244,10 @@ fixed set of effects to run.
 The library's own behaviors, emitter shapes and value generators run on the GPU, in every render
 mode but Trail. A system with something in the table below is simulated on the CPU, whatever its
 target. `activeSimulationTarget` tells where a system runs (`'cpu'` or `'gpu'`) and
-`simulationFallbackReasons` why it is not on the GPU, one phrase for each reason; both are known by
-the system's first update. A system whose own `simulationTarget` is `'gpu'` says it in the console
-too, once, except where the engine has no compute shaders; one that takes the renderer's `'gpu'` does
-not.
+`simulationFallbackReasons` why it is not on the GPU, one phrase for each reason. Read them once the
+system has been updated; an edit, or shaders that turn out not to compile, may change them later. A
+system whose own `simulationTarget` is `'gpu'` says it in the console too, once, except where the
+engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 
 | On the CPU                                                           | Because                                                          |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -264,9 +264,10 @@ not.
 
 ### What differs
 
-- **`system.particles` is empty.** The particles are never read back. `particleNum` counts them all
-  the same, and exactly, except that a particle a collision's `lifetimeLoss` ends early counts until
-  its full life is over.
+- **`system.particles` is empty.** The particles are never read back. Set `simulationTarget: 'cpu'` on
+  a system whose particles your code reads: which systems go to the GPU by themselves may change
+  between versions. `particleNum` counts them all the same, and exactly, except that a particle a
+  collision's `lifetimeLoss` ends early counts until its full life is over.
 - **A draw call for each system.** Systems on the CPU share batches; one on the GPU draws alone. A
   scene of many small systems is better left on the CPU, or on `'auto'`, which does that.
 - **Another draw order within the system.** Particles are drawn in the order of the slots they took in

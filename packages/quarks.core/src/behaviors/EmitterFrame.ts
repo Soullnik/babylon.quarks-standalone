@@ -154,6 +154,7 @@ export class EmitterFrame {
     /**
      * Whether a force with these settings goes by where the emitter is: through its frame, or
      * through the system's `motionScale`, which a scaled world force is multiplied by.
+     * @internal
      */
     static forceGoesByFrame(space: BehaviorSpace, worldSpace: boolean, scaled: boolean): boolean {
         return (worldSpace && scaled) || EmitterFrame.forceReadsFrame(space, worldSpace, scaled);

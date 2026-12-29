@@ -100,7 +100,7 @@ shapes, curves, blending, colours and timing.
 - **Not pixel-exact:** results differ slightly between GPUs, drivers, WebGL and WebGPU, and
   between Babylon.js releases.
 - **The simulation target is not part of an effect.** `simulationTarget` is a setting of the running
-  application, on a system or on the renderer; files never carry it, and the default stays
+  application, on a system or on the renderer; files do not carry it, and the default stays
   `'cpu'`. An effect looks and moves the same on either target, but not particle by particle: the
   GPU takes other random numbers, draws the particles in another order and rounds differently.
   Which effects run on the GPU and which fall back to the CPU, the threshold of `'auto'`, the

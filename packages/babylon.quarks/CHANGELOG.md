@@ -63,8 +63,9 @@ and the package's version moves in lockstep with `quarks.core`.
   of the effect with systems of its own to step, sort and fill; here the effect's own systems emit
   for every play, so nine plays cost as many systems as one. Every play runs its own prewarm, start
   delay, bursts, rates, arc sweep, seed, sub emitters and `maxParticles`, and is drawn as a copy
-  placed there would be, turned, scaled or mirrored. Its way counts from its placement, so a
-  projectile trails from the muzzle, where a copy leaves out what it flew before its first update.
+  placed there would be, turned, scaled or mirrored; under a disabled node it stands still unseen, and
+  goes on once that is enabled. Its way counts from its placement, so a projectile trails from the
+  muzzle, where a copy leaves out what it flew before its first update.
   What the plays share is what is set on a system: its tint, playback speed and pause; the systems
   are not culled, and the plays of an effect with `ApplySequences` must not overlap. Unity places one
   system anew for each `Emit`; Niagara spawns from a Data Channel. The Burning Field demo sets 25
@@ -101,7 +102,7 @@ and the package's version moves in lockstep with `quarks.core`.
   without the offset. The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
 - A frame passes over the batches whose systems are all parked, so a scene that keeps many effects
   ready (`EffectPool`, `SharedEffect`) no longer pays for each of their materials.
-- The bundle grows by about 32 kB gzipped, to 166 kB, for the GPU simulation. Babylon's compute
+- The bundle grows by about 36 kB gzipped, to 170 kB, mostly for the GPU simulation. Babylon's compute
   classes are imported only once a system runs on the GPU, so an application on WebGL that is built
   with code splitting does not load them. One bundled into a single file has them in it, and with
   them parts of Babylon's WebGPU engine: about 60 kB gzipped more.

@@ -26,10 +26,16 @@ export class PlayStand {
     private readonly nodes: Array<{readonly node: TransformNode; readonly own: TransformNode}> = [];
     /** Of the world matrix of {@link root} the emissions were last brought to. */
     private flag = -1;
+    /** Whether the root was enabled or disabled, a node above it included, since {@link rests} was last asked. */
+    private switched = false;
+    private resting = false;
 
     constructor(effect: TransformNode, systems: ReadonlySet<ParticleSystem>) {
         this.root = new TransformNode(`${effect.name}.play`, effect.getScene());
         this.root.doNotSerialize = true;
+        this.root.onEffectiveEnabledStateChangedObservable.add(() => {
+            this.switched = true;
+        });
         this.copyLayer(effect, this.root, systems);
         for (const child of effect.getChildren()) {
             this.copyUnder(child, this.root, systems);
@@ -43,6 +49,29 @@ export class PlayStand {
             node.scalingDeterminant = own.scalingDeterminant;
             placeEffect(node, {parent: node.parent}, restTransformOf(own));
         }
+        this.root.setEnabled(true);
+        this.resting = false;
+        this.switched = !this.root.isEnabled();
+    }
+
+    /**
+     * Whether the play stands still, for its root is disabled, by itself or with a node above it:
+     * out of the systems, which are told so here, as they are once it goes on.
+     */
+    rests(): boolean {
+        if (this.switched) {
+            this.switched = false;
+            const rests = !this.root.isEnabled();
+            for (const {system, emission} of this.layers) {
+                if (!rests) {
+                    system._wakePlay(emission);
+                } else if (!this.resting) {
+                    system._holdPlay(emission);
+                }
+            }
+            this.resting = rests;
+        }
+        return this.resting;
     }
 
     /** Brings the emissions to where the root, just placed, is. */

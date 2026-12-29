@@ -1758,13 +1758,14 @@ export class ParticleSystem implements IParticleSystem {
         this.previousEmitterPos = undefined;
         this.emissionState.previousWorldPos = undefined;
         this.plays?.forEach((emission) => emission.forgetWay());
+        this.forgetSubEmitterWay();
+    }
+
+    /** Has the sub emissions, those of `play` or all, take their parents for placed as the emitter was. */
+    private forgetSubEmitterWay(play?: ParticlePlay): void {
+        // In world space the particles, and with them the places of their sub emissions, stayed.
         if (!this.worldSpace) {
-            // The particles went along, and with them the places of their sub emissions.
-            for (const behavior of this.behaviors) {
-                if (behavior instanceof EmitSubParticleSystem) {
-                    behavior._forgetWay();
-                }
-            }
+            this.forSubEmitters((behavior) => behavior._forgetWay(play));
         }
     }
 
@@ -1788,12 +1789,12 @@ export class ParticleSystem implements IParticleSystem {
      * particles stay, and `particleDied` is not fired.
      */
     clear(): void {
-        this.spawner.dropAfter(0);
+        this.spawner.dropAll();
         this.bounds.valid = false;
         this._simulation.simulation?.clear();
         this._simulation.steered();
         this._unseenEmits.clear();
-        this.dropSubEmissions();
+        this.forSubEmitters((behavior) => behavior.clearEmissions());
     }
 
     /**
@@ -2043,8 +2044,8 @@ export class ParticleSystem implements IParticleSystem {
         this.destroyed = true;
         // Nothing updates a disposed system again, so its particles would never die, and the plays
         // of a `SharedEffect` would wait for them, its sub emissions and what it has yet to emit.
-        this.spawner.dropAfter(0);
-        this.dropSubEmissions();
+        this.spawner.dropAll();
+        this.forSubEmitters((behavior) => behavior.clearEmissions());
         this.endPlays();
         this._simulation.dispose();
         if (this._renderer) this._renderer.deleteSystem(this);
@@ -2147,27 +2148,68 @@ export class ParticleSystem implements IParticleSystem {
         }
     }
 
-    /** @internal */
+    /** Emits no more for the play of `emission`, which is over. @internal */
     _removePlay(emission: PlayEmission): void {
+        this.spawner.letGo(emission.play!);
+        this.takeOff(emission);
+    }
+
+    private takeOff(emission: PlayEmission): void {
         const plays = this.plays!;
-        plays.splice(plays.indexOf(emission), 1);
+        const index = plays.indexOf(emission);
+        if (index !== -1) {
+            plays.splice(index, 1);
+        }
         if (plays.length > 0) {
             this.standIn(plays[plays.length - 1]);
         }
+    }
+
+    /**
+     * Has the play of `emission` stand still while its node is disabled: takes its particles and the
+     * sub emissions they run out of the system as they are, until {@link _wakePlay}. @internal
+     */
+    _holdPlay(emission: PlayEmission): void {
+        const play = emission.play!;
+        this.takeOff(emission);
+        this.spawner.hold(play, this.behaviorPlan.behaviors);
+        this.bounds.valid = false;
+        this.forSubEmitters((behavior) => behavior._hold(play));
+    }
+
+    /**
+     * Has the play of `emission`, its node enabled again, go on where that is now, from a standstill
+     * as at a start. @internal
+     */
+    _wakePlay(emission: PlayEmission): void {
+        const play = emission.play!;
+        if (this._heldOf(play) !== undefined) {
+            this.spawner.resume(play, this.behaviorPlan);
+            this.bounds.valid = false;
+            this.forSubEmitters((behavior) => behavior._resume(play));
+            this._addPlay(emission);
+        }
+        emission.forgetWay();
+        emission.velocity.set(0, 0, 0);
+        this.forgetSubEmitterWay(play);
+    }
+
+    /** The particles that {@link _holdPlay} took out for `play`; undefined for one that does not stand still. @internal */
+    _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined {
+        return this.spawner.heldOf(play);
     }
 
     /** Removes the particles and the running sub emissions of `play`, as {@link clear} does all. @internal */
     _clearPlay(play: ParticlePlay): void {
         this.spawner.dropPlay(play);
         this.bounds.valid = false;
-        this.dropSubEmissions(play);
+        this.forSubEmitters((behavior) => behavior._endEmissions(play));
     }
 
-    /** Drops the sub emissions its particles run, those of `play` or all. */
-    private dropSubEmissions(play?: ParticlePlay): void {
+    private forSubEmitters(act: (behavior: EmitSubParticleSystem) => void): void {
         for (const behavior of this.behaviors) {
             if (behavior instanceof EmitSubParticleSystem) {
-                behavior.clearEmissions(play);
+                act(behavior);
             }
         }
     }
@@ -2212,7 +2254,7 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
         this.paused = false;
-        this.spawner.dropAfter(0);
+        this.spawner.dropAll();
         this.bounds.valid = false;
         this.clock.reset();
         if (this.seedValue !== undefined) {
@@ -2309,7 +2351,7 @@ export class ParticleSystem implements IParticleSystem {
         if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.particleNum) {
             if (plays !== null) {
                 // Those with nothing to emit, or nothing to emit into any more: no step ends them.
-                this.dropSubEmissions();
+                this.forSubEmitters((behavior) => behavior._endEmissions());
             }
             // Finished; the stop action may still be waiting for the sub emitters' particles.
             this.applyStopAction();
@@ -2598,7 +2640,7 @@ export class ParticleSystem implements IParticleSystem {
                 }
             }
             if (this.destroyed) {
-                this.spawner.dropAfter(0);
+                this.spawner.dropAll();
                 this.endPlays();
             }
             if (this.paused || this.destroyed) return;
@@ -2742,8 +2784,9 @@ export class ParticleSystem implements IParticleSystem {
 
     /**
      * Why a system told to run on the GPU runs on the CPU, one phrase for each thing in the way;
-     * empty for one that runs where it was told. Known from the system's first update on. Written
-     * for people to read: the wording may change between versions.
+     * empty for one that runs where it was told. Read it once the system has been updated; an edit,
+     * or shaders that turn out not to compile, may change it later. Written for people to read: the
+     * wording may change between versions.
      */
     get simulationFallbackReasons(): readonly string[] {
         return this._simulation.reasons;
@@ -3067,6 +3110,10 @@ export class ParticleSystem implements IParticleSystem {
      */
     emit(delta: number, emissionState: EmissionState, emitterMatrix: Matrix4): void {
         const {play} = emissionState;
+        if (play !== undefined && this._heldOf(play) !== undefined) {
+            // From a system outside the effect, which goes on while the play stands still here.
+            return;
+        }
         const part = this._partIn(play);
         if (part === undefined) {
             (play as Partial<HostedPlay> | undefined)?.reaches?.(this);

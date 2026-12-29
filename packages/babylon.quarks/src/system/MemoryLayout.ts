@@ -1,8 +1,16 @@
-import {claimsAsStock, logClaims, type Behavior, type ClaimLog, type Particle, type SlotHolder} from 'quarks.core';
+import {
+    claimsAsStock,
+    logClaims,
+    type Behavior,
+    type ClaimLog,
+    type Particle,
+    type ParticleStore,
+    type SlotHolder,
+} from 'quarks.core';
 import type {ParticleSystem} from '../ParticleSystem';
 
-/** A particle of the system's own store. */
-type StoreBackedParticle = Particle & {storeIndex: number};
+/** A particle with a row of its own in a store, as a system always creates. */
+type StoreBackedParticle = Particle & {store: ParticleStore; storeIndex: number};
 
 /** Slots of a behavior that a generator, or the behavior itself, claimed. */
 interface Claim {
@@ -88,7 +96,14 @@ export class MemoryLayout {
     private readonly moves: number[] = [];
     private readonly scratch: unknown[] = [];
 
-    constructor(private readonly system: ParticleSystem) {}
+    /**
+     * @param system - The system whose particles these are.
+     * @param aside - Those of its particles that are out of it for now, see `ParticleSpawner.hold`.
+     */
+    constructor(
+        private readonly system: ParticleSystem,
+        private readonly aside: () => Iterable<Particle> = () => []
+    ) {}
 
     /** Notes that an emission begins, maybe within a birth of another. It has to {@link end}. */
     begin(): void {
@@ -286,15 +301,9 @@ export class MemoryLayout {
         for (let i = 0; i < this.depth; i++) {
             apart.push(this.births[i].particle);
         }
-        const others: Particle[] = [];
+        const others = [...particles.slice(0, particleNum), ...this.aside()].filter((one) => !apart.includes(one));
         // How far any of them may hold something.
-        let held = 0;
-        for (let i = 0; i < particleNum; i++) {
-            if (!apart.includes(particles[i])) {
-                others.push(particles[i]);
-                held = Math.max(held, particles[i].memory.length);
-            }
-        }
+        const held = others.reduce((most, {memory}) => Math.max(most, memory.length), 0);
         if (this.plan(before, layout, held)) {
             for (const particle of others) {
                 this.rearrange(particle);
@@ -421,7 +430,8 @@ export class MemoryLayout {
             memory.push(moves[i] === -1 ? undefined : scratch[moves[i]]);
         }
         scratch.length = 0;
-        this.system.store.recordMemory((particle as StoreBackedParticle).storeIndex, particle.memory);
+        const {store, storeIndex} = particle as StoreBackedParticle;
+        store.recordMemory(storeIndex, particle.memory);
     }
 }
 

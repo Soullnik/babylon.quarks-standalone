@@ -54,7 +54,10 @@ export interface EmissionState {
     particle?: Particle;
     /** Bit mask of the parent's properties the spawned particles take, see `SubEmitterInheritMask`. */
     inherit?: number;
-    /** What the emission belongs to, when one system emits for several; see {@link Particle.play}. */
+    /**
+     * What the emission belongs to, when one system emits for several; see {@link Particle.play}.
+     * @internal
+     */
     play?: ParticlePlay;
     /**
      * How far through its shape the emission has got, when it keeps count of that itself. Unset, the
@@ -63,9 +66,15 @@ export interface EmissionState {
     shapeProgress?: ShapeProgress;
 }
 
-/** One of the plays of an effect a system emits for at once, when its host has it do so. */
+/**
+ * One of the plays of an effect a system emits for at once, when its host has it do so: to tell the
+ * particles of one from those of another by, see {@link Particle.play}.
+ */
 export interface ParticlePlay {
-    /** Its particles alive and its sub emissions with more to come, which add and take themselves away. */
+    /**
+     * Its particles alive and its sub emissions with more to come, which add and take themselves away.
+     * @internal
+     */
     alive: number;
 }
 
