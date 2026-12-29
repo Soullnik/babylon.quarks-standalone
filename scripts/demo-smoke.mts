@@ -12,10 +12,12 @@
  * `npm run build:examples`), then `npm run check:demos`.
  *
  *   EXAMPLES_PORT   port the examples are served on (default 3010)
- *   CHROMIUM_PATH   a Chromium to use instead of Playwright's own
- *   --webgpu        open the demos with `?engine=webgpu` as well; needs a Chromium with a
- *                   working WebGPU adapter, so it is off by default (software adapters crash on
- *                   texture uploads)
+ *   CHROMIUM_PATH   a Chromium to use instead of Playwright's own, or `CHROMIUM_CHANNEL`
+ *                   (`msedge`, `chrome`) for an installed one
+ *   --webgpu        open the demos with `?engine=webgpu` as well, in a browser of its own on the
+ *                   machine's GPU; fails without one, so it is off by default (software adapters
+ *                   crash on texture uploads and take a minute for a frame of the GPU simulation).
+ *                   Playwright's own Chromium has no WebGPU on Windows: name an installed browser
  *   --seconds=S     seconds of the demo's own time to run each demo for (default 2.5, and at
  *                   least until the moment its preview is taken)
  *   --shard=I/N     open only every Nth demo, starting at the Ith (1-based), so CI can split the
@@ -26,7 +28,7 @@
 import {existsSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {chromium, type Page} from 'playwright';
+import {chromium, type Browser, type Page} from 'playwright';
 import {demoManifest, previewFile} from '../examples/src/demoManifest.ts';
 import {examplesBase} from './examplesBase.mjs';
 
@@ -37,6 +39,10 @@ interface ViewerHook {
     peakParticles: number;
     compiledInPlay: string[];
     coverage(): Promise<number>;
+}
+/** What the check reads of a `GPUAdapter`. */
+interface GpuAdapter {
+    info: {vendor: string; architecture: string};
 }
 declare global {
     interface Window {
@@ -83,16 +89,48 @@ if (missingPreviews.length > 0) {
 // without it, after which the page falls back to WebGL as designed.
 const NOISE = /favicon|net::ERR_|404 \(|GL Driver Message|GPU stall due to ReadPixels|No available adapters/;
 
-const browser = await chromium.launch({
-    args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--ignore-gpu-blocklist',
-        ...(webgpu ? ['--enable-unsafe-webgpu'] : []),
-    ],
-    ...(exe ? {executablePath: exe} : {}),
-});
+/** Software GL, so the check runs on a machine without a GPU, as CI does. */
+const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+/** The machine's own GPU: with the flags above WebGPU gets a software adapter on any machine. */
+const HARDWARE = ['--ignore-gpu-blocklist', '--enable-unsafe-webgpu'];
+
+const launch = (args: string[]) =>
+    chromium.launch({
+        args,
+        ...(process.env.CHROMIUM_CHANNEL ? {channel: process.env.CHROMIUM_CHANNEL} : {}),
+        ...(exe ? {executablePath: exe} : {}),
+    });
+
+/** The engines to open the pages with, each in a browser of its own. */
+const passes = [{engine: '', label: '', browser: await launch(SOFTWARE)}];
+if (webgpu) {
+    const browser = await launch(HARDWARE);
+    const adapter = await hardwareAdapter(browser);
+    if (adapter === null) {
+        console.error(
+            `no hardware WebGPU adapter in Chromium ${browser.version()}: --webgpu needs a machine with a GPU, and a ` +
+                'browser with WebGPU, which CHROMIUM_CHANNEL (msedge, chrome) or CHROMIUM_PATH can name'
+        );
+        process.exit(1);
+    }
+    console.log(`webgpu: ${adapter}`);
+    passes.push({engine: '?engine=webgpu', label: ' (webgpu)', browser});
+}
+
+/** What a page of `browser` gets for a WebGPU adapter, or null when it is a software one or none. */
+async function hardwareAdapter(browser: Browser): Promise<string | null> {
+    const page = await browser.newPage();
+    // Asked on a page of the same origin with no engine on it: WebGPU needs a secure context, which
+    // about:blank is not.
+    await page.goto(`${base}robots.txt`);
+    const adapter = await page.evaluate(async () => {
+        const gpu = (navigator as never as {gpu?: {requestAdapter(): Promise<GpuAdapter | null>}}).gpu;
+        const found = await gpu?.requestAdapter();
+        return found ? `${found.info.vendor} ${found.info.architecture}` : null;
+    });
+    await page.close();
+    return adapter === null || adapter.includes('swiftshader') ? null : adapter;
+}
 
 function listen(page: Page): string[] {
     const problems: string[] = [];
@@ -114,8 +152,7 @@ function report(label: string, problems: string[]): boolean {
 }
 
 let failures = 0;
-const engines = webgpu ? ['', '?engine=webgpu'] : [''];
-for (const engine of engines) {
+for (const {engine, label, browser} of passes) {
     for (const demo of demos) {
         const page = await browser.newPage({viewport: {width: 800, height: 600}});
         const problems = listen(page);
@@ -149,7 +186,7 @@ for (const engine of engines) {
         } catch (e) {
             problems.push('navigation: ' + String(e).slice(0, 300));
         }
-        if (!report(`${demo.key}${engine ? ' (webgpu)' : ''}`, problems)) failures++;
+        if (!report(`${demo.key}${label}`, problems)) failures++;
         await page.close();
     }
 }
@@ -167,7 +204,7 @@ async function openInEditor(page: Page, button: string, least: number): Promise<
 let otherPages = 0;
 if (shard === 1) {
     otherPages++;
-    const viewer = await browser.newPage({viewport: {width: 800, height: 600}});
+    const viewer = await passes[0].browser.newPage({viewport: {width: 800, height: 600}});
     const viewerProblems = listen(viewer);
     try {
         await viewer.goto(`${base}babylonDemo.html#${HANDED_OVER}`, {waitUntil: 'load', timeout: 60000});
@@ -180,7 +217,7 @@ if (shard === 1) {
     if (!report(`${HANDED_OVER} opened in the editor`, viewerProblems)) failures++;
     await viewer.close();
 
-    for (const engine of engines) {
+    for (const {engine, label, browser} of passes) {
         otherPages++;
         const page = await browser.newPage({viewport: {width: 1280, height: 800}});
         const problems = listen(page);
@@ -201,12 +238,12 @@ if (shard === 1) {
         } catch (e) {
             problems.push('navigation: ' + String(e).slice(0, 300));
         }
-        if (!report(`landing page${engine ? ' (webgpu)' : ''}`, problems)) failures++;
+        if (!report(`landing page${label}`, problems)) failures++;
         await page.close();
     }
 }
-await browser.close();
+await Promise.all(passes.map(({browser}) => browser.close()));
 console.log(
-    `${demos.length * engines.length + otherPages} pages${shards > 1 ? ` (shard ${shard}/${shards})` : ''}, ${failures} with errors`
+    `${demos.length * passes.length + otherPages} pages${shards > 1 ? ` (shard ${shard}/${shards})` : ''}, ${failures} with errors`
 );
 process.exit(failures === 0 ? 0 : 1);
