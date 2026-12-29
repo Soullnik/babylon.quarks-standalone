@@ -14,9 +14,8 @@ import {
 import type {ParticleSystem} from 'babylon.quarks';
 import React, {useState} from 'react';
 import type {EffectBinding} from '../core/binding.js';
-import {buildEffectTree, collectSystems} from '../core/effectTree.js';
 import {ungroupNode} from '../core/groups.js';
-import {createChildSystem, removeSystems} from '../core/systems.js';
+import {createChildSystem, removeNode} from '../core/systems.js';
 import type {TimelineRow} from '../core/timeline.js';
 import {PromptDialog} from './PromptDialog.js';
 import {iconStyle} from './icons.js';
@@ -83,6 +82,12 @@ export function TimelineTrackRow(props: TimelineTrackRowProps): React.ReactEleme
     const [renaming, setRenaming] = useState(false);
 
     const isRoot = row.node === binding.root;
+    const remove = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (removeNode(binding, row.node)) {
+            onSelectNode(binding.system.emitter);
+        }
+    };
 
     const labelStyle: React.CSSProperties = {
         display: 'flex',
@@ -200,18 +205,12 @@ export function TimelineTrackRow(props: TimelineTrackRowProps): React.ReactEleme
                             <SquaresPlusIcon style={iconStyle(12)} />
                         </button>
                     )}
-                    {!isRoot && (
+                    {row.removable && (
                         <button
                             className="qe-hover"
-                            title="Remove group"
+                            title="Remove group, with everything in it (Delete)"
                             style={{...iconButton, color: '#e08c8c'}}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                removeSystems(binding, collectSystems(buildEffectTree(row.node)), (s) =>
-                                    onSelectNode(s.emitter)
-                                );
-                                binding.apply(() => row.node.dispose(true, false));
-                            }}
+                            onClick={remove}
                         >
                             <XMarkIcon style={iconStyle(12)} />
                         </button>
@@ -305,15 +304,12 @@ export function TimelineTrackRow(props: TimelineTrackRowProps): React.ReactEleme
                         <PencilSquareIcon style={iconStyle(12)} />
                     </button>
                 )}
-                {!isRoot && row.removable && (
+                {row.removable && (
                     <button
                         className="qe-hover"
-                        title="Remove system"
+                        title="Remove system, with everything under it (Delete)"
                         style={{...iconButton, color: '#e08c8c'}}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            removeSystems(binding, [system], (s) => onSelectNode(s.emitter));
-                        }}
+                        onClick={remove}
                     >
                         <XMarkIcon style={iconStyle(12)} />
                     </button>

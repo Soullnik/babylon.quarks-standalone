@@ -196,6 +196,7 @@ export function hexToRgb(hex: string): {
 export interface HistoryStacks {
     redo: string[];
     undo: string[];
+    undoOrder?: number[];
 }
 
 // @public
@@ -384,6 +385,7 @@ export interface TimelineGroupRow {
     kind: 'group';
     name: string;
     node: TransformNode;
+    removable: boolean;
 }
 
 // @public

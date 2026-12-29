@@ -314,6 +314,7 @@ export function GravityModule(input: ModuleProps): React_2.JSX.Element;
 export interface HistoryStacks {
     redo: string[];
     undo: string[];
+    undoOrder?: number[];
 }
 
 // @public
@@ -618,6 +619,7 @@ export interface TimelineGroupRow {
     kind: 'group';
     name: string;
     node: TransformNode;
+    removable: boolean;
 }
 
 // @public

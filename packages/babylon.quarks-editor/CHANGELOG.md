@@ -15,9 +15,21 @@ Released with babylon.quarks 1.5.0.
 
 - **Renderer module: Camera offset**, babylon.quarks' `ParticleSystem.cameraOffset`: how much nearer
   to the camera, or farther when negative, the particles are drawn.
+- **Undo brings a deleted effect back** (Ctrl+Z, or the button), in its place in the Scene list and
+  with its own undo steps; redo deletes it again. Steps of the focused effect and removals are undone
+  in the order they were made. The last 20 removals are kept, until the page or the project is closed.
+- **Delete works in the curve and gradient editors**: it removes the key or the stop selected there.
+  The selected key of a curve is outlined.
+- For hosts: `EditorSession.deleteSelection()` is what the Delete key does, `EditorSession.canUndo`
+  and `canRedo` count removals too, `HistoryStacks.undoOrder` numbers undo steps across effects, and
+  `TimelineGroupRow.removable` says whether a group can go.
 
 ### Changed
 
+- **Delete deletes what is selected.** With a system or a group selected it removes that, with
+  everything under it, and leaves the rest of the effect; it used to remove the whole effect. The
+  effect goes when it is itself the selection, picked in the Scene list. Holding the key down deletes
+  once.
 - `GroundPlaneResolver` is a ground of the world: effects that simulate in local space land on it
   too, where they met it at their emitter's own height.
 - Effects are saved as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
@@ -26,6 +38,12 @@ Released with babylon.quarks 1.5.0.
 
 ### Fixed
 
+- A system added in the editor stays part of its effect once another effect was focused in between. It
+  went on playing, but the inspector edited the effect's main system in its place.
+- Removing a system or a group removes the systems under it as well. They stayed on screen, out of the
+  hierarchy and out of the saved effect, until the effect was opened again.
+- A gradient stop added between two others is the one selected, and a stop dragged against its neighbour
+  stops there; it took the neighbour's place, and the neighbour was gone.
 - `ensurePortableTextureUrl` keeps a texture drawn in code the right way up. Babylon uploads a canvas
   upside down, and the image baked from it was saved as it lay in the GPU's memory, so a ramp or a
   mask came out turned over in the effect that was exported with it.

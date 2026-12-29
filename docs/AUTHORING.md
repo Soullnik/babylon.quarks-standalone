@@ -25,7 +25,8 @@ of sites you have not opened for seven days. Export the effects you want to keep
 
 - **Left, the hierarchy.** The project's effects and, under each, its particle systems. The eye
   shows or hides one; **New effect** adds another. An effect can hold several systems, such as
-  flames, sparks and smoke, which play together and load as one file.
+  flames, sparks and smoke, which play together and load as one file. Delete removes what is
+  selected, a system or the whole effect, and undo brings it back.
 - **Centre, the viewport.** The effect plays here. Drag to orbit, scroll to zoom. The buttons on
   the right pick the gizmo that moves, rotates or scales the effect, and show or hide the emitter
   shapes. Along its bottom edge: play and pause (Space), step one frame, restart, playback speed,

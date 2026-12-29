@@ -252,7 +252,7 @@ export function ViewportPane({
                         className="qe-hover"
                         style={squareButtonStyle}
                         title="Undo (Ctrl+Z)"
-                        disabled={!canUndo || !hasFocus}
+                        disabled={!canUndo}
                         onClick={() => onHistoryStep(false)}
                     >
                         <ArrowUturnLeftIcon style={iconStyle(14)} />
@@ -261,7 +261,7 @@ export function ViewportPane({
                         className="qe-hover"
                         style={squareButtonStyle}
                         title="Redo (Ctrl+Shift+Z)"
-                        disabled={!canRedo || !hasFocus}
+                        disabled={!canRedo}
                         onClick={() => onHistoryStep(true)}
                     >
                         <ArrowUturnRightIcon style={iconStyle(14)} />

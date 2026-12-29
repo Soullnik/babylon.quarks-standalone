@@ -213,6 +213,46 @@ describe('EffectEditorHost', () => {
         expect(hasText('Select an effect in the Scene to see its timeline.')).toBe(true);
     });
 
+    it('deletes the selected system or effect with the key, and undoes it with nothing focused', () => {
+        mounted = mount(<EffectEditorHost createEngine={createEngine} />);
+        const undo = () => byTitle('Undo (Ctrl+Z)');
+        click(byTitle('Add system to this group'));
+        expect(hasText('system 1')).toBe(true);
+
+        // The system just added is selected: the key deletes it alone.
+        key({key: 'Delete', repeat: true});
+        expect(hasText('system 1')).toBe(true);
+        key({key: 'Delete'});
+        expect(hasText('system 1')).toBe(false);
+        expect(hasText('Scene · 1')).toBe(true);
+        // The one left is what the effect plays, so it stays.
+        key({key: 'Delete'});
+        expect(hasText('has nothing else to play')).toBe(true);
+        expect(hasText('Scene · 1')).toBe(true);
+        key({key: 'z', ctrlKey: true});
+        expect(hasText('system 1')).toBe(true);
+
+        // With the effect's own row selected, the effect goes, and the button brings it back.
+        click(byTitle(/Ctrl\+click toggles visibility/));
+        key({key: 'Delete'});
+        expect(hasText('The scene is empty')).toBe(true);
+        expect(hasText('Ctrl+Z brings it back')).toBe(true);
+        expect(undo()).toHaveProperty('disabled', false);
+        click(undo());
+        expect(hasText('Scene · 1')).toBe(true);
+        expect(hasText('system 1')).toBe(true);
+        click(byTitle('Redo (Ctrl+Shift+Z)'));
+        expect(hasText('The scene is empty')).toBe(true);
+        key({key: 'z', ctrlKey: true});
+
+        // The button on a system's row deletes that system, selected or not.
+        const remove = () => document.body.querySelectorAll('[title^="Remove system, with everything under it"]');
+        expect(remove()).toHaveLength(2);
+        click(remove()[1]);
+        expect(hasText('system 1')).toBe(false);
+        expect(remove()).toHaveLength(0);
+    });
+
     it('saves a project scene, guards unsaved changes and asks before leaving', async () => {
         const {store, mocks} = memoryStore();
         const exits: number[] = [];

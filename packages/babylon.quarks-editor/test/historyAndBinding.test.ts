@@ -10,7 +10,7 @@ import {
     SizeOverLife,
 } from 'babylon.quarks';
 import {EffectBinding} from '../src/core/binding';
-import {EffectHistory} from '../src/core/history';
+import {countChange, EffectHistory} from '../src/core/history';
 import {formatBytes} from '../src/core/projectStore';
 import {buildScalar} from '../src/core/values';
 
@@ -128,6 +128,37 @@ describe('effect binding and history', () => {
         expect(history.canUndo).toBe(false);
     });
 
+    it('numbers the steps of every effect in one order', () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(1000);
+        const [a, b] = [new EffectBinding(makeSystem()), new EffectBinding(makeSystem())];
+        const [historyA, historyB] = [new EffectHistory(), new EffectHistory()];
+        historyA.attach(a);
+        historyB.attach(b);
+        const lastOf = (history: EffectHistory) => {
+            const {undo, undoOrder} = history.saveStacks();
+            expect(undoOrder).toHaveLength(undo.length);
+            return undoOrder![undoOrder!.length - 1] ?? 0;
+        };
+        expect(lastOf(historyA)).toBe(0);
+        a.apply((s) => (s.duration = 2));
+        b.apply((s) => (s.duration = 2));
+        const removal = countChange();
+        expect(lastOf(historyA)).toBeLessThan(lastOf(historyB));
+        expect(lastOf(historyB)).toBeLessThan(removal);
+        // Something else happened since: this is no longer the same burst.
+        a.apply((s) => (s.duration = 3));
+        expect(historyA.saveStacks().undo).toHaveLength(2);
+        expect(lastOf(historyA)).toBeGreaterThan(removal);
+        historyA.undo();
+        expect(lastOf(historyA)).toBeLessThan(removal);
+        historyA.redo();
+        expect(lastOf(historyA)).toBeGreaterThan(removal);
+        // Stacks kept without numbers count as the oldest.
+        historyA.restoreStacks({undo: ['{}', '{}'], redo: []});
+        expect(historyA.saveStacks().undoOrder).toEqual([0, 0]);
+    });
+
     it('drops the oldest snapshot past the depth limit', () => {
         jest.useFakeTimers();
         const binding = new EffectBinding(makeSystem());
@@ -138,6 +169,7 @@ describe('effect binding and history', () => {
             binding.apply((s) => (s.duration = i));
         }
         expect(history.saveStacks().undo).toHaveLength(50);
+        expect(history.saveStacks().undoOrder).toHaveLength(50);
     });
 });
 

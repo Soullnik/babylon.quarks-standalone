@@ -21,6 +21,7 @@ import {
 import {assetIconUrl, type AssetLoadProgress, type EffectAsset} from '../core/assets.js';
 import {ContextMenu, type ContextMenuItem} from './ContextMenu.js';
 import {iconStyle} from './icons.js';
+import {onDeleteKey} from './keyboard.js';
 import {buttonStyle, hiddenFileInputStyle, inputStyle, theme} from './theme.js';
 
 const TREE_WIDTH = 200;
@@ -406,7 +407,11 @@ export function AssetsPanel(props: AssetsPanelProps): React.ReactElement {
         : content.map((node) => (node.kind === 'folder' ? folderTile(node) : assetTile(node.asset)));
 
     return (
-        <div style={{display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0}}>
+        <div
+            style={{display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0}}
+            // An asset is deleted from its menu, as undo does not bring it back; the key does nothing.
+            onKeyDown={onDeleteKey(() => {})}
+        >
             <div style={{display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px'}}>
                 <label
                     className="qe-hover"

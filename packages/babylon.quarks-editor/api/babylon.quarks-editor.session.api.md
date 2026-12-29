@@ -56,12 +56,15 @@ export interface EditorSession {
     readonly assets: EffectAsset[];
     readonly binding: EffectBinding | null;
     readonly camera: ArcRotateCamera;
+    readonly canRedo: boolean;
+    readonly canUndo: boolean;
     clearDropPreview(): void;
     closePrefab(): void;
     createDefault(): void;
     deleteAssets(payload: AssetDragPayload): void;
     deleteEntry(entry: SceneEntry): void;
     deleteFocused(): boolean;
+    deleteSelection(): boolean;
     dispose(): void;
     readonly engine: AbstractEngine;
     focusEntry(entry: SceneEntry | null, moveCamera?: boolean): void;
@@ -201,6 +204,7 @@ export interface EffectTreeNode {
 export interface HistoryStacks {
     redo: string[];
     undo: string[];
+    undoOrder?: number[];
 }
 
 // @public

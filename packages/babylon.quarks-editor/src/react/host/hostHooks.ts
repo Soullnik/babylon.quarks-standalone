@@ -3,14 +3,9 @@ import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
 import {useEffect, useRef, useState} from 'react';
 import type {EditorSession} from '../../core/editorSession.js';
 import {notifyTransformChanged} from '../../core/transformStore.js';
+import {isTextInput} from '../keyboard.js';
 import {DRAWER_HEIGHT} from './hostStyles.js';
 import type {GizmoMode} from './ViewportPane.js';
-
-/** True for a field that takes typed text, where editor shortcuts stay out of the way. */
-export function isTextInput(target: EventTarget | null): boolean {
-    const el = target as HTMLElement | null;
-    return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
-}
 
 /**
  * Inspector value controls (numbers, checkboxes, selects): Ctrl+Z there means the effect's undo,
@@ -35,8 +30,8 @@ export interface HostShortcuts {
     closeDrawer(): void;
     /** Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z. */
     historyStep(redo: boolean): void;
-    /** Delete: remove the focused effect; returns whether it did. */
-    deleteFocused(): boolean;
+    /** Delete: remove what is selected in the scene; returns whether anything was. */
+    deleteSelection(): boolean;
 }
 
 /** Handles a keydown on the editor's window; exported for tests. */
@@ -72,7 +67,14 @@ export function handleHostShortcut(e: KeyboardEvent, shortcuts: HostShortcuts): 
         shortcuts.historyStep(key === 'y' || e.shiftKey);
         return;
     }
-    if (e.key === 'Delete' && !isTextInput(e.target) && shortcuts.deleteFocused()) {
+    // A widget with a selection of its own takes the key first (see onDeleteKey).
+    if (
+        e.key === 'Delete' &&
+        !e.repeat &&
+        !e.defaultPrevented &&
+        !isTextInput(e.target) &&
+        shortcuts.deleteSelection()
+    ) {
         e.preventDefault();
     }
 }

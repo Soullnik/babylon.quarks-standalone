@@ -11,12 +11,12 @@ import {Vector3} from '@babylonjs/core/Maths/math.vector.js';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh.js';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder.js';
 import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
+import type {Node} from '@babylonjs/core/node.js';
 import {UtilityLayerRenderer} from '@babylonjs/core/Rendering/utilityLayerRenderer.js';
 import {Scene} from '@babylonjs/core/scene.js';
 import {GridMaterial} from '@babylonjs/materials/grid/gridMaterial.js';
 import {BatchedRenderer, QuarksUtil} from 'babylon.quarks';
 import {getAssetDragSession, setAssetDragSession} from './assetDragSession.js';
-import {describeAssetDrag, readAssetDrag, type AssetDragPayload} from './assetTree.js';
 import {
     createEffectAsset,
     loadEffectAssets,
@@ -25,8 +25,10 @@ import {
     type AssetLoadProgress,
     type EffectAsset,
 } from './assets.js';
+import {describeAssetDrag, readAssetDrag, type AssetDragPayload} from './assetTree.js';
 import type {EffectBinding} from './binding.js';
 import {createSceneDefaultEntry} from './defaultEffect.js';
+import {isEditorSceneNode} from './editorScene.js';
 import {serializeEffectTree} from './effectTree.js';
 import {EmitterShapeWireframes} from './emitterShapeWireframe.js';
 import {GalleryDropMarker} from './galleryDropMarker.js';
@@ -39,7 +41,7 @@ import {
 } from './galleryPlayback.js';
 import {pickGroundPosition, placeSceneEntriesAt, setSceneEntryVisible} from './galleryScene.js';
 import {GallerySelectionMarker} from './gallerySelectionMarker.js';
-import {EffectHistory, type HistoryStacks} from './history.js';
+import {countChange, EffectHistory, type HistoryStacks} from './history.js';
 import {parseEffectFromJson} from './loadEffect.js';
 import {
     clearFocusFinished,
@@ -51,8 +53,15 @@ import {
 } from './playback.js';
 import type {ProjectStore, StoredAsset, StoredScene} from './projectStore.js';
 import {logRenderMismatch} from './renderDebug.js';
-import {bindingFromSceneEntry, disposeSceneEntry, instantiateSceneEntry, type SceneEntry} from './sceneEntries.js';
+import {
+    bindingFromSceneEntry,
+    disposeSceneEntry,
+    instantiateSceneEntry,
+    uniqueEntryName,
+    type SceneEntry,
+} from './sceneEntries.js';
 import {pauseFocus, scrubFocusToSettled} from './scrub.js';
+import {removeNode} from './systems.js';
 import {computeTimelineRows, computeTimelineSpan} from './timeline.js';
 import {notifyTransformChanged, subscribeTransform} from './transformStore.js';
 import {GalleryViewportPicker} from './viewportPicker.js';
@@ -212,10 +221,17 @@ export interface EditorSession {
     toggleVisible(entry: SceneEntry): void;
     /** Shows an entry alone, or ends solo when it already is. */
     toggleSolo(entry: SceneEntry): void;
-    /** Removes an entry from the scene. */
+    /** Removes an entry from the scene; `historyStep(false)` brings it back. */
     deleteEntry(entry: SceneEntry): void;
-    /** Removes the focused entry, if any; returns whether it did. */
+    /** Removes the focused entry, if any, as {@link deleteEntry} does; returns whether it did. */
     deleteFocused(): boolean;
+    /**
+     * What the Delete key does: removes the selected system or group from the focused effect, with
+     * everything under it, or the whole effect when its root is selected. A system or a group
+     * without which the effect would have nothing to play stays, and a toast says so. Returns
+     * whether something was selected to delete.
+     */
+    deleteSelection(): boolean;
     /** Adds a default effect at the camera target. */
     createDefault(): void;
     /** Where dragged assets would land, and what they are, for the drag preview. */
@@ -246,7 +262,14 @@ export interface EditorSession {
     closePrefab(): void;
     /** Scene instances of the open prefab's asset. */
     prefabInstanceCount(): number;
-    /** Undoes (`redo` false) or redoes a change to the focused effect. */
+    /** There is something for `historyStep(false)` to undo. */
+    readonly canUndo: boolean;
+    /** There is something for `historyStep(true)` to redo. */
+    readonly canRedo: boolean;
+    /**
+     * Undoes (`redo` false) or redoes a change to the focused effect, or the removal of an effect,
+     * whichever came last.
+     */
     historyStep(redo: boolean): void;
     /** Re-applies playback to the scene after the host changed `playback.stagePlaying`. */
     syncPlayback(): void;
@@ -263,6 +286,22 @@ export interface EditorSession {
 
 const SCENE_SAVE_INFO_KEY = 'babylon.quarks-editor:scene-save-info-seen';
 
+/** How many removed effects undo can bring back. */
+const MAX_REMOVED = 20;
+
+/** An effect taken out of the scene, with all it takes to put it back. */
+interface RemovedEntry extends Pick<SceneEntry, 'name' | 'path' | 'assetId'> {
+    json: string;
+    /** Its place in the scene list. */
+    index: number;
+    visible: boolean;
+    /** Not visible only because another effect was shown alone. */
+    hiddenBySolo: boolean;
+    history: HistoryStacks;
+    /** The removal's number among all changes; see {@link HistoryStacks.undoOrder}. */
+    order: number;
+}
+
 function toStoredAsset(asset: EffectAsset): StoredAsset {
     return {path: asset.path, name: asset.name, json: asset.json, missingFiles: asset.missingFiles};
 }
@@ -278,16 +317,21 @@ export function normalizeAssetPath(input: string): string {
     return /\.json$/i.test(path) ? path : `${path}.json`;
 }
 
+/** Every node under `root`, without the editor's own helpers, which come and go. */
+function nodesUnder(root: TransformNode): Node[] {
+    return root.getDescendants(false, (node) => !isEditorSceneNode(node));
+}
+
 /** Position of `node` in its effect tree (0 = root), to find the same node after a rebuild. */
 export function nodeIndexInEffect(root: TransformNode, node: TransformNode | null): number {
     if (!node || node === root) return 0;
-    return root.getDescendants(false).indexOf(node) + 1;
+    return nodesUnder(root).indexOf(node) + 1;
 }
 
 /** The node at `index` in an effect tree, as {@link nodeIndexInEffect} counts; the root when out of range. */
 export function nodeAtIndex(root: TransformNode, index: number): TransformNode {
     if (index <= 0) return root;
-    return (root.getDescendants(false)[index - 1] as TransformNode | undefined) ?? root;
+    return (nodesUnder(root)[index - 1] as TransformNode | undefined) ?? root;
 }
 
 function errorText(err: unknown): string {
@@ -349,6 +393,10 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     const history = new EffectHistory();
     /** Undo/redo of effects that are not focused right now, by root uniqueId. */
     const historyByRoot = new Map<number, HistoryStacks>();
+    /** Effects taken out of the scene, the last one last, for undo to bring back. */
+    const removedEntries: RemovedEntry[] = [];
+    /** Effects that undo brought back and nobody changed since, by root uniqueId: redo removes them. */
+    const broughtBack = new Set<number>();
 
     const dropMarker = new GalleryDropMarker(scene);
     const selectionMarker = new GallerySelectionMarker(scene);
@@ -468,6 +516,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
     };
 
     const onBindingChange = () => {
+        const entry = sceneEntries.find((item) => item.root === binding?.root);
+        if (entry && binding) {
+            // The timeline and the inspector add systems to the effect, and take them out.
+            entry.systems = [binding.system, ...binding.subSystems];
+            broughtBack.delete(entry.root.uniqueId);
+        }
         view.refresh();
         markDirty();
     };
@@ -543,6 +597,21 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         if (!prefab) return false;
         view.toast('Effects go into the scene — go back to the scene (← Scene) to add them');
         return true;
+    };
+
+    /** An entry built from its own JSON, under the name and with the asset it had. */
+    const reviveEntry = (
+        saved: Pick<SceneEntry, 'name' | 'path' | 'assetId'> & {json: unknown},
+        existing: SceneEntry[]
+    ): SceneEntry | null => {
+        const {name, path, assetId, json} = saved;
+        const entry = instantiateSceneEntry(scene, renderer, {id: -1, name, path, json, missingFiles: []}, existing);
+        if (entry) {
+            entry.name = name;
+            entry.root.name = name;
+            entry.assetId = assetId;
+        }
+        return entry;
     };
 
     const cameraGroundTarget = () => new Vector3(camera.target.x, 0, camera.target.z);
@@ -641,10 +710,27 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             return;
         }
         const id = entry.root.uniqueId;
+        const wasFocused = binding?.root === entry.root;
+        const hiddenBySolo = solo?.hidden.includes(id) ?? false;
+        const stacks = wasFocused ? history.saveStacks() : historyByRoot.get(id);
+        removedEntries.push({
+            name: entry.name,
+            path: entry.path,
+            assetId: entry.assetId,
+            json: serializeEffectTree(entry.root, entry.name),
+            index,
+            visible: isVisible(entry) || hiddenBySolo,
+            hiddenBySolo,
+            history: {undo: stacks?.undo ?? [], redo: [], undoOrder: stacks?.undoOrder},
+            order: countChange(),
+        });
+        if (removedEntries.length > MAX_REMOVED) {
+            removedEntries.shift();
+        }
+        broughtBack.delete(id);
         if (solo?.rootId === id) {
             exitSolo();
         }
-        const wasFocused = binding?.root === entry.root;
         if (wasFocused) {
             selectionMarker.hide();
         }
@@ -659,6 +745,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         }
         historyByRoot.delete(id);
         refreshPlayback();
+        view.toast(`Deleted “${entry.name}” · Ctrl+Z brings it back`);
     };
 
     const deleteFocused = () => {
@@ -668,6 +755,59 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         }
         deleteEntry(entry);
         return true;
+    };
+
+    const deleteSelection = () => {
+        const node = options.getSelectedNode?.() ?? null;
+        if (!binding || !node || nodeIndexInEffect(binding.root, node) === 0) {
+            return deleteFocused();
+        }
+        if (removeNode(binding, node)) {
+            view.selectedNodeChanged(binding.system.emitter);
+        } else {
+            const nothingLeft = `“${binding.root.name}” has nothing else to play`;
+            view.toast(prefab ? nothingLeft : `${nothingLeft} — to delete the effect, select it in the Scene list`);
+        }
+        return true;
+    };
+
+    /** The removal that undo takes back next: the last one, unless the focused effect changed after it. */
+    const removalToUndo = () => {
+        const last = removedEntries[removedEntries.length - 1] as RemovedEntry | undefined;
+        const {undoOrder = []} = history.saveStacks();
+        return !prefab && last && last.order > (undoOrder[undoOrder.length - 1] ?? 0) ? last : undefined;
+    };
+
+    /** The focused effect is one that undo brought back, and its removal is what redo repeats next. */
+    const canRedoRemoval = () =>
+        !prefab && !history.canRedo && binding !== null && broughtBack.has(binding.root.uniqueId);
+
+    /** Puts the last removed effect back where it was, with its undo steps, and focuses it. */
+    const bringBack = (removed: RemovedEntry) => {
+        removedEntries.pop();
+        const name = uniqueEntryName(removed.name, sceneEntries);
+        const entry = reviveEntry({...removed, name, json: JSON.parse(removed.json)}, sceneEntries);
+        if (!entry) {
+            view.refresh();
+            return;
+        }
+        const id = entry.root.uniqueId;
+        let {visible} = removed;
+        if (removed.hiddenBySolo && solo) {
+            solo.hidden.push(id);
+            visible = false;
+        }
+        setSceneEntryVisible(entry, renderer, visible);
+        const entries = [...sceneEntries];
+        entries.splice(removed.index, 0, entry);
+        commitEntries(entries);
+        if (visible) {
+            commitVisible([...visibleRootIds, id]);
+        }
+        historyByRoot.set(id, removed.history);
+        broughtBack.add(id);
+        focusEntry(entry, false);
+        refreshPlayback();
     };
 
     const createDefault = () => {
@@ -974,17 +1114,16 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             const created: SceneEntry[] = [];
             const visible: number[] = [];
             for (const stored of storedScene.entries) {
-                const entry = instantiateSceneEntry(
-                    scene,
-                    renderer,
-                    {id: -1, name: stored.name, path: stored.assetPath ?? '', json: stored.json, missingFiles: []},
+                const entry = reviveEntry(
+                    {
+                        name: stored.name,
+                        path: stored.assetPath ?? `_created/${stored.name}.json`,
+                        assetId: stored.assetPath != null ? (assetIdByPath.get(stored.assetPath) ?? null) : null,
+                        json: stored.json,
+                    },
                     created
                 );
                 if (!entry) continue;
-                entry.name = stored.name;
-                entry.root.name = stored.name;
-                entry.assetId = stored.assetPath != null ? (assetIdByPath.get(stored.assetPath) ?? null) : null;
-                entry.path = stored.assetPath ?? `_created/${stored.name}.json`;
                 setSceneEntryVisible(entry, renderer, stored.visible);
                 if (stored.visible) visible.push(entry.root.uniqueId);
                 created.push(entry);
@@ -1005,8 +1144,20 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
 
     // ---- undo / redo ----------------------------------------------------------------------
 
-    /** Rebuilds the focused entry from a history snapshot, in place in the scene list. */
+    /**
+     * Rebuilds the focused entry from a history snapshot, in place in the scene list, or brings back
+     * (on redo, removes again) an effect that was taken out of the scene.
+     */
     const historyStep = (redo: boolean) => {
+        const removed = redo ? undefined : removalToUndo();
+        if (removed) {
+            bringBack(removed);
+            return;
+        }
+        if (redo && canRedoRemoval()) {
+            deleteFocused();
+            return;
+        }
         const current = binding;
         if (!current) {
             return;
@@ -1047,6 +1198,9 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
                 view.soloChanged(root.uniqueId);
             }
             solo.hidden = solo.hidden.map((id) => (id === prev.root.uniqueId ? root.uniqueId : id));
+        }
+        if (broughtBack.delete(prev.root.uniqueId)) {
+            broughtBack.add(root.uniqueId);
         }
 
         const next = bindingFromSceneEntry(nextEntry);
@@ -1100,6 +1254,8 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
             disposeSceneEntry(existing, renderer);
         }
         historyByRoot.clear();
+        removedEntries.length = 0;
+        broughtBack.clear();
         solo = null;
         view.soloChanged(null);
         commitEntries([]);
@@ -1265,6 +1421,12 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         get isPrefabOpen() {
             return prefab !== null;
         },
+        get canUndo() {
+            return history.canUndo || removalToUndo() !== undefined;
+        },
+        get canRedo() {
+            return history.canRedo || canRedoRemoval();
+        },
         importAssets,
         importJson,
         focusEntry,
@@ -1272,6 +1434,7 @@ export function createEditorSession(options: EditorSessionOptions): EditorSessio
         toggleSolo,
         deleteEntry,
         deleteFocused,
+        deleteSelection,
         createDefault,
         previewDrop,
         placeDrop,

@@ -3,6 +3,7 @@ import type {FunctionValueGenerator, ParticleSystem, ValueGenerator} from 'babyl
 import {ConstantValue, IntervalValue} from 'babylon.quarks';
 import type {EffectBinding} from './binding.js';
 import type {EffectTreeNode} from './effectTree.js';
+import {canRemoveNode} from './systems.js';
 
 /** Guards against a literally zero-width ruler (e.g. no tracks yet) — not a usability stretch. */
 const MIN_TIMELINE_SPAN = 0.01;
@@ -17,6 +18,8 @@ export interface TimelineGroupRow {
     name: string;
     /** How deep the group sits in the effect tree; the root's children are 0. */
     depth: number;
+    /** False for the effect's root, and for a group without which nothing would be left to play. */
+    removable: boolean;
 }
 
 /** A timeline row for one particle system: a bar from its start delay over its duration. */
@@ -33,7 +36,7 @@ export interface TimelineSystemRow {
     depth: number;
     /** True for the effect's main system. */
     isRoot: boolean;
-    /** False for the one system an effect cannot lose. */
+    /** False for the effect's root, and for the one system an effect cannot lose. */
     removable: boolean;
     /** Where the bar starts: the start delay, its lower end when random, in seconds. */
     startOffset: number;
@@ -66,22 +69,6 @@ export function computeStartOffset(gen: ValueGenerator | FunctionValueGenerator)
     return {value: 0, startOffsetVariable: true};
 }
 
-/**
- * Whether a track can be removed. Sub-systems always can; the designated "main" system can
- * too as long as another top-level system remains to take over that role — being main vs.
- * sub is an internal bookkeeping detail (see EffectBinding.promoteToMain), not something that
- * should make one arbitrary track permanently un-deletable in the UI.
- */
-function isRemovable(binding: EffectBinding, system: ParticleSystem): boolean {
-    if (binding.subSystems.includes(system)) {
-        return true;
-    }
-    if (system === binding.system) {
-        return binding.subSystems.some((s) => !s.onlyUsedByOther);
-    }
-    return false;
-}
-
 /** Flattens the effect's group/emitter tree into display rows, preserving tree-walk order. */
 export function computeTimelineRows(binding: EffectBinding): TimelineRow[] {
     const rows: TimelineRow[] = [];
@@ -95,14 +82,20 @@ export function computeTimelineRows(binding: EffectBinding): TimelineRow[] {
                 name: node.name,
                 depth: node.depth,
                 isRoot: node.node === binding.root,
-                removable: isRemovable(binding, node.system),
+                removable: canRemoveNode(binding, node.node),
                 startOffset: value,
                 startOffsetVariable,
                 duration: node.system.duration,
                 looping: node.system.looping,
             });
         } else {
-            rows.push({kind: 'group', node: node.node, name: node.name, depth: node.depth});
+            rows.push({
+                kind: 'group',
+                node: node.node,
+                name: node.name,
+                depth: node.depth,
+                removable: canRemoveNode(binding, node.node),
+            });
         }
         node.children.forEach(walk);
     };
