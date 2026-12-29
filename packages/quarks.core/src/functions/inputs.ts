@@ -76,7 +76,8 @@ function intervalOf(input: unknown): IntervalValue | undefined {
  * The generator a {@link ValueInput} stands for. A custom behavior, shape or generator calls it in
  * its constructor to take plain numbers and `[min, max]` as the built-in ones do.
  *
- * @param input - What was given. A generator is returned as it is, not copied.
+ * @param input - What was given. A generator is returned as it is, not copied. A colour generator is
+ *   refused; that a vector or rotation generator does not fit the setting is left to the types.
  * @param setting - The setting's name, which the error starts with.
  * @throws TypeError when `input` is none of the forms, or holds a NaN.
  */
@@ -124,12 +125,12 @@ export function colorGeneratorFrom(input: ColorInput, setting: string): ColorGen
 
 /**
  * The speed range of a by-speed behavior as its constructor takes it. A plain number is refused: it
- * is no span.
+ * is no span. An `IntervalValue` is taken whatever its ends are: one read from a file may hold
+ * anything, and a bad range must not cost the whole effect.
  * @internal
  */
 export function speedRangeFrom(range: readonly [min: number, max: number] | IntervalValue): IntervalValue {
-    const isInterval = typeof (range as IntervalValue | undefined)?.a === 'number' && 'genValue' in range;
-    return isInterval
+    return has(range, 'genValue') && 'a' in range
         ? (range as IntervalValue)
         : (intervalOf(range) ?? refuseInput('speedRange', '[min, max] or an IntervalValue', range));
 }

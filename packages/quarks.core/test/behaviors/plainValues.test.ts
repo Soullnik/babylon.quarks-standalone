@@ -157,9 +157,25 @@ describe('speedRange', () => {
         }
     });
 
+    it('keeps an IntervalValue with odd ends, which a file may hold', () => {
+        const odd = new IntervalValue('0' as never, undefined as never);
+        for (const make of makers) {
+            const behavior = make(odd as never);
+            expect(behavior.speedRange).toBe(odd);
+            expect((behavior.clone() as typeof behavior).speedRange).toEqual(odd);
+        }
+    });
+
     it('refuses a plain number, a colour with an a and a b, and nothing', () => {
         for (const make of makers) {
-            for (const wrong of [5, {r: 1, g: 1, b: 1, a: 1}, new ConstantValue(5), undefined, [0, NaN]]) {
+            for (const wrong of [
+                5,
+                {r: 1, g: 1, b: 1, a: 1},
+                new ConstantValue(5),
+                {a: 0, b: 5},
+                undefined,
+                [0, NaN],
+            ]) {
                 expect(() => make(wrong as never)).toThrow('speedRange: expected [min, max] or an IntervalValue, got');
             }
         }

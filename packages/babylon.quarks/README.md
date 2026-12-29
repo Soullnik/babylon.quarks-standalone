@@ -154,8 +154,12 @@ sparks.startSpeed = 8; // reads back as a ConstantValue
 - `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]` as the span of
   speeds the curve covers. Nothing is random there.
 - A colour needs its alpha: a `Color3` is refused.
-- Anything else throws at once, with an error that starts with the setting's name:
-  `startLife: expected a number, [min, max] or a generator, got "2"`.
+- A setting that takes the short forms refuses a string, a `NaN`, a missing value and the like at once,
+  with an error that starts with the setting's name:
+  `startLife: expected a number, [min, max] or a generator, got "2"`. It also tells number and colour
+  generators apart. That a vector or rotation generator is in the wrong place, or that a setting which
+  needs a curve was given something else, only TypeScript reports; in plain JavaScript it fails when the
+  first particle is born.
 - In TypeScript an array kept in a variable first needs `as const`, or the type of what it is for, such
   as `ParticleSystemParameters`: `const life = [1, 2]` alone is a `number[]` of any length.
 

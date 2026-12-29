@@ -29,9 +29,11 @@ and the package's version moves in lockstep with `quarks.core`.
     speeds with nothing random in it. `FrameOverLife` takes a number for its `frame` but no pair, which
     would read as playing from one frame to the other; settings that need a curve, such as
     `SizeOverLife`, take neither.
-  - Anything else, a `NaN` and a generator of the wrong kind included, throws a `TypeError` at once
-    that names the setting, where it used to fail at the first particle with
-    `startGen is not a function`.
+  - Where these forms are taken, anything that is neither one of them nor a generator throws a
+    `TypeError` at once that names the setting, where it used to fail at the first particle with
+    `startGen is not a function`. So do a `NaN`, a colour generator given for a number and a number
+    generator given for a colour. A vector or rotation generator in the wrong place is left to
+    TypeScript, and in plain JavaScript still fails at the first particle.
   - `valueGeneratorFrom` and `colorGeneratorFrom`, with the types `ValueInput` and `ColorInput`, let a
     custom behavior or shape take the same forms.
 
@@ -44,6 +46,15 @@ and the package's version moves in lockstep with `quarks.core`.
 - The nine settings above are accessors of `ParticleSystem.prototype`, no longer own properties of the
   system: `Object.keys(system)` does not list them. A subclass that declares one of them as a field
   compiles and runs as before.
+- Plain JavaScript only, since the types never allowed it: `ApplyForce`, `RotationOverLife` and the
+  other behaviors listed above throw when constructed without a generator they need, where one could be
+  set afterwards; construct them with a number instead, such as `new RotationOverLife(0)`. A
+  `speedRange` given as a plain `{a, b}` object throws too: write `[a, b]`. Files are read as before.
+
+### Fixed
+
+- A file whose `startColor` is a bare number loads with a warning and white particles. It loaded without
+  a word and failed at the first particle.
 
 ## [1.5.0] — 2026-12-29
 

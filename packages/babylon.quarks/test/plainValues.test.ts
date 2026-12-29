@@ -1,8 +1,11 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Scene} from '@babylonjs/core/scene';
+import {Vector3} from 'quarks.core';
 import {
     BatchedRenderer,
+    Bezier,
+    ColorBySpeed,
     ColorRange,
     ConstantColor,
     ConstantValue,
@@ -14,7 +17,9 @@ import {
     PiecewiseBezier,
     PointEmitter,
     RenderMode,
+    RotationBySpeed,
     RotationOverLife,
+    SizeBySpeed,
     Vector3Function,
     type BurstParameters,
     type FunctionValueGenerator,
@@ -161,6 +166,51 @@ describe('bursts and trails', () => {
         warn.mockRestore();
         expect(read.emissionBursts.map((burst) => (burst.count as ConstantValue).value)).toEqual([0, 0, 0, 3]);
     });
+});
+
+describe('a file whose speed range is not a well-formed interval', () => {
+    const curve = new PiecewiseBezier([[new Bezier(1, 0.7, 0.3, 0), 0]]);
+    const speedRange = new IntervalValue(0, 5);
+    const behaviors = [
+        new SizeBySpeed(curve, speedRange),
+        new RotationBySpeed(curve, speedRange),
+        new ColorBySpeed(new Gradient([[new Vector3(1, 0, 0), 0]], [[1, 0]]), speedRange),
+    ];
+
+    /** The first particle after a few steps of the system as read with `range` in each behavior. */
+    function play(range: unknown) {
+        const settings = {scene, startLife: 5, startSpeed: 3, emissionOverTime: 60, behaviors};
+        const file = JSON.parse(JSON.stringify(new ParticleSystem(settings).toJSON(emptyMeta())));
+        for (const behavior of file.behaviors) behavior.speedRange = range;
+        const system = ParticleSystem.fromJSON(file, emptyMeta(), scene);
+        // An effect is played as a copy too.
+        const copy = system.clone();
+        for (const each of [system, copy]) for (let i = 0; i < 5; i++) each.update(1 / 60);
+        expect(copy.particleNum).toBe(system.particleNum);
+        return {alive: system.particleNum, size: system.particles[0].size.x};
+    }
+
+    it('loads and plays', () => {
+        const expected = play({type: 'IntervalValue', a: 0, b: 5});
+        expect(expected.alive).toBeGreaterThan(0);
+        for (const a of ['0', null]) {
+            const {alive, size} = play({type: 'IntervalValue', a, b: '5'});
+            expect(alive).toBe(expected.alive);
+            expect(size).toBeCloseTo(expected.size, 5);
+        }
+        for (const odd of [{type: 'IntervalValue', b: 5}, {type: 'ConstantValue', value: 5}, {a: 0, b: 5}, 5]) {
+            expect(play(odd).alive).toBe(expected.alive);
+        }
+    });
+});
+
+it('reads a file whose start colour is a number as white', () => {
+    const file = new ParticleSystem({scene, startColor: red}).toJSON(emptyMeta());
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const read = ParticleSystem.fromJSON({...file, startColor: 2} as never, emptyMeta(), scene);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('using white'));
+    warn.mockRestore();
+    expect(read.startColor).toEqual(new ConstantColor(new Color4(1, 1, 1, 1)));
 });
 
 describe('the same effect in both forms', () => {

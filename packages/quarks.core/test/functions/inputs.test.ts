@@ -35,14 +35,11 @@ describe('valueGeneratorFrom', () => {
 
     it('returns a generator as it is', () => {
         const own = {type: 'value', startGen: () => {}, genValue: () => 1};
-        for (const generator of [
-            new ConstantValue(1),
-            new PiecewiseBezier(),
-            new Vector3Function(1, 2, 3),
-            own as never,
-        ]) {
+        for (const generator of [new ConstantValue(1), new PiecewiseBezier(), own as never]) {
             expect(value(generator)).toBe(generator);
         }
+        const axes = new Vector3Function(1, 2, 3);
+        expect(valueGeneratorFrom(axes, 'startSize')).toBe(axes);
     });
 
     it.each<[string, unknown, string]>([

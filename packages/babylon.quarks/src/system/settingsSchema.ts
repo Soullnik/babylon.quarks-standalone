@@ -125,7 +125,7 @@ function boolean(json: unknown): boolean | undefined {
 
 /**
  * A generator, compared with its default through its JSON. `read` turns the JSON back into one;
- * a bare number is read as a constant.
+ * a bare number is read as a constant, but for the colour, whose reader warns about it.
  */
 function generator<J>(
     param: keyof ParticleSystemParameters,
@@ -140,7 +140,8 @@ function generator<J>(
         isDefault: (value) => JSON.stringify((value as Generator).toJSON()) === defaultJSON,
         toJSON: (value) => (value as Generator).toJSON(),
         // The generator readers check the JSON they are given, and warn about what they cannot read.
-        fromJSON: (json) => (typeof json === 'number' ? new ConstantValue(json) : read(json as J)),
+        fromJSON: (json) =>
+            typeof json === 'number' && param !== 'startColor' ? new ConstantValue(json) : read(json as J),
         clone: (value) => (value as Generator).clone(),
     };
 }
