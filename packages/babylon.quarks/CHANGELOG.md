@@ -81,6 +81,11 @@ and the package's version moves in lockstep with `quarks.core`.
 - **`Behavior.frameUpdate` is passed the system** it runs in, as an optional second argument, the
   one `initialize` gets. A custom behavior that converts between the emitter's space and the world
   can take it from there; one that declares `frameUpdate(delta)` works as before.
+- **`PhysicsResolver.space`**, `'simulation'` as before or `'world'`: a resolver of the world is asked
+  about world positions and answers with world normals, whatever space a system simulates in, as
+  Unity's World collisions. A ground or a physics engine registered with `setPhysicsResolver` had
+  no way to tell which space it was asked in, so local-space effects, the default, met a ground at
+  y 0 at their emitter's own height. Add `space: 'world'` to such a resolver.
 - **`Behavior.particleDied`**, optional, for a custom behavior that acts when a particle dies, of age
   or ended early. It is called in the step the particle dies, where it died; for a trail, before the
   trail has faded.

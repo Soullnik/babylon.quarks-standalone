@@ -22,14 +22,16 @@ export function playQuarksJson(ctx: DemoContext, json: unknown, baseUrl = ''): D
     const previous = getPhysicsResolver();
     if (!previous) {
         setPhysicsResolver({
-            resolve(position: {y: number}, normal: {set: (x: number, y: number, z: number) => unknown}): boolean {
-                if (position.y <= 0) {
-                    normal.set(0, 1, 0);
-                    return true;
+            space: 'world',
+            resolve(position, normal) {
+                if (position.y > 0) {
+                    return false;
                 }
-                return false;
+                normal.x = normal.z = 0;
+                normal.y = 1;
+                return true;
             },
-        } as never);
+        });
     }
     const root: TransformNode = new QuarksLoader(ctx.scene, {baseUrl}).parse(json, baseUrl);
     root.parent = ctx.batchRenderer;

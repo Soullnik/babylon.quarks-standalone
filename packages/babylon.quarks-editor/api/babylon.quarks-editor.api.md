@@ -16,6 +16,7 @@ import { Gradient } from 'babylon.quarks';
 import { GridSampling } from 'babylon.quarks';
 import type { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { ParticleSystem } from 'babylon.quarks';
+import { PhysicsResolver } from 'babylon.quarks';
 import { PiecewiseBezier } from 'babylon.quarks';
 import type { RotationGenerator } from 'babylon.quarks';
 import type { Texture } from '@babylonjs/core/Materials/Textures/texture.js';
@@ -176,9 +177,10 @@ export interface GradientStop {
 }
 
 // @public
-export class GroundPlaneResolver {
+export class GroundPlaneResolver implements PhysicsResolver {
     constructor(y?: number);
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
+    readonly space = "world";
     // (undocumented)
     y: number;
 }

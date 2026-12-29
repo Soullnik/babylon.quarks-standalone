@@ -97,6 +97,103 @@ describe('ApplyCollision', () => {
 });
 
 /** A system that simulates in world space or not, its emitter placed by `matrix`. */
+describe('ApplyCollision with a resolver of the world', () => {
+    /** The floor at y = 0 in the world, which keeps what it is asked. */
+    function worldFloor(): PhysicsResolver & {asked: number[][]} {
+        const asked: number[][] = [];
+        return {
+            space: 'world',
+            asked,
+            resolve(position, normal) {
+                asked.push([position.x, position.y, position.z]);
+                return floor.resolve(position, normal);
+            },
+        };
+    }
+
+    /** Up by 3, turned a quarter about X so that its +Z is the world's down, and scaled. */
+    const frame = (x: number, y: number, z: number) =>
+        new Matrix4().compose(
+            new Vector3(0, 3, 0),
+            new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2),
+            new Vector3(x, y, z)
+        );
+    const turned = (m: Matrix4, v: Vector3): number[] => {
+        const origin = new Vector3().applyMatrix4(m);
+        return v.clone().applyMatrix4(m).sub(origin).toArray();
+    };
+    const close = (actual: number[], expected: number[]) =>
+        actual.forEach((value, i) => expect(value).toBeCloseTo(expected[i], 5));
+
+    it.each([
+        ['of one size', frame(2, 2, 2)],
+        ['stretched, which skews a normal', frame(1, 4, 0.5)],
+    ])('asks in the world and bounces as in the world, in a local space %s', (_name, matrix) => {
+        const resolver = worldFloor();
+        const behavior = new ApplyCollision(resolver, 0.5);
+        const particle = new SpriteParticle();
+        particle.life = 2;
+        behavior.initialize(particle, systemAt(false, matrix));
+        // Just under the world's floor, on its way down and along.
+        particle.position.copy(new Vector3(1, -0.1, 2).applyMatrix4(matrix.clone().invert()));
+        particle.velocity
+            .set(1.5, -4, 0.5)
+            .add(new Vector3(0, 3, 0))
+            .applyMatrix4(matrix.clone().invert());
+        close(turned(matrix, particle.velocity), [1.5, -4, 0.5]);
+
+        behavior.update(particle, 1 / 60);
+        close(resolver.asked[0], [1, -0.1, 2]);
+        close(turned(matrix, particle.velocity), [1.5, 2, 0.5]);
+        // On its way out it is left alone.
+        behavior.update(particle, 1 / 60);
+        close(turned(matrix, particle.velocity), [1.5, 2, 0.5]);
+        expect(resolver.asked).toHaveLength(2);
+    });
+
+    it('goes by the frame of a particle that has its own', () => {
+        const resolver = worldFloor();
+        const behavior = new ApplyCollision(resolver, 1);
+        const particle = falling(0);
+        particle.parentMatrix = new Matrix4().makeTranslation(0, 7, 0);
+        behavior.initialize(particle, systemAt(false));
+        behavior.update(particle, 1 / 60);
+        expect(resolver.asked).toEqual([[0, 7, 0]]);
+        expect(particle.velocity.y).toBe(-4);
+        particle.parentMatrix.makeTranslation(0, -1, 0);
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.y).toBe(4);
+    });
+
+    it('asks for a world-space system, or none yet, where the particle is', () => {
+        for (const system of [systemAt(true, frame(2, 2, 2)), undefined]) {
+            const resolver = worldFloor();
+            const behavior = new ApplyCollision(resolver, 1);
+            const particle = falling(-1);
+            if (system) behavior.initialize(particle, system);
+            behavior.update(particle, 1 / 60);
+            expect(resolver.asked).toEqual([[0, -1, 0]]);
+            expect(particle.velocity.y).toBe(4);
+        }
+    });
+
+    it('keeps the velocity finite in a space scaled to nothing', () => {
+        const behavior = new ApplyCollision(worldFloor(), 1, {dampen: 0.5});
+        const particle = falling(-1);
+        behavior.initialize(particle, systemAt(false, new Matrix4().makeScale(1, 0, 1)));
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.toArray().every(Number.isFinite)).toBe(true);
+    });
+
+    it.each([undefined, 'simulation'] as const)('is not one of space %s, asked where the system simulates', (space) => {
+        const behavior = new ApplyCollision({...floor, space}, 1);
+        const particle = falling(-0.1);
+        behavior.initialize(particle, systemAt(false, new Matrix4().makeTranslation(0, 100, 0)));
+        behavior.update(particle, 1 / 60);
+        expect(particle.velocity.y).toBe(4);
+    });
+});
+
 function systemAt(worldSpace: boolean, matrix = new Matrix4()): IParticleSystem {
     return {worldSpace, emitter: {matrixWorld: matrix}} as unknown as IParticleSystem;
 }

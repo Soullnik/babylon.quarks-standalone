@@ -18,6 +18,8 @@ Released with babylon.quarks 1.5.0.
 
 ### Changed
 
+- `GroundPlaneResolver` is a ground of the world: effects that simulate in local space land on it
+  too, where they met it at their emitter's own height.
 - Effects are saved as format 5 (`metadata.quarksFormat`), the format babylon.quarks 1.5 writes.
 - The peer dependency on babylon.quarks is `~1.5.0`. A narrower peer is a minor, so a project
   that depends on the editor with `^0.37.0` stays on 0.37 with babylon.quarks 1.4.

@@ -823,6 +823,8 @@ export class EmitSubParticleSystem implements Behavior {
     dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
+    // @internal
+    _forgetWay(): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
@@ -1864,6 +1866,7 @@ export type ParticleSystemEventType = 'emitEnd' | 'finished' | 'destroy' | 'part
 // @public
 export interface PhysicsResolver {
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
+    readonly space?: 'simulation' | 'world';
 }
 
 // @public

@@ -51,7 +51,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - 🔴 Noise quality (octaves per axis)
 
 ## Collision / triggers / external forces / lights / custom data
-- ✅ Collision module — Planes mode (`planes` in the emitter's space, bounce, dampen, lifetime loss, radius scale); World mode through a host resolver (editor-supplied `GroundPlaneResolver`; hosts register their own via `setPhysicsResolver`)
+- ✅ Collision module — Planes mode (`planes` in the emitter's space, bounce, dampen, lifetime loss, radius scale); World mode through a host resolver (editor-supplied `GroundPlaneResolver`; hosts register their own via `setPhysicsResolver`, with `space: 'world'` for colliders of the scene)
 - ❌ collision Min / Max Kill Speed
 - ✅ Trail Renderer (as a one-particle trail system: Time → `lifetime`, Min Vertex Distance, width curve → `WidthOverLength`, Color → `ColorOverLength`)
 - 🟡 external forces — point/directional `ApplyForce` (Gravity) + Turbulence shipped; no Unity "External Forces" multiplier UI

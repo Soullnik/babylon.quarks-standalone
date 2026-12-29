@@ -48,6 +48,8 @@ describe('ground collision', () => {
         expect(resolver.resolve(new BVector3(0, 1, 0), normal)).toBe(true);
         expect([normal.x, normal.y, normal.z]).toEqual([0, 1, 0]);
         expect(new GroundPlaneResolver().y).toBe(0);
+        // Its height is the world's, for local-space systems too.
+        expect(resolver.space).toBe('world');
     });
 
     it('registers one ground resolver and leaves a host resolver alone', () => {

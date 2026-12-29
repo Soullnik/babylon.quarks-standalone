@@ -329,6 +329,7 @@ export interface Behavior {
     followEmitter?(): boolean;
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    particleDied?(particle: Particle): void;
     reset(): void;
     toJSON(): BehaviorJSON;
     type: string;
@@ -1109,6 +1110,8 @@ export class EmitSubParticleSystem implements Behavior {
     dieWithParent: boolean;
     // (undocumented)
     emitProbability: number;
+    // @internal
+    _forgetWay(): void;
     // (undocumented)
     frameUpdate(delta: number): void;
     static fromJSON(json: EmitSubParticleSystemJSON, particleSystem: IParticleSystem): Behavior;
@@ -1122,6 +1125,7 @@ export class EmitSubParticleSystem implements Behavior {
     mode: SubParticleEmitMode;
     // @internal
     _onlyPlay?: ParticlePlay;
+    particleDied(particle: Particle): void;
     // (undocumented)
     particleSystem: IParticleSystem;
     reset(): void;
@@ -2460,6 +2464,8 @@ export class ParticleSystem implements IParticleSystem {
     set uvDistortion(distortion: ParticleUVDistortionOptions | undefined);
     get vTileCount(): number;
     set vTileCount(v: number);
+    // @internal
+    _wake(): void;
     worldSpace: boolean;
 }
 
@@ -2640,6 +2646,7 @@ export type ParticleUVDistortionOptions = Partial<Omit<ParticleUVDistortion, 'ma
 // @public
 export interface PhysicsResolver {
     resolve(position: Vector3Like, normal: Vector3Like): boolean;
+    readonly space?: 'simulation' | 'world';
 }
 
 // @public
@@ -3983,6 +3990,7 @@ export class TrailParticle implements Particle {
     ensureBaseColorHistory(): void;
     ensureHistoryCapacity(capacity: number): void;
     ensureSideHistory(): void;
+    _fading: boolean;
     getHistoryIndex(i: number): number;
     readonly headColorScale: Float32Array<ArrayBuffer>;
     headWidthScale: number;
