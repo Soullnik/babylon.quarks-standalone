@@ -6,6 +6,45 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Plain values where a generator is taken**, as Unity's MinMaxCurve and MinMaxGradient are made of a
+  float or a colour. A number is a constant and `[min, max]` a random range; a colour with its alpha is
+  a constant and `[a, b]` a random blend of the two: `startLife: [0.8, 1.4]`,
+  `startColor: new Color4(1, 0.6, 0.2, 1)`, `system.startSpeed = 3`, `new ForceOverLife(0, -9.8, 0)`.
+  Generators work as before, a setting still reads back as its generator, and effect files are the
+  same.
+  - `startDelay`, `startLife`, `startSpeed`, `startRotation`, `startSize`, `startColor`,
+    `startTileIndex`, `emissionOverTime` and `emissionOverDistance` take them in the constructor and
+    when set later.
+  - In the constructor only: burst counts, a trail's `startLength`, the `speed` of the arc and edge
+    shapes, `Vector3Function`, `EulerGenerator` and `AxisAngleGenerator`, and the behaviors
+    `ApplyForce`, `ForceOverLife`, `VelocityOverLife`, `LimitSpeedOverLife`, `Noise` (but its remap),
+    `OrbitOverLife`, `RotationOverLife`, `RotationBySpeed`, `InheritVelocity`, `ChangeEmitDirection`
+    and `CustomData`, with the `startFrame` of `FrameOverLife`. What is put there afterwards is a
+    generator, as before.
+  - A burst given to the constructor needs only its `count`: `emissionBursts: [{count: 30}]`. New type
+    `BurstOptions`.
+  - `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]`, a span of
+    speeds with nothing random in it. `FrameOverLife` takes a number for its `frame` but no pair, which
+    would read as playing from one frame to the other; settings that need a curve, such as
+    `SizeOverLife`, take neither.
+  - Anything else, a `NaN` and a generator of the wrong kind included, throws a `TypeError` at once
+    that names the setting, where it used to fail at the first particle with
+    `startGen is not a function`.
+  - `valueGeneratorFrom` and `colorGeneratorFrom`, with the types `ValueInput` and `ColorInput`, let a
+    custom behavior or shape take the same forms.
+
+### Changed
+
+- Typing: a value read back from a `ParticleSystemParameters` object, from the parameters of a shape,
+  from `FrameOverLifeOptions` or from `CustomDataSettings` may now be a plain one, so code that calls
+  `parameters.startLife.clone()` or reads `parameters.emissionBursts[0].cycle` has to check or cast it
+  first. What reads back from a `ParticleSystem`, a behavior or a shape is typed as before.
+- The nine settings above are accessors of `ParticleSystem.prototype`, no longer own properties of the
+  system: `Object.keys(system)` does not list them. A subclass that declares one of them as a field
+  compiles and runs as before.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

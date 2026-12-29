@@ -2,13 +2,13 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Scene} from '@babylonjs/core/scene';
-import type {Color4Like, Vector2Like, Vector3Like} from 'quarks.core';
+import type {Color4Like, ColorInput, ValueInput, Vector2Like, Vector3Like} from 'quarks.core';
 import {
     AxisAngleGenerator,
     Behavior,
     BehaviorFromJSON,
     ColorGenerator,
-    ConstantColor,
+    colorGeneratorFrom,
     ConstantValue,
     createSeededRandom,
     EmissionState,
@@ -38,6 +38,7 @@ import {
     TrailSettings,
     TurbulenceField,
     ValueGenerator,
+    valueGeneratorFrom,
     Vector3,
     Vector3Generator,
     Vector4,
@@ -158,6 +159,7 @@ import type {
 export type {
     BabylonMetaData,
     BeamEnd,
+    BurstOptions,
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
@@ -171,6 +173,61 @@ export type {
     StopAction,
 } from './system/types';
 
+/** The settings of a system that hold a generator and take plain values too. */
+type GeneratorSettings = Pick<
+    ParticleSystem,
+    | 'startDelay'
+    | 'startLife'
+    | 'startSpeed'
+    | 'startRotation'
+    | 'startSize'
+    | 'startColor'
+    | 'startTileIndex'
+    | 'emissionOverTime'
+    | 'emissionOverDistance'
+>;
+
+// The settings that hold a generator and take plain values too: accessors, defined below the class.
+// Declared in an interface and not in the class, they let a subclass make one of them a field of its
+// own, as it could when they were fields; over an accessor of a class TypeScript refuses that.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- every member is defined below the class
+export interface ParticleSystem {
+    /** Seconds before the system first emits, rolled on each restart. Default 0. */
+    get startDelay(): ValueGenerator | FunctionValueGenerator;
+    set startDelay(value: ValueInput);
+    /** Seconds each particle lives, rolled at birth. Default 5. */
+    get startLife(): ValueGenerator | FunctionValueGenerator;
+    set startLife(value: ValueInput);
+    /** Speed each particle starts with along the direction its shape gives it, in units per second. Default 0. */
+    get startSpeed(): ValueGenerator | FunctionValueGenerator;
+    set startSpeed(value: ValueInput);
+    /**
+     * Rotation each particle starts with. An angle in radians turns a billboard in its plane and a
+     * mesh about its {@link rotationAxis}. A rotation generator (`EulerGenerator`,
+     * `AxisAngleGenerator`, `RandomQuatGenerator`) is the mesh's full rotation; on a billboard,
+     * stretched, horizontal or vertical billboard or beam it contributes only the turn about Z
+     * (an Euler generator's Z angle, or the twist about Z of the others), and X and Y are ignored.
+     * Default 0.
+     */
+    get startRotation(): ValueGenerator | FunctionValueGenerator | RotationGenerator;
+    set startRotation(value: ValueInput<ValueGenerator | FunctionValueGenerator | RotationGenerator>);
+    /** Size each particle starts with in world units; a `Vector3Generator` sizes each axis (Unity's 3D Start Size). Default 1. */
+    get startSize(): ValueGenerator | FunctionValueGenerator | Vector3Generator;
+    set startSize(value: ValueInput<ValueGenerator | FunctionValueGenerator | Vector3Generator>);
+    /** Colour and alpha each particle starts with, multiplied with the texture. Default opaque white. */
+    get startColor(): ColorGenerator | FunctionColorGenerator;
+    set startColor(value: ColorInput);
+    /** Flipbook cell each particle starts on, counted across rows, see {@link uTileCount}; `[0, 4]` picks one of the first four. Default 0. */
+    get startTileIndex(): ValueGenerator;
+    set startTileIndex(value: ValueInput<ValueGenerator>);
+    /** Particles emitted per second, read over the system's time. Default 10. */
+    get emissionOverTime(): ValueGenerator | FunctionValueGenerator;
+    set emissionOverTime(value: ValueInput);
+    /** Particles emitted per world unit the emitter moves (Unity's Rate over Distance). Default 0. */
+    get emissionOverDistance(): ValueGenerator | FunctionValueGenerator;
+    set emissionOverDistance(value: ValueInput);
+}
+
 /**
  * A particle system, the counterpart of a Unity Shuriken system or a Niagara emitter: it spawns
  * particles from an {@link emitterShape}, gives them start values, runs its {@link behaviors} on
@@ -182,8 +239,13 @@ export type {
  *
  * Curves and random values are quarks.core generators (`ConstantValue`, `IntervalValue`,
  * `PiecewiseBezier`, `Gradient`, ...); a curve's x is the system's time over its duration for
- * start values and emission, and the particle's age over its life inside behaviors.
+ * start values and emission, and the particle's age over its life inside behaviors. Where one is
+ * taken, a plain number or colour is a constant and `[a, b]` is random between the two: rolled for
+ * each particle in the start values, and once a play in the start delay, the emission rates and the
+ * burst counts. A setting given one reads back as the generator, and throws a `TypeError` that names
+ * it when given something else.
  */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- see the interface above
 export class ParticleSystem implements IParticleSystem {
     /**
      * What the system does once it has finished (Unity's Stop Action): nothing, disable its
@@ -244,32 +306,14 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private durationValue = 1;
-    /** Seconds before the system first emits, rolled on each restart. Default 0. */
-    startDelay: ValueGenerator | FunctionValueGenerator;
-    /** Seconds each particle lives, rolled at birth. Default 5. */
-    startLife: ValueGenerator | FunctionValueGenerator;
-    /** Speed each particle starts with along the direction its shape gives it, in units per second. Default 0. */
-    startSpeed: ValueGenerator | FunctionValueGenerator;
-    /**
-     * Rotation each particle starts with. An angle in radians turns a billboard in its plane and a
-     * mesh about its {@link rotationAxis}. A rotation generator (`EulerGenerator`,
-     * `AxisAngleGenerator`, `RandomQuatGenerator`) is the mesh's full rotation; on a billboard,
-     * stretched, horizontal or vertical billboard or beam it contributes only the turn about Z
-     * (an Euler generator's Z angle, or the twist about Z of the others), and X and Y are ignored.
-     * Default 0.
-     */
-    startRotation: ValueGenerator | FunctionValueGenerator | RotationGenerator;
-    /** Size each particle starts with in world units; a `Vector3Generator` sizes each axis (Unity's 3D Start Size). Default 1. */
-    startSize: ValueGenerator | FunctionValueGenerator | Vector3Generator;
-    /** Colour and alpha each particle starts with, multiplied with the texture. Default opaque white. */
-    startColor: ColorGenerator | FunctionColorGenerator;
-    /** Flipbook cell each particle starts on, counted across rows, see {@link uTileCount}. Default 0. */
-    startTileIndex: ValueGenerator;
     /**
      * The render mode's own settings: `TrailSettings` for a trail (`startLength` and the trail
      * flags), `StretchedBillBoardSettings` for a stretched billboard (`speedFactor`,
      * `lengthFactor`), `MeshSettings` or nothing otherwise. Setting {@link renderMode} replaces it
      * with that mode's defaults.
+     *
+     * An object assigned here needs a generator for `startLength`, which TypeScript does not check;
+     * only the constructor takes a number or `[min, max]` there.
      */
     rendererEmitterSettings: RendererEmitterSettings;
     /**
@@ -287,11 +331,11 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private _flip?: Vector2Like;
-    /** Particles emitted per second, read over the system's time. Default 10. */
-    emissionOverTime: ValueGenerator | FunctionValueGenerator;
-    /** Particles emitted per world unit the emitter moves (Unity's Rate over Distance). Default 0. */
-    emissionOverDistance: ValueGenerator | FunctionValueGenerator;
-    /** Bursts of particles at set times in each cycle. Default none. */
+    /**
+     * Bursts of particles at set times in each cycle. Default none. A burst added or changed here
+     * needs every field, and a generator for its `count`; the constructor also takes
+     * {@link BurstOptions}.
+     */
     emissionBursts: Array<BurstParameters>;
     /**
      * Most particles alive at once (Unity's Max Particles); emission past it is dropped. Undefined
@@ -397,6 +441,8 @@ export class ParticleSystem implements IParticleSystem {
     private sceneRef: Scene | undefined;
     private qualityFactor = 1;
     private destroyed = false;
+    /** What the settings that take plain values hold, see {@link generatorSettings}. */
+    private readonly generators = {} as GeneratorSettings;
     /** How the behaviors run each step, rebuilt when the list changes. */
     private readonly behaviorPlan = new BehaviorPlan();
     /** @internal **/
@@ -1510,17 +1556,17 @@ export class ParticleSystem implements IParticleSystem {
 
         this.stopAction = validStopAction(parameters.stopAction);
         this.duration = parameters.duration ?? 1;
-        this.startDelay = parameters.startDelay ?? new ConstantValue(0);
+        this.startDelay = parameters.startDelay ?? 0;
         this.looping = parameters.looping ?? true;
         this.prewarm = parameters.prewarm ?? false;
         this.prewarmTime = parameters.prewarmTime ?? 0;
-        this.startLife = parameters.startLife ?? new ConstantValue(5);
-        this.startSpeed = parameters.startSpeed ?? new ConstantValue(0);
-        this.startRotation = parameters.startRotation ?? new ConstantValue(0);
-        this.startSize = parameters.startSize ?? new ConstantValue(1);
-        this.startColor = parameters.startColor ?? new ConstantColor(new Vector4(1, 1, 1, 1));
-        this.emissionOverTime = parameters.emissionOverTime ?? new ConstantValue(10);
-        this.emissionOverDistance = parameters.emissionOverDistance ?? new ConstantValue(0);
+        this.startLife = parameters.startLife ?? 5;
+        this.startSpeed = parameters.startSpeed ?? 0;
+        this.startRotation = parameters.startRotation ?? 0;
+        this.startSize = parameters.startSize ?? 1;
+        this.startColor = parameters.startColor ?? {r: 1, g: 1, b: 1, a: 1};
+        this.emissionOverTime = parameters.emissionOverTime ?? 10;
+        this.emissionOverDistance = parameters.emissionOverDistance ?? 0;
         this.emissionBursts = normalizeBursts(parameters.emissionBursts);
         this.maxParticles = validMaxParticles(parameters.maxParticles);
         this.ringBufferMode = validRingBufferMode(parameters.ringBufferMode);
@@ -1544,7 +1590,7 @@ export class ParticleSystem implements IParticleSystem {
             // the caller's object is left as it was.
             const settings = {...this.rendererEmitterSettings} as TrailSettings;
             this.rendererEmitterSettings = settings;
-            settings.startLength = settings.startLength ?? new ConstantValue(30);
+            settings.startLength = valueGeneratorFrom(settings.startLength ?? 30, 'startLength');
             settings.followLocalOrigin = settings.followLocalOrigin ?? false;
         }
         if (parameters.renderMode === RenderMode.StretchedBillBoard) {
@@ -1627,7 +1673,7 @@ export class ParticleSystem implements IParticleSystem {
 
         this.cameraOffset = parameters.cameraOffset ?? 0;
         this.particles = [];
-        this.startTileIndex = parameters.startTileIndex || new ConstantValue(0);
+        this.startTileIndex = parameters.startTileIndex ?? 0;
         this.emitter = new ParticleEmitter(this, parameters.scene);
 
         this.paused = false;
@@ -3449,6 +3495,66 @@ export class ParticleSystem implements IParticleSystem {
         return copy;
     }
 }
+
+// Each accessor is written out: the spawner reads some of them for every particle, and one pair of
+// functions shared by all nine reads some thirty times slower.
+const generatorSettings: ThisType<ParticleSystem> = {
+    get startDelay() {
+        return this['generators'].startDelay;
+    },
+    set startDelay(value: ValueInput) {
+        this['generators'].startDelay = valueGeneratorFrom(value, 'startDelay');
+    },
+    get startLife() {
+        return this['generators'].startLife;
+    },
+    set startLife(value: ValueInput) {
+        this['generators'].startLife = valueGeneratorFrom(value, 'startLife');
+    },
+    get startSpeed() {
+        return this['generators'].startSpeed;
+    },
+    set startSpeed(value: ValueInput) {
+        this['generators'].startSpeed = valueGeneratorFrom(value, 'startSpeed');
+    },
+    get startRotation() {
+        return this['generators'].startRotation;
+    },
+    set startRotation(value: ValueInput<ValueGenerator | FunctionValueGenerator | RotationGenerator>) {
+        this['generators'].startRotation = valueGeneratorFrom(value, 'startRotation');
+    },
+    get startSize() {
+        return this['generators'].startSize;
+    },
+    set startSize(value: ValueInput<ValueGenerator | FunctionValueGenerator | Vector3Generator>) {
+        this['generators'].startSize = valueGeneratorFrom(value, 'startSize');
+    },
+    get startColor() {
+        return this['generators'].startColor;
+    },
+    set startColor(value: ColorInput) {
+        this['generators'].startColor = colorGeneratorFrom(value, 'startColor');
+    },
+    get startTileIndex() {
+        return this['generators'].startTileIndex;
+    },
+    set startTileIndex(value: ValueInput<ValueGenerator>) {
+        this['generators'].startTileIndex = valueGeneratorFrom(value, 'startTileIndex');
+    },
+    get emissionOverTime() {
+        return this['generators'].emissionOverTime;
+    },
+    set emissionOverTime(value: ValueInput) {
+        this['generators'].emissionOverTime = valueGeneratorFrom(value, 'emissionOverTime');
+    },
+    get emissionOverDistance() {
+        return this['generators'].emissionOverDistance;
+    },
+    set emissionOverDistance(value: ValueInput) {
+        this['generators'].emissionOverDistance = valueGeneratorFrom(value, 'emissionOverDistance');
+    },
+};
+Object.defineProperties(ParticleSystem.prototype, Object.getOwnPropertyDescriptors(generatorSettings));
 
 /** Whether every index points at one of `vertexCount` vertices. */
 function indicesFit(indices: Uint32Array | Uint16Array, vertexCount: number): boolean {

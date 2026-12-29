@@ -1,4 +1,5 @@
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Quaternion} from '../math';
 import {Particle} from '../Particle';
@@ -24,11 +25,18 @@ export interface RotationOverLifeJSON extends BehaviorJSON {
  */
 export class RotationOverLife implements Behavior {
     type = 'RotationOverLife';
+    /** Turn rate in radians per second over the particle's life. */
+    angularVelocity: ValueGenerator | FunctionValueGenerator;
     /** Scratch for a mesh particle's rotation step; also read by the fused pass. */
     tempQuat = new Quaternion();
 
-    /** @param angularVelocity - Turn rate in radians per second over the particle's life. */
-    constructor(public angularVelocity: ValueGenerator | FunctionValueGenerator) {}
+    /**
+     * @param angularVelocity - Turn rate in radians per second over the particle's life: a number,
+     *   `[min, max]` or a generator.
+     */
+    constructor(angularVelocity: ValueInput) {
+        this.angularVelocity = valueGeneratorFrom(angularVelocity, 'angularVelocity');
+    }
 
     initialize(particle: Particle): void {
         if (typeof particle.rotation === 'number') {

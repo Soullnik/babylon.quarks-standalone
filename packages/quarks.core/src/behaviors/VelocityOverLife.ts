@@ -1,5 +1,6 @@
 import {ConstantValue, FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON, Vector3ArrayJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
@@ -53,6 +54,20 @@ export interface VelocityOverLifeJSON extends BehaviorJSON {
  */
 export class VelocityOverLife implements Behavior {
     type = 'VelocityOverLife';
+    /** Velocity along x over the particle's life, in units per second. */
+    linearX: FunctionValueGenerator | ValueGenerator;
+    /** Velocity along y. */
+    linearY: FunctionValueGenerator | ValueGenerator;
+    /** Velocity along z. */
+    linearZ: FunctionValueGenerator | ValueGenerator;
+    /** Angular speed around the x axis through the orbit centre, in radians per second. */
+    orbitalX: FunctionValueGenerator | ValueGenerator;
+    /** Angular speed around the y axis. */
+    orbitalY: FunctionValueGenerator | ValueGenerator;
+    /** Angular speed around the z axis. */
+    orbitalZ: FunctionValueGenerator | ValueGenerator;
+    /** Speed away from the orbit centre (Unity's Radial), in the authored space's units. */
+    radial: FunctionValueGenerator | ValueGenerator;
     /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
 
@@ -71,6 +86,8 @@ export class VelocityOverLife implements Behavior {
     }
 
     /**
+     * The speeds are numbers, `[min, max]` or generators; 0 when left out.
+     *
      * @param linearX - Velocity along x over the particle's life, in units per second.
      * @param linearY - Velocity along y.
      * @param linearZ - Velocity along z.
@@ -85,18 +102,24 @@ export class VelocityOverLife implements Behavior {
      *   Orbital Offset).
      */
     constructor(
-        public linearX: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        public linearY: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        public linearZ: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        public orbitalX: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        public orbitalY: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        public orbitalZ: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
+        linearX: ValueInput = 0,
+        linearY: ValueInput = 0,
+        linearZ: ValueInput = 0,
+        orbitalX: ValueInput = 0,
+        orbitalY: ValueInput = 0,
+        orbitalZ: ValueInput = 0,
         public space: VelocityOverLifeSpace = 'local',
-        /** Speed away from the orbit centre (Unity's Radial), in the authored space's units. */
-        public radial: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
+        radial: ValueInput = 0,
         /** Where the orbital speeds turn around, relative to the emitter (Unity's Orbital Offset). */
         orbitalOffset: Vector3Like = new Vector3()
     ) {
+        this.linearX = valueGeneratorFrom(linearX, 'linearX');
+        this.linearY = valueGeneratorFrom(linearY, 'linearY');
+        this.linearZ = valueGeneratorFrom(linearZ, 'linearZ');
+        this.orbitalX = valueGeneratorFrom(orbitalX, 'orbitalX');
+        this.orbitalY = valueGeneratorFrom(orbitalY, 'orbitalY');
+        this.orbitalZ = valueGeneratorFrom(orbitalZ, 'orbitalZ');
+        this.radial = valueGeneratorFrom(radial, 'radial');
         this._orbitalOffsetValue = vector3From(orbitalOffset);
     }
 

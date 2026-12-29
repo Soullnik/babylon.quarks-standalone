@@ -9,6 +9,7 @@ import {
 } from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {GeneratorMemory} from '../functions/GeneratorMemory';
+import {constantOrGenerator, refuseInput, valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -72,13 +73,13 @@ export interface FrameOverLifeOptions {
      */
     random?: boolean;
     /**
-     * Per-particle frame offset, sampled once at birth: an `IntervalValue(0, n)`
+     * Per-particle frame offset, sampled once at birth: `[0, n]`, an `IntervalValue(0, n)`,
      * starts each particle on a random frame (Unity's "Start Frame", which is a
      * fraction of the frames: this is that fraction times {@link frameCount}).
      * As in Unity it is added whole and fraction alike: 4.8 shows the frame 4
      * frames on, blended 0.8 into the next with `blendTiles`. Default none.
      */
-    startFrame?: ValueGenerator;
+    startFrame?: ValueInput<ValueGenerator>;
     /**
      * Play one row of a grid sheet instead of the whole sheet (Unity's Texture Sheet Animation
      * with Animation "Single Row"): the frames in a row, the sheet's columns. `frame`, the
@@ -270,15 +271,23 @@ export class FrameOverLife implements Behavior {
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
 
-    constructor(frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
-        this.frame = frame;
+    /**
+     * @param frame - See {@link FrameOverLife.frame}. A number is that one frame. `[min, max]` is
+     *   refused, since it would hold each particle on one random frame where it reads as playing from
+     *   the one to the other: give a curve to play frames, or an `IntervalValue` for a random one.
+     * @param options - How the sheet plays.
+     */
+    constructor(frame: number | FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
+        this.frame =
+            constantOrGenerator(frame) ??
+            refuseInput('frame', 'a number, a curve that plays the frames or an IntervalValue for a random one', frame);
         this.fps = options.fps ?? 0;
         this.cycles = options.cycles ?? 1;
         this.frameCount = options.frameCount ?? 0;
         this._loop = options.loop ?? undefined;
         Object.defineProperty(this, 'loop', LOOP);
         this.random = options.random ?? false;
-        this.startFrame = options.startFrame;
+        this.startFrame = options.startFrame == null ? undefined : valueGeneratorFrom(options.startFrame, 'startFrame');
         this.rowLength = wholeAtLeast(options.rowLength, 0);
         this.rowCount = wholeAtLeast(options.rowCount, 1);
         this.row = wholeAtLeast(options.row, 0);
