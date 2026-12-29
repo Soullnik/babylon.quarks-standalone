@@ -677,6 +677,8 @@ namespace BabylonQuarks.UnityExporter.Tests
             fps.timeMode = ParticleSystemAnimationTimeMode.FPS;
             fps.fps = 12f;
             fps.startFrame = new ParticleSystem.MinMaxCurve(0f, 1f);
+            // Not read at a frame rate.
+            fps.cycleCount = 3;
 
             // One row at 8 frames a second, a quarter of the row on. The material blends, but the
             // renderer does not send the streams the blend needs, so Unity draws none.
@@ -692,6 +694,23 @@ namespace BabylonQuarks.UnityExporter.Tests
             var life = Sheet("LifeStart", new Material(Shader.Find("Effects/Embers")) { name = "Embers" }, true);
             life.cycleCount = 2;
             life.startFrame = 0.3f;
+
+            // Three times over life, the curve held before its first key and after its last.
+            var held3 = Sheet("LifeCycles", Standard("SmokeCycles", 0), false);
+            held3.cycleCount = 3;
+            held3.frameOverTime = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0.1f, 0, 0, 0), new Keyframe(0.5f, 0.75f, 1, 1), new Keyframe(0.9f, 1, 0, 0)));
+
+            // Three times over life, each particle between half the sheet and all of it.
+            var between = Sheet("LifeCyclesBetween", Standard("SmokeBetween", 0), false);
+            between.cycleCount = 3;
+            between.frameOverTime = new ParticleSystem.MinMaxCurve(
+                1f, AnimationCurve.Linear(0, 0, 1, 0.5f), AnimationCurve.Linear(0, 0, 1, 1));
+
+            // A random frame, the same in every cycle.
+            var picked = Sheet("LifeCyclesPicked", Standard("SmokePicked", 0), false);
+            picked.cycleCount = 3;
+            picked.frameOverTime = new ParticleSystem.MinMaxCurve(0f, 1f);
 
             // By speed, which quarks has no counterpart for: played over life.
             var speed = Sheet("SpeedMode", Standard("SparkSimple", 0), false);

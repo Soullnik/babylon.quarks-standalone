@@ -15,9 +15,9 @@
         "typescript": "^6.0.3"
     },
     "dependencies": {
-        "@babylonjs/core": "^9.31.0",
-        "@babylonjs/loaders": "^9.31.0",
-        "@babylonjs/materials": "9.31.0",
+        "@babylonjs/core": "^9.40.0",
+        "@babylonjs/loaders": "^9.40.0",
+        "@babylonjs/materials": "^9.40.0",
         "@heroicons/react": "^2.2.0",
         "@tanstack/react-virtual": "^3.14.6",
         "babylon.quarks": "file:../packages/babylon.quarks",

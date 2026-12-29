@@ -6,6 +6,10 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
+
 ### Fixed
 
 - **A number missing from an effect file no longer breaks the effect in silence.** A value, a curve or
@@ -34,6 +38,17 @@ and the package's version moves in lockstep with `quarks.core`.
   of bursts that holds it.
 - **`strict` loads throw for the files that now warn**, since they are not read as written. A check that loads a
   set of assets with `strict: true` may fail for one it let through; the error names the parts.
+- **A flipbook exported from Unity with Cycles above 1 no longer flashes a frame from the middle of the
+  sheet** where one round ends and the next begins. The exporter wrote the rounds one after another in
+  the frame curve, and a curve is read from a table of samples, so it passed through the frames in
+  between on its way back to the first. A `FrameOverLife` in a file whose `frame` curve repeats the same
+  round from the start of the life, each started by a jump, is now read as that round and `cycles`, so
+  most files exported before need no new export. Away from there the frames differ by about a tenth of one
+  at most. After loading, `frame` holds one round and `cycles` counts them, and the effect saves so; a
+  curve set in code stays as it is. **Re-export** an effect with Cycles whose Frame over Time has its first
+  key after 0, if the Unity exporter 1.0.0-rc.1 or before wrote it: that one left out the wait before the
+  first key, so the rounds do not repeat from the start of the life, and the file plays as before, stray
+  frame included.
 
 ## [1.5.0] — 2026-12-29
 
