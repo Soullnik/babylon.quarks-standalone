@@ -245,11 +245,13 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                 );
                 puffs.emitter.position.set(x, -2.2, 0);
                 if (!mode.premultiplied) {
+                    // To the last frame, which is all but empty, and not past it: `blendTiles` would
+                    // fade it into the first, and the puff would be back for a moment before it dies.
                     puffs.addBehavior(
                         new FrameOverLife(
                             curve([
                                 [0, 0],
-                                [1, 15.99],
+                                [1, 15],
                             ])
                         )
                     );
@@ -509,11 +511,12 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
                     })
                 );
                 column.emitter.position.set(x, -2.2, 0);
+                // To the last frame and not past it, see the blend modes.
                 column.addBehavior(
                     new FrameOverLife(
                         curve([
                             [0, 0],
-                            [1, 15.99],
+                            [1, 15],
                         ])
                     )
                 );

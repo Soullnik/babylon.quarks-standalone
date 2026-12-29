@@ -105,11 +105,13 @@ export function init({scene, camera, batchRenderer, add}: DemoContext): DemoRun 
         blendMode: Constants.ALPHA_COMBINE,
         renderMode: RenderMode.BillBoard,
     });
+    // To the last frame, which is all but empty, and not past it: `blendTiles` would fade it into
+    // the first, and the puff would be back for a moment before it dies.
     smoke.addBehavior(
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 15.99],
+                [1, 15],
             ])
         )
     );
