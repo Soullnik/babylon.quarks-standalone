@@ -448,9 +448,18 @@ const flipbooks: Record<string, () => FrameOverLife> = {
     'fps, counted': () => new FrameOverLife(constant(1), {fps: 24, frameCount: 8}),
     'fps, looped': () => new FrameOverLife(constant(1), {fps: 24, frameCount: 8, loop: true}),
     cycles: () => new FrameOverLife(curve(0, 5, 10, 16), {cycles: 3}),
+    // Past the last frame, which is held, from 5/8 of the curve on.
+    held: () => new FrameOverLife(curve(0, 8, 16, 24), {clampBlending: true}),
+    // On from 16 to 24 at frames 26 to 39, where the first of two cycles joins the next, and at the end.
+    'held, cycles': () => new FrameOverLife(curve(0, 8, 16, 24), {clampBlending: true, cycles: 2}),
+    'held, started': () =>
+        new FrameOverLife(curve(0, 8, 16, 24), {clampBlending: true, startFrame: constant(4.5), frameCount: 16}),
+    'held in a row': () => new FrameOverLife(curve(0, 2, 4, 6), {clampBlending: true, rowLength: 4, row: 2}),
 };
 for (const [name, make] of Object.entries(flipbooks)) {
-    each(`FrameOverLife ${name}`, () => ({uTileCount: 4, vTileCount: 4, behaviors: [make()]}));
+    each(`FrameOverLife ${name}`, () => ({uTileCount: 4, vTileCount: 4, behaviors: [make()]}), {
+        at: [1, 2, 13, 30, 45, 55, 70, 90],
+    });
 }
 each(
     'CustomData',

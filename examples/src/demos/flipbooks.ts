@@ -45,6 +45,9 @@ function overLife(n: number) {
  *   (`randomRow`); and a random frame every tick flickers among them all (`random`).
  * - Frame blending: smoke played slowly (`fps: 3`), frame after frame, and with each frame crossfaded into
  *   the next (`blendTiles`).
+ * - The last frame: a puff played once over its life, its frames crossfaded. The last one fades into
+ *   the first, as in a loop, so the puff is back for a moment as it dies; held (`clampBlending`), it
+ *   is gone.
  */
 export function init({scene, camera, add, controls}: DemoContext) {
     camera.setPosition(new BVector3(0, 1.2, 12.5));
@@ -237,6 +240,42 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     x,
                     blend ? 'Crossfaded into the next' : 'Frame after frame',
                     `blendTiles: ${blend}`
+                );
+            });
+        },
+    });
+
+    topics.push({
+        name: 'The last frame',
+        build(group) {
+            [false, true].forEach((clampBlending, index) => {
+                const x = index === 0 ? -3.4 : 3.4;
+                const ps = system(group, {
+                    // A second with nothing after each puff: the next one would hide how this one ends.
+                    duration: 5,
+                    looping: true,
+                    startLife: new ConstantValue(4),
+                    startSpeed: new ConstantValue(0),
+                    startSize: new ConstantValue(4.6),
+                    startColor: new ConstantColor(new Color4(0.85, 0.82, 0.9, 1)),
+                    emissionOverTime: new ConstantValue(0),
+                    emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                    shape: new PointEmitter(),
+                    texture: smoke,
+                    ...sheetOf('smoke_puff'),
+                    blendTiles: true,
+                    transparent: true,
+                    blendMode: Constants.ALPHA_COMBINE,
+                });
+                ps.emitter.position.set(x, 0, 0);
+                // Each of the 16 frames has a quarter of a second, the last one too, all but empty.
+                ps.addBehavior(new FrameOverLife(overLife(16), {clampBlending}));
+                addCaption(
+                    scene,
+                    group,
+                    x,
+                    clampBlending ? 'The last frame held' : 'The last frame into the first',
+                    `clampBlending: ${clampBlending}`
                 );
             });
         },

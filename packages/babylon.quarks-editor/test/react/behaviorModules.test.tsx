@@ -85,6 +85,82 @@ describe('Texture Sheet Animation module', () => {
         type(controlsOf(rowOf(container, 'Start frame'))[1], '2');
         expect(frames().startFrame).toEqual(new IntervalValue(0, 2));
     });
+
+    it('leaves no frame count of the whole sheet behind in the lifetime mode', () => {
+        const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2});
+        const binding = new EffectBinding(system);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        binding.subscribe(() => mounted!.render(element()));
+        const {container} = mounted;
+        openModule(container, 'Texture Sheet Animation');
+        const control = (label: string) => controlsOf(rowOf(container, label))[0];
+        const count = () => findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!.frameCount;
+
+        click(control('Animate frames'));
+        pick(control('Time mode'), 'fps');
+        expect(count()).toBe(8);
+        pick(control('Time mode'), 'life');
+        expect(count()).toBe(0);
+        click(control('Start frame'));
+        expect(count()).toBe(8);
+        click(control('Start frame'));
+        expect(count()).toBe(0);
+
+        // It stays for as long as one of the two needs it.
+        click(control('Start frame'));
+        pick(control('Time mode'), 'fps');
+        click(control('Start frame'));
+        expect(count()).toBe(8);
+        click(control('Start frame'));
+        pick(control('Time mode'), 'life');
+        expect(count()).toBe(8);
+        click(control('Start frame'));
+        expect(count()).toBe(0);
+
+        // Fewer frames than the sheet has are the user's own.
+        type(control('Frame count'), '5');
+        pick(control('Time mode'), 'fps');
+        pick(control('Time mode'), 'life');
+        expect(count()).toBe(5);
+    });
+
+    it('holds the last frame of a sheet played over the life, once its frames blend', () => {
+        const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2});
+        const binding = new EffectBinding(system);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        binding.subscribe(() => mounted!.render(element()));
+        const {container} = mounted;
+        openModule(container, 'Texture Sheet Animation');
+        const toggle = (label: string) => click(controlsOf(rowOf(container, label))[0]);
+        const frames = () => findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
+        /** Height in the graph of the curve's last key, which is on frame 7. */
+        const lastKey = () => Number([...container.querySelectorAll('circle')].pop()!.getAttribute('cy'));
+
+        toggle('Animate frames');
+        expect(hasRow(container, 'Clamp blending')).toBe(false);
+        const top = lastKey();
+        toggle('Blend tiles');
+        toggle('Clamp blending');
+        expect(frames().clampBlending).toBe(true);
+        // The graph reaches one frame further, so that a curve can give the last one its time too.
+        expect(lastKey()).toBeGreaterThan(top);
+
+        // A frame rate holds it by "Loop".
+        pick(controlsOf(rowOf(container, 'Time mode'))[0], 'fps');
+        expect(hasRow(container, 'Clamp blending')).toBe(false);
+        pick(controlsOf(rowOf(container, 'Time mode'))[0], 'life');
+        expect(frames().clampBlending).toBe(true);
+
+        // On, it can always be seen and taken off.
+        toggle('Blend tiles');
+        expect(system.blendTiles).toBe(false);
+        toggle('Clamp blending');
+        expect(frames().clampBlending).toBe(false);
+        expect(hasRow(container, 'Clamp blending')).toBe(false);
+        expect(lastKey()).toBe(top);
+    });
 });
 
 describe('Attractor module', () => {

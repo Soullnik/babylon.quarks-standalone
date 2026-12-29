@@ -294,6 +294,9 @@ function everyBehavior(kind: number): Behavior[] {
         new FrameOverLife(value(), {fps: 24, frameCount: 8, random: true}),
         new FrameOverLife(value(), {rowLength: 4, rowCount: 4, row: 1}),
         new FrameOverLife(value(), {rowLength: 4, rowCount: 4, randomRow: true}),
+        new FrameOverLife(value(), {clampBlending: true}),
+        new FrameOverLife(value(), {clampBlending: true, cycles: 2, startFrame: speeds(), frameCount: 8}),
+        new FrameOverLife(value(), {clampBlending: true, cycles: 2, startFrame: speeds(), rowLength: 4}),
         new CustomData({custom1: {x: value(), y: value(), z: value(), w: value()}}),
         new CustomData({custom1: {x: value()}, custom2: {w: value()}}),
         // These do nothing to the particles of a system the GPU runs.

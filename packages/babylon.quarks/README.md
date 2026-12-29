@@ -28,7 +28,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
 - **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 165 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 170 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -212,7 +212,8 @@ another has the shaders written again, and a kind that was not there before has 
 takes a few frames: the particles stand still for that long, or are out of sight if a render setting
 changed what is drawn of each. So do numbers that switch something on: a speed of `VelocityOverLife`,
 an amount of `Noise` (`positionAmount`, `rotationAmount`) or a `cameraOffset` that leaves 0, and
-`fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, or its `cycles` to or from 1.
+`fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, its `cycles` to or from 1, or
+one of its switches (`loop`, `clampBlending`, `random`, `randomRow`).
 Start one you animate from a tiny value instead of 0 to have its shaders from the start.
 
 Babylon's compute classes are imported on demand, so an application on WebGL that is built with code

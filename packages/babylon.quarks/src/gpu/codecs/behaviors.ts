@@ -820,7 +820,7 @@ function sizeBySpeed(behavior: SizeBySpeed, context: CodecContext): void {
     context.program.growth = () => largestOverLife(behavior.size);
 }
 
-function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
+function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext): void {
     const {update} = program;
     const PLAYS = 1;
     const COUNTED = 2;
@@ -830,6 +830,7 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
     const CYCLES = 32;
     const ROWS = 64;
     const RANDOM_ROW = 128;
+    const CLAMPS = 256;
     const used = structure(
         program,
         () =>
@@ -840,7 +841,8 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
             (behavior.startFrame !== undefined ? STARTS : 0) |
             (behavior.cycles !== 1 && behavior.cycles > 0 ? CYCLES : 0) |
             (behavior.rowLength > 0 ? ROWS : 0) |
-            (behavior.randomRow ? RANDOM_ROW : 0)
+            (behavior.randomRow ? RANDOM_ROW : 0) |
+            (behavior.clampBlending ? CLAMPS : 0)
     );
     const number = (read: () => number) =>
         update.frame('f32', (out, at) => {
@@ -873,9 +875,47 @@ function frameOverLife(behavior: FrameOverLife, {program}: CodecContext): void {
         code.push(`tile = ${frame(used & CYCLES ? `select(fract(t * ${cycles}), 1.0, t >= 1.0)` : 't')};`);
         if (used & STARTS) {
             code.push(`tile += ${offset};`);
-            if (used & COUNTED) {
-                code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
+        }
+        const wraps = used & STARTS && used & COUNTED;
+        if (used & CLAMPS) {
+            // As `FrameOverLife.clampedFrameAt` and `joinsCycles`.
+            const played = number(() => behavior._framesPlayed(system));
+            const goesRound = used & STARTS && (used & COUNTED || !(used & ROWS));
+            const joins = used & CYCLES && !(used & ROWS) && behavior.frame.type === 'function';
+            const fades = joins || wraps ? number(() => (behavior._fadesRound(system) ? 1 : 0)) : '0.0';
+            code.push(`let first = ${offset};`, `let last = ${goesRound ? 'floor(first) + ' : ''}${played} - 1.0;`);
+            const hold = 'tile = min(max(tile, first), last);';
+            // Compared by `<` alone: WGSL takes `a < b, c > d` between two commas for a template list.
+            code.push(
+                joins
+                    ? `if (tile < first || tile > last) {
+    let past = tile > last;
+    let start = ${frame('0.0')} + first;
+    let end = ${frame('1.0')} + first;
+    let leaves = select(end < first, last < end, past);
+    let comes = select(start < first, last < start, past);
+    let turns = t * ${cycles};
+    let cycle = floor(turns);
+    let late = t >= 1.0 || turns - cycle >= 0.5;
+    let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles}, leaves && (!comes || late));
+    if (joined && ${fades} > 0.0) {
+        tile = min(max(tile, first - 1.0), first + ${played});
+    } else {
+        ${hold}
+    }
+}`
+                    : hold
+            );
+            if (wraps) {
+                code.push(
+                    `tile -= floor(tile / ${played}) * ${played};`,
+                    `if (${fades} == 0.0) {
+    tile = min(tile, ${played} - 1.0);
+}`
+                );
             }
+        } else if (wraps) {
+            code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
         }
     }
     if (used & ROWS) {

@@ -6,6 +6,39 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`FrameOverLife.clampBlending`: a flipbook that ends on its last frame** instead of fading it into
+  the first, VFX Graph's Clamp Blending. With `blendTiles` a sheet's last cell cross-fades into its
+  first one, as a loop needs. A puff of smoke or an explosion played once over the particle's life
+  was back whole for a moment before it died, unless its curve ended right on the last frame (15 of
+  a sheet of 16), which then had no time of its own. With this on, the curve can go up to the number
+  of frames: the last frame stays, whole, for its share of the life. A curve from -0.5 to 15.5 gives
+  the first and the last frame half a share each, as VFX Graph plays a sheet.
+  - The last frame is the segment's (`frameCount`), else the row's (`rowLength`), else the sheet's.
+    From a `startFrame` the frames go round to the one before it; in a row without a segment they end
+    with the row. At a frame rate (`fps`), `loop: false` holds the last frame, as before.
+  - Between two `cycles` of a whole sheet the last frame still fades into the first, as in VFX Graph.
+    In a row or a part of the sheet it is held there too, as tiles blend into the next cell of the
+    sheet, whichever frames play.
+  - The frame itself stops there, so it works in every render mode, on the CPU and on the GPU, and
+    splits no batch. Without `blendTiles` it keeps a curve that goes past the last frame from starting
+    the sheet over.
+  - Off by default; saved only when on (`clampBlending: true`), cloned and loaded, with a checkbox in
+    the editor's Texture Sheet Animation module. Effect files stay format 5: the schema leaves the
+    fields of a behavior open, and a release that does not know this one plays the sheet without the
+    hold. The Unity exporter does not write it.
+  - The Flipbooks demo shows it under "The last frame".
+- `IParticleSystem.uTileCount` and `vTileCount`, optional: how the system's flipbook sheet is cut, for
+  a behavior that goes by how many frames there are.
+
+### Fixed
+
+- A flipbook with a `startFrame` allocated memory for every particle in every frame, and one with a
+  row, a frame rate or random frames could, depending on what else was playing. All of
+  `FrameOverLife` now runs in the pass that a system's behaviors are compiled into, which allocates
+  none.
+
 ## [1.5.0] — 2026-12-28
 
 ### Added

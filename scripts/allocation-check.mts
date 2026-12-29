@@ -45,6 +45,7 @@ import {
     EulerGenerator,
     ForceOverLife,
     FrameOverLife,
+    type FrameOverLifeOptions,
     Gradient,
     GravityForce,
     InheritVelocity,
@@ -207,6 +208,27 @@ const randomCases: Array<[string, () => Behavior, RenderMode?]> = [
     ['WidthOverLength, random', () => new WidthOverLength(new IntervalValue(1, 2) as never), RenderMode.Trail],
 ];
 
+/**
+ * The options of a flipbook, each a way of its own through the compiled pass. The particles of a
+ * case hardly age, and the curve starts past the sheet, where `clampBlending` has the most to do.
+ */
+const flipbookCases = (
+    [
+        ['cycles', {cycles: 2}],
+        ['start frame', {frameCount: 16, startFrame: new IntervalValue(0, 16)}],
+        ['row', {rowLength: 4, rowCount: 4, row: 2}],
+        ['random row', {rowLength: 4, rowCount: 4, randomRow: true}],
+        ['frame rate', {fps: 12, frameCount: 16}],
+        ['random frames', {fps: 12, frameCount: 16, random: true}],
+        ['clamped', {clampBlending: true}],
+        ['clamped cycles', {clampBlending: true, cycles: 2, frameCount: 16, startFrame: new IntervalValue(0, 16)}],
+        ['clamped row', {clampBlending: true, cycles: 2, rowLength: 4, rowCount: 4, randomRow: true}],
+    ] as Array<[string, FrameOverLifeOptions]>
+).map(([name, options]): [string, () => Behavior] => [
+    `FrameOverLife, ${name}`,
+    () => new FrameOverLife(new PiecewiseBezier([[new Bezier(20, 13, 7, 0), 0]]), options),
+]);
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -252,11 +274,13 @@ function cases(): Case[] {
             behaviors: () => [],
             sortMode,
         })),
-        ...[...behaviorCases, ...randomCases].map(([name, behavior, renderMode = RenderMode.BillBoard]) => ({
-            name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
-            renderMode,
-            behaviors: () => [behavior()],
-        })),
+        ...[...behaviorCases, ...randomCases, ...flipbookCases].map(
+            ([name, behavior, renderMode = RenderMode.BillBoard]) => ({
+                name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
+                renderMode,
+                behaviors: () => [behavior()],
+            })
+        ),
     ];
 }
 

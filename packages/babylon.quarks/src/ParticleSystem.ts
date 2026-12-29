@@ -589,8 +589,9 @@ export class ParticleSystem implements IParticleSystem {
 
     /**
      * Cross-fade between a flipbook's cells instead of cutting from one to the next (Unity's
-     * Flip-Book Blending); the last cell fades into the first. Default false. Needs a sheet
-     * (`uTileCount` or `vTileCount` above 1); trails cut their cell on the CPU and do not blend.
+     * Flip-Book Blending); the last cell fades into the first, unless the `FrameOverLife` that plays
+     * the sheet holds it with `clampBlending`. Default false. Needs a sheet (`uTileCount` or
+     * `vTileCount` above 1); trails cut their cell on the CPU and do not blend.
      */
     get blendTiles(): boolean {
         return this.rendererSettings.blendTiles;

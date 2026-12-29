@@ -372,6 +372,14 @@ export interface IParticleSystem {
      * Absent: nothing is mirrored.
      */
     flip?: Vector2Like;
+    /**
+     * Columns of the flipbook sheet the system draws its particles from, for a behavior that goes by
+     * how many frames there are. Absent when the implementation does not say.
+     * @type {number}
+     */
+    readonly uTileCount?: number;
+    /** Rows of the flipbook sheet, see {@link uTileCount}. */
+    readonly vTileCount?: number;
     /** Emission progress: time in the cycle, burst and distance counters. */
     readonly emissionState: EmissionState;
 

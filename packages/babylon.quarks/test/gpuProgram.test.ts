@@ -449,6 +449,26 @@ fn step(age: f32) -> f32 {
     });
 });
 
+describe('the interpreter these tests run WGSL in', () => {
+    const compile = (condition: string) => () =>
+        new WgslModule(`fn f(a: f32, b: f32, c: f32) -> f32 { return select(0.0, 1.0, ${condition}); }`);
+
+    it.each(['select(a < b, c > b, a < c)', 'select(a < b, c >= b, a < c)', 'select(a < (b + c), c > b, a < c)'])(
+        'refuses comparisons that a browser reads as a template list: %s',
+        (condition) => expect(compile(condition)).toThrow('parsed as a template list')
+    );
+
+    it.each([
+        'select(a < b, b < c, a < c)',
+        'select((a < b), c > b, a < c)',
+        'select(1.0 < b, c > b, a < c)',
+        'select(a <= b, c > b, a < c)',
+        'a < b && c > b',
+        '(a < b) == (c > b)',
+        'bitcast<f32>(bitcast<u32>(a)) > b',
+    ])('takes those it does not: %s', (condition) => expect(compile(condition)).not.toThrow());
+});
+
 describe('the WGSL library', () => {
     /** Names of the functions a source defines, in order. */
     const defined = (source: string) => [...source.matchAll(/^fn (\w+)\(/gm)].map(([, name]) => name);

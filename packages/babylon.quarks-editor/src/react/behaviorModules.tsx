@@ -1050,6 +1050,17 @@ function startFrameCount(startFrame: FrameOverLife['startFrame']): number {
     return Math.round(state.mode === 'random' ? state.max : state.value);
 }
 
+/**
+ * Takes back the frame count that a frame rate or a start frame was given, once neither is on. Over
+ * the life the whole sheet needs none, and one left behind would keep to the old number of frames
+ * when the sheet is cut anew. A count of fewer frames is the user's own and stays.
+ */
+function dropWholeSheetCount(behavior: FrameOverLife, tiles: number): void {
+    if (!(behavior.fps > 0) && !behavior.startFrame && behavior.frameCount === tiles) {
+        behavior.frameCount = 0;
+    }
+}
+
 /** The Texture Sheet Animation module (Unity's Texture Sheet Animation): plays the sheet's frames by life or by frame rate. */
 export function TextureSheetModule({binding}: ModuleProps) {
     const system = binding.system;
@@ -1195,6 +1206,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                     if (mode === 'fps' && frameBehavior.frameCount <= 0) {
                                         frameBehavior.frameCount = tiles;
                                     }
+                                    dropWholeSheetCount(frameBehavior, tiles);
                                 })
                             }
                         />
@@ -1223,14 +1235,24 @@ export function TextureSheetModule({binding}: ModuleProps) {
                             </Row>
                         </>
                     ) : (
-                        <Row label="Cycles">
-                            <NumberField
-                                value={frameBehavior.cycles}
-                                min={0.01}
-                                step={1}
-                                onChange={(v) => binding.apply(() => (frameBehavior.cycles = v))}
-                            />
-                        </Row>
+                        <>
+                            <Row label="Cycles">
+                                <NumberField
+                                    value={frameBehavior.cycles}
+                                    min={0.01}
+                                    step={1}
+                                    onChange={(v) => binding.apply(() => (frameBehavior.cycles = v))}
+                                />
+                            </Row>
+                            {(system.blendTiles || frameBehavior.clampBlending) && (
+                                <Row label="Clamp blending">
+                                    <CheckboxField
+                                        value={frameBehavior.clampBlending}
+                                        onChange={(v) => binding.apply(() => (frameBehavior.clampBlending = v))}
+                                    />
+                                </Row>
+                            )}
+                        </>
                     )}
                     <Row label="Frame count">
                         <NumberField
@@ -1253,6 +1275,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                     if (v && frameBehavior.frameCount <= 0) {
                                         frameBehavior.frameCount = tiles;
                                     }
+                                    dropWholeSheetCount(frameBehavior, tiles);
                                 })
                             }
                         />
@@ -1277,7 +1300,8 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     <div style={{marginTop: 6}}>
                         <LifeCurveField
                             generator={frameBehavior.frame}
-                            maxValue={Math.max(1, tiles - 1)}
+                            // Held, the last frame can have its share of the life: a curve up to its end.
+                            maxValue={Math.max(1, frameBehavior.clampBlending ? tiles : tiles - 1)}
                             onChange={(curve) => binding.apply(() => (frameBehavior.frame = curve))}
                         />
                     </div>
