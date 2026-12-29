@@ -6,6 +6,10 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
+
 ### Fixed
 
 - **A flipbook exported from Unity with Cycles above 1 no longer flashes a frame from the middle of the
