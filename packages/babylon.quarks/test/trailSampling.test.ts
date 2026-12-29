@@ -488,6 +488,7 @@ describe('how a trail samples its path', () => {
             ['in world space', {}, {}],
             ['recorded in the world', {recordWorldSpace: true}, {worldSpace: false}],
         ])('%s, ends at the plane that carries it in, not behind it and back', (_way, settings, overrides) => {
+            const AWAY = 3;
             for (let wall = 1; wall < 1.25; wall += 0.03) {
                 const hit = new ApplyCollision(undefined, 0.5, {
                     planes: [{position: {x: 0, y: 0, z: wall}, normal: {x: 0, y: 0, z: -1}}],
@@ -496,15 +497,16 @@ describe('how a trail samples its path', () => {
                 });
                 const rush = new VelocityOverLife(new ConstantValue(0), new ConstantValue(0), new ConstantValue(9));
                 const {system, renderer, particle} = flown(settings, 0, {behaviors: [hit, rush], ...overrides});
-                // The frame of the planes is not the world's.
-                system.emitter.position.x = 3;
+                // The planes go with the emitter.
+                system.emitter.position.z = AWAY;
                 system.emitter.computeWorldMatrix(true);
                 while (!particle.died) renderer.update(STEP);
+                const recorded = wall + (system.worldSpace || settings.recordWorldSpace ? AWAY : 0);
                 const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
                 expect(samples.length).toBeGreaterThan(2);
                 expect(samples).toEqual(samples.slice().sort((a, b) => a - b));
-                expect(samples[samples.length - 1]).toBeGreaterThan(wall - 0.25 / 32);
-                expect(samples[samples.length - 1]).toBeLessThan(wall + 0.25 / 32);
+                expect(samples[samples.length - 1]).toBeGreaterThan(recorded - 0.25 / 32);
+                expect(samples[samples.length - 1]).toBeLessThan(recorded + 0.25 / 32);
                 renderer.dispose();
             }
         });
@@ -512,7 +514,7 @@ describe('how a trail samples its path', () => {
 
     it('drops all that a plane which comes at its particle passed since', () => {
         const hit = new ApplyCollision(undefined, 0.5, {
-            planes: [{position: {x: 0, y: 0, z: 6}, normal: {x: 0, y: 0, z: -1}}],
+            planes: [{position: {x: 0, y: 0, z: 6.05}, normal: {x: 0, y: 0, z: -1}}],
             lifetimeLoss: 1,
             radiusScale: 0,
         });
@@ -547,29 +549,38 @@ describe('how a trail samples its path', () => {
         renderer.dispose();
     });
 
-    it.each([1e-6, 1e-4, 1e-3])('takes no last sample a hair from the one before, on a surface %d past it', (past) => {
-        const WALL = 1 + past;
-        const resolver = {
-            resolve(position: {z: number}, normal: {x: number; y: number; z: number}) {
-                normal.x = normal.y = 0;
-                normal.z = -1;
-                return position.z > WALL;
-            },
-        };
-        const {renderer, particle} = flown({}, 0, {behaviors: [new ApplyCollision(resolver, 0.5, {lifetimeLoss: 1})]});
-        while (!particle.died) renderer.update(STEP);
-        const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
-        samples.slice(1).forEach((z, i) => expect(z - samples[i]).toBeCloseTo(SPEED * STEP, 4));
-        expect(samples[samples.length - 1]).toBeCloseTo(1, 4);
-        renderer.dispose();
-    });
+    it.each([1e-6, 1e-3, 2.5e-3])(
+        'takes no last sample a hair from the one before, on a surface %d past it',
+        (past) => {
+            const WALL = 1 + past;
+            const resolver = {
+                resolve(position: {z: number}, normal: {x: number; y: number; z: number}) {
+                    normal.x = normal.y = 0;
+                    normal.z = -1;
+                    return position.z > WALL;
+                },
+            };
+            const {renderer, particle} = flown({}, 0, {
+                behaviors: [new ApplyCollision(resolver, 0.5, {lifetimeLoss: 1})],
+            });
+            while (!particle.died) renderer.update(STEP);
+            const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+            samples.slice(1).forEach((z, i) => expect(z - samples[i]).toBeCloseTo(SPEED * STEP, 4));
+            expect(samples[samples.length - 1]).toBeCloseTo(1, 4);
+            renderer.dispose();
+        }
+    );
 
-    it('goes with a behavior that moves its particle as it dies', () => {
+    it.each([false, true])('goes with a behavior that moves its particle as it dies (pinned: %s)', (pinned) => {
         const jump: Behavior = endsAfter(0.2, (particle) => (particle.position.z += 1));
-        const {renderer, particle} = flown({}, 0, {behaviors: [jump]});
+        const {system, renderer, particle} = flown({followLocalOrigin: pinned}, 0, {behaviors: [jump]});
         let before = 0;
         while (!particle.died) {
             before = particle.historyCount;
+            if (pinned) {
+                system.emitter.position.z += SPEED * STEP;
+                system.emitter.computeWorldMatrix(true);
+            }
             renderer.update(STEP);
         }
         const count = particle.historyCount;

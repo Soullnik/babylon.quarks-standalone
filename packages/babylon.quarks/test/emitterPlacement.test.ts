@@ -18,6 +18,7 @@ import {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {SharedEffect} from '../src/SharedEffect';
+import {PlayEmission} from '../src/system/PlayEmission';
 import {RenderMode} from '../src/VFXBatch';
 
 /**
@@ -342,13 +343,13 @@ describe('a system that has run its course', () => {
     });
 
     it.each([
-        ['', false, 0],
-        ['', false, 1],
-        ['', false, 2],
-        [' but would loop', true, 0],
-        [' but would loop', true, 1],
-        [' but would loop', true, 2],
-    ])('%s is placed where it is moved to for them, not in motion, %s, %d frames before', (_kind, looping, frames) => {
+        [false, 0],
+        [false, 1],
+        [false, 2],
+        [true, 0],
+        [true, 1],
+        [true, 2],
+    ])('is placed where it is moved to for them, not in motion (looping %s, %d frames before)', (looping, frames) => {
         const ps = done();
         if (looping) {
             ps.looping = true;
@@ -365,6 +366,15 @@ describe('a system that has run its course', () => {
         expect(fastest(ps)).toBe(0);
     });
 
+    it('has what it was given go with its emitter from the first frame that moves in', () => {
+        const ps = done({behaviors: [new InheritVelocity(new ConstantValue(1), 'current')]});
+        ps.emitParticles(1);
+        for (let i = 0; i < 3; i++) renderer.update(STEP);
+        expect(ps.particles[0].position.x).toBe(0);
+        go(ps.emitter, 1);
+        expect(ps.particles[0].position.x).toBeCloseTo(SPEED * STEP, 5);
+    });
+
     it('starts over elsewhere as something hears of its stop action, not in motion', () => {
         const once: Partial<ParticleSystemParameters> = {
             looping: false,
@@ -376,8 +386,10 @@ describe('a system that has run its course', () => {
         const spark = system({...once, onlyUsedByOther: true, startLife: new ConstantValue(0.5)});
         const shot = system({...once, stopAction: 'disable'});
         shot.addBehavior(new EmitSubParticleSystem(shot, false, spark.emitter, SubParticleEmitMode.Death));
+        // Goes on beside it, and has the place of their root read in each frame before that moves.
+        const smoke = system({emissionOverDistance: new ConstantValue(0)});
         const root = new TransformNode('effect', scene);
-        for (const each of [shot, spark]) each.emitter.parent = root;
+        for (const each of [shot, spark, smoke]) each.emitter.parent = root;
         QuarksUtil.addToBatchRenderer(root, renderer);
         const heard = jest.fn(() => {
             root.position.x += JUMP;
@@ -389,6 +401,8 @@ describe('a system that has run its course', () => {
         });
         const speeds = new Set<number>();
         for (let i = 0; i < 90; i++) {
+            // As a game does that sets it each frame.
+            root.position.x += 0;
             scene.incrementRenderId();
             renderer.update(STEP);
             speeds.add(fastest(shot));
@@ -397,18 +411,34 @@ describe('a system that has run its course', () => {
         expect([...speeds]).toEqual([0]);
     });
 
-    it.each([
-        ['none', [], 0],
-        ['one', [new InheritVelocity()], 1],
+    it.each<[string, Behavior[], boolean]>([
+        ['none', [], false],
+        ['one', [new InheritVelocity()], true],
+        ['a custom one, which may', [Object.assign(new InheritVelocity(), {type: 'Mine'})], true],
     ])(
         'asks its emitter for its place in a frame only for behaviors that go by its speed: %s',
         (_n, behaviors, asks) => {
             const ps = done({behaviors});
+            // Of a play in which something else goes on.
+            const spark = system({
+                looping: false,
+                duration: 0.1,
+                emissionOverDistance: new ConstantValue(0),
+                behaviors,
+            });
+            const root = new TransformNode('effect', scene);
+            for (const each of [system({behaviors: []}), spark]) each.emitter.parent = root;
+            QuarksUtil.addToBatchRenderer(root, renderer);
+            new SharedEffect(root).play();
+            for (let i = 0; i < 10; i++) renderer.update(STEP);
             const place = jest.spyOn(ParticleEmitter.prototype, 'matrixWorld', 'get');
+            const placeOfPlay = jest.spyOn(PlayEmission.prototype, 'rest');
             for (let i = 0; i < 10; i++) renderer.update(STEP);
             const asked = place.mock.contexts.filter((emitter) => emitter === ps.emitter).length;
+            const askedOfPlay = placeOfPlay.mock.calls.length;
             place.mockRestore();
-            expect(asked > 0 ? 1 : 0).toBe(asks);
+            placeOfPlay.mockRestore();
+            expect([asked > 0, askedOfPlay > 0]).toEqual([asks, asks]);
         }
     );
 
@@ -434,7 +464,12 @@ describe('a system that has run its course', () => {
         ['that ends, played in many places', false, true],
     ])('that the drops of a moving effect splash into (%s)', (_kind, looping, shared) => {
         /** Has a drop die each second for a while, with a splash of `parameters` alive a tenth, looked at each frame. */
-        function rain(parameters: Partial<ParticleSystemParameters>, seconds: number, look: (p: Particle) => void) {
+        function rain(
+            parameters: Partial<ParticleSystemParameters>,
+            seconds: number,
+            look: (p: Particle) => void,
+            way = (_time: number) => SPEED * seconds
+        ) {
             const splash = system({
                 looping,
                 duration: 0.1,
@@ -457,7 +492,7 @@ describe('a system that has run its course', () => {
             QuarksUtil.addToBatchRenderer(root, renderer);
             const node = shared ? new SharedEffect(root).play().root : root;
             for (let time = 0; time < 3.5; time += seconds) {
-                node.position.x += SPEED * seconds;
+                node.position.x += way(time);
                 scene.incrementRenderId();
                 renderer.update(seconds);
                 for (let i = 0; i < splash.particleNum; i++) look(splash.particles[i]);
@@ -468,6 +503,21 @@ describe('a system that has run its course', () => {
             const speeds = new Set<number>();
             rain({}, STEP, ({velocity}) => speeds.add(Math.round(velocity.length() * 100) / 100));
             expect([...speeds]).toEqual([SPEED]);
+        });
+
+        it('hands on none of a jump of the effect before one', () => {
+            const speeds = new Set<number>();
+            let splashes = 0;
+            const look = ({velocity}: Particle) => {
+                splashes++;
+                speeds.add(velocity.length());
+            };
+            // A drop dies about 1.3 s.
+            for (let jump = 75; jump < 82; jump++) {
+                rain({}, STEP, look, (time) => (Math.round(time / STEP) === jump ? JUMP : 0));
+            }
+            expect(splashes).toBeGreaterThan(0);
+            expect([...speeds]).toEqual([0]);
         });
 
         it.each(STEPS_A_FRAME)(
