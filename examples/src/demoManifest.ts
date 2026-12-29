@@ -255,8 +255,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Textures and materials',
         description:
-            'One topic at a time: a sheet played once over life, three times (cycles), at a frame rate, and once then held; a sheet of four glyphs played whole, by one row, by a random row per particle and a random frame per tick; and slow smoke frame by frame against crossfaded frames (blendTiles).',
-        tags: ['FrameOverLife', 'cycles', 'fps', 'rowLength', 'randomRow', 'blendTiles'],
+            'One topic at a time: a sheet played once over life, three times (cycles), at a frame rate, and once then held; a sheet of four glyphs played whole, by one row, by a random row per particle and a random frame per tick; slow smoke frame by frame against crossfaded frames (blendTiles), beside one row that crossfades in a loop; and a puff whose last frame fades into the first as it dies against one that holds it (clampBlending).',
+        tags: ['FrameOverLife', 'cycles', 'fps', 'rowLength', 'randomRow', 'blendTiles', 'clampBlending'],
         captureAt: 2,
     },
     {

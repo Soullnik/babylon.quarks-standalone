@@ -98,6 +98,25 @@ const LIBRARY = {
     }
     return clamp((value - range.x) / span, 0.0, 1.0);
 }`,
+    // A frame and the step from its cell to the one it fades into, as `FrameOverLife._writeTileSteps`
+    // has them: `frames` how many come round from `start` on, and whether the last stays, `row` the
+    // length of the row they are counted in, or 0.
+    stepTile: `fn stepTile(tile: f32, start: f32, frames: vec2f, row: f32) -> vec2f {
+    let inRow = row > 0.0;
+    let past = inRow && start + frames.x > row;
+    let held = past || frames.y > 0.0;
+    let first = select(start, max(start, 0.0), inRow);
+    let end = select(start + frames.x, row, past);
+    let cell = floor(tile);
+    var frame = tile;
+    if (!held && cell == end) {
+        frame = tile - end + first;
+    } else if (!held && cell == first - 1.0) {
+        frame = min(tile - first + end, end - 0.001);
+    }
+    let isLast = floor(frame) == end - 1.0;
+    return vec2f(frame, select(1.0, select(first - end + 1.0, 0.0, held), isLast));
+}`,
     // One of a permutation table's 256 bytes, packed four to a word.
     permute: `fn permute(table: u32, k: i32) -> i32 {
     let i = u32(k & 255);

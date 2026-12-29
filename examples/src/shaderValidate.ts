@@ -294,6 +294,9 @@ function everyBehavior(kind: number): Behavior[] {
         new FrameOverLife(value(), {fps: 24, frameCount: 8, random: true}),
         new FrameOverLife(value(), {rowLength: 4, rowCount: 4, row: 1}),
         new FrameOverLife(value(), {rowLength: 4, rowCount: 4, randomRow: true}),
+        new FrameOverLife(value(), {clampBlending: true}),
+        new FrameOverLife(value(), {clampBlending: true, cycles: 2, startFrame: speeds(), frameCount: 8}),
+        new FrameOverLife(value(), {clampBlending: true, cycles: 2, startFrame: speeds(), rowLength: 4}),
         new CustomData({custom1: {x: value(), y: value(), z: value(), w: value()}}),
         new CustomData({custom1: {x: value()}, custom2: {w: value()}}),
         // These do nothing to the particles of a system the GPU runs.
@@ -404,17 +407,20 @@ function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settin
     // What each behavior writes, by how the particles turn and are drawn and by the space they are
     // in: on its own, where it can lean on no other's code, and with all the others, whose names it
     // has to get along with. The last of them to set a size, a colour or a frame is the one that does.
+    // In one of the spaces the cells of a sheet blend, so that a flipbook which comes round within it
+    // writes the step to the next cell too.
     let kind = 0;
     for (const renderMode of [RenderMode.BillBoard, RenderMode.StretchedBillBoard, RenderMode.Mesh]) {
         for (const worldSpace of spaces) {
             const place = placeOf(renderMode, worldSpace);
+            const looks = {renderMode, worldSpace, uTileCount: 4, vTileCount: 4, blendTiles: worldSpace};
             for (const [i, behavior] of everyBehavior(kind).entries()) {
-                yield [`${behavior.type} (${i}), ${place}`, {renderMode, worldSpace, behaviors: [behavior]}];
+                yield [`${behavior.type} (${i}), ${place}`, {...looks, behaviors: [behavior]}];
             }
             const behaviors = everyBehavior(kind);
             yield [
                 `every behavior${worldSpace ? '' : ', backwards'}, ${place}`,
-                {renderMode, worldSpace, behaviors: worldSpace ? behaviors : behaviors.reverse()},
+                {...looks, behaviors: worldSpace ? behaviors : behaviors.reverse()},
             ];
             kind++;
         }

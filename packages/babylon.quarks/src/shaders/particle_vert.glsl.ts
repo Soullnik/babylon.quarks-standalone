@@ -17,7 +17,6 @@ attribute vec4 rotation;
 #else
 attribute float rotation;
 #endif
-attribute float uvTile;
 
 // Uniforms
 uniform mat4 world;

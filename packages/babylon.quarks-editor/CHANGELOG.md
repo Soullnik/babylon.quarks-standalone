@@ -7,6 +7,18 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+### Added
+
+- **Texture Sheet Animation module: Clamp blending**, babylon.quarks' `FrameOverLife.clampBlending`:
+  the last frame of a sheet played over the life stays instead of fading into the first. Shown in the
+  Lifetime mode once Blend tiles is on; an FPS animation holds its last frame by Loop. With it on, the
+  frame curve's graph reaches up to the number of tiles, for the last frame to have its time too.
+
+### Fixed
+
+- Texture Sheet Animation module: back in the Lifetime mode, or with Start frame off again, the frame
+  count these had set to the whole sheet stayed behind, for the sheet as it was cut then.
+
 ## [0.38.0] — 2026-12-28
 
 Released with babylon.quarks 1.5.0.

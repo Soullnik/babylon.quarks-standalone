@@ -11,6 +11,7 @@ import {
     createSeededRandom,
     EmissionState,
     ForceOverLife,
+    FrameOverLife,
     Gradient,
     InheritVelocity,
     IntervalValue,
@@ -2404,6 +2405,28 @@ describe('with a device', () => {
                     expect([batch.mesh.isVisible, batch.drawnInstances()]).toEqual([true, particleNum]);
                 }
                 expect(system.neededToUpdateRender).toBe(false);
+            }
+        });
+
+        it('draws a paused system whose flipbook was edited to come back to another first frame', () => {
+            const flipbook = new FrameOverLife(new ConstantValue(0), {fps: 60, frameCount: 16});
+            const sheet = {uTileCount: 4, vTileCount: 4, blendTiles: true};
+            const [system] = add({...sheet, startLife: new ConstantValue(5), behaviors: [flipbook]});
+            for (let i = 0; i < 5; i++) {
+                frame();
+            }
+            system.pause();
+            for (const [frameCount, size] of [
+                [16, 1],
+                [5, 2],
+                [16, 1],
+            ]) {
+                flipbook.frameCount = frameCount;
+                frame();
+                const batch = renderer.batches[renderer.systemToBatchIndex.get(system)!];
+                expect([batch.mesh.isVisible, batch.drawnInstances()]).toEqual([true, system.particleNum]);
+                expect(batch.mesh.getVertexBuffer('uvTile')!.getSize()).toBe(size);
+                expect(bound(batch as GpuSpriteBatch, 'uvTile')).toBe(system._simulation.simulation!.instances);
             }
         });
 

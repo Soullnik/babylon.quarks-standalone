@@ -436,8 +436,11 @@ async function run(test: ParityCase): Promise<CaseReport> {
         }
         const {attribute} = test;
         const layouts = [cpuInstances(systems[0], renderers[0]).layout, inside.simulation.layout];
-        if (attribute !== undefined && !layouts.every((layout) => layout.some(([kind]) => kind === attribute))) {
-            return fail(`the instances have no ${attribute}`);
+        if (attribute !== undefined) {
+            const [kind, size] = attribute;
+            if (!layouts.every((layout) => layout.some((has) => has[0] === kind && has[1] === size))) {
+                return fail(`the instances have no ${kind} of ${size} words`);
+            }
         }
         systems.forEach((system, i) => undo.push(test.start?.(system, renderers[i])));
         const at = test.at ?? [1, 2, 13, 45, 90];

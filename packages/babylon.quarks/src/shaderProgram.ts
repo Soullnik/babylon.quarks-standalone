@@ -32,11 +32,11 @@ export {linearTexture};
  * The part of a batch's settings that decides its shader: the render mode, which textures and
  * effects are compiled in, and the blend state the fog and the fade read. Everything else a
  * batch holds (geometry, draw order, the effects' parameters) is a buffer or a uniform value.
- * `renderAlignment` may be left out, which is `'simulation'`, `premultipliedMap`, which is false,
- * and `particleColor`, which is true.
+ * `renderAlignment` may be left out, which is `'simulation'`, `premultipliedMap` and `tileSteps`,
+ * which are false, and `particleColor`, which is true.
  */
 export type ShaderSettings = Partial<
-    Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor'>
+    Pick<StoredBatchSettings, 'renderAlignment' | 'premultipliedMap' | 'particleColor' | 'tileSteps'>
 > &
     Pick<
         StoredBatchSettings,
@@ -333,6 +333,9 @@ function spriteShaderProgram(settings: ShaderSettings, context: ShaderContext): 
         // The second cell only exists on a sheet; a 1×1 sheet has nothing to blend into.
         if (settings.blendTiles) {
             defines.push('TILE_BLEND');
+            if (settings.tileSteps) {
+                defines.push('TILE_STEP');
+            }
         }
     }
     softDefines(settings, context, defines, uniforms, samplers);

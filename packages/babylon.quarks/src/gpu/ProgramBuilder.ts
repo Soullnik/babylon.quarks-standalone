@@ -345,7 +345,7 @@ export class ProgramBuilder {
     size = '';
     /** Code that assigns `color`, as {@link size}. */
     color = '';
-    /** Code that assigns `tile`, as {@link size}. */
+    /** Code that assigns `tile`, as {@link size}, and `tileStep` for instances that have it. */
     tile = '';
     /** Code that assigns `custom1`, as {@link size}. */
     custom1 = '';

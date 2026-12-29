@@ -124,6 +124,11 @@ const TILE: Axis[] = [
     {name: 'sheet', settings: {uTileCount: 4, vTileCount: 2}},
     {name: 'sheet blend', settings: {uTileCount: 4, vTileCount: 2, blendTiles: true}},
 ];
+/** Cells that blend into another than the next of the sheet: a matter of the vertex shaders alone. */
+const TILE_STEPS: Axis = {
+    name: 'sheet blend steps',
+    settings: {uTileCount: 4, vTileCount: 2, blendTiles: true, tileSteps: true},
+};
 const MAP: Axis[] = [NONE, {name: 'map', settings: {texture: TEXTURE}}];
 const SOFT: Axis[] = [
     NONE,
@@ -389,12 +394,12 @@ const EVERYTHING_ELSE: Axis = {
 
 /**
  * Every shader program the library can compile, one per distinct set of defines: every render
- * mode with every combination of sheet, map, soft particles, alpha test and fog, every blend
- * resolve with and without fog and soft particles, the texture effects alone and together on
- * each shader family, and the scene's image processing on every render mode. What a shader validator compiles, and what
- * an application can warm the shader cache with before its first frame (Unity's
- * ShaderVariantCollection). Built by {@link shaderProgram}, so a variant here is a material a
- * batch would build.
+ * mode with every combination of sheet, map, soft particles, alpha test and fog, the crossfade of a
+ * part of a sheet with every way to place a quad, every blend resolve with and without fog and soft
+ * particles, the texture effects alone and together on each shader family, and the scene's image
+ * processing on every render mode. What a shader validator compiles, and what an application can
+ * warm the shader cache with before its first frame (Unity's ShaderVariantCollection). Built by
+ * {@link shaderProgram}, so a variant here is a material a batch would build.
  */
 export function shaderVariants(): ShaderVariant[] {
     const seen = new Set<string>();
@@ -423,6 +428,13 @@ export function shaderVariants(): ShaderVariant[] {
                     for (const soft of SOFT)
                         for (const alphaTest of ALPHA_TEST)
                             for (const fog of FOG) add([target, quad, tile, map, soft, alphaTest, fog]);
+
+    // Tried with each way to place a quad, and with all that an instance and a mesh can have beside a frame.
+    const everyAttribute = SURFACE.find((axis) => axis.name === 'every layer bound on uv1')!;
+    for (const target of TARGETS) {
+        for (const quad of QUAD) for (const rest of [NONE, EVERYTHING_ELSE]) add([target, quad, TILE_STEPS, rest]);
+        add([target, TILE_STEPS, everyAttribute, MESH_UV2_COLORS]);
+    }
 
     for (const target of TARGETS)
         for (const blend of BLEND)

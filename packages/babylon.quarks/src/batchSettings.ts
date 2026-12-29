@@ -298,6 +298,8 @@ export interface StoredBatchSettings extends SurfaceLayerSettings {
     vTileCount: number;
     /** See {@link VFXBatchSettings.blendTiles}. */
     blendTiles: boolean;
+    /** See {@link VFXBatchSettings.tileSteps}. @internal */
+    tileSteps: boolean;
     /** See {@link VFXBatchSettings.softParticles}. */
     softParticles: boolean;
     /** See {@link VFXBatchSettings.premultipliedMap}; false without a texture. */

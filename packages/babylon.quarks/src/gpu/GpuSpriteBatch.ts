@@ -31,7 +31,7 @@ export class GpuSpriteBatch extends SpriteBatch {
      */
     get edited(): ParticleSystem | undefined {
         const system = this.systemsToFill()[0] as ParticleSystem | undefined;
-        return system?.neededToUpdateRender ? system : undefined;
+        return system?._renderSettingsChanged() ? system : undefined;
     }
 
     override update(): void {

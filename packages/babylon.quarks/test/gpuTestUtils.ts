@@ -438,6 +438,36 @@ const RESERVED = new Set(
         .split(/\s+/)
 );
 
+/**
+ * Where a `<` opens a template list in WGSL: after a name, when a `>` follows at the same depth of
+ * brackets with nothing between them that ends a comparison. Nothing else counts, so a browser takes
+ * the `a < b, c > d` of two arguments for one, and refuses the shader.
+ */
+function templateLists(tokens: readonly string[]): Set<number> {
+    const found = new Set<number>();
+    let pending: Array<{at: number; depth: number}> = [];
+    let depth = 0;
+    tokens.forEach((token, at) => {
+        if (token === '<') {
+            if (/^[A-Za-z_]/.test(tokens[at - 1])) {
+                pending.push({at, depth});
+            }
+        } else if (/^>/.test(token)) {
+            for (let i = 0; i < (token === '>>' ? 2 : 1) && pending[pending.length - 1]?.depth === depth; i++) {
+                found.add(pending.pop()!.at);
+            }
+        } else if (/^[([]$/.test(token)) {
+            depth++;
+        } else if (/^([)\]]|&&|\|\|)$/.test(token)) {
+            pending = pending.filter((open) => open.depth < depth);
+            depth -= /^[)\]]$/.test(token) ? 1 : 0;
+        } else if (/^[;:{=]$/.test(token)) {
+            pending = [];
+        }
+    });
+    return found;
+}
+
 /** A kernel, or a library of functions, ready to run. */
 export class WgslModule {
     private readonly functions = new Map<string, (...args: Value[]) => Value>();
@@ -451,6 +481,7 @@ export class WgslModule {
     /** The scopes a name is looked up in, the innermost last. */
     private readonly scopes: Array<Map<string, Expression>> = [new Map()];
     private readonly tokens: string[] = [];
+    private readonly templateLists: ReadonlySet<number>;
     private at = 0;
     private slots = 0;
 
@@ -463,6 +494,7 @@ export class WgslModule {
                 this.tokens.push(token);
             }
         }
+        this.templateLists = templateLists(this.tokens);
         while (this.at < this.tokens.length) {
             this.declaration();
         }
@@ -841,6 +873,10 @@ export class WgslModule {
         }
         let left = this.expression(level + 1);
         while (PRECEDENCE[level].includes(this.tokens[this.at])) {
+            if (this.templateLists.has(this.at)) {
+                const around = this.tokens.slice(max(0, this.at - 4), this.at + 6).join(' ');
+                throw new SyntaxError(`WGSL: parsed as a template list: ${around}`);
+            }
             const operator = this.next();
             const a = left;
             const b = this.expression(level + 1);
@@ -866,7 +902,15 @@ export class WgslModule {
         }
         if (this.accept('!')) {
             const value = this.unary();
-            return {read: (frame) => new Vec('bool', [Number(scalar(value.read(frame)) === 0)])};
+            return {
+                read: (frame) => {
+                    const truth = vec(value.read(frame));
+                    if (truth.kind !== 'bool') {
+                        throw new TypeError(`WGSL: not a ${truth.kind}`);
+                    }
+                    return componentwise((x) => (x === 0 ? 1 : 0), [truth], false);
+                },
+            };
         }
         if (this.accept('&')) {
             const place = this.unary();
