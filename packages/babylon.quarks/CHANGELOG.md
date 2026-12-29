@@ -103,7 +103,7 @@ and the package's version moves in lockstep with `quarks.core`.
   without the offset. The schema is published as `effect-5.schema.json`; `effect-4.schema.json` stays.
 - A frame passes over the batches whose systems are all parked, so a scene that keeps many effects
   ready (`EffectPool`, `SharedEffect`) no longer pays for each of their materials.
-- The bundle grows by about 36 kB gzipped, to 170 kB, mostly for the GPU simulation. Babylon's compute
+- The bundle grows by about 44 kB gzipped, to 171 kB, mostly for the GPU simulation. Babylon's compute
   classes are imported only once a system runs on the GPU, so an application on WebGL that is built
   with code splitting does not load them. One bundled into a single file has them in it, and with
   them parts of Babylon's WebGPU engine: about 60 kB gzipped more.
