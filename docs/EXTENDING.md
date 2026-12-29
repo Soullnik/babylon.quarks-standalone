@@ -60,7 +60,8 @@ The hooks:
   a behavior or by code that set its `age` or `life`. The particle is where it died, in the space
   described [below](#what-a-behavior-sees); for a place in the world, take it through
   `particle.parentMatrix ?? system.emitter.matrixWorld` unless the system is in world space. Its
-  object goes to the next particle born, so copy what you need of it. What you emit into the system
+  object goes to the next particle born, so copy what you need of it. One that you give more life
+  here, a lower `age` or a longer `life`, lives on until the next call. What you emit into the system
   from here, with `emitParticles`, is born once the step has ended. A particle in a ring buffer does
   not die, nor does one that `clear()` or a restart removes.
 - Then the system ages the particles and moves them by their velocity. So a behavior that changes

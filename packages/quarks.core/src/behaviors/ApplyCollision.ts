@@ -2,7 +2,7 @@ import type {Vector3ArrayJSON} from '../functions/FunctionJSON';
 import {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Matrix3, Matrix4, Vector3} from '../math';
-import {Particle} from '../Particle';
+import {Particle, TrailParticle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {EmitterFrame} from './EmitterFrame';
 
@@ -108,7 +108,7 @@ const clamp01 = (value: number) => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 /** Scratch value: what turns and scales a direction of a particle's frame into the world's, or back. */
 const turn = new Matrix3();
-/** Scratch value: the way a particle came in the last step. */
+/** Scratch value: the way of a particle that a hit ends, in this step or, inside a collider, the last. */
 const way = new Vector3();
 
 /** How often the way into a collider is halved to find the surface: to 1/64 of a step. */
@@ -234,7 +234,11 @@ export class ApplyCollision implements Behavior {
         const loss = clamp01(this.lifetimeLoss);
         if (loss > 0) {
             particle.age += loss * particle.life;
-            return particle.age + delta >= particle.life;
+            if (particle.age + delta >= particle.life) {
+                // Less than a step may be left of its life: it ends here all the same, not on its way off.
+                particle.age = Math.max(particle.age, particle.life);
+                return true;
+            }
         }
         return false;
     }
@@ -253,10 +257,10 @@ export class ApplyCollision implements Behavior {
                 if (into >= 0) {
                     continue;
                 }
-                const nextDistance = this.tempV.copy(next).sub(point).dot(normal) - radius;
-                if (nextDistance >= 0) {
+                if (this.tempV.copy(next).sub(point).dot(normal) >= radius) {
                     continue;
                 }
+                way.copy(next).sub(particle.position);
                 const ends = this.hit(particle, normal, into, delta);
                 const distance = this.tempV.copy(particle.position).sub(point).dot(normal) - radius;
                 if (distance < 0) {
@@ -264,9 +268,7 @@ export class ApplyCollision implements Behavior {
                     particle.position.addScaledVector(normal, -distance);
                 }
                 if (ends) {
-                    if (distance > 0) {
-                        particle.position.lerp(next, distance / (distance - nextDistance));
-                    }
+                    this.goToPlane(particle, radius);
                     return;
                 }
                 next.copy(particle.position).addScaledVector(particle.velocity, delta * particle.speedModifier);
@@ -299,6 +301,24 @@ export class ApplyCollision implements Behavior {
         }
     }
 
+    /** Takes a particle that a hit ends along its {@link way}, to the first of the planes it meets. */
+    private goToPlane(particle: Particle, radius: number): void {
+        const sim = this._simPlanes;
+        let share = 1;
+        for (let i = 0; i < sim.length; i += 2) {
+            const into = way.dot(sim[i + 1]);
+            if (into < 0) {
+                const distance =
+                    this.tempV
+                        .copy(particle.position)
+                        .sub(sim[i])
+                        .dot(sim[i + 1]) - radius;
+                share = Math.min(share, Math.max(distance, 0) / -into);
+            }
+        }
+        particle.position.addScaledVector(way, share);
+    }
+
     /** Asks `resolver` about `position`, which `frame` takes into the world; the normal goes to `tempV`. */
     private isInside(resolver: PhysicsResolver, position: Vector3, frame: Matrix4 | undefined): boolean {
         return resolver.resolve(
@@ -317,6 +337,10 @@ export class ApplyCollision implements Behavior {
         if (this.isInside(resolver, position, frame)) {
             position.add(way);
             return;
+        }
+        if (particle instanceof TrailParticle) {
+            // It recorded that place: the ribbon would go in there and fold back.
+            particle._dropNewest();
         }
         for (let i = 0; i < SURFACE_HALVINGS; i++) {
             way.multiplyScalar(0.5);

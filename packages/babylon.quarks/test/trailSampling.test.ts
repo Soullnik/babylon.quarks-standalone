@@ -2,9 +2,11 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyCollision,
+    Behavior,
     ConstantColor,
     ConstantValue,
     IntervalValue,
+    Particle,
     PointEmitter,
     TrailParticle,
     TrailSettings,
@@ -64,6 +66,25 @@ function trailSystem(
         rendererEmitterSettings: {startLength: new ConstantValue(30), followLocalOrigin: false, ...settings},
         ...overrides,
     });
+}
+
+/** Ends a particle once it is `age` seconds old, after `last` was done to it. */
+function endsAfter(age: number, last: (particle: Particle) => void = () => {}): Behavior {
+    const behavior: Behavior = {
+        type: 'EndsAfter',
+        initialize: () => {},
+        update: (particle) => {
+            if (particle.age >= age) {
+                last(particle);
+                particle.life = particle.age;
+            }
+        },
+        frameUpdate: () => {},
+        reset: () => {},
+        toJSON: () => ({type: 'EndsAfter'}),
+        clone: () => behavior,
+    };
+    return behavior;
 }
 
 /** The system in a renderer, its one particle sent straight along +Z, stepped `steps` times. */
@@ -348,34 +369,113 @@ describe('how a trail samples its path', () => {
         renderer.dispose();
     });
 
-    it.each([
+    describe.each<[string, boolean, Partial<TrailSettings>]>([
         ['in local space', false, {}],
         ['in world space', true, {}],
         ['recorded in the world', false, {recordWorldSpace: true}],
         ['with a minimum distance between samples', true, {minVertexDistance: 0.35}],
-    ])(
-        'ends the ribbon %s where a wall ends its particle, which stays there as it fades',
-        (_name, worldSpace, settings) => {
+    ])('ends the ribbon %s where its particle does', (_name, worldSpace, settings) => {
+        const WALL = 1.05;
+        /** Where the emitter is, along the way of the particle: its planes go by it, and its frame. */
+        const AWAY = 3;
+        const shift = settings.recordWorldSpace ? AWAY : 0;
+
+        /** Flies until the particle, ended by `behaviors` or of age, has died; what was told and is drawn of it. */
+        function end(overrides: Partial<ParticleSystemParameters>) {
+            let toldAt = NaN;
+            const told: Behavior = {
+                type: 'Told',
+                initialize: () => {},
+                update: () => {},
+                frameUpdate: () => {},
+                reset: () => {},
+                toJSON: () => ({type: 'Told'}),
+                clone: () => told,
+                particleDied: ({position}) => (toldAt = position.z),
+            };
+            const {behaviors = [], ...others} = overrides;
+            const flight = flown(settings, 0, {worldSpace, behaviors: [...behaviors, told], ...others});
+            const {system, renderer, particle} = flight;
+            system.emitter.position.z = AWAY;
+            system.emitter.computeWorldMatrix(true);
+            let before = 0;
+            while (!particle.died) {
+                before = particle.historyCount;
+                renderer.update(STEP);
+            }
+            const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+            expect(samples.length).toBeGreaterThan(2);
+            // It goes one way, with no sample twice.
+            samples.slice(1).forEach((z, i) => expect(z - samples[i]).toBeGreaterThan(1e-3));
+            // Where a sub emitter's burst starts, and the event of the system tells.
+            expect(samples[samples.length - 1]).toBeCloseTo(toldAt + shift, 6);
+            expect(particle.position.z).toBeCloseTo(toldAt, 6);
+            return {...flight, samples, before};
+        }
+
+        it('on a wall, which it stays at as it fades', () => {
             const wall = new ApplyCollision(undefined, 0.5, {
-                planes: [{position: {x: 0, y: 0, z: 1.05}, normal: {x: 0, y: 0, z: -1}}],
+                planes: [{position: {x: 0, y: 0, z: WALL}, normal: {x: 0, y: 0, z: -1}}],
                 lifetimeLoss: 1,
                 radiusScale: 0,
             });
             const died = jest.fn();
-            const {system, renderer, particle} = flown(settings, 0, {worldSpace, behaviors: [wall]});
+            const {system, renderer, particle, samples} = end({behaviors: [wall]});
             system.addEventListener('particleDied', (event) => died(event.particle!.position.z));
-            while (!particle.died) renderer.update(STEP);
-            const end = particle.historyCount;
-            expect(end).toBeGreaterThan(3);
-            expect(recordedZ(particle, end - 1)).toBeCloseTo(1.05, 5);
+            const place = worldSpace ? WALL + AWAY : WALL;
+            expect(particle.position.z).toBeCloseTo(place, 5);
             renderer.update(STEP);
-            expect(particle.historyCount).toBe(end - 1);
+            expect(particle.historyCount).toBe(samples.length - 1);
             for (let i = 0; i < 40; i++) renderer.update(STEP);
             expect(system.particleNum).toBe(0);
-            expect(died.mock.calls).toEqual([[expect.closeTo(1.05, 5)]]);
+            expect(died.mock.calls).toEqual([[expect.closeTo(place, 5)]]);
             renderer.dispose();
+        });
+
+        it('on a collider that a resolver finds, not in it and back', () => {
+            const resolver = {
+                resolve(position: {z: number}, normal: {x: number; y: number; z: number}) {
+                    normal.x = normal.y = 0;
+                    normal.z = -1;
+                    return position.z > WALL;
+                },
+            };
+            const {renderer, particle} = end({
+                behaviors: [new ApplyCollision(resolver, 0.5, {lifetimeLoss: 1})],
+            });
+            expect(particle.position.z).toBeLessThanOrEqual(WALL);
+            expect(particle.position.z).toBeGreaterThan(WALL - (SPEED * STEP) / 60);
+            renderer.dispose();
+        });
+
+        it.each([
+            ['of age', {startLife: new ConstantValue(0.2)}],
+            ['in the last step of its life', {startLife: new ConstantValue(0.21)}],
+            ['ended by a behavior', {behaviors: [endsAfter(0.2)]}],
+        ])('dying %s, with no sample more', (_way, overrides) => {
+            const {renderer, before, samples} = end(overrides);
+            // It fades from that step on.
+            expect(samples).toHaveLength(before - 1);
+            renderer.dispose();
+        });
+    });
+
+    it('goes with a behavior that moves its particle as it dies', () => {
+        const jump: Behavior = endsAfter(0.2, (particle) => (particle.position.z += 1));
+        const {renderer, particle} = flown({}, 0, {behaviors: [jump]});
+        let before = 0;
+        while (!particle.died) {
+            before = particle.historyCount;
+            renderer.update(STEP);
         }
-    );
+        const count = particle.historyCount;
+        expect(recordedZ(particle, count - 1) - recordedZ(particle, count - 2)).toBeCloseTo(1, 5);
+        // It fades from that step on, for all that it gets one sample more.
+        expect(count).toBe(before);
+        renderer.update(STEP);
+        expect(particle.historyCount).toBe(count - 1);
+        renderer.dispose();
+    });
 
     it('leaves a pinned trail where its particle died, the emitter going on', () => {
         const {system, renderer, particle} = walked({}, [0, 1, 1]);

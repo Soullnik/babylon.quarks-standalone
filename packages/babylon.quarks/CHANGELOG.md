@@ -198,8 +198,9 @@ and the package's version moves in lockstep with `quarks.core`.
   before or inside it, so that is where the splash starts and what `particleDied` reports; on the
   GPU a particle that a ring buffer keeps rests there too.
   - **Breaking for a look:** effects that have both start to show the emission they ask for. It is
-    made once all behaviors have run on the step, so a seeded effect whose Death sub emitter has a
-    probability can play differently.
+    made once all behaviors have run on the step, and that is also when the emissions of a sub
+    emitter with `dieWithParent` end with their parent, so random numbers may be drawn in another
+    order: a seeded effect that has either can play differently.
 - **`dieWithParent` ends what a parent carries whatever ends the parent.** The glow of a system's last
   shot lived on where that hit, if a collision, a behavior or code had ended it: the system was done
   before it looked for it.
@@ -208,6 +209,9 @@ and the package's version moves in lockstep with `quarks.core`.
   `particleDied` event gave a place behind the wall.
 - **A trail with a `lifetime` keeps its length through a collision that costs the particle some of its
   own.** The samples were timed by the particle's age, so each such hit cut the ribbon short.
+- **`ColorOverLength` tints the first point of a trail once.** The oldest point of each particle's
+  first trail was recorded with the colour of the head in it and then given its own, so the tail of a
+  gradient that fades towards the head was missing.
 - **Particles that code or another system emits are drawn where they are born.** Until their first
   step they were carried on by the last step of whatever particle had their place in memory before,
   so on frames between two steps a newborn could show elsewhere, in another size or colour.

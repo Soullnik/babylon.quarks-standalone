@@ -445,9 +445,11 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
         'var size = p.startSize;',
         () => program.size,
         `let radius = ${response}.w * size.x;`,
-        // A particle that a plane ends is left where its way meets it, and meets no plane after it.
+        // A particle that a plane ends meets no other, and is left where its way met the first of them.
         'var goesOn = true;',
+        'var way = vec3f(0.0);',
     ];
+    const meets: string[] = [];
     for (let i = 0; i < count; i++) {
         const point = program.step('vec3f', (out, at) => {
             vector.copy(behavior.planes[i].position as Vector3);
@@ -469,17 +471,26 @@ function applyCollision(behavior: ApplyCollision, {system, program, frame}: Code
     let into = dot(p.velocity, normal);
     let above = dot(p.position - ${point}, normal) - radius;
     if (goesOn && into < 0.0 && above + into * DT${modifier} < 0.0) {
-        let before = p.velocity;
+        way = p.velocity * (DT${modifier});
         p.velocity = (p.velocity - normal * (${response}.x * into)) * ${response}.y;
         p.age += ${response}.z * life;
         p.position -= normal * min(above, 0.0);
         goesOn = ${response}.z <= 0.0 || p.age + 1.0 < life;
-        if (!goesOn) {
-            p.position += before * (max(above, 0.0) / -into);
-        }
     }
 }`);
+        meets.push(`{
+        let into = dot(way, ${normal});
+        if (into < 0.0) {
+            share = min(share, max(dot(p.position - ${point}, ${normal}) - radius, 0.0) / -into);
+        }
+    }`);
     }
+    code.push(`if (!goesOn) {
+    p.age = max(p.age, life);
+    var share = 1.0;
+    ${meets.join('\n    ')}
+    p.position += way * share;
+}`);
     // A hit that costs lifetime makes the particle older for the behaviors after it.
     code.push('t = min(p.age + 1.0, life) / life;');
     program.simulate(() => code.map((part) => (typeof part === 'string' ? part : part())).join('\n'));

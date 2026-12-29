@@ -359,6 +359,28 @@ describe('behaviors in the kernels', () => {
         }
     );
 
+    it.each(['pauseUntilReplaced', 'loopUntilReplaced'] as const)(
+        'put it on the first plane it meets in a step, with less than a step of its life left too: %s',
+        (ringBufferMode) => {
+            // One of the six goes into the corner, a unit a step, and meets the floor before the wall.
+            const wall = {position: v(1.2, 0, 0), normal: v(-1, 0, 0)};
+            const floor = {position: v(0, -2, 0), normal: v(0, 1, 0)};
+            for (const lifetimeLoss of [1, 0.9375]) {
+                for (const planes of [
+                    [wall, floor],
+                    [floor, wall],
+                ]) {
+                    expectSameAsCpu({
+                        startSpeed: constant(60),
+                        behaviors: [new ApplyCollision(undefined, 0.5, {planes, lifetimeLoss, radiusScale: 0})],
+                        ringBufferMode,
+                        maxParticles: COUNT,
+                    });
+                }
+            }
+        }
+    );
+
     it('add up the angles of a mesh that starts out at the pole of its rotation order', () => {
         for (const order of ['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY'] as const) {
             const quarter = {X: v(1, 0, 0), Y: v(0, 1, 0), Z: v(0, 0, 1)}[order[1] as 'X' | 'Y' | 'Z'];

@@ -203,13 +203,15 @@ export function tellDeaths(
         const dies = scalars[scalar + ParticleStore.AGE] + delta >= scalars[scalar + ParticleStore.LIFE];
         const particle = particles[i] as SpriteParticle | TrailParticle;
         if (!dies) {
-            // Something may have given one told of more life.
+            // Something else may have given one told of more life.
             particle._told = false;
         } else if (!particle._told) {
             particle._told = true;
             for (let j = 0; j < behaviors.length; j++) {
                 behaviors[j].particleDied!(particle);
             }
+            // One of them may have given it more life, be it for a step.
+            particle._told = particle.age + delta >= particle.life;
         }
     }
 }
@@ -533,7 +535,7 @@ export function collapseTrailNewborns(
  * system holds it there by the emitter's matrix; a local-space one keeps its local position as it
  * is, since its positions are in the frame the emitter (or, for a sub emission, the parent
  * particle) carries: the renderer, or `recordWorldSpace`, brings them to the world once. One that
- * has ended stays where it did while its ribbon fades.
+ * dies in this step stays where the behaviors left it, and while its ribbon fades.
  */
 export function moveTrails(
     delta: number,
@@ -546,18 +548,19 @@ export function moveTrails(
 ): void {
     if (followLocalOrigin) {
         for (let i = 0; i < particleCount; i++) {
-            const particle = particles[i];
-            if (particle.age < particle.life) {
-                if ((particle as TrailParticle).localPosition) {
-                    particle.position.copy((particle as TrailParticle).localPosition!);
-                    if (worldSpace) {
-                        particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
-                    }
-                } else {
-                    particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);
-                }
-            }
+            const particle = particles[i] as TrailParticle;
             particle.age += delta;
+            if (particle.died) {
+                continue;
+            }
+            if (particle.localPosition) {
+                particle.position.copy(particle.localPosition);
+                if (worldSpace) {
+                    particle.position.applyMatrix4(particle.parentMatrix ?? emitterMatrix);
+                }
+            } else {
+                particle.position.addScaledVector(particle.velocity, delta * particle.speedModifier);
+            }
         }
         return;
     }
@@ -566,13 +569,14 @@ export function moveTrails(
     const positions = store.position;
     const velocities = store.velocity;
     for (let i = 0, offset = 0, scalar = 0; i < particleCount; i++, offset += 3, scalar += stride) {
+        scalars[scalar + ParticleStore.AGE] += delta;
+        // As `TrailParticle.died` reads them: with the age rounded.
         if (scalars[scalar + ParticleStore.AGE] < scalars[scalar + ParticleStore.LIFE]) {
             const step = delta * scalars[scalar + ParticleStore.SPEED_MODIFIER];
             positions[offset] += velocities[offset] * step;
             positions[offset + 1] += velocities[offset + 1] * step;
             positions[offset + 2] += velocities[offset + 2] * step;
         }
-        scalars[scalar + ParticleStore.AGE] += delta;
     }
 }
 
@@ -581,9 +585,10 @@ export function moveTrails(
  * world space when the trail asks for it and the system is not already there) and, for a swept
  * trail, the side axis as the emitter holds it, in the space the positions are recorded in. With a
  * minimum vertex distance the newest sample follows the particle until it is that far from the
- * sample before; samples older than the trail's lifetime are dropped from the tail. The last sample
- * is where the particle ended; from the next step on the trail fades. One that dies with its
- * particle has its history emptied instead, so the removal pass takes it this same step.
+ * sample before; samples older than the trail's lifetime are dropped from the tail. A trail fades
+ * from its tail from the step its particle dies in; then it gets a last sample only where a
+ * behavior, a collision say, put the particle elsewhere as it ended. One that dies with its particle
+ * has its history emptied instead, so the removal pass takes it this same step.
  */
 export function recordTrailHistory(
     delta: number,
@@ -595,15 +600,15 @@ export function recordTrailHistory(
 ): void {
     const dieWithParticle = trailSettings.dieWithParticle;
     // A world-space system records world positions already.
-    const recordWorldSpace = trailSettings.recordWorldSpace && !worldSpace;
+    const recordWorldSpace = Boolean(trailSettings.recordWorldSpace) && !worldSpace;
     const sideAxis = trailSettings.sideAxis;
-    const sidesInWorld = worldSpace || Boolean(trailSettings.recordWorldSpace);
+    const sidesInWorld = worldSpace || recordWorldSpace;
     const minDistance = trailMinVertexDistance(trailSettings);
     const lifetime = trailLifetime(trailSettings);
     for (let i = 0; i < particleCount; i++) {
         const trail = particles[i] as TrailParticle;
         const {died} = trail;
-        const records = !died || !trail._fading;
+        const records = !died || !(trail._fading || endsAtHead(trail, recordWorldSpace, emitterMatrix));
         trail._fading = died;
         trail._trailAge += delta;
         if (dieWithParticle && died) {
@@ -621,7 +626,8 @@ export function recordTrailHistory(
         }
         if (records) {
             trail.record(replaceHead, !recordWorldSpace);
-        } else {
+        }
+        if (died) {
             trail.dropOldest();
         }
         if (recordWorldSpace && records) {
@@ -661,6 +667,25 @@ export function recordTrailHistory(
             sides[offset + 2] = z;
         }
     }
+}
+
+/** Whether the newest sample of `trail` is where its particle is now. */
+function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
+    if (trail.historyCount === 0) {
+        return false;
+    }
+    const {x, y, z} = trail.position;
+    tempV.set(x, y, z);
+    if (recordWorldSpace) {
+        tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
+    }
+    const head = trail.getHistoryIndex(trail.historyCount - 1) * 3;
+    const positions = trail.historyPositions;
+    return (
+        positions[head] === Math.fround(tempV.x) &&
+        positions[head + 1] === Math.fround(tempV.y) &&
+        positions[head + 2] === Math.fround(tempV.z)
+    );
 }
 
 /**

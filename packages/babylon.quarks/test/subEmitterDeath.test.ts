@@ -210,6 +210,21 @@ describe('a Death sub emitter', () => {
         }
     });
 
+    it('has a drop end on the plane when the hit leaves it less than a step of its life', () => {
+        // It lands after 0.2 s, and 0.505 of its second goes with that.
+        const collision = ground({lifetimeLoss: 0.505, radiusScale: 0}, 1);
+        const {drops, splash} = rain([collision], {startLife: new ConstantValue(0.4149)}, 'last');
+        let deathAt: number | undefined;
+        drops.addEventListener('particleDied', ({particle}) => (deathAt = particle!.position.y));
+        let seen = 0;
+        drops.addBehavior(custom({update: ({age}) => (seen = Math.max(seen, age))}));
+        while (splash.particleNum === 0) frames(1);
+        expect(splash.particles[0].position.y).toBeCloseTo(0, 5);
+        expect(deathAt).toBeCloseTo(0, 5);
+        // The behaviors after the collision do not see it at the end of its life.
+        expect(seen).toBeLessThan(0.21);
+    });
+
     it('has the parent system wait for the splash of its last drop', () => {
         const {drops, splash} = rain([ground({lifetimeLoss: 1})], {}, 'last');
         splash.emissionBursts[0].time = 0.5;
@@ -321,10 +336,13 @@ describe('Behavior.particleDied', () => {
         }
     });
 
-    it('is called again for a particle that it gave more life', () => {
+    it.each([
+        ['some more life', 0.05],
+        ['another step of life', 0.1 - 1.5 * STEP],
+    ])('is called again for a particle that it gave %s', (_name, age) => {
         let lives = 3;
         const told = jest.fn((particle: Particle) => {
-            if (--lives > 0) particle.age = 0.05;
+            if (--lives > 0) particle.age = age;
         });
         const ps = system({startLife: new ConstantValue(0.1), emissionBursts: burst(1)});
         ps.addBehavior(custom({particleDied: told}));

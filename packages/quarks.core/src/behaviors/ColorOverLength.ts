@@ -50,11 +50,12 @@ export class ColorOverLength implements Behavior {
         head[1] = factor.y;
         head[2] = factor.z;
         head[3] = factor.w;
+        // Before the first sample too, or that is taken for its base with the head's factor in it.
+        particle.ensureBaseColorHistory();
         const count = particle.historyCount;
         if (count === 0) {
             return;
         }
-        particle.ensureBaseColorHistory();
         const capacity = particle.historyCapacity;
         const colors = particle.historyColors;
         const baseColors = particle.historyBaseColors;

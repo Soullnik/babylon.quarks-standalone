@@ -123,6 +123,9 @@ export interface Behavior {
      * `lifetimeLoss` does, or code that set its `age` or `life`. In the latter case {@link update}
      * may not have been called for it in this step.
      *
+     * One that is given more life here, a lower `age` or a longer `life`, lives on, and this is called
+     * for it again when it dies.
+     *
      * The particle's object goes to the next one born: copy what is needed of it. Particles that a
      * ring buffer holds or loops do not die, and one that is removed, by a `clear()` or a restart
      * say, has not died. A trail's particle dies before its trail has faded. What the system is told

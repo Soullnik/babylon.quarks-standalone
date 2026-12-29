@@ -1049,6 +1049,14 @@ export class TrailParticle implements Particle {
         }
     }
 
+    /** Drops the newest sample, the one the head is drawn from, keeping the rest. @internal */
+    _dropNewest(): void {
+        if (this.historyCount > 0) {
+            this.historyCount--;
+            this.historyHead = (this.historyHead + this.historyCapacity - 1) % this.historyCapacity;
+        }
+    }
+
     /**
      * Indicates if the particle has died.
      * @type {boolean}

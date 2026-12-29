@@ -304,9 +304,11 @@ describe('ApplyCollision planes', () => {
             ['with less than a step of it left', {lifetimeLoss: 0.5}, 0.95],
         ])('%s', (_name, options, age) => {
             // Half way from 0.7 to 0.3.
-            const {position} = hit(0.7, options, age);
+            const {position, died} = hit(0.7, options, age);
             expect(position.x).toBeCloseTo(0.05, 6);
             expect(position.y).toBeCloseTo(0.5, 6);
+            // So that it does not go on from there.
+            expect(died).toBe(true);
         });
 
         it('or is put on, from behind it', () => {
@@ -319,11 +321,34 @@ describe('ApplyCollision planes', () => {
             expect(hit(0.75, {}, 1.95).position.toArray()).toEqual([0, 0.75, 0]);
         });
 
-        it('and meets no plane after that', () => {
-            const wall = {position: {x: 0, y: 0, z: 0}, normal: {x: -1, y: 0, z: 0}};
+        describe('or the first of two that it meets in the step', () => {
             const floor = {position: {x: 0, y: 0, z: 0}, normal: {x: 0, y: 1, z: 0}};
-            const particle = hit(0.7, {lifetimeLoss: 1, planes: [floor, wall]});
-            expect([particle.age, particle.position.y]).toEqual([3, 0.5]);
+            /** Meets the particle of radius 0.5 where its centre is at `x`. */
+            const wall = (x: number) => ({position: {x: x + 0.5, y: 0, z: 0}, normal: {x: -1, y: 0, z: 0}});
+
+            it.each([
+                ['the floor', 0.08, [0.05, 0.5]],
+                ['a wall', 0.025, [0.025, 0.6]],
+                // Against it already, or some way into it, having grown say.
+                ['a wall it is at', 0, [0, 0.7]],
+                ['a wall it is behind', -0.1, [0, 0.7]],
+            ])('%s, whichever is listed first', (_name, x, place) => {
+                for (const planes of [
+                    [floor, wall(x)],
+                    [wall(x), floor],
+                ]) {
+                    const {age, position} = hit(0.7, {lifetimeLoss: 1, planes});
+                    // The other one costs it nothing.
+                    expect(age).toBe(3);
+                    if (x < 0 && planes[1] === floor) {
+                        // Found behind the wall, it is put back on it.
+                        expect(position.x).toBeCloseTo(x, 6);
+                    } else {
+                        expect(position.x).toBeCloseTo(place[0], 6);
+                    }
+                    expect(position.y).toBeCloseTo(place[1], 6);
+                }
+            });
         });
     });
 
