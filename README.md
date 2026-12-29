@@ -14,7 +14,7 @@ This monorepo holds the `babylon.quarks` npm package, an in-house visual effect 
 
 ## Features
 
-- **GPU-batched rendering** — one draw call across many systems for high particle counts, with adaptive performance scaling
+- **GPU-batched rendering** — systems that share a material are drawn together, instanced, in Unity's back-to-front order, with adaptive performance scaling
 - **GPU simulation** — on WebGPU, run a system in compute shaders with one setting (`simulationTarget`): hundreds of thousands of particles, the same behaviors, shapes and render modes, and the CPU for what a GPU cannot do
 - **Full behavior stack** — color / size / rotation over life, noise, turbulence, forces, collision, velocity, by-speed modifiers, and sub-emitters
 - **Trails, beams, stretched billboards & mesh particles** — plus emission from mesh surfaces, and smoothed trails with curve tension
@@ -37,41 +37,67 @@ npm install babylon.quarks @babylonjs/core
 Requires an existing Babylon.js `Scene`. Peer dependency: `@babylonjs/core` 9.24 or later in 9.x.
 
 ```ts
+import {Texture} from '@babylonjs/core/Materials/Textures/texture';
+import {Color3} from '@babylonjs/core/Maths/math.color';
 import {
     BatchedRenderer,
-    ParticleSystem,
-    PointEmitter,
-    RenderMode,
+    ColorOverLife,
+    ConeEmitter,
     ConstantValue,
+    Gradient,
     IntervalValue,
-    ConstantColor,
+    ParticleSystem,
 } from 'babylon.quarks';
-import {Color4} from '@babylonjs/core/Maths/math.color';
 
-// One renderer per scene; it batches every system added to it into shared draw calls.
+// One renderer per scene: it draws every system added to it.
 const batchRenderer = new BatchedRenderer('particles', scene);
 
-const system = new ParticleSystem({
+// A small fire of soft white spots, coloured over their lives.
+const fire = new ParticleSystem({
     scene,
-    duration: 5,
     looping: true,
-    startLife: new IntervalValue(4, 5),
-    startSpeed: new ConstantValue(1),
-    startSize: new IntervalValue(1, 2),
-    startColor: new ConstantColor(new Color4(1, 1, 1, 1)),
-    emissionOverTime: new ConstantValue(20),
-    shape: new PointEmitter(),
-    renderMode: RenderMode.BillBoard,
-    texture: myParticleTexture,
-    transparent: true,
+    startLife: new IntervalValue(0.8, 1.4),
+    startSpeed: new IntervalValue(1, 2.5),
+    startSize: new IntervalValue(0.5, 1),
+    emissionOverTime: new ConstantValue(60),
+    shape: new ConeEmitter({radius: 0.3, angle: 0.15}),
+    texture: new Texture('textures/glow.png', scene),
 });
-batchRenderer.addSystem(system);
+fire.addBehavior(
+    new ColorOverLife(
+        new Gradient(
+            [
+                [new Color3(1, 0.9, 0.4), 0],
+                [new Color3(1, 0.45, 0.1), 0.5],
+                [new Color3(0.6, 0.1, 0.05), 1],
+            ],
+            // Alpha: fade in, then out.
+            [
+                [0, 0],
+                [1, 0.15],
+                [0, 1],
+            ]
+        )
+    )
+);
+// A cone emits along its local Z: turn it upwards.
+fire.emitter.rotation.x = -Math.PI / 2;
+batchRenderer.addSystem(fire);
 
-// Advance the simulation every frame:
+// Advance the simulation every frame, in seconds:
 scene.onBeforeRenderObservable.add(() => {
     batchRenderer.update(scene.getEngine().getDeltaTime() / 1000);
 });
 ```
+
+The texture is a white picture with its shape in the alpha channel:
+[`glow.png`](examples/public/textures/base/glow.png) and
+[others](examples/public/textures/base) come with the examples. Blending is additive by default,
+which suits fire, sparks and magic; smoke and dust take `blendMode: Constants.ALPHA_COMBINE`.
+
+The package README has [recipes](packages/babylon.quarks/README.md#recipes) for what comes next: a
+hit played many times over, one effect in many places, a trail behind a moving object, many systems
+in few draw calls, and particles near water and glass.
 
 ### Load an authored effect
 
@@ -116,9 +142,9 @@ Full API reference, WebGPU setup and more: [package README](packages/babylon.qua
 
 **Showcase**: Magic · Buffs and auras · Performance
 
-|                                                                                                                                                                                                                                                    |                                                                                                                                                                                                                                                                   |                                                                                                                                                                                                                                          |                                                                                                                                                                                                                                                                        |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [![Black Hole](examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo)<br>[Black Hole](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo)<br>[Electric Ball](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo)<br>[Level-Up](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo)<br>[GPU Simulation](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo) |
+|                                                                                                                                                                                                                                                    |                                                                                                                                                                                                                                                                   |                                                                                                                                                                                                                                          |                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Black Hole](examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo)<br>[Black Hole](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo)<br>[Electric Ball](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo)<br>[Level-Up](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html?engine=webgpu#GpuSimulationDemo)<br>[GPU Simulation](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html?engine=webgpu#GpuSimulationDemo) |
 
 **Features**: Emission and shapes · Motion and forces · Rendering · Textures and materials · Trails · Sub-emitters · Playback and pooling · Effect files · Extending · Performance
 
@@ -137,8 +163,8 @@ Full API reference, WebGPU setup and more: [package README](packages/babylon.qua
 
 ## Performance
 
-The simulation runs on a column store with compiled behavior passes, and every system of a
-scene is drawn through a few batched instanced draws. Measured against Babylon's built-in CPU
+The simulation runs on a column store with compiled behavior passes, and systems that share a
+material are drawn in one instanced call. Measured against Babylon's built-in CPU
 `ParticleSystem` on the same scenario (cone emitters, additive billboards, colour over life;
 `renderer.update` + `scene.render` per frame on a `NullEngine`, so CPU time only, on a
 GitHub-Actions-class VM):
@@ -154,11 +180,12 @@ GitHub-Actions-class VM):
 
 The [benchmark page](https://soullnik.github.io/babylon.quarks-standalone/benchmark.html) runs
 the same scenario in your browser, GPU included, against both the CPU and the GPU built-in
-systems, and with `?engine=webgpu` the library's own
+systems, and on WebGPU (its **Run on WebGPU** button) the library's own
 [GPU simulation](packages/babylon.quarks/README.md#gpu-simulation), whose JavaScript took 0.3 to
 0.4 ms a frame from 10,000 particles to 1,000,000 on a desktop. Systems no camera sees can pause
 themselves (`cullingMode`), `EffectPool` keeps copies of a one-shot effect ready so playing one
-allocates nothing, and `SharedEffect` plays one effect in many places with the systems of one.
+allocates nothing, and `SharedEffect` plays one effect in many places with the systems of one. What
+keeps the draw calls few is in [the recipes](packages/babylon.quarks/README.md#many-systems-few-draw-calls).
 
 ## Stability
 

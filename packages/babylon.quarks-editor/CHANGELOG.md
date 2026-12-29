@@ -24,6 +24,14 @@ Released with babylon.quarks 1.5.0.
 - The peer dependency on babylon.quarks is `~1.5.0`. A narrower peer is a minor, so a project
   that depends on the editor with `^0.37.0` stays on 0.37 with babylon.quarks 1.4.
 
+### Fixed
+
+- `ensurePortableTextureUrl` keeps a texture drawn in code the right way up. Babylon uploads a canvas
+  upside down, and the image baked from it was saved as it lay in the GPU's memory, so a ramp or a
+  mask came out turned over in the effect that was exported with it.
+- The hint of **Render order** says what it does: a higher order is drawn over a lower one whatever the
+  distance. It said that it sorts within the batch.
+
 ## [0.37.0] — 2026-12-16
 
 Released with babylon.quarks 1.4.0.

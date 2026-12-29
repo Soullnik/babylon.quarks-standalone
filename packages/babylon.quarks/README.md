@@ -10,15 +10,15 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 
 <!-- demos:table -->
 
-|                                                                                                                                                                                                                         |                                                                                                                                                                                                                                  |                                                                                                                                                                                                                   |                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [![Black Hole](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#GpuSimulationDemo) |
+|                                                                                                                                                                                                                         |                                                                                                                                                                                                                                  |                                                                                                                                                                                                                   |                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [![Black Hole](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/black-hole.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#BlackHoleDemo) | [![Electric Ball](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/electric-ball.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#ElectricBallDemo) | [![Level-Up](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/level-up.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html#LevelUpDemo) | [![GPU Simulation](https://raw.githubusercontent.com/Soullnik/babylon.quarks-standalone/main/examples/public/previews/gpu-simulation.png)](https://soullnik.github.io/babylon.quarks-standalone/babylonDemo.html?engine=webgpu#GpuSimulationDemo) |
 
 <!-- /demos:table -->
 
 ## Features
 
-- **Batched rendering** — heterogeneous particle systems share draw calls via `BatchedRenderer`.
+- **Batched rendering** — one `BatchedRenderer` draws every system of the scene, those that share a material together, in Unity's back-to-front order.
 - **Render modes** — billboard, vertical/horizontal billboard, stretched billboard, mesh particles, **trails** and **beams** (not available in Babylon's built-in particle systems).
 - **Sub-emitters** and a rich set of composable behaviors (color/size/speed over life, noise turbulence, forces, attractors, collision, and more from `quarks.core`).
 - **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
@@ -28,7 +28,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
 - **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 165 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 170 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -53,43 +53,168 @@ Chromium on WebGL2.
 ## Quick start
 
 ```ts
-import {Constants} from '@babylonjs/core/Engines/constants';
+import {Texture} from '@babylonjs/core/Materials/Textures/texture';
+import {Color3} from '@babylonjs/core/Maths/math.color';
 import {
     BatchedRenderer,
-    ParticleSystem,
-    PointEmitter,
-    RenderMode,
+    ColorOverLife,
+    ConeEmitter,
     ConstantValue,
+    Gradient,
     IntervalValue,
-    ConstantColor,
+    ParticleSystem,
 } from 'babylon.quarks';
-import {Color4} from '@babylonjs/core/Maths/math.color';
 
-// One renderer per scene; it batches all systems added to it.
+// One renderer per scene: it draws every system added to it.
 const batchRenderer = new BatchedRenderer('particles', scene);
 
-const system = new ParticleSystem({
+// A small fire of soft white spots, coloured over their lives.
+const fire = new ParticleSystem({
     scene,
-    duration: 5,
     looping: true,
-    startLife: new IntervalValue(4, 5),
-    startSpeed: new ConstantValue(1),
-    startSize: new IntervalValue(1, 2),
-    startColor: new ConstantColor(new Color4(1, 1, 1, 1)),
-    emissionOverTime: new ConstantValue(20),
-    shape: new PointEmitter(),
-    renderMode: RenderMode.BillBoard,
-    texture: myParticleTexture,
-    transparent: true,
-    blendMode: Constants.ALPHA_COMBINE,
+    startLife: new IntervalValue(0.8, 1.4),
+    startSpeed: new IntervalValue(1, 2.5),
+    startSize: new IntervalValue(0.5, 1),
+    emissionOverTime: new ConstantValue(60),
+    shape: new ConeEmitter({radius: 0.3, angle: 0.15}),
+    texture: new Texture('textures/glow.png', scene),
 });
-batchRenderer.addSystem(system);
+fire.addBehavior(
+    new ColorOverLife(
+        new Gradient(
+            [
+                [new Color3(1, 0.9, 0.4), 0],
+                [new Color3(1, 0.45, 0.1), 0.5],
+                [new Color3(0.6, 0.1, 0.05), 1],
+            ],
+            // Alpha: fade in, then out.
+            [
+                [0, 0],
+                [1, 0.15],
+                [0, 1],
+            ]
+        )
+    )
+);
+// A cone emits along its local Z: turn it upwards.
+fire.emitter.rotation.x = -Math.PI / 2;
+batchRenderer.addSystem(fire);
 
-// Advance the simulation every frame:
+// Advance the simulation every frame, in seconds:
 scene.onBeforeRenderObservable.add(() => {
     batchRenderer.update(scene.getEngine().getDeltaTime() / 1000);
 });
 ```
+
+The texture is a white picture with its shape in the alpha channel:
+[`glow.png`](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/examples/public/textures/base/glow.png)
+and [others](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples/public/textures/base)
+come with the examples. Blending is additive by default, which suits fire, sparks and magic; smoke
+and dust take `blendMode: Constants.ALPHA_COMBINE` (`Constants` of `@babylonjs/core/Engines/constants`).
+
+An effect made in the [editor](#author--load-effects) or exported from Unity loads from a file
+instead of being written in code.
+
+## Recipes
+
+The classes are imported from `babylon.quarks`, and `batchRenderer` is the scene's one renderer,
+as in the [quick start](#quick-start).
+
+### A hit, many times over
+
+`EffectPool` keeps copies of a one-shot effect. A copy goes back by itself once its last particle is
+gone, so playing one allocates nothing. `warmUp` compiles the shaders before the first hit needs them.
+
+```ts
+const hit = await new QuarksLoader(scene).load('effects/hit.json');
+const hits = new EffectPool(hit, {renderer: batchRenderer, prewarm: 8});
+await QuarksUtil.warmUp(hit, batchRenderer);
+
+// on every hit:
+hits.acquire({position: target.position});
+```
+
+### One effect in many places
+
+`SharedEffect` plays an effect any number of times on the systems of one copy, so fire on a hundred
+tiles steps and draws as many systems as fire on one.
+
+```ts
+const fire = await new QuarksLoader(scene).load('effects/fire.json');
+QuarksUtil.addToBatchRenderer(fire, batchRenderer);
+const fires = new SharedEffect(fire);
+
+const burning = tiles.map((tile) => fires.play({position: tile.position}));
+burning[0].root.position.y += 1; // each play has a node of its own to move, turn and scale
+burning[0].stop(); // and ends on its own
+```
+
+What is set on a system, such as its `tint`, holds for all the plays. Copies that differ in it, or
+that have to be sorted by distance one by one, take an `EffectPool`.
+
+### A trail behind a moving object
+
+In the Trail render mode each particle draws a ribbon through where it has been. One particle that
+never dies and stays on the emitter draws the trail of whatever the emitter is parented to:
+
+```ts
+const trail = new ParticleSystem({
+    scene,
+    looping: false,
+    startLife: new ConstantValue(1e6),
+    startSize: new ConstantValue(0.3), // the ribbon's width
+    startColor: new ConstantColor(new Color4(0.3, 0.7, 1, 1)),
+    emissionOverTime: new ConstantValue(0),
+    emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0.01, probability: 1}],
+    shape: new PointEmitter(),
+    renderMode: RenderMode.Trail,
+    rendererEmitterSettings: {
+        startLength: new ConstantValue(60), // how far back it reaches, in steps of 1/60 s
+        followLocalOrigin: true, // the particle stays on the emitter
+        recordWorldSpace: true, // and the ribbon where the emitter was
+    },
+});
+trail.addBehavior(new WidthOverLength(new PiecewiseBezier([[new Bezier(1, 1, 0.5, 0), 0]])));
+trail.emitter.parent = ball;
+batchRenderer.addSystem(trail);
+
+// when the ball is put somewhere else at once:
+trail.clearTrails();
+```
+
+### Many systems, few draw calls
+
+Systems are drawn in one call while they share the material: the same `Texture` object (the loader
+hands the same one to every effect that names the same image), blend mode, render mode, sprite sheet
+layout and the other renderer settings. Transparent systems are also drawn from the farthest to the
+nearest, as in Unity, so a system of another material between two of one material splits their call.
+Where many copies of a layered effect stand behind one another the layers alternate, and that is what
+costs: 250 torches of four layers took 857 calls and 17 ms of JavaScript a frame on a desktop.
+
+- **A `renderOrder` for each layer** (glow 0, smoke 1, flames 2, sparks 3) draws all the glows, then
+  all the smoke, whatever their distances. The same torches then took 4 calls and 8 ms. The smoke of a
+  near torch no longer covers the flames of a far one, which additive layers do not show at all.
+- **`SharedEffect`** does the same and has four systems to step instead of a thousand.
+- **One sprite sheet for several layers** of one blend mode puts them in one call, each on cells of its
+  own (`uTileCount`, `vTileCount`, `startTileIndex`).
+- **`cullingMode: 'pause'`** stops the systems no camera sees; `'pauseAndCatchUp'` also makes up for
+  the time they missed.
+- **Leave small systems on the CPU.** One simulated on the GPU is always a call of its own;
+  `simulationTarget: 'auto'` moves only the large ones there.
+
+### Water and glass
+
+Babylon draws a transparent mesh of the scene after the particles, and so over them, those in front
+of it too. Give the mesh the particles' `renderOrder` for its alpha index, and it is sorted by
+distance together with them:
+
+```ts
+water.alphaIndex = 0; // the renderOrder of a system that sets none
+```
+
+Two systems of one material on either side of the glass still go in one call, on one side of it; a
+small `sortingFudge` (0.001) on one of them parts them. `water.alphaIndex = -1` draws the mesh before
+every particle, for water that nothing is under.
 
 ## Start from a template
 

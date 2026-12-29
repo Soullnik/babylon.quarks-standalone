@@ -659,14 +659,18 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     /**
-     * How far behind other transparent objects the system is sorted, in world units: Unity's
-     * renderer Sorting Fudge. The renderer draws its transparent systems back to front by the
-     * distance from the camera to the centre of each one's bounds, among the scene's transparent
-     * meshes; this is added to that distance, so a positive fudge draws the system before (under)
-     * others nearer than it plus the fudge, and a negative one after (over) them, however near. An
-     * author uses it to keep a glow under the smoke and the smoke over the sparks whichever way the
-     * camera turns. Systems with different fudges draw from different batches. See
-     * {@link quarksTransparentSortCompare}. Default 0: by distance alone.
+     * How much farther away than it is the system is sorted, in world units: Unity's renderer
+     * Sorting Fudge. The renderer draws its transparent systems back to front by the distance from
+     * the camera to the centre of each one's bounds, and this is added to that distance: a positive
+     * fudge draws the system earlier, under those up to that much farther away, and a negative one
+     * later, over those up to that much nearer. An author uses it to keep a glow under the smoke and
+     * the smoke over the sparks whichever way the camera turns. Systems with different fudges draw
+     * from different batches. Default 0: by distance alone.
+     *
+     * It decides among systems of one {@link renderOrder}, and among transparent meshes of the scene
+     * only where their `alphaIndex` equals it: by default Babylon draws those after every system,
+     * see {@link renderOrder}. For a transparent compare of your own, see
+     * {@link quarksTransparentSortCompare}.
      */
     get sortingFudge(): number {
         return this.rendererSettings.sortingFudge ?? 0;
@@ -1230,6 +1234,14 @@ export class ParticleSystem implements IParticleSystem {
      * The batch mesh's `alphaIndex`: among the transparent meshes of one rendering group, lower
      * draws first, whatever the distance (Unity's Order in Layer). Default 0. Systems that differ
      * are batched apart.
+     *
+     * An order for each layer of an effect also saves draw calls where many copies of it play: the
+     * smoke of them all is drawn in one call and then all their flames, where by distance alone the
+     * layers of near and far copies alternate, a call for each stretch.
+     *
+     * A transparent mesh of the scene, such as water or glass, has the highest `alphaIndex` there is
+     * until it is given one, so it is drawn after the particles and over them, those in front of it
+     * too. Give it the systems' order (`water.alphaIndex = 0`) and the two sort by distance.
      */
     get renderOrder(): number {
         return this.rendererSettings.renderOrder;

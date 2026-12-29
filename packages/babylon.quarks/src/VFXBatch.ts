@@ -118,9 +118,9 @@ export abstract class VFXBatch {
      * mesh the batch creates, since the buffers rebuild it.
      *
      * `alphaIndex` from the system's render order puts the batch where the
-     * author said among the scene's transparent meshes, and the rendering
-     * group and layer mask reach the mesh at all (they used to stop at the
-     * settings).
+     * author said among the renderer's other batches, and among the scene's
+     * transparent meshes that were given an alpha index: Babylon's default is
+     * `Number.MAX_VALUE`, which draws after every batch.
      */
     protected configureMesh(): void {
         this.configureDrawMesh(this.mesh);

@@ -209,6 +209,11 @@ and the package's version moves in lockstep with `quarks.core`.
 - **Trails stay in a scene that froze its active meshes.** With `scene.freezeActiveMeshes()` or the
   Aggressive performance priority, a trail batch was drawn until its ribbons outgrew their first
   buffers, about 30 short trails, and never again.
+- **`renderOrder` and `sortingFudge` are described as they work beside water and glass.** Their
+  documentation said that systems are sorted among the scene's transparent meshes. Babylon draws a
+  mesh without an `alphaIndex` of its own after every system, whatever either says, so particles in
+  front of a pane of glass look as if they were behind it. Set `glass.alphaIndex = 0`, the systems'
+  default order, and they are sorted together; the package README has it among its new recipes.
 - **An application that esbuild splits into lazily loaded parts can import the library.** Where two or
   more such parts use it, the import failed with "Cannot read properties of undefined (reading
   'includes')": esbuild may run the library before a shader of Babylon's that it read as it loaded.

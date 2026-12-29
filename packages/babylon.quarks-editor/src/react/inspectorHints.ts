@@ -111,7 +111,8 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Depth write': 'Writes to the depth buffer — usually off for additive particles.',
     'Depth test': 'Whether particles are occluded by scene geometry.',
     Geometry: 'Mesh vertices used when render mode is Mesh.',
-    'Render order': 'Sort priority within the batch — higher draws on top.',
+    'Render order':
+        'Drawn after, and so over, the systems of a lower order, whatever the distance (Unity’s Order in Layer).',
     'Soft particles': 'Fades particles near intersecting geometry to reduce hard cutouts.',
     'Fade near/far': 'Distance range (near, far) for soft-particle depth fading.',
 
