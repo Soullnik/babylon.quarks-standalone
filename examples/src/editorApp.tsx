@@ -4,13 +4,14 @@ import type {Scene} from '@babylonjs/core/scene';
 import type {GeometryData} from 'babylon.quarks-editor/react';
 import {QuarksEditorWorkspace, QuarksEffectEditor} from 'babylon.quarks-editor/react';
 import {SHARED_ASSETS, createSharedTexture} from './shared/common';
+import {handedOverEffect} from './shared/editorHandoff';
 import {createEngineFromQuery} from './shared/engineFactory';
 import './shared/loaders';
 import {BASE} from './shared/textures';
 
 /**
- * ?effect=session reads a JSON stashed by the demo viewer's "Open in editor" button;
- * ?effectUrl=<url> fetches one, for effects too large for session storage.
+ * The effect the address names: `?effect=<id>`, one an "Open in editor" button handed over, or
+ * `?effectUrl=<url>`, a file to fetch. Without one the page shows the visitor's projects.
  */
 async function resolveInitialEffect(): Promise<unknown> {
     const params = new URLSearchParams(window.location.search);
@@ -22,14 +23,8 @@ async function resolveInitialEffect(): Promise<unknown> {
         }
         return response.json();
     }
-    const param = params.get('effect');
-    if (param === 'session') {
-        const stored = sessionStorage.getItem('quarks-editor-effect');
-        if (stored) {
-            return JSON.parse(stored);
-        }
-    }
-    return undefined;
+    const handedOver = params.get('effect');
+    return handedOver ? handedOverEffect(handedOver) : undefined;
 }
 
 /** glTF `COLOR_0`, `r, g, b` or `r, g, b, a` per vertex, as the `r, g, b, a` mesh particles take. */

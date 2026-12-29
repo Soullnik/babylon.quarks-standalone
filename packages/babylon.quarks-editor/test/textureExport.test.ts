@@ -6,8 +6,17 @@ import {useScene} from './helpers';
 describe('portable texture urls', () => {
     const scene = useScene();
 
-    const textureWith = (url: string, pixels: unknown, width = 1, height = 1) => {
-        const texture = new Texture(null, scene.get());
+    // jsdom has none.
+    (globalThis as {ImageData?: unknown}).ImageData = class {
+        constructor(
+            public data: Uint8ClampedArray,
+            public width: number,
+            public height: number
+        ) {}
+    };
+
+    const textureWith = (url: string, pixels: unknown, width = 1, height = 1, invertY = false) => {
+        const texture = new Texture(null, scene.get(), true, invertY);
         texture.url = url;
         jest.spyOn(texture, 'getSize').mockReturnValue({width, height});
         jest.spyOn(texture, 'readPixels').mockResolvedValue(pixels as never);
@@ -29,13 +38,6 @@ describe('portable texture urls', () => {
         jest.spyOn(document, 'createElement').mockImplementation(
             () => ({getContext: () => ({putImageData}), toDataURL}) as unknown as HTMLCanvasElement
         );
-        (globalThis as {ImageData?: unknown}).ImageData = class {
-            constructor(
-                public data: Uint8ClampedArray,
-                public width: number,
-                public height: number
-            ) {}
-        };
         const texture = textureWith('data:leave.glb#image0', new Uint8Array([1, 2, 3, 4]));
         await ensurePortableTextureUrl(texture);
         expect(texture.url).toBe('data:image/png;base64,BAKED');
@@ -44,6 +46,25 @@ describe('portable texture urls', () => {
         await ensurePortableTextureUrl(texture);
         expect(texture.url).toBe('data:image/png;base64,BAKED');
         expect(toDataURL).toHaveBeenCalledTimes(1);
+        (document.createElement as jest.Mock).mockRestore();
+    });
+
+    it.each([
+        ['uploaded as it is', false, [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]],
+        ['uploaded flipped', true, [3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1]],
+    ])('bakes a texture %s the way up its image was', async (_, invertY, rows) => {
+        const putImageData = jest.fn();
+        jest.spyOn(document, 'createElement').mockImplementation(
+            () =>
+                ({
+                    getContext: () => ({putImageData}),
+                    toDataURL: () => 'data:image/png;base64,BAKED',
+                }) as unknown as HTMLCanvasElement
+        );
+        const texture = textureWith('', new Uint8Array([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]), 1, 3, invertY);
+        await ensurePortableTextureUrl(texture);
+        expect(texture.url).toBe('data:image/png;base64,BAKED');
+        expect(Array.from(putImageData.mock.calls[0][0].data)).toEqual(rows);
         (document.createElement as jest.Mock).mockRestore();
     });
 

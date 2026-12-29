@@ -11,7 +11,8 @@ import '@babylonjs/core/Culling/ray';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {BatchedRenderer, BehaviorTypes, EmitterShapes, RenderMode, type ParticleSystem} from 'babylon.quarks';
 import {demoManifest} from '../demoManifest';
-import {createDemoContext, effectRoots, MAX_FRAME, particleCount} from '../shared/host';
+import {openInEditor} from '../shared/editorHandoff';
+import {createDemoContext, MAX_FRAME, particleCount} from '../shared/host';
 import type {DemoContext, DemoModule, DemoRun} from '../types';
 import {createVortex, type StagePointer} from './vortex';
 
@@ -369,9 +370,15 @@ export async function mountHeroStage(root: HTMLElement): Promise<() => void> {
             return;
         }
         handingOff = true;
-        void openInEditor(current).finally(() => {
-            handingOff = false;
-        });
+        openInEditor(current.ctx, effectName(current.id))
+            .catch((error) => {
+                // Storage full or blocked: open the editor on its own rather than doing nothing.
+                console.warn('Could not hand the effect to the editor:', error);
+                window.location.href = './editor.html';
+            })
+            .finally(() => {
+                handingOff = false;
+            });
     };
     el.editorButton?.addEventListener('click', onEditor);
 
@@ -449,25 +456,4 @@ export async function mountHeroStage(root: HTMLElement): Promise<() => void> {
     }
     el.root.dataset.live = 'true';
     return teardown;
-}
-
-/**
- * Hands the running effect to the editor page, the way the demo viewer does: serialise every
- * effect root under the renderer into session storage and open `editor.html?effect=session`.
- */
-async function openInEditor({id, ctx}: LoadedEffect) {
-    try {
-        const {ensurePortableTextureUrl, serializeEffectForest} = await import('babylon.quarks-editor');
-        for (const system of ctx.systems) {
-            if (system.texture) {
-                await ensurePortableTextureUrl(system.texture);
-            }
-        }
-        sessionStorage.setItem('quarks-editor-effect', serializeEffectForest(effectRoots(ctx), effectName(id)));
-        window.location.href = './editor.html?effect=session';
-    } catch (error) {
-        // Storage full or blocked: open the editor on its own rather than doing nothing.
-        console.warn('Could not hand the effect to the editor:', error);
-        window.location.href = './editor.html';
-    }
 }

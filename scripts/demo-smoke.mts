@@ -5,7 +5,8 @@
  * one that compiles a shader program after the viewer warmed it up (`BatchedRenderer.warmUp`).
  * This is the guard for "a demo stopped rendering" that unit tests on a NullEngine cannot see,
  * and, with `--webgpu`, the one check of the warm-up on WGSL.
- * The first shard also opens the landing page and waits for its live stage to start.
+ * The first shard also opens the landing page and waits for its live stage to start, and presses
+ * "Open in editor" there and in the viewer: the editor's page has to come up with every system.
  *
  * Serve the examples first (`npm run dev -w examples`, or `npm run preview -w examples` after
  * `npm run build:examples`), then `npm run check:demos`.
@@ -31,6 +32,7 @@ import {examplesBase} from './examplesBase.mjs';
 
 interface ViewerHook {
     ready: string | null;
+    systems: unknown[];
     time: number;
     peakParticles: number;
     compiledInPlay: string[];
@@ -40,6 +42,8 @@ declare global {
     interface Window {
         __quarksViewer?: ViewerHook;
         __quarksLanding?: {ready: boolean; stage: string};
+        /** Reading `binding` throws while the editor has no effect. */
+        __quarksEditor?: {binding: {system: unknown; subSystems: unknown[]}};
     }
 }
 
@@ -57,6 +61,8 @@ if (!(shards >= 1 && shard >= 1 && shard <= shards)) {
 }
 /** The least share of the canvas a demo must draw over the clear colour. */
 const MIN_COVERAGE = 0.001;
+/** The demo handed over to the editor: tens of megabytes with its meshes, and ramps drawn in code. */
+const HANDED_OVER = 'BlackHoleDemo';
 
 const demos = demoManifest.filter((_, i) => i % shards === shard - 1);
 
@@ -148,11 +154,34 @@ for (const engine of engines) {
     }
 }
 
+/** Presses `button` and waits for the editor's page to show the effect, `least` or more systems of it. */
+async function openInEditor(page: Page, button: string, least: number): Promise<void> {
+    await page.click(button);
+    await page.waitForURL(/editor\.html\?effect=/, {timeout: 120000});
+    await page.waitForFunction(() => window.__quarksEditor !== undefined, undefined, {timeout: 120000});
+    const opened = await page.evaluate(() => 1 + window.__quarksEditor!.binding.subSystems.length);
+    if (opened < least) throw new Error(`the editor opened ${opened} systems of ${least}`);
+}
+
 // The landing page: its gallery and live stage must come up without errors or warnings.
-let landingPages = 0;
+let otherPages = 0;
 if (shard === 1) {
+    otherPages++;
+    const viewer = await browser.newPage({viewport: {width: 800, height: 600}});
+    const viewerProblems = listen(viewer);
+    try {
+        await viewer.goto(`${base}babylonDemo.html#${HANDED_OVER}`, {waitUntil: 'load', timeout: 60000});
+        await viewer.waitForFunction((key) => window.__quarksViewer?.ready === key, HANDED_OVER, {timeout: 60000});
+        const systems = await viewer.evaluate(() => window.__quarksViewer!.systems.length);
+        await openInEditor(viewer, '#openInEditorBtn', systems);
+    } catch (e) {
+        viewerProblems.push('open in editor: ' + String(e).slice(0, 300));
+    }
+    if (!report(`${HANDED_OVER} opened in the editor`, viewerProblems)) failures++;
+    await viewer.close();
+
     for (const engine of engines) {
-        landingPages++;
+        otherPages++;
         const page = await browser.newPage({viewport: {width: 1280, height: 800}});
         const problems = listen(page);
         try {
@@ -167,6 +196,8 @@ if (shard === 1) {
             if (cards !== demoManifest.length)
                 problems.push(`gallery: ${cards} cards for ${demoManifest.length} demos`);
             await page.waitForTimeout(3000);
+            // Every effect of the stage has several systems; an editor given none starts with one.
+            await openInEditor(page, '[data-stage-editor]', 2);
         } catch (e) {
             problems.push('navigation: ' + String(e).slice(0, 300));
         }
@@ -176,6 +207,6 @@ if (shard === 1) {
 }
 await browser.close();
 console.log(
-    `${demos.length * engines.length + landingPages} pages${shards > 1 ? ` (shard ${shard}/${shards})` : ''}, ${failures} with errors`
+    `${demos.length * engines.length + otherPages} pages${shards > 1 ? ` (shard ${shard}/${shards})` : ''}, ${failures} with errors`
 );
 process.exit(failures === 0 ? 0 : 1);
