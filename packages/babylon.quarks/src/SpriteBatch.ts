@@ -30,11 +30,14 @@ import {drawsAlongVelocity, shaderProgram} from './shaderProgram';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
 import {surfaceReadsCustomData} from './surface/shader';
+import {flipbookOf} from './tileSteps';
 import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
 /** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
-type InstanceSettings = Parameters<typeof alignsBillboards>[0] & Parameters<typeof surfaceReadsCustomData>[0];
+type InstanceSettings = Parameters<typeof alignsBillboards>[0] &
+    Parameters<typeof surfaceReadsCustomData>[0] &
+    Pick<VFXBatchSettings, 'tileSteps'>;
 
 /** Whether each instance turns by a quaternion rather than an angle; see `SpriteBatch.turnsByQuaternion`. */
 function turnsByQuaternion(settings: InstanceSettings): boolean {
@@ -47,7 +50,7 @@ export function instanceLayoutOf(settings: InstanceSettings): readonly InstanceA
         ['offset', 3],
         ['size', 3],
         ['color', 4],
-        ['uvTile', 1],
+        ['uvTile', settings.tileSteps ? 2 : 1],
         ['rotation', turnsByQuaternion(settings) ? 4 : 1],
     ];
     if (drawsAlongVelocity(settings.renderMode)) {
@@ -95,6 +98,7 @@ export class SpriteBatch extends VFXBatch {
     private rotationBuffer!: Float32Array;
     private sizeBuffer!: Float32Array;
     private colorBuffer!: Float32Array;
+    /** Each instance's frame, and after it, where the settings have `tileSteps`, the step to its next cell. */
     private uvTileBuffer!: Float32Array;
     private velocityBuffer?: Float32Array;
     /**
@@ -446,7 +450,7 @@ export class SpriteBatch extends VFXBatch {
         this.offsetBuffer = new Float32Array(this.maxParticles * 3);
         this.colorBuffer = new Float32Array(this.maxParticles * 4);
         this.sizeBuffer = new Float32Array(this.maxParticles * 3);
-        this.uvTileBuffer = new Float32Array(this.maxParticles);
+        this.uvTileBuffer = new Float32Array(this.maxParticles * (this.settings.tileSteps ? 2 : 1));
         this.rotationBuffer = new Float32Array(this.maxParticles * (this.turnsByQuaternion() ? 4 : 1));
         if (drawsAlongVelocity(this.settings.renderMode)) {
             this.velocityBuffer = new Float32Array(this.maxParticles * 4);
@@ -560,6 +564,7 @@ export class SpriteBatch extends VFXBatch {
             spares[7] = this.spareFor(7, this.customDataBuffer!);
         }
         const rotationStride = turnsByQuaternion ? 4 : 1;
+        const tileStride = this.settings.tileSteps ? 2 : 1;
         const starts = this.systemStarts;
         for (let s = 0; s < systems.length; s++) {
             const first = starts[s];
@@ -584,7 +589,7 @@ export class SpriteBatch extends VFXBatch {
                 gather(this.offsetBuffer, spares[0], order, n, 3, first);
                 gather(this.sizeBuffer, spares[1], order, n, 3, first);
                 gather(this.colorBuffer, spares[2], order, n, 4, first);
-                gather(this.uvTileBuffer, spares[3], order, n, 1, first);
+                gather(this.uvTileBuffer, spares[3], order, n, tileStride, first);
                 gather(this.rotationBuffer, spares[4], order, n, rotationStride, first);
                 if (sortsVelocity) {
                     gather(this.velocityBuffer!, spares[5], order, n, 4, first);
@@ -599,7 +604,13 @@ export class SpriteBatch extends VFXBatch {
                 copyRange(spares[0], first * 3, this.offsetBuffer, first * 3, (first + n) * 3);
                 copyRange(spares[1], first * 3, this.sizeBuffer, first * 3, (first + n) * 3);
                 copyRange(spares[2], first * 4, this.colorBuffer, first * 4, (first + n) * 4);
-                copyRange(spares[3], first, this.uvTileBuffer, first, first + n);
+                copyRange(
+                    spares[3],
+                    first * tileStride,
+                    this.uvTileBuffer,
+                    first * tileStride,
+                    (first + n) * tileStride
+                );
                 copyRange(
                     spares[4],
                     first * rotationStride,
@@ -1136,7 +1147,6 @@ export class SpriteBatch extends VFXBatch {
             // carry their own parent transform still need to be visited one by one.
             if (sharedTransform && !isMeshRender) {
                 const columns = store!;
-                copyPrefix(this.uvTileBuffer, firstIndex, columns.uvTile, particleNum);
                 const rotations = this.rotationBuffer;
                 if (alignsQuads) {
                     SpriteBatch.writeQuadTurns(
@@ -1174,12 +1184,10 @@ export class SpriteBatch extends VFXBatch {
             } else if (sharedTransform && store!.rotationQuaternion.length > 0) {
                 // Meshes rotate by quaternion, kept in the store too: turn them in
                 // bulk, by the emitter's rotation when they turn with it.
-                const columns = store!;
-                copyPrefix(this.uvTileBuffer, firstIndex, columns.uvTile, particleNum);
                 SpriteBatch.writeQuaternions(
                     this.rotationBuffer,
                     firstIndex * 4,
-                    columns,
+                    store!,
                     particleNum,
                     stepFraction,
                     turnsWithEmitter ? rotation : null,
@@ -1289,8 +1297,6 @@ export class SpriteBatch extends VFXBatch {
                         this.colorBuffer[ci + 3] = color.w;
                     }
 
-                    this.uvTileBuffer[index] = particle.uvTile;
-
                     if (isStretchedRender && this.velocityBuffer) {
                         // The streak points along the velocity and is as long as it,
                         // so a velocity frozen between steps makes the sprite's
@@ -1332,6 +1338,7 @@ export class SpriteBatch extends VFXBatch {
                 }
             }
 
+            this.writeTiles(system, firstIndex, particleNum);
             if (isMeshRender) {
                 this.writeMeshStretch(
                     firstIndex,
@@ -1544,6 +1551,28 @@ export class SpriteBatch extends VFXBatch {
         }
         for (let i = first; i < end; i++) {
             sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)));
+        }
+    }
+
+    /**
+     * Writes the frames of a system's `count` particles, each with the step from its cell to the one
+     * it fades into where the batch has them; see {@link VFXBatchSettings.tileSteps}.
+     */
+    private writeTiles(system: IParticleSystem, first: number, count: number): void {
+        const tiles = this.uvTileBuffer;
+        const {particles, store} = system;
+        if (this.settings.tileSteps) {
+            for (let i = 0, o = first * 2; i < count; i++, o += 2) {
+                tiles[o] = (particles[i] as SpriteParticle).uvTile;
+                tiles[o + 1] = 1;
+            }
+            flipbookOf(system)?._writeTileSteps(tiles, first * 2, particles, count, system);
+        } else if (store !== undefined) {
+            copyPrefix(tiles, first, store.uvTile, count);
+        } else {
+            for (let i = 0; i < count; i++) {
+                tiles[first + i] = (particles[i] as SpriteParticle).uvTile;
+            }
         }
     }
 

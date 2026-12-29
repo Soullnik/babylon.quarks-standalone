@@ -81,6 +81,13 @@ export interface VFXBatchSettings extends SurfaceLayerSettings {
     vTileCount: number;
     /** See {@link ParticleSystem.blendTiles}; read with a sheet, and not by trails. */
     blendTiles: boolean;
+    /**
+     * With {@link blendTiles}: each particle says into which cell its frame fades, as its flipbook
+     * plays a row or a part of the sheet and comes back to the first frame of that. The system
+     * works it out; see `stepsTiles`.
+     * @internal
+     */
+    tileSteps?: boolean;
     /** See {@link ParticleSystem.softParticles}. */
     softParticles: boolean;
     /** See {@link ParticleSystem.premultipliedMap}. Unset is false. */
@@ -672,7 +679,7 @@ export class BatchedRenderer extends TransformNode {
                 // One in no renderer yet is warmed up for where it will run in this one.
                 system._simulation.warmsUp(this);
             }
-            if (system.neededToUpdateRender) {
+            if (system._renderSettingsChanged()) {
                 // The next update takes them up; kernels that write other instances have to compile too.
                 system._simulation.renderSettingsChanged();
             }

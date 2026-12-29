@@ -10,7 +10,6 @@ attribute vec3 offset;
 attribute vec4 color;
 attribute vec3 size;
 attribute vec4 rotation;
-attribute float uvTile;
 // The stretch, by columns: the emitter's scale, applied after the particle's turn.
 attribute vec3 stretchX;
 attribute vec3 stretchY;

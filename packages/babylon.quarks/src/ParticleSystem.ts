@@ -112,6 +112,7 @@ import {
 } from './system/serialization';
 import {settingsForClone} from './system/settingsSchema';
 import {SIMULATION_STEP, SimulationClock} from './system/SimulationClock';
+import {stepsTiles} from './tileSteps';
 import {
     MeshLighting,
     MeshRim,
@@ -589,9 +590,10 @@ export class ParticleSystem implements IParticleSystem {
 
     /**
      * Cross-fade between a flipbook's cells instead of cutting from one to the next (Unity's
-     * Flip-Book Blending); the last cell fades into the first, unless the `FrameOverLife` that plays
-     * the sheet holds it with `clampBlending`. Default false. Needs a sheet (`uTileCount` or
-     * `vTileCount` above 1); trails cut their cell on the CPU and do not blend.
+     * Flip-Book Blending). The last cell fades into the first, and where `FrameOverLife` plays a row
+     * or a part of the sheet, the last frame of that fades into its first; with `clampBlending` it
+     * stays instead. Default false. Needs a sheet (`uTileCount` or `vTileCount` above 1); trails cut
+     * their cell on the CPU and do not blend.
      */
     get blendTiles(): boolean {
         return this.rendererSettings.blendTiles;
@@ -2405,11 +2407,17 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Has the simulation and the renderer take up render settings changed since they last did. @internal */
     _applyRenderSettings(): void {
-        if (this.neededToUpdateRender) {
+        if (this._renderSettingsChanged()) {
             this._simulation.renderSettingsChanged();
             this._renderer?.updateSystem(this);
             this.neededToUpdateRender = false;
         }
+    }
+
+    /** Whether render settings have changed since, and so the one that goes by the flipbook. @internal */
+    _renderSettingsChanged(): boolean {
+        this.syncTileSteps();
+        return this.neededToUpdateRender;
     }
 
     private advanceShape(emission: PlayEmission, delta: number): void {
@@ -3095,7 +3103,18 @@ export class ParticleSystem implements IParticleSystem {
      * to a matching batch; after changing a field here directly, set {@link neededToUpdateRender}.
      */
     getRendererSettings(): VFXBatchSettings {
+        this.syncTileSteps();
         return this.rendererSettings;
+    }
+
+    /** Sets `tileSteps` of the render settings by the flipbook as it is now. */
+    private syncTileSteps(): void {
+        const settings = this.rendererSettings;
+        const steps = stepsTiles(this);
+        if (steps !== (settings.tileSteps === true)) {
+            settings.tileSteps = steps;
+            this.neededToUpdateRender = true;
+        }
     }
 
     /**

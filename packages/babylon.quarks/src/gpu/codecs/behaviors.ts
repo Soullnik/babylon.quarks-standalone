@@ -831,6 +831,7 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     const ROWS = 64;
     const RANDOM_ROW = 128;
     const CLAMPS = 256;
+    const STEPS = 512;
     const used = structure(
         program,
         () =>
@@ -842,7 +843,8 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             (behavior.cycles !== 1 && behavior.cycles > 0 ? CYCLES : 0) |
             (behavior.rowLength > 0 ? ROWS : 0) |
             (behavior.randomRow ? RANDOM_ROW : 0) |
-            (behavior.clampBlending ? CLAMPS : 0)
+            (behavior.clampBlending ? CLAMPS : 0) |
+            (system.rendererSettings.tileSteps ? STEPS : 0)
     );
     const number = (read: () => number) =>
         update.frame('f32', (out, at) => {
@@ -855,7 +857,11 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     if (used & PLAYS) {
         // Frames a step, so that a rate the step divides lands on whole frames.
         const rate = number(() => behavior.fps * SIMULATION_STEP);
-        code.push(`tile = ${frame('t')};\nvar played = min(p.age, life) * ${rate} + ${offset};`);
+        code.push(
+            `tile = ${frame('t')};`,
+            used & STEPS ? 'let start = floor(tile + 0.001);' : '',
+            `var played = min(p.age, life) * ${rate} + ${offset};`
+        );
         if (used & RANDOM && used & COUNTED) {
             code.push(
                 `tile += floor(rand(hashPair(p.seed, bitcast<u32>(i32(floor(played)))), ${update.rollNumber(behavior, 'frame')}) * ${frames});`
@@ -881,10 +887,10 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             // As `FrameOverLife.clampedFrameAt` and `joinsCycles`.
             const played = number(() => behavior._framesPlayed(system));
             const goesRound = used & STARTS && (used & COUNTED || !(used & ROWS));
-            const joins = used & CYCLES && !(used & ROWS) && behavior.frame.type === 'function';
-            const fades = joins || wraps ? number(() => (behavior._fadesRound(system) ? 1 : 0)) : '0.0';
+            const joins = used & CYCLES && behavior._fadesRound(system) && behavior.frame.type === 'function';
             code.push(`let first = ${offset};`, `let last = ${goesRound ? 'floor(first) + ' : ''}${played} - 1.0;`);
             const hold = 'tile = min(max(tile, first), last);';
+            const wrap = `tile -= floor(tile / ${played}) * ${played};`;
             // Compared by `<` alone: WGSL takes `a < b, c > d` between two commas for a template list.
             code.push(
                 joins
@@ -898,8 +904,9 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     let cycle = floor(turns);
     let late = t >= 1.0 || turns - cycle >= 0.5;
     let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles}, leaves && (!comes || late));
-    if (joined && ${fades} > 0.0) {
+    if (joined) {
         tile = min(max(tile, first - 1.0), first + ${played});
+        ${wraps ? '' : wrap}
     } else {
         ${hold}
     }
@@ -907,17 +914,22 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
                     : hold
             );
             if (wraps) {
-                code.push(
-                    `tile -= floor(tile / ${played}) * ${played};`,
-                    `if (${fades} == 0.0) {
-    tile = min(tile, ${played} - 1.0);
-}`
-                );
+                code.push(wrap);
             }
         } else if (wraps) {
             code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
         }
     }
+    const steps = (row: string) => {
+        const loop = update.frame('vec2f', (out, at) => {
+            const {frames, held} = behavior._tileLoop(system);
+            out[at] = frames;
+            out[at + 1] = held ? 1 : 0;
+        });
+        return `let stepped = stepTile(tile, ${used & PLAYS ? 'start' : '0.0'}, ${loop}, ${row});
+tile = stepped.x;
+tileStep = stepped.y;`;
+    };
     if (used & ROWS) {
         const length = number(() => behavior.rowLength);
         const rows = number(() => behavior.rowCount);
@@ -925,9 +937,16 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
             used & RANDOM_ROW
                 ? `min(floor(${update.keptRoll(behavior, 'row')} * ${rows}), ${rows} - 1.0)`
                 : number(() => behavior.row);
-        code.push(`tile = ${row} * ${length} + clamp(tile, 0.0, ${length} - 0.001);`);
+        const kept = `clamp(tile, 0.0, ${length} - 0.001)`;
+        code.push(
+            used & STEPS
+                ? `tile = ${kept};\n${steps(length)}\ntile += ${row} * ${length};`
+                : `tile = ${row} * ${length} + ${kept};`
+        );
+    } else if (used & STEPS) {
+        code.push(steps('0.0'));
     }
-    program.tile = code.join('\n');
+    program.tile = code.filter(Boolean).join('\n');
 }
 
 function customData(behavior: CustomData, {program}: CodecContext): void {

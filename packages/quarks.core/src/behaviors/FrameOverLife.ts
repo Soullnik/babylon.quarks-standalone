@@ -1,7 +1,15 @@
-import {FunctionValueGenerator, IntervalValue, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
+import {
+    ConstantValue,
+    FunctionValueGenerator,
+    IntervalValue,
+    PiecewiseBezier,
+    RandomBetweenCurves,
+    ValueGenerator,
+    ValueGeneratorFromJSON,
+} from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {IParticleSystem} from '../IParticleSystem';
-import {Particle} from '../Particle';
+import {IParticle, Particle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndAge, stepEndLife} from './stepAge';
 
@@ -31,7 +39,8 @@ export interface FrameOverLifeOptions {
      * frame wraps (or holds, see {@link loop}) at it, counted from `frame`;
      * in life mode the curve plus a {@link startFrame} offset wraps into
      * `[0, frameCount)`, so the curve should start at frame 0, and
-     * {@link clampBlending} holds its last frame. 0, the default, means no segment.
+     * {@link clampBlending} holds its last frame. With `blendTiles` the last frame
+     * fades into the first of the segment. 0, the default, means no segment.
      */
     frameCount?: number;
     /** FPS mode: wrap back to the first frame of the segment (default) or hold its last. */
@@ -50,10 +59,8 @@ export interface FrameOverLifeOptions {
      * {@link startFrame} they go round to the one before it; only in a row without a segment they
      * end with the row.
      *
-     * Between two {@link cycles} the last frame of a whole sheet still fades into the first, as in a
-     * loop. That of a row or of a part of the sheet is held there too, as `blendTiles` fades a frame
-     * into the next cell of the sheet, whichever frames play. In FPS mode `loop: false` holds the
-     * last frame. Default false.
+     * Between two {@link cycles} the last frame still fades into the first, as in a loop. In FPS mode
+     * `loop: false` holds the last frame. Default false.
      */
     clampBlending?: boolean;
     /**
@@ -76,8 +83,9 @@ export interface FrameOverLifeOptions {
      * Play one row of a grid sheet instead of the whole sheet (Unity's Texture Sheet Animation
      * with Animation "Single Row"): the frames in a row, the sheet's columns. `frame`, the
      * cycles, {@link frameCount} and {@link startFrame} then count frames within the row, and the
-     * first frame of the row ({@link row}, or a random one with {@link randomRow}) is added.
-     * 0, the default, plays the whole sheet.
+     * first frame of the row ({@link row}, or a random one with {@link randomRow}) is added. No other
+     * row shows: with `blendTiles` the last frame fades into the first of the row, and frames that
+     * run on past the row stay on its last. 0, the default, plays the whole sheet.
      */
     rowLength?: number;
     /** Rows on the sheet, the rows {@link randomRow} picks from. Default 1. */
@@ -119,6 +127,19 @@ export interface FrameOverLifeJSON extends BehaviorJSON {
     /** Whether each particle plays a random row. */
     randomRow?: boolean;
 }
+
+/** How the frames of a flipbook come round; see {@link FrameOverLife._tileLoop}. @internal */
+export interface TileLoop {
+    /** How many there are from the first on, or Infinity where they run on. */
+    frames: number;
+    /** Whether the last stays instead of fading into the first; true with no last one to do so. */
+    held: boolean;
+    /** How far past the first they get: to a part of the last frame, or only up to it. */
+    reach: number;
+}
+
+/** How far from a whole number a frame still counts as one: sampled curves are off by less. */
+const ROUNDING = 0.001;
 
 /**
  * Sets the particle's texture tile (`uvTile`) over its life.
@@ -162,6 +183,9 @@ export class FrameOverLife implements Behavior {
 
     /** The system the behavior runs in, whose sheet {@link clampBlending} may need the size of. */
     private _system?: IParticleSystem;
+
+    /** What {@link _tileLoop} returns. */
+    private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0};
 
     constructor(frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
         this.frame = frame;
@@ -269,7 +293,7 @@ export class FrameOverLife implements Behavior {
             return frame;
         }
         // Within the row, the frame never runs into the next one.
-        return this.rowOf(particle) * length + Math.min(Math.max(frame, 0), length - 0.001);
+        return this.rowOf(particle) * length + Math.min(Math.max(frame, 0), length - ROUNDING);
     }
 
     /** The row a particle plays: the set one, or its own pick from its salt. */
@@ -331,19 +355,21 @@ export class FrameOverLife implements Behavior {
         // nothing brings them round, and they end with the row.
         const goesRound = this.frameCount > 0 || !(rowLength > 0);
         const last = frames - 1 + (goesRound ? Math.floor(first) : 0);
+        let wraps = this.startFrame !== undefined && this.frameCount > 0;
         if (!(frame >= first && frame <= last)) {
-            frame =
-                fades && this.joinsCycles(particle, cycle, at, first, last, frame > last)
-                    ? Math.min(Math.max(frame, first - 1), first + frames)
-                    : Math.min(Math.max(frame, first), last);
-        }
-        if (this.startFrame !== undefined && this.frameCount > 0) {
-            frame = FrameOverLife.wrap(frame, frames);
-            if (!fades) {
-                frame = Math.min(frame, frames - 1);
+            if (fades && this.joinsCycles(particle, cycle, at, first, last, frame > last)) {
+                frame = Math.min(Math.max(frame, first - 1), first + frames);
+                wraps = true;
+            } else {
+                frame = Math.min(Math.max(frame, first), last);
             }
         }
-        return rowLength > 0 ? this.rowOf(particle) * rowLength + Math.max(frame, 0) : frame;
+        if (wraps) {
+            frame = FrameOverLife.wrap(frame, frames);
+        }
+        return rowLength > 0
+            ? this.rowOf(particle) * rowLength + Math.min(Math.max(frame, 0), rowLength - ROUNDING)
+            : frame;
     }
 
     /**
@@ -388,12 +414,120 @@ export class FrameOverLife implements Behavior {
     }
 
     /**
-     * Whether the last of those frames can fade into the first: the cell after it is that one
-     * only when they go round the whole sheet.
+     * Whether the last of those frames fades into the first where a cycle joins the next. In a row
+     * without a segment, frames counted from a start frame end with the row instead.
      * @internal
      */
     _fadesRound(system = this._system): boolean {
-        return !(this.rowLength > 0) && this._framesPlayed(system) % cellsOf(system) === 0;
+        const endsWithRow = this.rowLength > 0 && !(this.frameCount > 0) && this.startFrame !== undefined;
+        return !endsWithRow && this._framesPlayed(system) < Infinity;
+    }
+
+    /**
+     * Whether a frame of the particles of `system` fades into another cell than the next of the
+     * sheet, so that each has to say into which; see {@link _writeTileSteps}.
+     * @internal
+     */
+    _stepsTiles(system = this._system): boolean {
+        const {frames, reach} = this._tileLoop(system);
+        const row = this.rowLength > 0 ? this.rowLength : Infinity;
+        let start = 0;
+        if (this.fps > 0) {
+            const {_frame: frame} = this;
+            // First frames that differ by particle can be any: between two cells, or late in the row.
+            start = frame instanceof ConstantValue ? frame.value : this.rowLength + 0.5;
+        }
+        const first = Math.floor(start + ROUNDING);
+        if (first + frames > row) {
+            return true;
+        }
+        const goesRound = frames < Infinity && frames % cellsOf(system) !== 0;
+        return goesRound && !(reach + start - first <= frames - 1 + ROUNDING);
+    }
+
+    /**
+     * How the frames of the particles of `system` come round, counted from the first of the sheet or
+     * of the row, at a frame rate from the particle's own first frame. They end with the row whatever
+     * their number, and there the last one stays. The object is reused.
+     * @internal
+     */
+    _tileLoop(system = this._system): TileLoop {
+        const {tileLoop: loop, startFrame} = this;
+        const segment = this.frameCount > 0 ? Math.ceil(this.frameCount) : Infinity;
+        const wraps = startFrame !== undefined && segment < Infinity;
+        loop.frames = segment;
+        loop.held = false;
+        if (this.fps > 0) {
+            loop.held = this.random || !this.loop;
+            loop.reach = loop.held ? segment - 1 : segment;
+        } else if (this.clampBlending) {
+            const frames = this._framesPlayed(system);
+            const joins = this.cycles > 1 && this._frame.type === 'function';
+            loop.frames = frames;
+            loop.reach = (wraps || joins) && this._fadesRound(system) ? frames : frames - 1;
+        } else {
+            const row = this.rowLength > 0 ? this.rowLength : Infinity;
+            const reach = wraps ? segment : peakOf(this._frame) + (startFrame !== undefined ? peakOf(startFrame) : 0);
+            loop.reach = reach;
+            if (reach > row + ROUNDING) {
+                loop.frames = Infinity;
+            } else if (!(segment < row) || reach > segment + ROUNDING) {
+                // Nothing but the row keeps a curve that leaves the segment.
+                loop.frames = row;
+            }
+        }
+        loop.held ||= loop.frames === Infinity;
+        return loop;
+    }
+
+    /**
+     * Writes after each frame the step from its cell to the one it fades into, as VFX Graph's
+     * `texIndexBlend`: 1 to the next, from the last frame of a row or of a part of the sheet back to
+     * the first, and 0 where that one stays. The frames are those of the first `count` of
+     * `particles`, every other number of `tiles` from `at` on.
+     * @internal
+     */
+    _writeTileSteps(
+        tiles: Float32Array,
+        at: number,
+        particles: ArrayLike<IParticle>,
+        count: number,
+        system = this._system
+    ): void {
+        const {frames, held} = this._tileLoop(system);
+        const {rowLength} = this;
+        const atRate = this.fps > 0;
+        for (let i = 0, o = at; i < count; i++, o += 2) {
+            let first = 0;
+            if (atRate) {
+                const particle = particles[i] as Particle;
+                const start = this.sampleFrame(particle, Math.min(particle.age / particle.life, 1));
+                first = Math.floor(start + ROUNDING);
+            }
+            let end = first + frames;
+            let stays = held;
+            let frame = tiles[o];
+            let row = 0;
+            if (rowLength > 0) {
+                // Counted from the first of its row.
+                row = Math.floor(frame / rowLength) * rowLength;
+                frame -= row;
+                first = Math.max(first, 0);
+                if (end > rowLength) {
+                    end = rowLength;
+                    stays = true;
+                }
+            }
+            let cell = Math.floor(frame);
+            if (!stays && (cell === end || cell === first - 1)) {
+                // One past them or before, by a first frame between two cells, a curve or rounding.
+                // Brought up to the last, it must not round to the one past that.
+                frame = cell === end ? frame - end + first : Math.min(frame - first + end, end - ROUNDING);
+                tiles[o] = row + frame;
+                cell = Math.floor(frame);
+            }
+            tiles[o + 1] = cell !== end - 1 ? 1 : stays ? 0 : first - cell;
+        }
     }
 
     /** The start frame offset, fraction kept, as Unity adds its Start Frame. */
@@ -482,6 +616,21 @@ export class FrameOverLife implements Behavior {
         });
     }
     reset(): void {}
+}
+
+/** The most `generator` gives over a life, whatever it rolls; NaN for one of a kind that does not tell. */
+function peakOf(generator: FunctionValueGenerator | ValueGenerator): number {
+    if (generator instanceof PiecewiseBezier) {
+        generator.refreshTable();
+        return generator._peak;
+    }
+    if (generator instanceof RandomBetweenCurves) {
+        return Math.max(peakOf(generator.curve1), peakOf(generator.curve2));
+    }
+    if (generator instanceof IntervalValue) {
+        return Math.max(generator.a, generator.b);
+    }
+    return generator instanceof ConstantValue ? generator.value : NaN;
 }
 
 /** The cells of the flipbook sheet of `system`; no end to them when it does not say. */

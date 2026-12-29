@@ -13,8 +13,10 @@ import {
     ConstantColor,
     EmitterMode,
     EulerGenerator,
+    FrameOverLife,
     Gradient,
     IntervalValue,
+    type IParticleSystem,
     Noise,
     OrbitOverLife,
     PointEmitter,
@@ -503,6 +505,49 @@ describe('the WGSL library', () => {
         expect(noise).not.toContain('rand');
         // Reading it throws for a function called before it is there.
         expect(() => library('noise4( noise2( rotate(')).not.toThrow();
+    });
+
+    it('gives a frame the step to the one it fades into as the CPU does', () => {
+        const module = library('stepTile(');
+        const sheet = {uTileCount: 4, vTileCount: 4} as IParticleSystem;
+        const particles = [new SpriteParticle()];
+        const given = new Set<string>();
+        for (const rowLength of [0, 4]) {
+            for (const frameCount of [0, 1, 3, 4, 20]) {
+                for (const loop of [true, false]) {
+                    for (const first of [-1.5, 0, 0.5, 2, 2.9995, 14]) {
+                        const options = {rowLength, rowCount: 4, row: 2, fps: 10, frameCount, loop};
+                        const behavior = new FrameOverLife(constant(first), options);
+                        const {frames, held} = behavior._tileLoop(sheet);
+                        const row = rowLength * options.row;
+                        const start = Math.floor(first + 0.001);
+                        // Two frames about the first and about the end, by quarters.
+                        for (let i = 0; i < 32; i++) {
+                            const frame = start + (i < 16 ? 0 : Math.min(frames, 20)) + ((i % 16) - 8) / 4;
+                            if (rowLength > 0 && (frame < 0 || frame >= rowLength)) {
+                                continue;
+                            }
+                            const tiles = Float32Array.of(row + frame, 1);
+                            behavior._writeTileSteps(tiles, 0, particles, 1, sheet);
+                            // Infinity goes up as the largest number.
+                            const loops = [Math.min(frames, 3.4e38), held ? 1 : 0];
+                            const [tile, step] = module.call('stepTile', frame, start, loops, rowLength);
+                            expectNear([row + tile, step], [...tiles], 1e-6);
+                            given.add([frame === tile, Math.sign(step - 0.5), step === 0].join());
+                        }
+                    }
+                }
+            }
+        }
+        // Left as it is or brought in, on to the next, back to an earlier one or to none.
+        expect([...given].sort()).toEqual([
+            'false,-1,false',
+            'false,-1,true',
+            'false,1,false',
+            'true,-1,false',
+            'true,-1,true',
+            'true,1,false',
+        ]);
     });
 
     it('reads a curve and a gradient as the CPU does', () => {

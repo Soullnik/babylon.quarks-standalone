@@ -84,6 +84,8 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
     const layers = normalizeSurfaceLayers(settings);
     const uTileCount = validTileCount(settings.uTileCount);
     const vTileCount = validTileCount(settings.vTileCount);
+    // A trail cuts its cell on the CPU; a 1×1 sheet has no second cell to blend into.
+    const blendTiles = !isTrail && settings.blendTiles && tilesSheet({uTileCount, vTileCount});
     const stored: StoredBatchSettings = {
         renderMode,
         // A trail draws its own strip and reads none of the instanced geometry.
@@ -99,8 +101,8 @@ export function storedBatchSettings(settings: VFXBatchSettings): StoredBatchSett
         renderOrder: settings.renderOrder,
         uTileCount,
         vTileCount,
-        // A trail cuts its cell on the CPU; a 1×1 sheet has no second cell to blend into.
-        blendTiles: !isTrail && settings.blendTiles && tilesSheet({uTileCount, vTileCount}),
+        blendTiles,
+        tileSteps: blendTiles && settings.tileSteps === true,
         softParticles,
         premultipliedMap: settings.premultipliedMap === true && settings.texture !== null,
         particleColor: settings.particleColor !== false,
@@ -168,6 +170,7 @@ export function shaderKeyEqual(a: StoredBatchSettings, b: StoredBatchSettings): 
         a.uTileCount === b.uTileCount &&
         a.vTileCount === b.vTileCount &&
         a.blendTiles === b.blendTiles &&
+        a.tileSteps === b.tileSteps &&
         a.softParticles === b.softParticles &&
         a.premultipliedMap === b.premultipliedMap &&
         a.particleColor === b.particleColor &&

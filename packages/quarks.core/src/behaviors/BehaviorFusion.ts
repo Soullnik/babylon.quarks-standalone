@@ -369,9 +369,9 @@ function frameOverLifeFragment(k: number): Fragment {
             const salt${k}_slot = b${k}.salt.indexCount;
             const salt${k}_col = salt${k}_slot >= 0 && salt${k}_slot < ms;
             const held${k} = b${k}.clampBlending;
-            const frames${k} = held${k} ? b${k}._framesPlayed() : 0, fades${k} = held${k} && b${k}._fadesRound();
+            const frames${k} = held${k} ? b${k}._framesPlayed() : 0;
             const goesRound${k} = n${k} > 0 || length${k} === 0;
-            const joins${k} = fades${k} && cycles${k} > 1 && g${k}.type === 'function';`,
+            const joins${k} = held${k} && b${k}._fadesRound() && cycles${k} > 1 && g${k}.type === 'function';`,
         body: `{
             const cycle = cycles${k} === 1 ? 0 : Math.floor(t * cycles${k});
             const at = cycles${k} === 1 || t >= 1 ? t : t * cycles${k} - cycle;
@@ -394,6 +394,7 @@ function frameOverLifeFragment(k: number): Fragment {
                     f += played;
                 } else if (held${k}) {
                     const last = frames${k} - 1 + (goesRound${k} ? Math.floor(first) : 0);
+                    let wraps = starts${k} && n${k} > 0;
                     f += first;
                     if (!(f >= first && f <= last)) {
                         let joined = false;
@@ -408,11 +409,9 @@ function frameOverLifeFragment(k: number): Fragment {
                         f = joined
                             ? Math.min(Math.max(f, first - 1), first + frames${k})
                             : Math.min(Math.max(f, first), last);
+                        if (joined) wraps = true;
                     }
-                    if (starts${k} && n${k} > 0) {
-                        f = ((f % frames${k}) + frames${k}) % frames${k};
-                        if (!fades${k}) f = Math.min(f, frames${k} - 1);
-                    }
+                    if (wraps) f = ((f % frames${k}) + frames${k}) % frames${k};
                 } else if (starts${k}) {
                     f += first;
                     if (n${k} > 0) f = ((f % n${k}) + n${k}) % n${k};

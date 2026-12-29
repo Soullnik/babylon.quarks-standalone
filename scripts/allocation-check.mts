@@ -118,6 +118,8 @@ interface Case {
     sortMode?: SortMode;
     /** Binds a layer number and the map's offset to custom data, so the batch draws the streams. */
     bound?: boolean;
+    /** Crossfades the cells of the sheet. */
+    blended?: boolean;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -229,6 +231,19 @@ const flipbookCases = (
     () => new FrameOverLife(new PiecewiseBezier([[new Bezier(20, 13, 7, 0), 0]]), options),
 ]);
 
+/** Flipbooks that come round within the sheet: crossfaded, the batch works out each instance's next cell. */
+const crossfadedCases = (
+    [
+        ['row', {rowLength: 4, rowCount: 4, randomRow: true, cycles: 2}],
+        ['frame rate', {fps: 12, frameCount: 5, startFrame: new IntervalValue(0, 5)}],
+    ] as Array<[string, FrameOverLifeOptions]>
+).map(([name, options]) => ({
+    name: `FrameOverLife, crossfaded ${name}`,
+    renderMode: RenderMode.BillBoard,
+    behaviors: () => [new FrameOverLife(new PiecewiseBezier([[new Bezier(9, 6, 3, 0), 0]]), options)],
+    blended: true,
+}));
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -281,6 +296,7 @@ function cases(): Case[] {
                 behaviors: () => [behavior()],
             })
         ),
+        ...crossfadedCases,
     ];
 }
 
@@ -316,6 +332,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
         ...(testCase.bound ? {erosion: {bind: {level: 'custom1.x'}}, mapUV: {bind: {offset: 'custom2.xy'}}} : {}),
         uTileCount: 4,
         vTileCount: 4,
+        blendTiles: testCase.blended,
     });
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);

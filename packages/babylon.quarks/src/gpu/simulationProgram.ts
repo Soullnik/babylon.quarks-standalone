@@ -595,7 +595,11 @@ function instanceCode(
         code.push(`var custom1 = vec4f(0.0);\nvar custom2 = vec4f(0.0);\n${builder.custom1}\n${builder.custom2}`);
     }
     // The frame of a flipbook is the last step's: it does not run between steps.
-    code.push('var tile = p.tile;', builder.tile && `{\nt = min(p.age, life) / life;\n${builder.tile}\n}`);
+    const stepsTiles = layout.some(([kind, size]) => kind === 'uvTile' && size === 2);
+    code.push(
+        `var tile = p.tile;${stepsTiles ? '\nvar tileStep = 1.0;' : ''}`,
+        builder.tile && `{\nt = min(p.age, life) / life;\n${builder.tile}\n}`
+    );
 
     if (!worldSpace) {
         const matrix = update.frame('mat4x3f', (out, at) => {
@@ -732,6 +736,9 @@ size.x *= ${mirror};`);
         } else if (kind === 'customData') {
             write('custom1', 4);
             write('custom2', 4);
+        } else if (kind === 'uvTile' && stepsTiles) {
+            write('tile', 1);
+            write('tileStep', 1);
         } else {
             write(VALUES[kind], size);
         }

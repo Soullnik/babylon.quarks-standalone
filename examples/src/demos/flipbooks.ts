@@ -22,7 +22,7 @@ import {showTopics, type Topic} from '../shared/topics';
 import type {DemoContext} from '../types';
 
 const FLOOR = -2.6;
-/** The height of the captions over the sheets that play, which stay low. */
+/** The height of the captions: over the sheets that play, which stay low, and clear of the topic tabs. */
 const CAPTION = 2.3;
 
 /** Frames 0 to the last of an `n`-frame sheet over the particle's life. */
@@ -44,7 +44,8 @@ function overLife(n: number) {
  *   plays one glyph (`rowLength`, `row`); a random row gives each particle its own
  *   (`randomRow`); and a random frame every tick flickers among them all (`random`).
  * - Frame blending: smoke played slowly (`fps: 3`), frame after frame, and with each frame crossfaded into
- *   the next (`blendTiles`).
+ *   the next (`blendTiles`); and one row of the glyphs in a loop, whose last frame fades into the first of
+ *   that row.
  * - The last frame: a puff played once over its life, its frames crossfaded. The last one fades into
  *   the first, as in a loop, so the puff is back for a moment as it dies; held (`clampBlending`), it
  *   is gone.
@@ -200,10 +201,10 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     transparent: true,
                     blendMode: Constants.ALPHA_ADD,
                 });
-                ps.emitter.position.set(x, 0.1, 0);
+                ps.emitter.position.set(x, -0.4, 0);
                 ps.addBehavior(kind.frames());
                 ps.addBehavior(new ColorOverLife(fade(0.15, 0.75)));
-                addCaption(scene, group, x, kind.title, kind.code);
+                addCaption(scene, group, x, kind.title, kind.code, CAPTION);
             });
         },
     });
@@ -212,7 +213,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
         name: 'Frame blending',
         build(group) {
             [false, true].forEach((blend, index) => {
-                const x = index === 0 ? -3.4 : 3.4;
+                const x = index === 0 ? -4.8 : 0;
                 // One puff at a time, its 16 frames played slowly, three a second, once over its
                 // life. Between two frames the frame runs on (2.5 halfway from 2 to 3), and
                 // blending crossfades by that part.
@@ -239,9 +240,33 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     group,
                     x,
                     blend ? 'Crossfaded into the next' : 'Frame after frame',
-                    `blendTiles: ${blend}`
+                    `blendTiles: ${blend}`,
+                    CAPTION
                 );
             });
+
+            // Twice round the row over its life, so that the next glyph goes on where this one ends.
+            const glyph = system(group, {
+                duration: 4,
+                looping: true,
+                startLife: new ConstantValue(4),
+                startSpeed: new ConstantValue(0),
+                startSize: new ConstantValue(2.8),
+                startColor: new ConstantColor(new Color4(0.45, 0.85, 1, 1)),
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                shape: new PointEmitter(),
+                texture: glyphs,
+                ...sheetOf('glyphs'),
+                blendTiles: true,
+                transparent: true,
+                blendMode: Constants.ALPHA_ADD,
+            });
+            glyph.emitter.position.set(4.8, 0, 0);
+            glyph.addBehavior(
+                new FrameOverLife(new ConstantValue(0), {fps: 2, frameCount: 4, rowLength: 4, rowCount: 4, row: 2})
+            );
+            addCaption(scene, group, 4.8, 'A row in a loop', 'blendTiles: true, rowLength: 4, row: 2', CAPTION);
         },
     });
 
@@ -275,7 +300,8 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     group,
                     x,
                     clampBlending ? 'The last frame held' : 'The last frame into the first',
-                    `clampBlending: ${clampBlending}`
+                    `clampBlending: ${clampBlending}`,
+                    CAPTION
                 );
             });
         },

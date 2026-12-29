@@ -17,7 +17,6 @@ attribute rotation: vec4f;
 #else
 attribute rotation: f32;
 #endif
-attribute uvTile: f32;
 
 // Uniforms
 uniform world: mat4x4f;

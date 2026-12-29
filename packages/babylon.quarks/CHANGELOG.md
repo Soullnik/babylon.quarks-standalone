@@ -18,12 +18,9 @@ and the package's version moves in lockstep with `quarks.core`.
   - The last frame is the segment's (`frameCount`), else the row's (`rowLength`), else the sheet's.
     From a `startFrame` the frames go round to the one before it; in a row without a segment they end
     with the row. At a frame rate (`fps`), `loop: false` holds the last frame, as before.
-  - Between two `cycles` of a whole sheet the last frame still fades into the first, as in VFX Graph.
-    In a row or a part of the sheet it is held there too, as tiles blend into the next cell of the
-    sheet, whichever frames play.
-  - The frame itself stops there, so it works in every render mode, on the CPU and on the GPU, and
-    splits no batch. Without `blendTiles` it keeps a curve that goes past the last frame from starting
-    the sheet over.
+  - Between two `cycles` the last frame still fades into the first, as in VFX Graph.
+  - The frame itself stops there, so it works in every render mode, on the CPU and on the GPU. Without
+    `blendTiles` it keeps a curve that goes past the last frame from starting the sheet over.
   - Off by default; saved only when on (`clampBlending: true`), cloned and loaded, with a checkbox in
     the editor's Texture Sheet Animation module. Effect files stay format 5: the schema leaves the
     fields of a behavior open, and a release that does not know this one plays the sheet without the
@@ -35,6 +32,20 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Fixed
 
+- **A row or a part of a sheet that plays in a loop fades its last frame into its own first one.**
+  With `blendTiles` it faded into the next cell of the sheet, which belongs to another row or does not
+  play at all, and then jumped back: on a sheet of 4 by 4, `row: 2` showed the first frame of the last
+  row, and `frameCount: 5` the sixth frame, once a loop. That goes for `rowLength` and `frameCount` of
+  `FrameOverLife`, over life, in `cycles` or from a `startFrame`, and at a frame rate (`fps`).
+  - On screen, the crossfade out of the last frame changes, and no more than that. Where a row or a
+    part ends on its last frame, as with `loop: false` or a curve that runs past the row, that frame
+    now stays whole; what had faded in of the cell after it is gone. A flipbook over the whole sheet
+    and one without `blendTiles` look as before, and `uvTile` counts the frames as it did.
+  - There is nothing to turn on. A system that plays its sheet like that gives the shader the step from
+    each particle's cell to the next one along with its frame, as VFX Graph's `texIndexBlend` does: in
+    every render mode that blends, on the CPU and on the GPU. It shares its batch with others that do,
+    and the rest draw as they did. `warmUp()` compiles its shader with the others.
+  - The Flipbooks demo has a row in a loop under "Frame blending".
 - A flipbook with a `startFrame` allocated memory for every particle in every frame, and one with a
   row, a frame rate or random frames could, depending on what else was playing. All of
   `FrameOverLife` now runs in the pass that a system's behaviors are compiled into, which allocates

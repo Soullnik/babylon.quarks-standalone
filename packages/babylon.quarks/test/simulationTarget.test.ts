@@ -22,6 +22,7 @@ import {
     createSeededRandom,
     CustomData,
     EmitSubParticleSystem,
+    FrameOverLife,
     Gradient,
     InheritVelocity,
     IntervalValue,
@@ -2439,18 +2440,30 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         expect(renderer.batches).toHaveLength(count);
     });
 
-    it.each([
-        ['one it holds', true],
-        ['one it does not hold', false],
-    ])('compiles the kernels of %s for an instance that has other data now', async (_name, held) => {
-        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
-        const ps = onGpu({behaviors: [new CustomData()]});
-        if (held) play(ps);
-        await renderer.warmUp([ps]);
-        frames(held ? 5 : 0);
+    /** Has an instance read custom data. */
+    const readsCustomData = (ps: ParticleSystem) => {
         const ramp = RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, scene);
         ramp.getInternalTexture()!.isReady = true;
         ps.gradientMap = {ramp, bind: {offset: 'custom1.x'}};
+    };
+    /** Has a flipbook of the whole sheet play a part of it, and so its last frame fade into its own first. */
+    const playsPart = (ps: ParticleSystem) => {
+        (ps.behaviors[0] as FrameOverLife).frameCount = 5;
+    };
+    it.each([
+        ['one it holds', 'custom data', true, readsCustomData],
+        ['one it does not hold', 'custom data', false, readsCustomData],
+        ['one it holds', 'the step to its next cell', true, playsPart],
+        ['one it does not hold', 'the step to its next cell', false, playsPart],
+    ])('compiles the kernels of %s for an instance that has %s now', async (_name, _what, held, edit) => {
+        scene.activeCamera = new FreeCamera('eye', new BVector3(0, 0, -10), scene);
+        const flipbook = new FrameOverLife(new ConstantValue(0), {fps: 10, frameCount: 16});
+        const behaviors = [flipbook, new CustomData()];
+        const ps = onGpu({behaviors, uTileCount: 4, vTileCount: 4, blendTiles: true});
+        if (held) play(ps);
+        await renderer.warmUp([ps]);
+        frames(held ? 5 : 0);
+        edit(ps);
         engine.gpu.holdsCompiles = true;
         let warm = false;
         const warming = renderer.warmUp([ps]).then(() => (warm = true));

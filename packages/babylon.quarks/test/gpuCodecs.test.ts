@@ -495,12 +495,93 @@ describe('behaviors in the kernels', () => {
                 programOf(system({...sheet, behaviors: [new FrameOverLife(frame, {...options, clampBlending: true})]}))
                     .updateSource
             );
-        expect(joined({cycles: 2})).toBe(true);
-        expect([joined({}), joined({cycles: 2, rowLength: 4}), joined({cycles: 2}, constant(15.7))]).toEqual([
-            false,
-            false,
-            false,
-        ]);
+        expect([joined({cycles: 2}), joined({cycles: 2, rowLength: 4})]).toEqual([true, true]);
+        const endsWithRow = {cycles: 2, rowLength: 4, startFrame: constant(2)};
+        expect([joined({}), joined(endsWithRow), joined({cycles: 2}, constant(15.7))]).toEqual([false, false, false]);
+    });
+
+    const row = {rowLength: 4, rowCount: 4, row: 2};
+    const rate = {fps: 17, frameCount: 5};
+    const clampBlending = true;
+    it.each<[string, FrameOverLifeOptions, FrameOverLife['frame']]>([
+        ['a row', row, line(0, 4)],
+        ['a row in cycles', {...row, cycles: 3}, line(0, 4)],
+        ['a row in cycles, played backwards', {...row, cycles: 3}, line(4, 0)],
+        ['a row in cycles, held at the end', {...row, cycles: 3, clampBlending}, line(0, 4)],
+        ['a row that the curve runs past', row, line(0, 9)],
+        ['a row, from another frame', {...row, startFrame: constant(2.6), frameCount: 4}, line(0, 4)],
+        ['a row, from another frame to its end', {...row, startFrame: constant(2.6)}, line(0, 4)],
+        ['a row at a rate', {...row, ...rate, frameCount: 4}, constant(0)],
+        ['a row that a rate runs past', {...row, fps: 17}, constant(0)],
+        ['a part of a row at a rate', {...row, ...rate, frameCount: 2}, constant(1)],
+        ['a part of a row at a rate, past its end', {...row, ...rate, frameCount: 4}, constant(2)],
+        ['a part of a row at a rate, from below it', {...row, ...rate, frameCount: 4}, constant(-1.5)],
+        ['a random row of one', {...row, rowCount: 1, randomRow: true, cycles: 3}, line(0, 4)],
+        ['a part in cycles', {frameCount: 5, cycles: 3}, line(0, 5)],
+        ['a part in cycles, from half a frame before it', {frameCount: 5, cycles: 3}, line(-0.5, 4.5)],
+        ['a part in cycles, held at the end', {frameCount: 5, cycles: 3, clampBlending}, line(-0.5, 4.5)],
+        ['a part, from another frame', {frameCount: 5, startFrame: constant(2.6)}, line(0, 5)],
+        ['a part, from another frame, held', {frameCount: 5, startFrame: constant(2), clampBlending}, line(0, 5)],
+        ['a part of part of a frame', {frameCount: 4.5, startFrame: constant(2)}, line(0, 9)],
+        ['a part at a rate', rate, constant(3)],
+        ['a part at a rate, round the end of the sheet', rate, constant(14)],
+        ['a part at a rate, from half a frame', rate, constant(3.5)],
+        ['a part at a rate, from a rounding below a frame', rate, constant(2.9995)],
+        ['a part at a rate, from a frame rolled at birth', rate, new IntervalValue(3.5, 3.5)],
+        ['a part at a rate, from a frame that changes', rate, line(3, 9)],
+        ['a part at a rate, held from half a frame', {...rate, loop: false}, constant(3.5)],
+        ['a random frame of one', {...rate, frameCount: 1, random: true}, constant(3.5)],
+        ['a sheet and a bit', {...rate, frameCount: 20}, constant(0)],
+    ])('fade the last frame of %s into the one it comes back to as on the CPU', (_name, options, frame) => {
+        const parameters = {
+            startLife: constant(1),
+            uTileCount: 4,
+            vTileCount: 4,
+            blendTiles: true,
+            behaviors: [new FrameOverLife(frame, options)],
+        };
+        expect(new KernelRun(system(parameters)).newborns(1).dispatch().instance(0).uvTile).toHaveLength(2);
+        for (const frames of [1, 7, 14, 17, 18, 19, 23, 28, 35, 43, 51, 57, 59]) {
+            expectSameAsCpu(parameters, {frames});
+        }
+    });
+
+    it('write the step to the next cell in its place among what each render mode draws', () => {
+        const parameters = (renderMode: RenderMode, more: Parameters = {}): Parameters => ({
+            renderMode,
+            uTileCount: 4,
+            vTileCount: 4,
+            blendTiles: true,
+            behaviors: [
+                new FrameOverLife(constant(0), {...row, ...rate, frameCount: 4}),
+                new CustomData({custom1: {x: curve(0, 1, 2, 3)}}),
+            ],
+            erosion: {bind: {level: 'custom1.x' as const}},
+            ...more,
+        });
+        const {BillBoard, HorizontalBillBoard, VerticalBillBoard, StretchedBillBoard, Mesh, Beam} = RenderMode;
+        for (const renderMode of [BillBoard, HorizontalBillBoard, VerticalBillBoard, StretchedBillBoard, Mesh, Beam]) {
+            expectSameAsCpu(parameters(renderMode), {frames: 13});
+        }
+        expectSameAsCpu(parameters(BillBoard, {renderAlignment: 'local'}), {frames: 13});
+        // The last frame of the row, faded into its first.
+        const [tile, step] = new KernelRun(system(parameters(Mesh))).newborns(1).step(13).dispatch().instance(0).uvTile;
+        expect([Math.floor(tile), step]).toEqual([11, -3]);
+    });
+
+    it('are written without a step for a flipbook whose cells all fade into the next, or do not blend', () => {
+        const sheet = {uTileCount: 4, vTileCount: 4, blendTiles: true};
+        const source = (options: FrameOverLifeOptions, parameters: Parameters = sheet) =>
+            programOf(system({...parameters, behaviors: [new FrameOverLife(line(0, 4), options)]})).updateSource;
+        const steps = (...given: [FrameOverLifeOptions, Parameters?]) => /stepTile|tileStep/.test(source(...given));
+        expect(steps({...row, cycles: 2})).toBe(true);
+        expect(steps({cycles: 2})).toBe(false);
+        expect(steps({...row, clampBlending})).toBe(false);
+        expect(steps({...row, cycles: 2}, {...sheet, vTileCount: 1})).toBe(false);
+        expect(steps({...row, cycles: 2}, {...sheet, blendTiles: false})).toBe(false);
+        // Not a word else is written otherwise.
+        const instances = (parameters: Parameters) => source({cycles: 2}, parameters);
+        expect(instances(sheet)).toBe(instances({...sheet, blendTiles: false}));
     });
 
     it('hold the last frame of a sheet cut otherwise while it plays', () => {

@@ -85,8 +85,8 @@ export type ParityCase = {
     at?: number[];
     /** Largest difference allowed, as a share of each attribute's size. */
     tolerance?: number;
-    /** The instance attribute it is about, which neither of the two may leave out. */
-    attribute?: string;
+    /** The instance attribute it is about, with its words, which neither of the two may leave out. */
+    attribute?: readonly [kind: string, size: number];
     /** Needs a finer sine than WGSL asks of an adapter; not run on a software one, whose is off by 2e-4. */
     precise?: boolean;
 };
@@ -461,6 +461,25 @@ for (const [name, make] of Object.entries(flipbooks)) {
         at: [1, 2, 13, 30, 45, 55, 70, 90],
     });
 }
+// Crossfaded, and back at their own first frame after the last, so that each instance says which cell comes
+// next. None is on a whole frame when compared, where rounding alone would decide between two cells.
+const rounds: Record<string, () => FrameOverLife> = {
+    'a row': () => new FrameOverLife(curve(0, 1.3, 2.7, 4), {rowLength: 4, rowCount: 4, row: 2, cycles: 3}),
+    'a row, fps': () => new FrameOverLife(constant(0), {rowLength: 4, rowCount: 4, row: 1, fps: 23.7, frameCount: 4}),
+    // The last frame of the row stays from step 16 on.
+    'a row it runs past': () => new FrameOverLife(constant(0), {rowLength: 4, rowCount: 4, row: 3, fps: 11.3}),
+    'a row, held': () => new FrameOverLife(curve(0, 2, 4, 6), {rowLength: 4, row: 2, cycles: 2, clampBlending: true}),
+    'a segment': () => new FrameOverLife(curve(0, 1.7, 3.3, 5), {startFrame: constant(2.6), frameCount: 5}),
+    'a segment, fps': () => new FrameOverLife(constant(2.4), {fps: 23.7, frameCount: 5}),
+    'a segment, fps, once': () => new FrameOverLife(constant(1.6), {fps: 23.7, frameCount: 5, loop: false}),
+};
+for (const [name, make] of Object.entries(rounds)) {
+    each(
+        `FrameOverLife crossfaded in ${name}`,
+        () => ({uTileCount: 4, vTileCount: 4, blendTiles: true, behaviors: [make()]}),
+        {at: [1, 2, 13, 30, 45, 55, 70, 90], attribute: ['uvTile', 2]}
+    );
+}
 each(
     'CustomData',
     () => ({
@@ -468,7 +487,7 @@ each(
         // Has the instances carry the custom data.
         erosion: {bind: {level: 'custom1.x'}},
     }),
-    {attribute: 'customData'}
+    {attribute: ['customData', 8]}
 );
 
 // Emission: by rate and by distance, from an emitter on the move, and as an emitter that is not.
@@ -837,6 +856,26 @@ const rolled: Record<string, Make> = {
 for (const [name, make] of Object.entries(rolled)) {
     spread(name, make, {at: [1, 40, 80]});
 }
+spread(
+    'any row crossfaded from any frame',
+    () => ({
+        uTileCount: 4,
+        vTileCount: 4,
+        blendTiles: true,
+        behaviors: [
+            // From its last frame on, a row stays there.
+            new FrameOverLife(new IntervalValue(0, 4), {
+                fps: 24,
+                startFrame: new IntervalValue(0, 2),
+                frameCount: 2,
+                rowLength: 4,
+                rowCount: 4,
+                randomRow: true,
+            }),
+        ],
+    }),
+    {at: [1, 40, 80], attribute: ['uvTile', 2]}
+);
 
 /** The behavior a case has taken out of each of its systems. */
 const removed = new WeakMap<ParticleSystem, Behavior>();

@@ -1085,6 +1085,10 @@ export class FrameOverLife implements Behavior {
     rowCount: number;
     rowLength: number;
     startFrame?: ValueGenerator;
+    // @internal
+    _stepsTiles(system?: IParticleSystem | undefined): boolean;
+    // @internal
+    _tileLoop(system?: IParticleSystem | undefined): TileLoop;
     // (undocumented)
     toJSON(): FrameOverLifeJSON;
     // (undocumented)
@@ -1093,6 +1097,8 @@ export class FrameOverLife implements Behavior {
     update(particle: Particle, delta: number): void;
     // (undocumented)
     updateAll(particles: Array<Particle>, count: number, delta: number): void;
+    // @internal
+    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined): void;
 }
 
 // @public
@@ -1881,6 +1887,8 @@ export class PiecewiseBezier extends PiecewiseFunction<Bezier> implements Functi
     static fromJSON(json: PiecewiseBezierJSON): PiecewiseBezier;
     genValue(memory: GeneratorMemory, t?: number): number;
     genValueExact(t: number): number;
+    // @internal
+    _peak: number;
     refreshTable(): void;
     sampledTable(): Float32Array | null;
     startGen(memory: GeneratorMemory): void;
@@ -2688,6 +2696,13 @@ export interface TextureSequencerJSON {
     scaleX?: number;
     scaleY?: number;
     type?: 'TextureSequencer';
+}
+
+// @internal
+export interface TileLoop {
+    frames: number;
+    held: boolean;
+    reach: number;
 }
 
 // @internal
