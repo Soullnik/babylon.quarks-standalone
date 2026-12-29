@@ -7,8 +7,8 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1] ?? '';
 const base = process.env.GITHUB_ACTIONS === 'true' && repositoryName ? `/${repositoryName}/` : '/';
 
-// The landing page prints the published version (`%VITE_QUARKS_VERSION%` in index.html, and
-// `import.meta.env.VITE_QUARKS_VERSION` in scripts), read from the package so it never goes stale.
+// The landing page prints the published version and the effect format (`%VITE_QUARKS_VERSION%` and
+// `%VITE_QUARKS_FORMAT%` in index.html), read from the package so they never go stale.
 const quarksPackage = JSON.parse(readFileSync(resolve(__dirname, '../packages/babylon.quarks/package.json'), 'utf8'));
 process.env.VITE_QUARKS_VERSION = quarksPackage.version;
 
@@ -17,6 +17,7 @@ process.env.VITE_QUARKS_VERSION = quarksPackage.version;
 // that names one keeps its checks after the format moves on.
 const effectSchema = readFileSync(resolve(__dirname, '../packages/babylon.quarks/schema/effect.schema.json'), 'utf8');
 const effectSchemaPath = `schema/${new URL(JSON.parse(effectSchema).$id).pathname.split('/').pop()}`;
+process.env.VITE_QUARKS_FORMAT = /effect-(\d+)/.exec(effectSchemaPath)![1];
 
 export default defineConfig({
     base,
