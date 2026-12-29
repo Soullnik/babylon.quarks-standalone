@@ -8,6 +8,7 @@ import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
+import {joinFrozenDraws} from './frozenScene';
 import {LineOfSight} from './lineOfSight';
 import type {ParticleSystem} from './ParticleSystem';
 import {PointBox} from './PointBox';
@@ -234,10 +235,10 @@ export class TrailBatch extends VFXBatch {
         // was the one that was not.
         this.mesh.setIndices(this.indexBuffer, null, true);
         this.drawsNothing = false;
-        if (this.mesh.subMeshes && this.mesh.subMeshes.length > 0) {
-            // Until the first update, only the dummy triangle is real.
-            this.mesh.subMeshes[0].indexCount = 6;
-        }
+        // Until the first update, only the dummy triangle is real. Drawn with the batch's own sub
+        // mesh rather than the one Babylon has just made over all the indices: a scene frozen
+        // before that update keeps the one it finds.
+        this.drawFirstTriangles();
         const engine = this.scene.getEngine();
         this.previousVB = new VertexBuffer(engine, this.previousBuffer, 'previous', true, false, 3, false);
         this.nextVB = new VertexBuffer(engine, this.nextBuffer, 'next', true, false, 3, false);
@@ -251,12 +252,6 @@ export class TrailBatch extends VFXBatch {
             this.customDataGPUBuffer = new Buffer(engine, this.customDataBuffer, true, stride, false, false);
             this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer('customData1', 0, 4));
             this.mesh.setVerticesBuffer(this.customDataGPUBuffer.createVertexBuffer('customData2', 4, 4));
-        }
-
-        // The bounds come from the ribbons each fill writes (configureMesh set
-        // the placeholder); the sub meshes have to share them.
-        if (this.mesh.subMeshes) {
-            this.adoptMeshBounds();
         }
     }
 
@@ -1083,16 +1078,32 @@ export class TrailBatch extends VFXBatch {
                 }
                 this.drawsNothing = true;
             }
-            const subMesh = this.runSubMesh(0);
-            subMesh.verticesStart = 0;
-            subMesh.verticesCount = 1;
-            subMesh.indexStart = 0;
-            subMesh.indexCount = 6;
-            clearDrawOrder(subMesh);
-            const subMeshes = this.mesh.subMeshes;
-            subMeshes.length = 0;
-            subMeshes.push(subMesh);
+            this.drawFirstTriangles();
             this.drawsWhile(false);
+        }
+    }
+
+    /** Leaves the mesh one draw, of the first two triangles in the buffers. */
+    private drawFirstTriangles(): void {
+        const subMesh = this.runSubMesh(0);
+        subMesh.verticesStart = 0;
+        subMesh.verticesCount = 1;
+        subMesh.indexStart = 0;
+        subMesh.indexCount = 6;
+        clearDrawOrder(subMesh);
+        const subMeshes = this.mesh.subMeshes;
+        subMeshes.length = 0;
+        subMeshes.push(subMesh);
+        this.emptyRunsFrom(1);
+    }
+
+    /**
+     * Empties the sub meshes of the runs from `index` on, which are not drawn: a scene that keeps
+     * its lists of draws still has them there.
+     */
+    private emptyRunsFrom(index: number): void {
+        for (let i = index; i < this.runSubMeshes.length; i++) {
+            this.runSubMeshes[i].indexCount = 0;
         }
     }
 
@@ -1134,29 +1145,9 @@ export class TrailBatch extends VFXBatch {
                 setDrawOrder(subMesh, key, this.runSequences[r]);
             }
             subMeshes.push(subMesh);
-            this.askForPrograms(subMesh);
+            joinFrozenDraws(this.mesh, subMesh);
         }
-    }
-
-    /**
-     * Has `subMesh` ask for the programs it lacks, one for each camera's pass: it loses them all as
-     * the index buffer grows. A draw asks too, but not in a scene that froze its active meshes
-     * (`Scene.freezeActiveMeshes`, the Aggressive performance priority), where the ribbons would be
-     * gone for good.
-     */
-    private askForPrograms(subMesh: SubMesh): void {
-        const {mesh, scene} = this;
-        const engine = scene.getEngine();
-        const pass = engine.currentRenderPassId;
-        const cameras = scene.activeCameras?.length ? scene.activeCameras : null;
-        for (let c = cameras ? cameras.length - 1 : 0; c >= 0; c--) {
-            const camera = cameras ? cameras[c] : scene.activeCamera;
-            engine.currentRenderPassId = camera?.outputRenderTarget?.renderPassId ?? camera?.renderPassId ?? pass;
-            if (!subMesh.effect) {
-                mesh.material?.isReadyForSubMesh(mesh, subMesh, false);
-            }
-        }
-        engine.currentRenderPassId = pass;
+        this.emptyRunsFrom(subMeshes.length);
     }
 
     /** The `index`th run's sub mesh, made the first time, with bounds of its own. */
@@ -1168,22 +1159,6 @@ export class TrailBatch extends VFXBatch {
             this.runSubMeshes[index] = subMesh;
         }
         return subMesh;
-    }
-
-    /**
-     * Points every sub mesh at the mesh's own bounds.
-     *
-     * Updating indices rebuilds the sub meshes, and a fresh one computes its
-     * bounds from the vertex data — which this batch keeps deliberately stale
-     * beyond the range it draws. Transparent sorting reads those bounds every
-     * frame, so they have to be replaced again after every index update, not
-     * only when the geometry is built.
-     */
-    private adoptMeshBounds(): void {
-        const meshBoundingInfo = this.mesh.getBoundingInfo();
-        for (const subMesh of this.mesh.subMeshes) {
-            subMesh.setBoundingInfo(meshBoundingInfo);
-        }
     }
 
     /**

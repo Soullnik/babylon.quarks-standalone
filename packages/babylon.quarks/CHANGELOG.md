@@ -222,9 +222,12 @@ and the package's version moves in lockstep with `quarks.core`.
 - **`InheritVelocity` gives the emitter's own speed after a slow frame.** The way of a frame longer
   than 0.1 s, a loading hitch or a tab come back to, was divided by 0.1 s, so the newborn flew off
   many times faster than their emitter.
-- **Trails stay in a scene that froze its active meshes.** With `scene.freezeActiveMeshes()` or the
-  Aggressive performance priority, a trail batch was drawn until its ribbons outgrew their first
-  buffers, about 30 short trails, and never again.
+- **Effects play in a scene that froze its active meshes.** After `scene.freezeActiveMeshes()`, and
+  under the Aggressive performance priority, Babylon goes on drawing the meshes it had active then,
+  as they were. An effect that was not playing at that moment was never drawn; trails were gone once
+  their ribbons outgrew their first buffers, about 30 short ones; a system went missing, or stayed on
+  screen, when others moved between it and the systems it is drawn with; and a renderer that was
+  disabled still drew. Effects now play there as in any other scene.
 - **`renderOrder` and `sortingFudge` are described as they work beside water and glass.** Their
   documentation said that systems are sorted among the scene's transparent meshes. Babylon draws a
   mesh without an `alphaIndex` of its own after every system, whatever either says, so particles in

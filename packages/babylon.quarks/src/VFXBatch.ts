@@ -15,6 +15,7 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
+import {neverFreeze} from './frozenScene';
 import {OrderedSubset} from './orderedSubset';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
 import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
@@ -145,6 +146,7 @@ export abstract class VFXBatch {
         mesh.freezeWorldMatrix(Matrix.Identity());
         const world = mesh.getWorldMatrix();
         mesh.computeWorldMatrix = () => world;
+        neverFreeze(mesh);
         mesh.setBoundingInfo(new BoundingInfo(BVector3.Zero(), BVector3.Zero()));
         mesh.layerMask = this.settings.layerMask;
         mesh.renderingGroupId = this.settings.renderingGroupId;

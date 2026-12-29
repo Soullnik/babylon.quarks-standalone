@@ -205,6 +205,9 @@ costs: 250 torches of four layers took 857 calls and 17 ms of JavaScript a frame
 - **Leave small systems on the CPU.** One simulated on the GPU is always a call of its own;
   `simulationTarget: 'auto'` moves only the large ones there.
 
+A scene of many meshes that stand still can freeze them (`scene.freezeActiveMeshes()`, or the
+Aggressive performance priority): its effects play on, those that start later too.
+
 ### Water and glass
 
 Babylon draws a transparent mesh of the scene after the particles, and so over them, those in front
@@ -337,7 +340,8 @@ shaders ahead, in the background and with the others, and avoids all of that; on
 Should they not compile at all, the system plays on the CPU, from its start if nothing of it had been
 seen. One that `endEmit()`, `clear()` or a set `time` changed meanwhile goes on from there instead,
 without the particles of its own emission; what `emitParticles()` had given it since the last
-`clear()` is emitted again.
+`clear()` is emitted again. A burst the page waited for may learn only as it runs that the driver
+refuses its shaders: that play is lost, and the next one is on the CPU.
 
 Everything about the system can be edited while it plays, and the particles alive go on with it, with
 three exceptions that drop them: a ring buffer that starts or ends (`ringBufferMode` turned on or off,

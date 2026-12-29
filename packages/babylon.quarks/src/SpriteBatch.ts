@@ -20,6 +20,7 @@ import {
 import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
+import {joinFrozenDraws} from './frozenScene';
 import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
 import {firstCamera, LineOfSight} from './lineOfSight';
@@ -1449,17 +1450,19 @@ export class SpriteBatch extends VFXBatch {
 
     /**
      * Gives `mesh`, which draws run `run` with the visible systems from `from` to `to`, their
-     * bounds and its place in the renderer's order.
+     * bounds and its place in the renderer's order and among the draws of a frozen scene.
      * @internal
      */
     protected placeDraw(mesh: Mesh, run: number, from: number, to: number): void {
         this.refreshBoundingInfo(mesh, from, to);
+        const subMesh = mesh.subMeshes[0];
         const key = this.runKeys[run];
         if (Number.isNaN(key)) {
-            clearDrawOrder(mesh.subMeshes[0]);
+            clearDrawOrder(subMesh);
         } else {
-            setDrawOrder(mesh.subMeshes[0], key, this.runSequences[run]);
+            setDrawOrder(subMesh, key, this.runSequences[run]);
         }
+        joinFrozenDraws(mesh, subMesh);
     }
 
     /** Stops drawing the run meshes from `index` on. */
