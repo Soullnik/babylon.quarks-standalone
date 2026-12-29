@@ -343,7 +343,7 @@ export function init({scene, camera, add, systems}: DemoContext): DemoRun {
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 7.99],
+                [1, 8],
             ])
         )
     );

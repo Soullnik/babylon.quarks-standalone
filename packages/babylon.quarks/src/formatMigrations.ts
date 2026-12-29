@@ -17,7 +17,10 @@ interface FormatMigration {
     node(node: QuarksNodeJSON): void;
 }
 
-/** The steps, in version order. A version that only added fields, as 1, 4 and 5 did, has none. */
+/**
+ * The steps, in version order. A version that only added fields, as 1, 4 and 5 did, has none. Since 5 a
+ * flipbook over the life ends on its last frame, which mends the files of every version: none for that.
+ */
 export const FORMAT_MIGRATIONS: ReadonlyArray<FormatMigration> = [
     {
         // 0.29: Scaling Mode took Unity's meaning, with 'local' as the default. Before it, the

@@ -122,12 +122,10 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Blend tiles': 'Smoothly blends between adjacent atlas tiles during animation.',
     'Start tile': 'Atlas cell index where playback begins (0 = top-left).',
     'Animate frames': 'Enables frame-over-lifetime curve to cycle through atlas tiles.',
-    'Clamp blending':
-        'In Lifetime mode, holds the last frame at the end of the life instead of blending it into the first. Raise the curve’s end to the number of frames that play to give the last one its time.',
     'Time mode':
         'Lifetime samples the curve over each particle’s life; FPS plays frames by age from the curve’s frame.',
     FPS: 'Frames per second in FPS mode.',
-    Loop: 'In FPS mode, wrap back to the first frame of the segment, or hold the last.',
+    Loop: 'Whether the animation goes on from its last frame to its first. Off, the last frame stays. In Lifetime mode it counts at the end of the life, where the last frame then blends into the first, for a particle that the next one takes over from.',
     'Random frame': 'In FPS mode, show a random frame of the segment every tick instead of the next one.',
     'Frame count': 'Frames in the segment that plays, from the first frame; 0 means no segment.',
     'Start frame':

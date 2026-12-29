@@ -1053,6 +1053,49 @@ function startFrameCount(startFrame: FrameOverLife['startFrame']): number {
 /** The flipbooks whose frame count is not the user's own but the whole sheet's, see {@link giveSheetCount}. */
 const sheetCounts = new WeakSet<FrameOverLife>();
 
+/** The curves that flipbooks played over the life, kept while they play at a frame rate. */
+const lifeCurves = new WeakMap<FrameOverLife, FrameOverLife['frame']>();
+
+/** Every tile of a sheet over the life. Up to their number, so that the last one has its time too. */
+function everyTile(tiles: number): PiecewiseBezier {
+    return buildScalar({
+        mode: 'curve',
+        value: 0,
+        min: 0,
+        max: tiles,
+        curve: [0, tiles / 3, (2 * tiles) / 3, tiles],
+    });
+}
+
+/**
+ * Has `behavior` play by the particle's life, or at a frame rate. There its frame is the one to start
+ * from, which a curve over the life would add to those played: the curve waits for the way back.
+ * Whether it loops goes by the mode again, as what is set in one would count in the other.
+ */
+function playAt(behavior: FrameOverLife, fps: number, tiles: number): void {
+    const {frame} = behavior;
+    const wasAtRate = behavior.fps > 0;
+    behavior.fps = fps;
+    if (wasAtRate === fps > 0) {
+        return;
+    }
+    if (behavior.loop !== fps > 0) {
+        behavior.loop = fps > 0;
+    }
+    if (fps > 0) {
+        if (frame.type === 'function') {
+            lifeCurves.set(behavior, frame);
+            behavior.frame = new ConstantValue(frame.genValue([], 0));
+        }
+        giveSheetCount(behavior, tiles);
+    } else {
+        if (frame.type !== 'function') {
+            behavior.frame = lifeCurves.get(behavior) ?? everyTile(tiles);
+        }
+        dropSheetCount(behavior, tiles);
+    }
+}
+
 /** A frame rate or a start frame needs a frame count: without one, `behavior` gets that of the whole sheet. */
 function giveSheetCount(behavior: FrameOverLife, tiles: number): void {
     if (behavior.frameCount <= 0) {
@@ -1097,6 +1140,11 @@ export function TextureSheetModule({binding}: ModuleProps) {
     const startIdx = Math.min(Math.max(0, Math.round(readScalar(system.startTileIndex).value)), tiles - 1);
     const startCol = startIdx % u;
     const startRow = Math.floor(startIdx / u);
+    const loop = frameBehavior && (
+        <Row label="Loop">
+            <CheckboxField value={frameBehavior.loop} onChange={(v) => binding.apply(() => (frameBehavior.loop = v))} />
+        </Row>
+    );
     return (
         <ModuleSection title="Texture Sheet Animation" defaultOpen={false}>
             {textureUrl && (
@@ -1199,17 +1247,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                         binding.apply((s) => {
                             removeBehaviorOfType(s.behaviors, 'FrameOverLife');
                             if (e.target.checked) {
-                                s.addBehavior(
-                                    new FrameOverLife(
-                                        buildScalar({
-                                            mode: 'curve',
-                                            value: 0,
-                                            min: 0,
-                                            max: tiles - 1,
-                                            curve: [0, (tiles - 1) / 3, (2 * (tiles - 1)) / 3, tiles - 1],
-                                        })
-                                    )
-                                );
+                                s.addBehavior(new FrameOverLife(everyTile(tiles)));
                             }
                         })
                     }
@@ -1225,13 +1263,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                 {value: 'fps', label: 'FPS (frame from curve, then by age)'},
                             ]}
                             onChange={(mode) =>
-                                binding.apply(() => {
-                                    frameBehavior.fps = mode === 'fps' ? 12 : 0;
-                                    if (mode === 'fps') {
-                                        giveSheetCount(frameBehavior, tiles);
-                                    }
-                                    dropSheetCount(frameBehavior, tiles);
-                                })
+                                binding.apply(() => playAt(frameBehavior, mode === 'fps' ? 12 : 0, tiles))
                             }
                         />
                     </Row>
@@ -1245,12 +1277,7 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                     onChange={(v) => binding.apply(() => (frameBehavior.fps = v))}
                                 />
                             </Row>
-                            <Row label="Loop">
-                                <CheckboxField
-                                    value={frameBehavior.loop}
-                                    onChange={(v) => binding.apply(() => (frameBehavior.loop = v))}
-                                />
-                            </Row>
+                            {loop}
                             <Row label="Random frame">
                                 <CheckboxField
                                     value={frameBehavior.random}
@@ -1268,14 +1295,8 @@ export function TextureSheetModule({binding}: ModuleProps) {
                                     onChange={(v) => binding.apply(() => (frameBehavior.cycles = v))}
                                 />
                             </Row>
-                            {(system.blendTiles || frameBehavior.clampBlending) && (
-                                <Row label="Clamp blending">
-                                    <CheckboxField
-                                        value={frameBehavior.clampBlending}
-                                        onChange={(v) => binding.apply(() => (frameBehavior.clampBlending = v))}
-                                    />
-                                </Row>
-                            )}
+                            {/* Over the life it has the last tile fade into the first, which takes a blend. */}
+                            {(system.blendTiles || frameBehavior.loop) && loop}
                         </>
                     )}
                     <Row label="Frame count">
@@ -1327,8 +1348,8 @@ export function TextureSheetModule({binding}: ModuleProps) {
                     <div style={{marginTop: 6}}>
                         <LifeCurveField
                             generator={frameBehavior.frame}
-                            // Held, the last frame can have its share of the life: a curve up to its end.
-                            maxValue={Math.max(1, frameBehavior.clampBlending ? tiles : tiles - 1)}
+                            // Up to the end of the last tile, so that it can have its share of the life.
+                            maxValue={tiles}
                             onChange={(curve) => binding.apply(() => (frameBehavior.frame = curve))}
                         />
                     </div>

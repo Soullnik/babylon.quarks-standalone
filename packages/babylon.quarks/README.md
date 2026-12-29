@@ -355,9 +355,9 @@ the page waits for: the particles stand still meanwhile, or are out of sight if 
 changed what is drawn of each. So do numbers that switch something on: a speed of `VelocityOverLife`,
 an amount of `Noise` (`positionAmount`, `rotationAmount`) or a `cameraOffset` that leaves 0, and
 `fps`, `frameCount` or `rowLength` of `FrameOverLife` going to or from 0, its `cycles` to or from 1, or
-one of its switches (`loop`, `clampBlending`, `random`, `randomRow`). With `blendTiles`, so does a
-flipbook that starts to come round within its sheet, as a `frameCount` taken from all 16 frames to 5
-has it do. Start one you animate from a tiny value instead of 0 to have its shaders from the start.
+one of its switches (`random`, `randomRow`, and `loop` at a frame rate). With `blendTiles`, so does a
+row or a part of the sheet that starts to come round, as `loop` or a second cycle has it do. Start one
+you animate from a tiny value instead of 0 to have its shaders from the start.
 
 Babylon's compute classes are imported on demand, so an application on WebGL that is built with code
 splitting does not load them. One bundled into a single file has them in it, and with them parts of

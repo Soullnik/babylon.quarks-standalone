@@ -346,14 +346,17 @@ function customDataFragment(k: number): Fragment {
 }
 
 /**
- * FrameOverLife's pass, the arithmetic of its `frameAt`: the curve alone, or with it a frame rate or
- * cycles, a start frame, clampBlending and a row. None of it is left to a call of `frameAt`, whose
- * numbers are boxed for every particle once the engine finds it too large to inline.
+ * FrameOverLife's pass, the arithmetic of its `frameAt`: the curve, up to where the animation ends,
+ * and with it a frame rate or cycles, a start frame and a row. None of it is left to a call of
+ * `frameAt`, whose numbers are boxed for every particle once the engine finds it too large to inline.
  */
 function frameOverLifeFragment(k: number): Fragment {
     /** Statements declaring `r`, the particle's salt; 0 without one, as in `saltOf`. */
     const salt = `let r = salt${k}_col ? mem[row * ms + salt${k}_slot] : -1;
                         ${rollOr(`salt${k}`, 0)}`;
+    /** Statements keeping `f` to the frames the animation begins and ends on. */
+    const stay = `if (f > last${k} && t >= lastFrom${k} && t <= lastTo${k}) f = last${k};
+                if (f < 0 && t >= firstFrom${k} && t <= firstTo${k}) f = 0;`;
     return {
         setup: `const b${k} = behaviors[${k}];
             ${scalarSetup(`g${k}`, `b${k}.frame`)}
@@ -369,22 +372,22 @@ function frameOverLifeFragment(k: number): Fragment {
             const line${k} = b${k}.row, rows${k} = b${k}.rowCount, anyRow${k} = b${k}.randomRow;
             const salt${k}_slot = b${k}.salt.indexCount;
             const salt${k}_col = salt${k}_slot >= 0 && salt${k}_slot < ms;
-            const held${k} = b${k}.clampBlending;
-            const frames${k} = held${k} ? b${k}._framesPlayed() : 0;
-            const goesRound${k} = n${k} > 0 || length${k} === 0;
-            const joins${k} = held${k} && b${k}._fadesRound() && cycles${k} > 1 && g${k}.type === 'function';`,
+            const ends${k} = b${k}._ends(), last${k} = ends${k}.last;
+            const lastFrom${k} = ends${k}.lastFrom, lastTo${k} = ends${k}.lastTo;
+            const firstFrom${k} = ends${k}.firstFrom, firstTo${k} = ends${k}.firstTo;`,
         body: `{
-            const cycle = cycles${k} === 1 ? 0 : Math.floor(t * cycles${k});
-            const at = cycles${k} === 1 ? t : t >= 1 ? cycleEnd${k} : t * cycles${k} - cycle;
+            const at = cycles${k} === 1 ? t : t >= 1 ? cycleEnd${k} : t * cycles${k} - Math.floor(t * cycles${k});
             ${scalarValue(`g${k}`, 'f', 'at')}
-            if (!plain${k}) {
-                let first = 0;
+            if (plain${k}) {
+                ${stay}
+            } else {
+                let start = 0;
                 if (starts${k}) {
                     ${scalarValue(`st${k}`, 'o', '0')}
-                    first = o;
+                    start = o;
                 }
                 if (fps${k} > 0) {
-                    let played = drawn * fps${k} + first;
+                    let played = drawn * fps${k} + start;
                     if (ticks${k}) {
                         ${salt}
                         const x = Math.sin(Math.floor(played) * 12.9898 + r * 7833.233) * 43758.5453;
@@ -393,31 +396,10 @@ function frameOverLifeFragment(k: number): Fragment {
                         played = loop${k} ? ((played % n${k}) + n${k}) % n${k} : Math.min(played, n${k} - 1);
                     }
                     f += played;
-                } else if (held${k}) {
-                    const last = frames${k} - 1 + (goesRound${k} ? Math.floor(first) : 0);
-                    let wraps = starts${k} && n${k} > 0;
-                    f += first;
-                    if (!(f >= first && f <= last)) {
-                        let joined = false;
-                        if (joins${k}) {
-                            const past = f > last;
-                            const start = (g${k}_tbl !== null ? g${k}_tbl[0] : g${k}.genValue(p.memory, 0)) + first;
-                            const end = (g${k}_tbl !== null ? g${k}_tbl[g${k}_last] : g${k}.genValue(p.memory, 1)) + first;
-                            const leaves = past ? end > last : end < first;
-                            const comes = past ? start > last : start < first;
-                            joined = leaves && (!comes || at >= 0.5)
-                                ? cycle + 1 < cycles${k} - 0.001
-                                : comes && cycle > 0;
-                        }
-                        f = joined
-                            ? Math.min(Math.max(f, first - 1), first + frames${k})
-                            : Math.min(Math.max(f, first), last);
-                        if (joined) wraps = true;
-                    }
-                    if (wraps) f = ((f % frames${k}) + frames${k}) % frames${k};
-                } else if (starts${k}) {
-                    f += first;
-                    if (n${k} > 0) f = ((f % n${k}) + n${k}) % n${k};
+                } else {
+                    f += start;
+                    ${stay}
+                    if (starts${k} && n${k} > 0) f = ((f % n${k}) + n${k}) % n${k};
                 }
                 if (length${k} > 0) {
                     let line = line${k};

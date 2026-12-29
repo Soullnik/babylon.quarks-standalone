@@ -140,7 +140,7 @@ describe('Texture Sheet Animation module', () => {
         expect(count()).toBe(4);
     });
 
-    it('holds the last frame of a sheet played over the life, once its frames blend', () => {
+    it('plays every tile of the sheet over the life, in a loop if the last is to fade into the first', () => {
         const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2});
         const binding = new EffectBinding(system);
         const element = () => <TextureSheetModule binding={binding} />;
@@ -148,33 +148,103 @@ describe('Texture Sheet Animation module', () => {
         binding.subscribe(() => mounted!.render(element()));
         const {container} = mounted;
         openModule(container, 'Texture Sheet Animation');
-        const toggle = (label: string) => click(controlsOf(rowOf(container, label))[0]);
+        const control = (label: string) => controlsOf(rowOf(container, label))[0];
         const frames = () => findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
-        /** Height in the graph of the curve's last key, which is on frame 7. */
-        const lastKey = () => Number([...container.querySelectorAll('circle')].pop()!.getAttribute('cy'));
+        /** Height in the graph of the curve's keys. */
+        const keys = () => [...container.querySelectorAll('circle')].map((key) => Number(key.getAttribute('cy')));
 
-        toggle('Animate frames');
-        expect(hasRow(container, 'Clamp blending')).toBe(false);
-        const top = lastKey();
-        toggle('Blend tiles');
-        toggle('Clamp blending');
-        expect(frames().clampBlending).toBe(true);
-        // The graph reaches one frame further, so that a curve can give the last one its time too.
-        expect(lastKey()).toBeGreaterThan(top);
+        // From the first tile up to the end of the last, which the graph reaches.
+        click(control('Animate frames'));
+        const curve = frames().frame as PiecewiseBezier;
+        expect([curve.genValue([], 0), curve.genValue([], 0.5), curve.genValue([], 1)]).toEqual([0, 4, 8]);
+        const [first, last] = [keys()[0], keys().pop()!];
+        expect(last).toBeLessThan(first);
+        type(control('Tiles V'), '4');
+        expect(keys().pop()!).toBeCloseTo((first + last) / 2, 5);
 
-        // A frame rate holds it by "Loop".
-        pick(controlsOf(rowOf(container, 'Time mode'))[0], 'fps');
-        expect(hasRow(container, 'Clamp blending')).toBe(false);
-        pick(controlsOf(rowOf(container, 'Time mode'))[0], 'life');
-        expect(frames().clampBlending).toBe(true);
-
-        // On, it can always be seen and taken off.
-        toggle('Blend tiles');
+        // What it loops by shows only on tiles that blend.
+        expect(hasRow(container, 'Loop')).toBe(false);
+        click(control('Blend tiles'));
+        expect((control('Loop') as HTMLInputElement).checked).toBe(false);
+        click(control('Loop'));
+        expect(frames().loop).toBe(true);
+        // Set, it can always be seen and taken off.
+        click(control('Blend tiles'));
         expect(system.blendTiles).toBe(false);
-        toggle('Clamp blending');
-        expect(frames().clampBlending).toBe(false);
-        expect(hasRow(container, 'Clamp blending')).toBe(false);
-        expect(lastKey()).toBe(top);
+        click(control('Loop'));
+        expect(frames().loop).toBe(false);
+        expect(hasRow(container, 'Loop')).toBe(false);
+    });
+
+    it('loops at a frame rate until it is told not to, whatever it does over the life', () => {
+        const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2, blendTiles: true});
+        const binding = new EffectBinding(system);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        binding.subscribe(() => mounted!.render(element()));
+        const {container} = mounted;
+        openModule(container, 'Texture Sheet Animation');
+        const control = (label: string) => controlsOf(rowOf(container, label))[0] as HTMLInputElement;
+
+        click(control('Animate frames'));
+        expect(control('Loop').checked).toBe(false);
+        pick(control('Time mode'), 'fps');
+        expect(control('Loop').checked).toBe(true);
+        pick(control('Time mode'), 'life');
+        expect(control('Loop').checked).toBe(false);
+        pick(control('Time mode'), 'fps');
+        click(control('Loop'));
+        const frames = findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
+        expect(frames.loop).toBe(false);
+
+        // Set in one mode, it does not count in the other.
+        click(control('Loop'));
+        pick(control('Time mode'), 'life');
+        expect(control('Loop').checked).toBe(false);
+        click(control('Loop'));
+        pick(control('Time mode'), 'fps');
+        click(control('Loop'));
+        pick(control('Time mode'), 'life');
+        pick(control('Time mode'), 'fps');
+        expect(control('Loop').checked).toBe(true);
+    });
+
+    it('starts from the first frame at a frame rate, and has its curve again over the life', () => {
+        const system = makeSystem(scene.get(), {uTileCount: 4, vTileCount: 2});
+        const binding = new EffectBinding(system);
+        const element = () => <TextureSheetModule binding={binding} />;
+        mounted = mount(element());
+        binding.subscribe(() => mounted!.render(element()));
+        const {container} = mounted;
+        openModule(container, 'Texture Sheet Animation');
+        const control = (label: string) => controlsOf(rowOf(container, label))[0];
+        const frames = () => findBehavior<FrameOverLife>(system.behaviors, 'FrameOverLife')!;
+
+        click(control('Animate frames'));
+        const {frame} = frames();
+        pick(control('Time mode'), 'fps');
+        expect(frames().frame).toEqual(new ConstantValue(0));
+        pick(control('Time mode'), 'fps');
+        pick(control('Time mode'), 'life');
+        expect(frames().frame).toBe(frame);
+
+        // A curve from another frame on, and one drawn at the frame rate.
+        const later = new PiecewiseBezier([[new Bezier(3, 4, 5, 6), 0]]);
+        frames().frame = later;
+        pick(control('Time mode'), 'fps');
+        expect(frames().frame).toEqual(new ConstantValue(3));
+        const drawn = new PiecewiseBezier([[new Bezier(2, 2, 2, 2), 0]]);
+        frames().frame = drawn;
+        pick(control('Time mode'), 'life');
+        expect(frames().frame).toBe(drawn);
+
+        // One that has played at a frame rate from the start, as a loaded effect can, plays every tile.
+        const loaded = new FrameOverLife(new ConstantValue(2), {fps: 10, frameCount: 4});
+        binding.apply(() => (system.behaviors = [loaded]));
+        pick(control('Time mode'), 'life');
+        const curve = loaded.frame as PiecewiseBezier;
+        expect([curve.genValue([], 0), curve.genValue([], 1)]).toEqual([0, 8]);
+        expect(loaded).toMatchObject({fps: 0, frameCount: 4, loop: false});
     });
 });
 

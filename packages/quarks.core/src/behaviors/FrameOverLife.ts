@@ -8,6 +8,7 @@ import {
     ValueGeneratorFromJSON,
 } from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import type {GeneratorMemory} from '../functions/GeneratorMemory';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -38,37 +39,30 @@ export interface FrameOverLifeOptions {
      * Frames in the segment that plays, from the first frame. In FPS mode the
      * frame wraps (or holds, see {@link loop}) at it, counted from `frame`;
      * in life mode the curve plus a {@link startFrame} offset wraps into
-     * `[0, frameCount)`, so the curve should start at frame 0, and
-     * {@link clampBlending} holds its last frame. A curve with neither runs on past it,
-     * into the cells that follow.
+     * `[0, frameCount)`, so the curve should start at frame 0. A curve that goes further
+     * without one runs on into the cells that follow.
      *
      * With `blendTiles` the last frame fades into the first wherever the segment plays again: in FPS
-     * mode for a particle that lives to see it, over the life from a start frame and from one of
-     * several {@link cycles} to the next. Played once, it fades into the cell after the segment,
-     * unless it holds. 0, the default, means no segment.
+     * mode for a particle that lives to see it, over the life from a start frame, from one of several
+     * {@link cycles} to the next and, with {@link loop}, at the end. Played once over the life, the
+     * segment ends on its last frame; in FPS mode that one fades into the cell after the segment.
+     * 0, the default, means no segment.
      */
     frameCount?: number;
-    /** FPS mode: wrap back to the first frame of the segment (default) or hold its last. */
-    loop?: boolean;
     /**
-     * Life mode only: the animation ends on its last frame, which stays, whole, instead of fading
-     * into the first (Unity VFX Graph's "Clamp Blending"). It is for a sheet played once in a system
-     * with `blendTiles`, such as an explosion or a puff of smoke, whose first frame otherwise comes
-     * back as the particle dies. The `frame` curve can then run up to the number of frames, 16 for a
-     * sheet of 16, which gives the last one its share of the life. Where the curve is below the first
-     * frame, that one stays: from -0.5 to 15.5 the two have half a share each, as VFX Graph plays a
-     * sheet.
+     * Whether the animation goes on from its last frame to its first. Default true in FPS mode and
+     * false in life mode.
      *
-     * The frames that play are the segment's ({@link frameCount}), to the end of the row at most,
-     * else the row's ({@link rowLength}), else all those of the system's sheet. From a
-     * {@link startFrame} they go round to the one before it; only in a row without a segment they
-     * end with the row. The system is the one `initialize` and `frameUpdate` are given: code that
-     * calls them itself passes it on, or sets the segment.
+     * In life mode it plays once, or {@link cycles} times, and ends: the last frame stays, whole, to
+     * the end of the life. `true` has it fade into the first there too, in a system with
+     * `blendTiles`: for a sheet that loops and that one particle hands over to the next, such as a
+     * flame of particles that each play it once. The system's `looping` is another setting.
      *
-     * Between two {@link cycles} the last frame still fades into the first, as in a loop. In FPS mode
-     * `loop: false` holds the last frame. Default false.
+     * In FPS mode it goes round for as long as the particle lives; `false` plays the segment once and
+     * holds its last frame. A particle that lives for just that long needs it: without, it ends
+     * where the next round begins.
      */
-    clampBlending?: boolean;
+    loop?: boolean;
     /**
      * FPS mode: every `1 / fps` seconds show a random frame of the segment
      * instead of the next one, each particle its own sequence: the flicker of
@@ -90,8 +84,9 @@ export interface FrameOverLifeOptions {
      * with Animation "Single Row"): the frames in a row, the sheet's columns. `frame`, the
      * cycles, {@link frameCount} and {@link startFrame} then count frames within the row, and the
      * first frame of the row ({@link row}, or a random one with {@link randomRow}) is added. No other
-     * row shows: with `blendTiles` the last frame fades into the first of the row, and frames that
-     * run on past the row stay on its last. 0, the default, plays the whole sheet.
+     * row shows: where the animation goes round, `blendTiles` fades the last frame into the first of
+     * the row, and frames that run on past the row stay on its last. 0, the default, plays the whole
+     * sheet.
      */
     rowLength?: number;
     /** Rows on the sheet, the rows {@link randomRow} picks from. Default 1. */
@@ -116,10 +111,8 @@ export interface FrameOverLifeJSON extends BehaviorJSON {
     cycles?: number;
     /** Frames the animation spans. */
     frameCount?: number;
-    /** Whether the animation repeats. */
+    /** Whether the animation goes on from its last frame to its first; absent, it does at a frame rate alone. */
     loop?: boolean;
-    /** Whether the last frame is held instead of fading into the first; absent, it fades. */
-    clampBlending?: boolean;
     /** Whether each particle starts on a random frame. */
     random?: boolean;
     /** The frame each particle starts on. */
@@ -149,17 +142,69 @@ export interface TileLoop {
     low: number;
 }
 
+/**
+ * Where the animation of a flipbook begins and ends over the life, and stays; see
+ * {@link FrameOverLife._ends}. Frames count on from one round to the next here: 16 is the first of
+ * the second round of 16. Times are parts of the life, from 0 to 1.
+ * @internal
+ */
+export interface FrameEnds {
+    /** How many frames play: of the segment, the row or the sheet; Infinity where that is not known. */
+    frames: number;
+    /** The last frame; Infinity with none. */
+    last: number;
+    /** From when on that one stays instead of leading on to the next; Infinity where it never does. */
+    lastFrom: number;
+    /** Until when it does. */
+    lastTo: number;
+    /** From when on the first frame, 0, stays instead of leading back to the last; Infinity where it never does. */
+    firstFrom: number;
+    /** Until when it does. */
+    firstTo: number;
+    /** Whether the last frame leads to the first anywhere, or back, by a jump of the curve or at the end. */
+    rounds: boolean;
+    /** The furthest the frames get; NaN where that is not known. */
+    reach: number;
+    /** The furthest back they get, below 0 before the first; NaN where that is not known. */
+    low: number;
+}
+
 /** How far from a whole number a frame or a count still is one: sampled curves are off by less. */
 const ROUNDING = 0.001;
+
+/** One step of a sampled curve, across which a jump of it is spread. */
+const CURVE_STEP = 1 / (PiecewiseBezier.TABLE_SIZE - 1);
+
+/** The memory a curve is read with that takes nothing from it. */
+const NO_MEMORY: GeneratorMemory = [];
+
+/**
+ * {@link FrameOverLife.loop}, a property of each flipbook like the settings next to it, that reads by
+ * the mode until it is set. They share the one pair of functions: with a pair each, the engine would
+ * keep them all as dictionaries.
+ */
+const LOOP: PropertyDescriptor & ThisType<FrameOverLife> = {
+    configurable: true,
+    enumerable: true,
+    get(): boolean {
+        return this._loop ?? this.fps > 0;
+    },
+    set(loop: boolean) {
+        this._loop = loop;
+    },
+};
 
 /**
  * Sets the particle's texture tile (`uvTile`) over its life.
  *
- * By default `frame` is sampled at the particle's life fraction. The
- * {@link FrameOverLifeOptions} add the rest of Unity's texture sheet
- * animation: playing at a fixed frame rate, several cycles per life, a frame
- * segment that loops or holds, a last frame that stays instead of fading into
- * the first, a random start frame, and a random frame on every tick.
+ * By default `frame` is sampled at the particle's life fraction. A curve from 0 to
+ * the number of frames, 16 for a sheet of 16, gives each of them its share of the
+ * life and ends on the last one. One that ends within the sheet, 4 to 8 for the
+ * frames 4 to 7, ends on its way into the cell after them: a curve to the last of
+ * them, 7, does not, nor does a row of the sheet. The {@link FrameOverLifeOptions}
+ * add the rest of Unity's texture sheet animation: playing at a fixed frame rate,
+ * several cycles per life, a frame segment that loops or holds, a random start
+ * frame, and a random frame on every tick.
  */
 export class FrameOverLife implements Behavior {
     type = 'FrameOverLife';
@@ -172,10 +217,8 @@ export class FrameOverLife implements Behavior {
     cycles: number;
     /** See {@link FrameOverLifeOptions.frameCount}. */
     frameCount: number;
-    /** See {@link FrameOverLifeOptions.loop}. */
-    loop: boolean;
-    /** See {@link FrameOverLifeOptions.clampBlending}. */
-    clampBlending: boolean;
+    /** See {@link FrameOverLifeOptions.loop}. Until it is set it reads true in FPS mode, else false. */
+    declare loop: boolean;
     /** See {@link FrameOverLifeOptions.random}. */
     random: boolean;
     /** See {@link FrameOverLifeOptions.startFrame}. */
@@ -192,8 +235,24 @@ export class FrameOverLife implements Behavior {
     /** A per-particle sample that sets each particle's random sequence apart. */
     private readonly salt = new IntervalValue(0, 1);
 
-    /** The system the behavior runs in, whose sheet {@link clampBlending} may need the size of. */
+    /** {@link loop} as set; unset, it goes by the mode. @internal */
+    _loop?: boolean;
+
+    /** The system the behavior runs in, whose sheet has the frames that play. */
     private _system?: IParticleSystem;
+
+    /** What {@link _ends} returns. */
+    private readonly ends: FrameEnds = {
+        frames: Infinity,
+        last: Infinity,
+        lastFrom: Infinity,
+        lastTo: 1,
+        firstFrom: Infinity,
+        firstTo: 1,
+        rounds: false,
+        reach: 0,
+        low: 0,
+    };
 
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
@@ -203,8 +262,8 @@ export class FrameOverLife implements Behavior {
         this.fps = options.fps ?? 0;
         this.cycles = options.cycles ?? 1;
         this.frameCount = options.frameCount ?? 0;
-        this.loop = options.loop ?? true;
-        this.clampBlending = options.clampBlending === true;
+        this._loop = options.loop ?? undefined;
+        Object.defineProperty(this, 'loop', LOOP);
         this.random = options.random ?? false;
         this.startFrame = options.startFrame;
         this.rowLength = wholeAtLeast(options.rowLength, 0);
@@ -229,15 +288,12 @@ export class FrameOverLife implements Behavior {
         this._frame = frame;
     }
 
-    /** True when no option is in play and the frame is just `frame` at the life fraction. */
+    /**
+     * True when no option is in play and the frame is just `frame` at the life fraction, up to the
+     * last one of the sheet.
+     */
     isPlain(): boolean {
-        return (
-            !(this.fps > 0) &&
-            this.cycles === 1 &&
-            this.startFrame === undefined &&
-            !(this.rowLength > 0) &&
-            !this.clampBlending
-        );
+        return !(this.fps > 0) && this.cycles === 1 && this.startFrame === undefined && !(this.rowLength > 0);
     }
 
     initialize(particle: Particle, particleSystem?: IParticleSystem): void {
@@ -256,49 +312,30 @@ export class FrameOverLife implements Behavior {
     }
 
     updateAll(particles: Array<Particle>, count: number, delta: number): void {
-        // Decided here, not by `frameAt`: with the choice inlined as well, the engine stops short of
-        // inlining all of the rest, and boxes the numbers it passes for every particle.
-        const clamps = this.clamps();
-        const frames = clamps ? this._framesPlayed() : 0;
-        const fades = clamps && this._fadesRound();
+        const ends = this._ends();
         const overridden = this.frameAt !== FrameOverLife.prototype.frameAt;
         for (let i = 0; i < count; i++) {
             const particle = particles[i];
             if (particle.age >= particle.life) {
                 continue;
             }
-            if (overridden) {
-                particle.uvTile = this.frameAt(particle, stepEndAge(particle, delta), stepEndLife(particle, delta));
-            } else if (clamps) {
-                particle.uvTile = this.clampedFrameAt(particle, stepEndLife(particle, delta), frames, fades);
-            } else {
-                particle.uvTile = this.unclampedFrameAt(
-                    particle,
-                    stepEndAge(particle, delta),
-                    stepEndLife(particle, delta)
-                );
-            }
+            const age = stepEndAge(particle, delta);
+            const t = stepEndLife(particle, delta);
+            particle.uvTile = overridden ? this.frameAt(particle, age, t) : this.frameWithin(particle, age, t, ends);
         }
     }
 
     /** The tile for `particle` at `age` seconds, `t` being that age over its life. */
     frameAt(particle: Particle, age: number, t: number): number {
-        return this.clamps()
-            ? this.clampedFrameAt(particle, t, this._framesPlayed(), this._fadesRound())
-            : this.unclampedFrameAt(particle, age, t);
-    }
-
-    /** Whether {@link clampBlending} is on, in life mode, the one it applies to. */
-    private clamps(): boolean {
-        return this.clampBlending && !(this.fps > 0);
+        return this.frameWithin(particle, age, t, this._ends());
     }
 
     /**
-     * {@link frameAt} without {@link clampBlending}. The two modes are functions of their own, short
+     * {@link frameAt}, given where the animation ends. The two modes are functions of their own, short
      * enough for the engine to inline the one in use.
      */
-    private unclampedFrameAt(particle: Particle, age: number, t: number): number {
-        const frame = this.fps > 0 ? this.frameAtRate(particle, age, t) : this.frameOverLife(particle, t);
+    private frameWithin(particle: Particle, age: number, t: number, ends: FrameEnds): number {
+        const frame = this.fps > 0 ? this.frameAtRate(particle, age, t) : this.frameOverLife(particle, t, ends);
         const length = this.rowLength;
         if (!(length > 0)) {
             return frame;
@@ -333,21 +370,27 @@ export class FrameOverLife implements Behavior {
     }
 
     /** The frame in life mode, counted from the first of the sheet or of the row. */
-    private frameOverLife(particle: Particle, t: number): number {
-        let frame: number;
-        if (this.cycles !== 1 && this.cycles > 0) {
-            const ct = t * this.cycles;
-            frame = this.sampleFrame(particle, t >= 1 ? this._cycleEnd() : ct - Math.floor(ct));
-        } else {
-            frame = this.sampleFrame(particle, t);
+    private frameOverLife(particle: Particle, t: number, ends: FrameEnds): number {
+        let frame = this.sampleFrame(particle, this.curveTime(t)) + this.offset(particle);
+        if (frame > ends.last && t >= ends.lastFrom && t <= ends.lastTo) {
+            frame = ends.last;
         }
-        if (this.startFrame !== undefined) {
-            frame += this.offset(particle);
-            if (this.frameCount > 0) {
-                frame = FrameOverLife.wrap(frame, this.frameCount);
-            }
+        if (frame < 0 && t >= ends.firstFrom && t <= ends.firstTo) {
+            frame = 0;
         }
-        return frame;
+        return this.startFrame !== undefined && this.frameCount > 0
+            ? FrameOverLife.wrap(frame, this.frameCount)
+            : frame;
+    }
+
+    /** Where the curve is at `t` of the life: as far on, or as far through one of the {@link cycles}. */
+    private curveTime(t: number): number {
+        const {cycles} = this;
+        if (cycles === 1 || !(cycles > 0)) {
+            return t;
+        }
+        const turns = t * cycles;
+        return t >= 1 ? this._cycleEnd() : turns - Math.floor(turns);
     }
 
     /**
@@ -360,87 +403,156 @@ export class FrameOverLife implements Behavior {
         return part > ROUNDING ? part : 1;
     }
 
+    /** The frames of the segment, whole; no end to them without one. */
+    private segment(): number {
+        return this.frameCount > 0 ? Math.max(Math.ceil(this.frameCount - ROUNDING), 1) : Infinity;
+    }
+
     /**
-     * {@link frameAt} with {@link clampBlending}: from the first of the `frames` that play to the
-     * last, which `fades` into the first where one cycle joins the next.
+     * Where the animation of the particles of `system` ends over the life, and where it begins.
+     *
+     * Its last frame fades into the first only where the animation goes on into it, from one round to
+     * the next: where a cycle ends, where the curve itself jumps back, as the Unity exporter writes
+     * Cycles, where it runs on past the last frame, and with {@link loop} at the end. Anywhere else,
+     * above all at the end of the last round, the last frame stays, whole. So does the first for a
+     * curve that dips below it by less than a frame, above all at the start of the first round. A
+     * frame that does not move has no end, nor has a curve of a kind that does not tell how far it
+     * goes, but for the row it plays, or in a system that does not say how large its sheet is. The
+     * object is reused.
+     * @internal
      */
-    private clampedFrameAt(particle: Particle, t: number, frames: number, fades: boolean): number {
-        const {rowLength} = this;
-        const turns = this.cycles > 0 ? t * this.cycles : t;
-        const cycle = Math.floor(turns);
-        const at = t >= 1 ? this._cycleEnd() : turns - cycle;
-        const first = this.offset(particle);
-        let frame = this.sampleFrame(particle, at) + first;
-        // From a start frame the frames go round to the one before it. In a row without a segment
-        // nothing brings them round, and they end with the row.
-        const goesRound = this.frameCount > 0 || !(rowLength > 0);
-        const last = frames - 1 + (goesRound ? Math.floor(first) : 0);
-        let wraps = this.startFrame !== undefined && this.frameCount > 0;
-        if (!(frame >= first && frame <= last)) {
-            if (fades && this.joinsCycles(particle, cycle, at, first, last, frame > last)) {
-                frame = Math.min(Math.max(frame, first - 1), first + frames);
-                wraps = true;
+    _ends(system = this._system): FrameEnds {
+        const {ends, startFrame, _frame: frame} = this;
+        ends.last = ends.lastFrom = ends.firstFrom = Infinity;
+        ends.lastTo = ends.firstTo = 1;
+        ends.rounds = false;
+        if (this.fps > 0) {
+            return ends;
+        }
+        const start = startFrame !== undefined ? peakOf(startFrame) : 0;
+        const reach = peakOf(frame) + start;
+        const edge = edgeOf(frame) + start;
+        ends.reach = reach;
+        ends.low = lowOf(frame) + (startFrame !== undefined ? lowOf(startFrame) : 0);
+
+        // The frames of the segment, where the curve keeps to it, else of the row, else of the sheet;
+        // and the end of the round that the animation ends in.
+        const wraps = startFrame !== undefined && this.frameCount > 0;
+        const row = this.rowLength > 0 ? this.rowLength : Infinity;
+        const segment = this.segment();
+        // A system without a sheet, of one cell, has no frames of its own.
+        const cells = cellsOf(system);
+        let frames = wraps ? this.frameCount : row < Infinity ? row : cells > 1 ? cells : Infinity;
+        let end = frames;
+        if (!wraps && segment < frames && ends.low < segment - ROUNDING && endsBy(segment, reach, edge)) {
+            frames = end = segment;
+        } else if (wraps || row === Infinity) {
+            end = Math.max(Math.round(reach / frames), 1) * frames;
+            end = endsBy(end, reach, edge) ? end : Infinity;
+        }
+        ends.frames = frames;
+        if (frame.type !== 'function' || !(Math.abs(frames - Math.round(frames)) <= ROUNDING)) {
+            return ends;
+        }
+
+        ends.last = end - 1;
+        ends.lastFrom = 0;
+        // A start frame below 0 is one of those before the first, and leads on to it.
+        if (startFrame === undefined && ends.low < 0 && ends.low > -1) {
+            ends.firstFrom = 0;
+        }
+        // Frames that run past their row stay on its last one, in every cycle.
+        if (wraps || !(reach > row + ROUNDING)) {
+            if (this.loop) {
+                this.goRound();
             } else {
-                frame = Math.min(Math.max(frame, first), last);
+                this.findRounds(frame, frames, system);
             }
         }
-        if (wraps) {
-            frame = FrameOverLife.wrap(frame, frames);
+        if (ends.lastFrom <= 0 && ends.lastTo >= 1 && !(reach <= ends.last)) {
+            ends.reach = ends.last;
         }
-        return rowLength > 0
-            ? this.rowOf(particle) * rowLength + Math.min(Math.max(frame, 0), rowLength - ROUNDING)
-            : frame;
+        if (ends.firstFrom <= 0 && ends.firstTo >= 1) {
+            ends.low = 0;
+        }
+        return ends;
+    }
+
+    /** Has the last frame lead on to the first throughout the life, and the first back to it. */
+    private goRound(): void {
+        const {ends} = this;
+        ends.rounds = true;
+        ends.lastFrom = ends.firstFrom = Infinity;
     }
 
     /**
-     * Whether a frame outside those from `first` to `last`, `past` them or before them, is on the
-     * way from one cycle to the next: the curve is out on that side at the end of its cycle, with
-     * another to come, or at its start, with one before it. `at` is how far through the `cycle` the
-     * particle is. The two ends decide alone, so a curve that leaves the frames, comes back and ends
-     * outside them counts as on the way the first time too.
+     * Has {@link ends} go by where `curve` takes the `frames` from the end of a round to the start of
+     * the next: between two cycles, at a jump of its own, and where a ring buffer has the particles
+     * live over again.
      */
-    private joinsCycles(
-        particle: Particle,
-        cycle: number,
-        at: number,
-        first: number,
-        last: number,
-        past: boolean
-    ): boolean {
-        // A frame that is no curve is the same in every cycle.
-        if (!(this.cycles > 1) || this._frame.type !== 'function') {
-            return false;
+    private findRounds(
+        curve: FunctionValueGenerator | ValueGenerator,
+        frames: number,
+        system: IParticleSystem | undefined
+    ): void {
+        if (curve instanceof RandomBetweenCurves) {
+            this.findRounds(curve.curve1, frames, system);
+            this.findRounds(curve.curve2, frames, system);
+            return;
         }
-        const start = this.sampleFrame(particle, 0) + first;
-        const end = this.sampleFrame(particle, 1) + first;
-        const leaves = past ? end > last : end < first;
-        const comes = past ? start > last : start < first;
-        // Out at both ends, it is on the way to the nearer one.
-        return leaves && (!comes || at >= 0.5) ? cycle + 1 < this.cycles - ROUNDING : comes && cycle > 0;
+        if (!(curve instanceof PiecewiseBezier)) {
+            return;
+        }
+        const {functions} = curve;
+        let before = NaN;
+        for (let i = 0; i < functions.length; i++) {
+            const start = functions[i][1];
+            // A piece without a length shows nothing.
+            if (curve.getEndX(i) > start) {
+                const {p} = functions[i][0];
+                this.addJump(before - p[0], start, frames);
+                before = p[3];
+            }
+        }
+        this.addJump(curve.genValue(NO_MEMORY, 1) - curve.genValue(NO_MEMORY, 0), 1, frames);
+        const ring = system?._ringBufferStep?.();
+        if (ring !== undefined && !ring.pause && ring.loopEnd > ring.loopStart) {
+            const end = curve.genValue(NO_MEMORY, this.curveTime(ring.loopEnd));
+            // A jump of the curve right where they come back to is behind them.
+            const after = Math.min(ring.loopStart + CURVE_STEP / (this.cycles > 0 ? this.cycles : 1), 1);
+            if (
+                roundsIn(end - curve.genValue(NO_MEMORY, this.curveTime(ring.loopStart)), frames) !== 0 ||
+                roundsIn(end - curve.genValue(NO_MEMORY, this.curveTime(after)), frames) !== 0
+            ) {
+                this.goRound();
+            }
+        }
     }
 
     /**
-     * How many frames the particles of `system` play, for {@link clampBlending}: the segment's,
-     * else the row's, else those of its sheet. No end to them for a system that does not say how
-     * large its sheet is.
-     * @internal
+     * Has {@link ends} go by a jump of `drop` frames down at `at` in the curve, if it is one from round
+     * to round. Until the first of them the first frame stays and from the last of them on the last
+     * one does; in an animation that plays backwards, whose jumps go up, the other way about.
      */
-    _framesPlayed(system = this._system): number {
-        const segment = this.frameCount > 0 ? Math.max(Math.floor(this.frameCount + ROUNDING), 1) : Infinity;
-        if (this.rowLength > 0) {
-            return Math.min(segment, this.rowLength);
+    private addJump(drop: number, at: number, frames: number): void {
+        const cycles = this.cycles > 0 ? this.cycles : 1;
+        // The last cycle that gets there before the life ends.
+        const cycle = Math.ceil(cycles - at - ROUNDING) - 1;
+        if (cycle < 0 || roundsIn(drop, frames) === 0) {
+            return;
         }
-        return segment < Infinity ? segment : cellsOf(system);
-    }
-
-    /**
-     * Whether the last of those frames fades into the first where a cycle joins the next. In a row
-     * without a segment, frames counted from a start frame end with the row instead.
-     * @internal
-     */
-    _fadesRound(system = this._system): boolean {
-        const endsWithRow = this.rowLength > 0 && !(this.frameCount > 0) && this.startFrame !== undefined;
-        return !endsWithRow && this._framesPlayed(system) < Infinity;
+        const {ends} = this;
+        ends.rounds = true;
+        // A step of the sampled curve is still part of the jump.
+        const until = at / cycles - CURVE_STEP;
+        const from = (cycle + at) / cycles + CURVE_STEP;
+        if (drop > 0) {
+            ends.firstTo = Math.min(ends.firstTo, until);
+            ends.lastFrom = Math.max(ends.lastFrom, from);
+        } else {
+            ends.lastTo = Math.min(ends.lastTo, until);
+            ends.firstFrom = Math.max(ends.firstFrom, from);
+        }
     }
 
     /**
@@ -466,44 +578,37 @@ export class FrameOverLife implements Behavior {
         }
         // The last cell of the sheet is followed by the first, unless it stays.
         const differs = frames < Infinity && (held || frames % cellsOf(system) !== 0);
-        return differs && (reach + start - first > frames - 1 + ROUNDING || low < -ROUNDING);
+        return differs && (!(reach + start - first <= frames - 1 + ROUNDING) || low < -ROUNDING);
     }
 
     /**
      * How the frames of the particles of `system` come round, counted from the first of the sheet or
      * of the row, at a frame rate from the particle's own first frame. They end with the row whatever
-     * their number, and there the last one stays. A part of the sheet comes round only where it plays
-     * again and the curve keeps to it; a row, like a sheet of its own, also when played once. A
-     * generator of a kind that does not tell how far it goes is taken to run past them all. The
-     * object is reused.
+     * their number, and there the last one stays. A part of the sheet comes round where it plays
+     * again and the curve keeps to it. The object is reused.
      * @internal
      */
     _tileLoop(system = this._system): TileLoop {
         const {tileLoop: loop, startFrame} = this;
-        const segment = this.frameCount > 0 ? Math.max(Math.ceil(this.frameCount - ROUNDING), 1) : Infinity;
-        const wraps = startFrame !== undefined && segment < Infinity;
-        const joins = this.cycles > 1 + ROUNDING && this._frame.type === 'function';
+        const segment = this.segment();
         loop.frames = segment;
         loop.held = false;
         loop.low = 0;
         if (this.fps > 0) {
             loop.held = this.random || !this.loop;
             loop.reach = loop.held ? segment - 1 : segment;
-        } else if (this.clampBlending) {
-            const frames = this._framesPlayed(system);
-            loop.frames = frames;
-            loop.reach = (wraps || joins) && this._fadesRound(system) ? frames : frames - 1;
         } else {
+            const {frames, reach, low, rounds} = this._ends(system);
+            const wraps = startFrame !== undefined && segment < Infinity;
             const row = this.rowLength > 0 ? this.rowLength : Infinity;
-            const reach = wraps ? segment : peakOf(this._frame) + (startFrame !== undefined ? peakOf(startFrame) : 0);
-            loop.reach = reach;
-            if (joins && !wraps && row === Infinity) {
-                loop.low = Math.min(lowOf(this._frame), 0);
+            const inside = reach <= segment - 1 + ROUNDING && low >= -ROUNDING;
+            loop.reach = wraps && !inside ? segment : reach;
+            if (rounds && !wraps && row === Infinity) {
+                loop.low = Math.min(low, 0);
             }
-            const comesRound = wraps || (joins && reach <= segment + ROUNDING && loop.low >= -1 - ROUNDING);
-            if (!(reach <= row + ROUNDING)) {
+            if (loop.reach > row + ROUNDING) {
                 loop.frames = Infinity;
-            } else if (!(comesRound && segment < row)) {
+            } else if (!(wraps || (rounds && frames === segment && loop.low >= -1 - ROUNDING)) || !(segment < row)) {
                 loop.frames = row;
             }
         }
@@ -537,11 +642,11 @@ export class FrameOverLife implements Behavior {
         mayDiffer = false
     ): void {
         const {held, frames} = this._tileLoop(system);
-        const {rowLength} = this;
+        const {rowLength, ends} = this;
         const atRate = this.fps > 0;
         const paused = system?.paused === true;
         for (let i = 0, o = at; i < count; i++, o += 2) {
-            if (mayDiffer && tiles[o] !== this.frameGiven(particles[i] as Particle)) {
+            if (mayDiffer && tiles[o] !== this.frameGiven(particles[i] as Particle, ends)) {
                 tiles[o + 1] = 1;
                 continue;
             }
@@ -573,7 +678,11 @@ export class FrameOverLife implements Behavior {
             // One past them or before, by a first frame between two cells, a curve or rounding.
             const past = Math.floor(frame) === end;
             const before = frame < first && frame >= first - 1 - ROUNDING;
-            if (!stays && (past || before) && !(paused && tiles[o] !== this.frameGiven(particles[i] as Particle))) {
+            if (
+                !stays &&
+                (past || before) &&
+                !(paused && tiles[o] !== this.frameGiven(particles[i] as Particle, ends))
+            ) {
                 // Brought up to the last, it must not round to the one past that.
                 frame = past ? frame + first - end : Math.min(frame + end - first, end - ROUNDING);
                 tiles[o] = row + frame;
@@ -583,12 +692,11 @@ export class FrameOverLife implements Behavior {
         }
     }
 
-    /** The frame the last step has given `particle`, as its `uvTile` holds it. */
-    private frameGiven(particle: Particle): number {
+    /** The frame the last step has given `particle`, as its `uvTile` holds it; not what a subclass makes of it. */
+    private frameGiven(particle: Particle, ends: FrameEnds): number {
         const {life} = particle;
         const age = Math.min(particle.age, life);
-        // Not what a subclass makes of it.
-        return Math.fround(FrameOverLife.prototype.frameAt.call(this, particle, age, age / life));
+        return Math.fround(this.frameWithin(particle, age, age / life, ends));
     }
 
     /** The start frame offset, fraction kept, as Unity adds its Start Frame. */
@@ -625,15 +733,21 @@ export class FrameOverLife implements Behavior {
         this._frame.refreshTable?.();
     }
 
+    /** {@link loop} as set, a property that a subclass has put in its place included; undefined while it goes by the mode. */
+    private loopSetting(): boolean | undefined {
+        const byMode = this.fps > 0;
+        return this.loop === byMode ? this._loop : this.loop;
+    }
+
     toJSON(): FrameOverLifeJSON {
+        const loop = this.loopSetting();
         return {
             type: this.type,
             frame: this.frame.toJSON(),
             ...(this.fps > 0 ? {fps: this.fps} : {}),
             ...(this.cycles !== 1 ? {cycles: this.cycles} : {}),
             ...(this.frameCount > 0 ? {frameCount: this.frameCount} : {}),
-            ...(this.loop ? {} : {loop: false}),
-            ...(this.clampBlending ? {clampBlending: true} : {}),
+            ...(loop === false || (loop === true && !(this.fps > 0)) ? {loop} : {}),
             ...(this.random ? {random: true} : {}),
             ...(this.startFrame !== undefined ? {startFrame: this.startFrame.toJSON()} : {}),
             ...(this.rowLength > 0 ? {rowLength: this.rowLength} : {}),
@@ -650,7 +764,6 @@ export class FrameOverLife implements Behavior {
             cycles: typeof json.cycles === 'number' ? json.cycles : undefined,
             frameCount: typeof json.frameCount === 'number' ? json.frameCount : undefined,
             loop: typeof json.loop === 'boolean' ? json.loop : undefined,
-            clampBlending: json.clampBlending === true,
             random: json.random === true,
             startFrame:
                 json.startFrame !== undefined ? (ValueGeneratorFromJSON(json.startFrame) as ValueGenerator) : undefined,
@@ -666,8 +779,7 @@ export class FrameOverLife implements Behavior {
             fps: this.fps,
             cycles: this.cycles,
             frameCount: this.frameCount,
-            loop: this.loop,
-            clampBlending: this.clampBlending,
+            loop: this.loopSetting(),
             random: this.random,
             startFrame: this.startFrame?.clone() as ValueGenerator | undefined,
             rowLength: this.rowLength,
@@ -694,13 +806,43 @@ function peakOf(generator: FunctionValueGenerator | ValueGenerator): number {
     return generator instanceof ConstantValue ? generator.value : NaN;
 }
 
-/** The least the curve `generator` gives over a life, as {@link peakOf} has the most. */
+/** The least `generator` gives over a life, as {@link peakOf} has the most. */
 function lowOf(generator: FunctionValueGenerator | ValueGenerator): number {
     if (generator instanceof PiecewiseBezier) {
         generator.refreshTable();
         return generator._low;
     }
-    return generator instanceof RandomBetweenCurves ? Math.min(lowOf(generator.curve1), lowOf(generator.curve2)) : NaN;
+    if (generator instanceof RandomBetweenCurves) {
+        return Math.min(lowOf(generator.curve1), lowOf(generator.curve2));
+    }
+    if (generator instanceof IntervalValue) {
+        return Math.min(generator.a, generator.b);
+    }
+    return generator instanceof ConstantValue ? generator.value : NaN;
+}
+
+/** The most `generator` gives at either end of a life. */
+function edgeOf(generator: FunctionValueGenerator | ValueGenerator): number {
+    if (generator instanceof PiecewiseBezier) {
+        return Math.max(generator.genValue(NO_MEMORY, 0), generator.genValue(NO_MEMORY, 1));
+    }
+    return generator instanceof RandomBetweenCurves
+        ? Math.max(edgeOf(generator.curve1), edgeOf(generator.curve2))
+        : peakOf(generator);
+}
+
+/**
+ * Whether frames that get to `reach`, and to `edge` at either end of the life, end by `end`. They may
+ * overshoot it by less than one on the way, as an eased curve does, but not stay past it.
+ */
+function endsBy(end: number, reach: number, edge: number): boolean {
+    return reach < end + 1 && edge <= end + ROUNDING;
+}
+
+/** How many rounds of `frames` a jump of `drop` frames is, to within one of them; else 0. */
+function roundsIn(drop: number, frames: number): number {
+    const rounds = Math.round(drop / frames);
+    return Math.abs(drop - rounds * frames) <= 1 + ROUNDING ? rounds : 0;
 }
 
 /** The cells of the flipbook sheet of `system`; no end to them when it does not say. */

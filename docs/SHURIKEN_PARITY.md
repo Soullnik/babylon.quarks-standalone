@@ -64,7 +64,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 
 ## Texture Sheet Animation
 - ✅ tiles U/V, start tile, frame-over-life curve, atlas preview with tile grid + start-tile highlight
-- ✅ tile blending, over life and in FPS time mode (the frame runs on between whole frames, the part past the whole frame being the blend, as Unity's AnimBlend); the last frame fades into the first, that of the row where one plays, or of a part of the sheet that plays more than once, or stays at the end of the life with `FrameOverLife` `clampBlending`, VFX Graph's Clamp Blending. Shuriken has no such switch, and which of the two it does at the end of a Lifetime sheet played once is not measured yet, so the Unity exporter does not write it
+- ✅ tile blending, over life and in FPS time mode (the frame runs on between whole frames, the part past the whole frame being the blend, as Unity's AnimBlend); the last frame, of the sheet or of the row or part of it that plays, fades into the first where the animation goes round: in FPS mode, from cycle to cycle, and with `FrameOverLife` `loop` at the end of the life. Without `loop` a Lifetime sheet ends on its last frame, as VFX Graph's does with Clamp Blending on; it is off by default there. Which of the two Shuriken does is not measured yet, so ending there is quarks' own choice, and the Unity exporter does not write `loop`
 - ✅ cycles, FPS time mode, frame count / start frame (fraction kept, as Unity's), loop, random frame (`FrameOverLife` options); the Unity exporter writes the FPS mode, Start Frame and Flip-Book Blending
 - 🔴 Speed time mode
 - ✅ single-row mode, custom or random row (`FrameOverLife` `rowLength`, `rowCount`, `row`, `randomRow`)

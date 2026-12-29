@@ -25,11 +25,11 @@ const FLOOR = -2.6;
 /** The height of the captions: over the sheets that play, which stay low, and clear of the topic tabs. */
 const CAPTION = 2.3;
 
-/** Frames 0 to the last of an `n`-frame sheet over the particle's life. */
+/** The `n` frames of a sheet over the particle's life, each with an equal share of it. */
 function overLife(n: number) {
     return curve([
         [0, 0],
-        [1, n - 0.01],
+        [1, n],
     ]);
 }
 
@@ -46,9 +46,9 @@ function overLife(n: number) {
  * - Frame blending: smoke played slowly (`fps: 3`), frame after frame, and with each frame crossfaded into
  *   the next (`blendTiles`); and one row of the glyphs in a loop, whose last frame fades into the first of
  *   that row.
- * - The last frame: a puff played once over its life, its frames crossfaded. The last one fades into
- *   the first, as in a loop, so the puff is back for a moment as it dies; held (`clampBlending`), it
- *   is gone.
+ * - Once or in a loop: where the last of the crossfaded frames leads. A puff of smoke plays once over its
+ *   life and ends on it, all but gone. A flame plays at a frame rate for as long as it burns, and there
+ *   the last frame fades into the first.
  */
 export function init({scene, camera, add, controls}: DemoContext) {
     camera.setPosition(new BVector3(0, 1.2, 12.5));
@@ -93,7 +93,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
             puffs.emitter.position.set(x[0], -1.6, 0);
             puffs.emitter.rotation.x = -Math.PI / 2;
             puffs.addBehavior(new FrameOverLife(overLife(16)));
-            addCaption(scene, group, x[0], 'Once over its life', 'frame: 0 → 15 over life', CAPTION);
+            addCaption(scene, group, x[0], 'Once over its life', 'frame: 0 → 16 over life', CAPTION);
 
             const flame = (at: number, frames: FrameOverLife, title: string, code: string) => {
                 const ps = system(group, {
@@ -271,39 +271,55 @@ export function init({scene, camera, add, controls}: DemoContext) {
     });
 
     topics.push({
-        name: 'The last frame',
+        name: 'Once or in a loop',
         build(group) {
-            [false, true].forEach((clampBlending, index) => {
-                const x = index === 0 ? -3.4 : 3.4;
+            // One particle at a time.
+            const blended = (x: number, parameters: Omit<ParticleSystemParameters, 'scene'>) => {
                 const ps = system(group, {
-                    // A second with nothing after each puff: the next one would hide how this one ends.
-                    duration: 5,
                     looping: true,
-                    startLife: new ConstantValue(4),
                     startSpeed: new ConstantValue(0),
-                    startSize: new ConstantValue(4.6),
-                    startColor: new ConstantColor(new Color4(0.85, 0.82, 0.9, 1)),
                     emissionOverTime: new ConstantValue(0),
                     emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
                     shape: new PointEmitter(),
-                    texture: smoke,
-                    ...sheetOf('smoke_puff'),
                     blendTiles: true,
                     transparent: true,
-                    blendMode: Constants.ALPHA_COMBINE,
+                    ...parameters,
                 });
-                ps.emitter.position.set(x, 0, 0);
-                // Each of the 16 frames has a quarter of a second, the last one too, all but empty.
-                ps.addBehavior(new FrameOverLife(overLife(16), {clampBlending}));
-                addCaption(
-                    scene,
-                    group,
-                    x,
-                    clampBlending ? 'The last frame held' : 'The last frame into the first',
-                    `clampBlending: ${clampBlending}`,
-                    CAPTION
-                );
+                ps.emitter.position.x = x;
+                return ps;
+            };
+
+            const puff = blended(-3.4, {
+                // A second with nothing after each puff: the next one would hide how this one ends.
+                duration: 5,
+                startLife: new ConstantValue(4),
+                startSize: new ConstantValue(4.6),
+                startColor: new ConstantColor(new Color4(0.85, 0.82, 0.9, 1)),
+                texture: smoke,
+                ...sheetOf('smoke_puff'),
+                blendMode: Constants.ALPHA_COMBINE,
             });
+            puff.addBehavior(new FrameOverLife(overLife(16)));
+            addCaption(scene, group, -3.4, 'Once: it ends on the last frame', 'frame: 0 → 16 over life', CAPTION);
+
+            const flame = blended(3.4, {
+                duration: 1000,
+                startLife: new ConstantValue(1000),
+                startSize: new ConstantValue(4),
+                startColor: new ConstantColor(new Color4(1, 0.7, 0.35, 1)),
+                texture: fire,
+                ...sheetOf('fire'),
+                blendMode: Constants.ALPHA_ADD,
+            });
+            flame.addBehavior(new FrameOverLife(new ConstantValue(0), {fps: 12, frameCount: 16}));
+            addCaption(
+                scene,
+                group,
+                3.4,
+                'In a loop: the last frame fades into the first',
+                'fps: 12, frameCount: 16',
+                CAPTION
+            );
         },
     });
 

@@ -212,23 +212,24 @@ const randomCases: Array<[string, () => Behavior, RenderMode?]> = [
 
 /**
  * The options of a flipbook, each a way of its own through the compiled pass. The particles of a
- * case hardly age, and the curve starts past the sheet, where `clampBlending` has the most to do.
+ * case hardly age, and the curve starts in the last frame, which stays wherever it does not come round.
  */
 const flipbookCases = (
     [
+        ['played once', {}],
+        ['looped', {loop: true}],
         ['cycles', {cycles: 2}],
         ['start frame', {frameCount: 16, startFrame: new IntervalValue(0, 16)}],
         ['row', {rowLength: 4, rowCount: 4, row: 2}],
         ['random row', {rowLength: 4, rowCount: 4, randomRow: true}],
         ['frame rate', {fps: 12, frameCount: 16}],
         ['random frames', {fps: 12, frameCount: 16, random: true}],
-        ['clamped', {clampBlending: true}],
-        ['clamped cycles', {clampBlending: true, cycles: 2, frameCount: 16, startFrame: new IntervalValue(0, 16)}],
-        ['clamped row', {clampBlending: true, cycles: 2, rowLength: 4, rowCount: 4, randomRow: true}],
+        ['cycles, start frame', {cycles: 2, frameCount: 16, startFrame: new IntervalValue(0, 16)}],
+        ['cycles, random row', {cycles: 2, rowLength: 4, rowCount: 4, randomRow: true}],
     ] as Array<[string, FrameOverLifeOptions]>
 ).map(([name, options]): [string, () => Behavior] => [
     `FrameOverLife, ${name}`,
-    () => new FrameOverLife(new PiecewiseBezier([[new Bezier(20, 13, 7, 0), 0]]), options),
+    () => new FrameOverLife(new PiecewiseBezier([[new Bezier(16, 32 / 3, 16 / 3, 0), 0]]), options),
 ]);
 
 /** Flipbooks that come round within the sheet: crossfaded, the batch works out each instance's next cell. */

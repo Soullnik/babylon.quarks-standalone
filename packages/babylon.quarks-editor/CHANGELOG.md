@@ -15,10 +15,9 @@ Released with babylon.quarks 1.5.0.
 
 - **Renderer module: Camera offset**, babylon.quarks' `ParticleSystem.cameraOffset`: how much nearer
   to the camera, or farther when negative, the particles are drawn.
-- **Texture Sheet Animation module: Clamp blending**, babylon.quarks' `FrameOverLife.clampBlending`:
-  the last frame of a sheet played over the life stays instead of fading into the first. Shown in the
-  Lifetime mode once Blend tiles is on; an FPS animation holds its last frame by Loop. With it on, the
-  frame curve's graph reaches up to the number of tiles, for the last frame to have its time too.
+- **Texture Sheet Animation module: Loop in the Lifetime mode**, once Blend tiles is on. Off, as it
+  starts, the last tile stays to the end of the life, as babylon.quarks 1.5 plays a sheet; on, it fades
+  into the first there, for a sheet that loops and that one particle hands over to the next.
 - **Undo brings a deleted effect back** (Ctrl+Z, or the button), in its place in the Scene list and
   with its own undo steps; redo deletes it again. Steps of the focused effect and removals are undone
   in the order they were made. The last 20 removals are kept, fewer when their pictures are large,
@@ -36,6 +35,9 @@ Released with babylon.quarks 1.5.0.
   effect goes when it is itself the selection, picked in the Scene list. Holding the key down deletes
   once, and in Assets, with a menu or a dialog open, it deletes nothing. On a Mac the key marked
   "delete" does the same.
+- **Animate frames** gives each tile an equal share of the life: its curve ends on the number of tiles,
+  where it ended on the last tile, which on a sheet that does not blend hardly showed. The curve's graph
+  reaches as far.
 - Undo and redo select the system that they bring back.
 - `GroundPlaneResolver` is a ground of the world: effects that simulate in local space land on it
   too, where they met it at their emitter's own height.
@@ -65,6 +67,9 @@ Released with babylon.quarks 1.5.0.
   `EffectBinding.exportJSON` and `serializeEffectTree` take an optional `onWarning` for it.
 - The hint of **Render order** says what it does: a higher order is drawn over a lower one whatever the
   distance. It said that it sorts within the batch.
+- Texture Sheet Animation module: the FPS mode starts from the first tile of the curve. It added the
+  whole curve of the Lifetime mode to the tiles played, so the sheet ran too fast and uneven. The curve
+  is there again back in the Lifetime mode, and Loop goes by the mode with each switch.
 - Texture Sheet Animation module: the frame count that the FPS mode or Start frame sets to the whole
   sheet goes along when Tiles U or V changes, and is gone once neither is on. It kept to the sheet as it
   was cut when they were turned on.

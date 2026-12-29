@@ -62,9 +62,10 @@ and in its "Upgrading" notes. The ES module, CommonJS and UMD builds (UMD global
 Files are versioned by `metadata.quarksFormat`, described in [docs/FORMAT.md](docs/FORMAT.md).
 
 - **Every file an earlier release wrote keeps loading**, and means what it meant when it was
-  written. A file of any older format goes through the upgrade steps in `formatMigrations.ts` as
-  it is read, so a file saved by 0.27, three.quarks or any Unity exporter loads in every 1.x.
-  Dropping a format a 1.x release could read takes a major.
+  written, save for the end of a flipbook [below](#the-look-of-an-effect). A file of any older
+  format goes through the upgrade steps in `formatMigrations.ts` as it is read, so a file saved by
+  0.27, three.quarks or any Unity exporter loads in every 1.x. Dropping a format a 1.x release could
+  read takes a major.
 - **A minor may raise the format** when it writes something an older reader would read wrongly.
   It adds the upgrade step, keeps the previous schema at its URL, and says so in the changelog.
 - **Files from a newer release are read on a best-effort basis.** An older 1.x loads them with a
@@ -97,6 +98,10 @@ shapes, curves, blending, colours and timing.
 - **A fix may change the look** when the old look was plainly wrong: it contradicted the TSDoc,
   the documented Unity behaviour the setting names, or what the editor showed. The changelog lists
   it under **Fixed** and says what changes on screen.
+- **One look that the documentation described has changed within 1.x.** Up to 1.4, a flipbook with
+  `blendTiles` that plays over the particle's life faded its last frame into its first at the end, so
+  a puff of smoke that had played once was back for a moment as it died. Since 1.5 it ends on its last
+  frame; `loop: true` on its `FrameOverLife` has it fade as before.
 - **Not pixel-exact:** results differ slightly between GPUs, drivers, WebGL and WebGPU, and
   between Babylon.js releases.
 - **The simulation target is not part of an effect.** `simulationTarget` is a setting of the running

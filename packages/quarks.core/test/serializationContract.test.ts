@@ -196,7 +196,7 @@ const behaviors: Record<string, () => Behavior> = {
         new FrameOverLife(new IntervalValue(1, 4), {
             fps: 12,
             frameCount: 8,
-            clampBlending: true,
+            loop: false,
             startFrame: new ConstantValue(2),
             rowLength: 4,
             rowCount: 2,

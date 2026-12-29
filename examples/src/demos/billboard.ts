@@ -132,13 +132,11 @@ export function init({scene, camera, add}: DemoContext): DemoRun {
             sortMode: 'oldestInFront',
         })
     );
-    // To the last frame, which is all but empty, and not past it: `blendTiles` would fade it into
-    // the first, and the puff would be back for a moment before it dies.
     smoke.addBehavior(
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 15],
+                [1, 16],
             ])
         )
     );

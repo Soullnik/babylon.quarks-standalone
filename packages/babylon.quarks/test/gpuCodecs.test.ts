@@ -138,6 +138,10 @@ const upAndDown = (top: number, end = 0, start = 0): Array<[Bezier, number]> => 
     [new Bezier(top, top + (end - top) / 3, top + ((end - top) * 2) / 3, end), 0.5],
 ];
 
+/** A curve that goes straight from `from` to `to`, three times over. */
+const rounds = (from: number, to: number) =>
+    new PiecewiseBezier([0, 1 / 3, 2 / 3].map((at): [Bezier, number] => [line(from, to).functions[0][0], at]));
+
 type Parameters = Partial<ParticleSystemParameters>;
 
 const system = (parameters: Parameters = {}) => burstSystem(scene, parameters);
@@ -442,6 +446,9 @@ describe('behaviors in the kernels', () => {
         ['a segment of part of a frame', {frameCount: 7.5}],
         ['cycles', {cycles: 2}],
         ['cycles played backwards', {cycles: 2}, line(16, 0)],
+        ['the sheet from half a frame before it', {}, line(-0.5, 15.5)],
+        ['cycles from half a frame before the first', {cycles: 2}, line(-0.5, 15.5)],
+        ['cycles from half a frame before the first, backwards', {cycles: 2}, line(15.5, -0.5)],
         ['cycles that run below the first frame', {cycles: 2}, line(15, -1)],
         ['cycles that run on far past the sheet', {cycles: 2}, line(0, 24)],
         ['cycles that run on from far below it', {cycles: 2}, line(-8, 14)],
@@ -460,25 +467,37 @@ describe('behaviors in the kernels', () => {
         ['cycles of a frame that stays', {cycles: 2}, constant(15.7)],
         // Both of no width, as the CPU and the kernels roll numbers of their own.
         ['cycles of a random frame', {cycles: 2}, new IntervalValue(15.7, 15.7)],
-        ['cycles between two curves', {cycles: 2}, new RandomBetweenCurves(line(0, 18), line(0, 18))],
-        ['nothing at a frame rate', {fps: 17, frameCount: 5}],
-    ])('hold the last frame of %s as on the CPU', (_name, options, frame = line(0, 16)) => {
-        const parameters = () => ({
-            startLife: constant(1),
-            uTileCount: 4,
-            vTileCount: 4,
-            blendTiles: true,
-            behaviors: [new FrameOverLife(frame, {...options, clampBlending: true})],
-        });
+        ['cycles between two curves', {cycles: 2}, new RandomBetweenCurves(line(0, 16), line(0, 16))],
+        ['a frame that stays, the last', {}, constant(15.7)],
+        ['rounds that the curve has', {}, rounds(0, 15.999)],
+        ['rounds that the curve has, played backwards', {}, rounds(16, 0)],
+        ['cycles of rounds that the curve has', {cycles: 2}, rounds(0, 16)],
+        ['rounds of a row', {rowLength: 4, rowCount: 4, row: 2}, rounds(0, 4)],
+        ['rounds between two curves', {}, new RandomBetweenCurves(rounds(0, 16), rounds(0, 16))],
+        ['the sheet, there and back', {}, new PiecewiseBezier(upAndDown(16))],
+        ['the sheet, there and back twice', {cycles: 2}, new PiecewiseBezier(upAndDown(16))],
+        ['the sheet twice, without a jump', {}, line(0, 32)],
+        ['the sheet and a bit', {}, line(0, 17)],
+        ['a sheet at a frame rate', {fps: 17, frameCount: 5}],
+    ])('end the animation of %s as on the CPU', (_name, options, frame = line(0, 16)) => {
         // The ends of a life of 60 steps, and both sides of where a cycle ends and of its middle:
         // on them, rounding decides which side the particle is on.
-        for (const frames of [1, 2, 14, 16, 23, 25, 29, 31, 44, 46, 47, 49, 58, 59]) {
-            expectSameAsCpu(parameters(), {frames});
+        for (const loop of [undefined, true]) {
+            const parameters = () => ({
+                startLife: constant(1),
+                uTileCount: 4,
+                vTileCount: 4,
+                blendTiles: true,
+                behaviors: [new FrameOverLife(frame, {loop, ...options})],
+            });
+            for (const frames of [1, 2, 14, 16, 23, 25, 29, 31, 44, 46, 47, 49, 58, 59]) {
+                expectSameAsCpu(parameters(), {frames});
+            }
         }
     });
 
     it('keep the frame the life ended on for as long as a ring buffer keeps the particle past it', () => {
-        const kept = (frame: PiecewiseBezier, options: FrameOverLifeOptions) => {
+        const kept = (frame: PiecewiseBezier, options: FrameOverLifeOptions = {}, more: Parameters = {}) => {
             const parameters = {
                 ringBufferMode: 'pauseUntilReplaced' as const,
                 maxParticles: 9,
@@ -486,77 +505,85 @@ describe('behaviors in the kernels', () => {
                 uTileCount: 4,
                 vTileCount: 4,
                 behaviors: [new FrameOverLife(frame, options)],
+                ...more,
             };
             expectSameAsCpu(parameters, {frames: 75});
             return new KernelRun(system(parameters)).newborns(1).step(75).dispatch().instance(0).uvTile[0];
         };
         // The last frame after whole cycles, and no jump to it from where a part of one ends.
-        expect(kept(line(0, 16), {cycles: 2})).toBe(16);
+        expect(kept(line(0, 16))).toBe(15);
+        expect(kept(line(0, 16), {loop: true})).toBe(16);
+        expect(kept(line(0, 16), {cycles: 2})).toBe(15);
         expect(kept(line(0, 16), {cycles: 0.5})).toBeCloseTo(8, 4);
-        // Past the frames at both ends of a cycle.
-        const dips = new PiecewiseBezier([
-            [new Bezier(17, 13, 9, 5), 0],
-            [new Bezier(5, 9, 13, 17), 0.5],
-        ]);
-        expect(kept(dips, {cycles: 2, clampBlending: true})).toBe(15);
-        expect(kept(dips, {cycles: 2.3, clampBlending: true})).toBeCloseTo(9.8, 4);
-        expect(kept(dips, {cycles: 2.05, clampBlending: true})).toBeCloseTo(15.8, 4);
-        expect(kept(dips, {cycles: 2.95, clampBlending: true})).toBe(15);
+        expect(kept(line(0, 16), {cycles: 2.3})).toBeCloseTo(4.8, 4);
+        expect(kept(line(0, 16), {cycles: 2.95})).toBe(15);
     });
 
-    it('are written without a word of the hold for a flipbook that does not ask for it', () => {
+    it('go round where a ring buffer has the particle live its life over', () => {
+        const parameters = (from: number): Parameters => ({
+            ringBufferMode: 'loopUntilReplaced',
+            ringBufferLoopRange: {x: from, y: 1},
+            maxParticles: 9,
+            startLife: constant(1),
+            uTileCount: 4,
+            vTileCount: 4,
+            behaviors: [new FrameOverLife(line(0, 16))],
+        });
+        const last = (from: number) => {
+            expectSameAsCpu(parameters(from), {frames: 58});
+            const kernels = new KernelRun(system(parameters(from))).newborns(1).step(58).dispatch();
+            return kernels.instance(0).uvTile[0];
+        };
+        expect(last(0)).toBeCloseTo((16 * 58) / 60, 4);
+        // From halfway on it does not come to the first frame again.
+        expect(last(0.5)).toBe(15);
+    });
+
+    it('are written as much of a flipbook as its options ask for', () => {
         const sheet = {uTileCount: 4, vTileCount: 4};
         /** The statements that make the tile, with one name for every number they read. */
         const written = (options: FrameOverLifeOptions) => {
             const {updateSource} = programOf(system({...sheet, behaviors: [new FrameOverLife(line(0, 16), options)]}));
-            const [, code] = /var tile = p\.tile;\n\{\nt = .*;\n([^]*?)\n\}/.exec(updateSource)!;
+            const [, code] = /var tile = p\.tile;\n\{\nt = .*;\n([^]*?)\n\}\nposition = /.exec(updateSource)!;
             return code.replace(/u_\d+/g, 'u').split('\n');
         };
-        expect(written({})).toEqual(['tile = curve(0u, t);']);
+        const ends = [
+            'if (t >= u.x && t <= u.y) { tile = min(tile, u); }',
+            'if (t >= u.z && t <= u.w) { tile = max(tile, 0.0); }',
+        ];
+        for (const loop of [undefined, true, false]) {
+            expect(written({loop})).toEqual(['tile = curve(0u, t);', ...ends]);
+        }
         const part = {frameCount: 5, startFrame: constant(4.8), rowLength: 4, row: 2};
         expect(written({cycles: 2, ...part})).toEqual([
             'let at = select(fract(t * u), u, t >= 1.0);',
             'tile = curve(0u, at);',
             'tile += u;',
+            ...ends,
             'tile -= floor(tile / u) * u;',
             'tile = u * u + clamp(tile, 0.0, u - 0.001);',
         ]);
-        // Nor at a frame rate, which it says nothing about.
-        const atRate = [
+        // Where the animation ends says nothing at a frame rate.
+        expect(written({fps: 12, frameCount: 5})).toEqual([
             'tile = curve(0u, t);',
             'var played = min(p.age, life) * u + 0.0;',
             'played -= floor(played / u) * u;',
             'tile += played;',
-        ];
-        expect(written({fps: 12, frameCount: 5})).toEqual(atRate);
-        expect(written({fps: 12, frameCount: 5, clampBlending: true})).toEqual(atRate);
-
-        expect(written({clampBlending: true})).toEqual([
-            'tile = curve(0u, t);',
-            'let first = 0.0;',
-            'let last = u - 1.0;',
-            'tile = min(max(tile, first), last);',
         ]);
-        // What leads from one cycle into the next only where one can fade into the other.
-        const joined = (options: FrameOverLifeOptions, frame: FrameOverLife['frame'] = line(0, 16)) =>
-            /let joined = /.test(
-                programOf(system({...sheet, behaviors: [new FrameOverLife(frame, {...options, clampBlending: true})]}))
-                    .updateSource
-            );
-        expect([joined({cycles: 2}), joined({cycles: 2, rowLength: 4})]).toEqual([true, true]);
-        const endsWithRow = {cycles: 2, rowLength: 4, startFrame: constant(2)};
-        expect([joined({}), joined(endsWithRow), joined({cycles: 2}, constant(15.7))]).toEqual([false, false, false]);
     });
 
     const row = {rowLength: 4, rowCount: 4, row: 2};
     const rate = {fps: 17, frameCount: 5};
-    const clampBlending = true;
+    const loop = true;
     it.each<[string, FrameOverLifeOptions, FrameOverLife['frame']]>([
-        ['a row', row, line(0, 4)],
+        ['a row', {...row, loop}, line(0, 4)],
+        ['a row played once', row, line(0, 4)],
         ['a row in cycles', {...row, cycles: 3}, line(0, 4)],
+        ['a row in rounds of the curve', row, rounds(0, 3.999)],
         ['a row in cycles, played backwards', {...row, cycles: 3}, line(4, 0)],
-        ['a row in cycles, held at the end', {...row, cycles: 3, clampBlending}, line(0, 4)],
+        ['a row in cycles, at the end too', {...row, cycles: 3, loop}, line(0, 4)],
         ['a row that the curve runs past', row, line(0, 9)],
+        ['a row that a longer part runs past', {...row, startFrame: constant(1), frameCount: 8}, line(0, 8)],
         ['a row, from another frame', {...row, startFrame: constant(2.6), frameCount: 4}, line(0, 4)],
         ['a row, from another frame to its end', {...row, startFrame: constant(2.6)}, line(0, 4)],
         ['a row at a rate', {...row, ...rate, frameCount: 4}, constant(0)],
@@ -566,12 +593,15 @@ describe('behaviors in the kernels', () => {
         ['a part of a row at a rate, from below it', {...row, ...rate, frameCount: 4}, constant(-1.5)],
         ['a random row of one', {...row, rowCount: 1, randomRow: true, cycles: 3}, line(0, 4)],
         ['a part in cycles', {frameCount: 5, cycles: 3}, line(0, 5)],
+        ['a part', {frameCount: 5, loop}, line(0, 5)],
+        ['a part played once', {frameCount: 5}, line(0, 5)],
+        ['a part in rounds of the curve', {frameCount: 5}, rounds(0, 4.999)],
         ['a part in cycles, from half a frame before it', {frameCount: 5, cycles: 3}, line(-0.5, 4.5)],
-        ['a part in cycles, held at the end', {frameCount: 5, cycles: 3, clampBlending}, line(-0.5, 4.5)],
-        ['one in cycles whole but for rounding, held', {frameCount: 5, cycles: 3 + 4e-16, clampBlending}, line(0, 5)],
+        ['a part in cycles, at the end too', {frameCount: 5, cycles: 3, loop}, line(-0.5, 4.5)],
+        ['one in cycles whole but for rounding', {frameCount: 5, cycles: 3 + 4e-16}, line(0, 5)],
         ['frames whole but for rounding at a rate', {...rate, frameCount: 0.07 * 100}, constant(0)],
         ['a part, from another frame', {frameCount: 5, startFrame: constant(2.6)}, line(0, 5)],
-        ['a part, from another frame, held', {frameCount: 5, startFrame: constant(2), clampBlending}, line(0, 5)],
+        ['a part, from another frame, at the end too', {frameCount: 5, startFrame: constant(2), loop}, line(0, 5)],
         ['a part of part of a frame', {frameCount: 4.5, startFrame: constant(2)}, line(0, 9)],
         ['a part at a rate', rate, constant(3)],
         ['a part at a rate, round the end of the sheet', rate, constant(14)],
@@ -637,7 +667,8 @@ describe('behaviors in the kernels', () => {
         };
         expect(steps({...row, cycles: 2})).toEqual([true, 2]);
         expect(steps({cycles: 2})).toEqual([false, 2]);
-        expect(steps({...row, clampBlending})).toEqual([false, 2]);
+        expect(steps({...row, loop})).toEqual([true, 2]);
+        expect(steps(row)).toEqual([false, 2]);
         expect(steps({...row, cycles: 2}, {...sheet, vTileCount: 1})).toEqual([false, 2]);
         expect(steps({...row, cycles: 2}, {...sheet, blendTiles: false})).toEqual([false, 1]);
         for (const behaviors of [[], [new FrameOverLife(line(0, 4), {cycles: 2})]]) {
@@ -657,17 +688,20 @@ describe('behaviors in the kernels', () => {
         expect([builder.current(), without.current()]).toEqual([true, true]);
     });
 
-    it('hold the last frame of a sheet cut otherwise while it plays', () => {
+    it('end on the last frame of a sheet cut otherwise while it plays', () => {
         const ps = system({
             startLife: constant(1),
             uTileCount: 4,
             vTileCount: 4,
-            behaviors: [new FrameOverLife(line(0, 16), {clampBlending: true})],
+            behaviors: [new FrameOverLife(line(0, 16))],
         });
         const kernels = new KernelRun(ps, 1).newborns(1).step(59).dispatch();
         expect(kernels.instance(0).uvTile[0]).toBe(15);
+        ps.vTileCount = 8;
+        expect(kernels.step(0).dispatch().instance(0).uvTile[0]).toBeCloseTo((16 * 59) / 60, 4);
+        // The last of twice as few, in their second round.
         ps.vTileCount = 2;
-        expect(kernels.step(0).dispatch().instance(0).uvTile[0]).toBe(7);
+        expect(kernels.step(0).dispatch().instance(0).uvTile[0]).toBe(15);
     });
 
     it('fill the streams of custom data a surface reads', () => {
@@ -1633,6 +1667,10 @@ describe('what the kernels were written for', () => {
         expect(survives(data, (b) => (b.custom2 = {}))).toBe(false);
     });
 
+    it('stays with one that is only read', () => {
+        expect(survives(STOCK.FrameOverLife, (b) => ((b as FrameOverLife).loop = true))).toBe(true);
+    });
+
     it('changes with a setting that changes the code', () => {
         expect(survives(STOCK.ApplyForce, (b) => ((b as ApplyForce).space = 'local'))).toBe(false);
         expect(survives(STOCK.ApplyForce, (b) => ((b as ApplyForce).scaleWithEmitter = false))).toBe(false);
@@ -1643,7 +1681,6 @@ describe('what the kernels were written for', () => {
         expect(survives(STOCK.Noise, (b) => ((b as Noise).remap = curve(0, 0, 1, 1)))).toBe(false);
         expect(survives(STOCK.FrameOverLife, (b) => ((b as FrameOverLife).fps = 12))).toBe(false);
         expect(survives(STOCK.FrameOverLife, (b) => ((b as FrameOverLife).randomRow = true))).toBe(false);
-        expect(survives(STOCK.FrameOverLife, (b) => ((b as FrameOverLife).clampBlending = true))).toBe(false);
         expect(survives(STOCK.ApplyCollision, (b) => ((b as ApplyCollision).planes.length = 0))).toBe(false);
         expect(
             survives(STOCK.TurbulenceField, (b) => {

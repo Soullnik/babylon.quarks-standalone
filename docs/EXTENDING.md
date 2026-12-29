@@ -122,7 +122,8 @@ its own `frameAt`.
 
 `FrameOverLife` learns how large the sheet is from the system that `initialize` and `frameUpdate` are
 given. A subclass that overrides them passes it on, and so does a behavior that runs a `FrameOverLife`
-of its own; otherwise `clampBlending` needs a `frameCount` to find the last frame.
+of its own. Without it, the last frame of the sheet is known only from a `frameCount` or a
+`rowLength`, and a curve that runs up to the number of frames ends on the first one again.
 
 ### GPU simulation
 

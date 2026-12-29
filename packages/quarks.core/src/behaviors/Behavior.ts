@@ -283,7 +283,6 @@ export const BehaviorTypes: {[key: string]: BehaviorPlugin} = {
             ['cycles', ['number']],
             ['frameCount', ['number']],
             ['loop', ['boolean']],
-            ['clampBlending', ['boolean']],
             ['random', ['boolean']],
             ['startFrame', ['value']],
             ['rowLength', ['number']],

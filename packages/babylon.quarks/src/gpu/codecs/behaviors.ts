@@ -849,19 +849,17 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
     const CYCLES = 32;
     const ROWS = 64;
     const RANDOM_ROW = 128;
-    const CLAMPS = 256;
     const used = structure(
         program,
         () =>
             (behavior.fps > 0 ? PLAYS : 0) |
             (behavior.frameCount > 0 ? COUNTED : 0) |
-            (behavior.loop ? LOOPS : 0) |
+            (behavior.fps > 0 && behavior.loop ? LOOPS : 0) |
             (behavior.random ? RANDOM : 0) |
             (behavior.startFrame !== undefined ? STARTS : 0) |
             (behavior.cycles !== 1 && behavior.cycles > 0 ? CYCLES : 0) |
             (behavior.rowLength > 0 ? ROWS : 0) |
-            (behavior.randomRow ? RANDOM_ROW : 0) |
-            (behavior.clampBlending ? CLAMPS : 0)
+            (behavior.randomRow ? RANDOM_ROW : 0)
     );
     // The step from a frame's cell to the one it fades into, where that may be another than the next.
     const steps =
@@ -908,40 +906,21 @@ function frameOverLife(behavior: FrameOverLife, {program, system}: CodecContext)
         if (used & STARTS) {
             code.push(`tile += ${offset};`);
         }
-        const wraps = used & STARTS && used & COUNTED;
-        if (used & CLAMPS) {
-            // As `FrameOverLife.clampedFrameAt` and `joinsCycles`.
-            const played = number(() => behavior._framesPlayed(system));
-            const goesRound = used & STARTS && (used & COUNTED || !(used & ROWS));
-            const joins = used & CYCLES && behavior._fadesRound(system) && behavior.frame.type === 'function';
-            code.push(`let first = ${offset};`, `let last = ${goesRound ? 'floor(first) + ' : ''}${played} - 1.0;`);
-            const hold = 'tile = min(max(tile, first), last);';
-            const wrap = `tile -= floor(tile / ${played}) * ${played};`;
-            // Compared by `<` alone: WGSL takes `a < b, c > d` between two commas for a template list.
-            code.push(
-                joins
-                    ? `if (tile < first || tile > last) {
-    let past = tile > last;
-    let start = ${frame('0.0')} + first;
-    let end = ${frame('1.0')} + first;
-    let leaves = select(end < first, last < end, past);
-    let comes = select(start < first, last < start, past);
-    let cycle = floor(t * ${cycles});
-    let late = at >= 0.5;
-    let joined = select(comes && cycle > 0.0, cycle + 1.0 < ${cycles} - 0.001, leaves && (!comes || late));
-    if (joined) {
-        tile = min(max(tile, first - 1.0), first + ${played});
-        ${wraps ? '' : wrap}
-    } else {
-        ${hold}
-    }
-}`
-                    : hold
-            );
-            if (wraps) {
-                code.push(wrap);
-            }
-        } else if (wraps) {
+        // Where the animation begins and ends, as `FrameOverLife.frameOverLife`. A number for an
+        // infinite one: a shader may take it that there are none.
+        const last = number(() => Math.min(behavior._ends(system).last, 1e38));
+        const stays = update.frame('vec4f', (out, at) => {
+            const {lastFrom, lastTo, firstFrom, firstTo} = behavior._ends(system);
+            out[at] = Math.min(lastFrom, 1e38);
+            out[at + 1] = lastTo;
+            out[at + 2] = Math.min(firstFrom, 1e38);
+            out[at + 3] = firstTo;
+        });
+        code.push(
+            `if (t >= ${stays}.x && t <= ${stays}.y) { tile = min(tile, ${last}); }`,
+            `if (t >= ${stays}.z && t <= ${stays}.w) { tile = max(tile, 0.0); }`
+        );
+        if (used & STARTS && used & COUNTED) {
             code.push(`tile -= floor(tile / ${frames}) * ${frames};`);
         }
     }

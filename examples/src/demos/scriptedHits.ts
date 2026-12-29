@@ -129,7 +129,7 @@ export function init(ctx: DemoContext): DemoRun {
         new FrameOverLife(
             curve([
                 [0, 0],
-                [1, 7.99],
+                [1, 8],
             ])
         )
     );

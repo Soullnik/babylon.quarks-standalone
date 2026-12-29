@@ -339,6 +339,12 @@ export interface IParticleSystem {
      */
     readonly ringBufferActive?: boolean;
     /**
+     * What becomes of them there, undefined while {@link ringBufferActive} is off: they `pause`, or go
+     * back from `loopEnd` to `loopStart`, both a fraction of their life.
+     * @internal
+     */
+    _ringBufferStep?(): {pause: boolean; loopStart: number; loopEnd: number} | undefined;
+    /**
      * Whether the system is in world space.
      * @type {boolean}
      */

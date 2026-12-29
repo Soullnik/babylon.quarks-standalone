@@ -10,6 +10,7 @@ import {
     PiecewiseBezier,
     planBehaviorFusion,
     RandomBetweenCurves,
+    setRandomSource,
     SpriteParticle,
     type ValueGenerator,
 } from '../../src';
@@ -237,7 +238,7 @@ describe('FrameOverLife', () => {
         };
         expect(played(new Whole(ramp()))).toEqual([100, 102, 0]);
         expect(played(new Whole(ramp(), {fps: 10, frameCount: 4}))).toEqual([101, 105, 0]);
-        expect(played(new Whole(ramp(), {frameCount: 2, clampBlending: true}))).toEqual([100, 101, 0]);
+        expect(played(new Whole(upTo(2), {frameCount: 2}))).toEqual([100, 101, 0]);
         const behavior = new FrameOverLife(ramp());
         behavior.frameAt = () => 7;
         expect(played(behavior)).toEqual([7, 7, 0]);
@@ -248,7 +249,7 @@ describe('FrameOverLife', () => {
             }
         }
         expect(played(new Passes(ramp()))).toEqual([100, 102, 0]);
-        expect(played(new Passes(ramp(), {frameCount: 2, clampBlending: true}))).toEqual([100, 101, 0]);
+        expect(played(new Passes(upTo(2), {frameCount: 2}))).toEqual([100, 101, 0]);
     });
 
     it('round-trips its options through JSON and clone', () => {
@@ -277,298 +278,469 @@ describe('FrameOverLife', () => {
         });
     });
 
-    describe('clampBlending', () => {
-        const held = (frame: PiecewiseBezier | ConstantValue, options: FrameOverLifeOptions = {}) =>
-            new FrameOverLife(frame as PiecewiseBezier, {...options, clampBlending: true});
+    describe('the end of the animation over the life', () => {
+        const flipbook = (frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) =>
+            new FrameOverLife(frame, options);
+        const from = (frame: number) => new ConstantValue(frame);
         /** The frames of a particle that lives 1 s, at `lives` of it, on a 4 x 4 sheet. */
         const at = (behavior: FrameOverLife, lives: number[], system = sheet(4, 4)) =>
             rounded(framesOf(behavior, lives, 1, {system}));
+        /** Rounds of the frames from 0 to `end` written into the curve, as the Unity exporter writes Cycles. */
+        const teeth = (rounds: number, end: number, start = 0) =>
+            new PiecewiseBezier(
+                Array.from({length: rounds}, (_, i): [Bezier, number] => [
+                    through([0, start], [1, end]).functions[0][0],
+                    i / rounds,
+                ])
+            );
+        /** On the way to the last of 16 frames, and into its share of the life. */
+        const lives = [0, 0.25, 0.9, 0.9375, 0.97, 0.9999];
+        const ending = [0, 4, 14.4, 15, 15, 15];
 
-        it('holds the last frame of the sheet, whole, instead of running on into the first', () => {
-            const lives = [0, 0.25, 0.9, 0.9375, 0.97, 0.9999];
-            // Past 15 `blendTiles` fades the last frame into the first.
-            expect(at(new FrameOverLife(upTo(16)), lives)).toEqual([0, 4, 14.4, 15, 15.52, 16]);
-            expect(at(held(upTo(16)), lives)).toEqual([0, 4, 14.4, 15, 15, 15]);
+        it('is the last frame of the sheet, whole, which does not fade into the first', () => {
+            expect(at(flipbook(upTo(16)), lives)).toEqual(ending);
+            // Just short of the count, as the Unity exporter writes it.
+            expect(at(flipbook(upTo(15.999)), lives)).toEqual(ending);
             // The sheet of the system, whatever it is.
-            expect(at(held(upTo(16)), [0.3, 0.5, 0.97], sheet(4, 2))).toEqual([4.8, 7, 7]);
+            expect(at(flipbook(upTo(16)), [0.3, 0.5, 0.97], sheet(4, 2))).toEqual([4.8, 8, 15]);
+            expect(at(flipbook(upTo(8)), [0.3, 0.5, 0.97], sheet(4, 2))).toEqual([2.4, 4, 7]);
+            // A curve that stops short of the last frame's share is as it is written.
+            expect(at(flipbook(upTo(15)), [0.5, 0.97, 0.9999])).toEqual([7.5, 14.55, 15]);
+            expect(at(flipbook(upTo(12)), [0.5, 0.97])).toEqual([6, 11.64]);
         });
 
-        it('keeps to the frames at either end of the life, however the curve leaves them', () => {
-            expect(at(held(through([0, 16], [1, 0])), [0, 0.03, 0.5, 0.97])).toEqual([15, 15, 8, 0.48]);
-            expect(at(held(through([0, -1], [1, 17])), [0, 0.03, 0.5, 0.97])).toEqual([0, 0, 8, 15]);
-            // Up to the count and back within the life.
-            expect(at(held(through([0, 0], [0.5, 16], [1, 0])), [0.25, 0.49, 0.5, 0.51])).toEqual([8, 15, 15, 15]);
+        it('goes on into the first with `loop`, for the particle that takes over', () => {
+            const looped = flipbook(upTo(16), {loop: true});
+            expect(at(looped, lives)).toEqual([0, 4, 14.4, 15, 15.52, 16]);
+            // Set while it plays, and back.
+            looped.loop = false;
+            expect(at(looped, lives)).toEqual(ending);
+            looped.loop = true;
+            expect(at(looped, [0.97])).toEqual([15.52]);
+            const row = {rowLength: 4, rowCount: 4, row: 2, loop: true};
+            expect(at(flipbook(upTo(4), row), [0.5, 0.97])).toEqual([10, 11.88]);
+            expect(at(flipbook(upTo(5), {frameCount: 5, loop: true}), [0.5, 0.97])).toEqual([2.5, 4.85]);
+            expect(at(flipbook(upTo(16), {cycles: 2, loop: true}), [0.49, 0.99])).toEqual([15.68, 15.68]);
         });
 
-        it('takes the last frame of the segment, else of the row, for the last', () => {
-            expect(at(held(upTo(5), {frameCount: 5}), [0.5, 0.79, 0.97])).toEqual([2.5, 3.95, 4]);
-            // A segment is taken at its word, on a sheet the shader goes round twice for it.
-            expect(at(held(upTo(16), {frameCount: 16}), [0.6, 0.97], sheet(4, 2))).toEqual([9.6, 15]);
+        it('is where a curve starts, or turns, just as where it stops', () => {
+            const back = through([0, 16], [1, 0]);
+            expect(at(flipbook(back), [0, 0.03, 0.0625, 0.5, 0.97])).toEqual([15, 15, 15, 8, 0.48]);
+            const upAndDown = through([0, 0], [0.5, 16], [1, 0]);
+            expect(at(flipbook(upAndDown), [0.25, 0.49, 0.5, 0.51])).toEqual([8, 15, 15, 15]);
+            expect(at(flipbook(upAndDown, {cycles: 2}), [0.245, 0.25, 0.255, 0.5, 0.745, 0.755])).toEqual([
+                15, 15, 15, 0, 15, 15,
+            ]);
+            // It gets there early and waits.
+            expect(at(flipbook(through([0, 0], [0.8, 16], [1, 16])), [0.4, 0.79, 0.9])).toEqual([8, 15, 15]);
+        });
+
+        it('holds for a curve that overshoots a frame on the way, at either end', () => {
+            const eased = through([0, 0], [0.1, -0.6], [0.5, 8], [0.9, 16.8], [1, 16]);
+            expect(at(flipbook(eased), [0.05, 0.1, 0.5, 0.88, 0.9, 0.97])).toEqual([0, 0, 8, 15, 15, 15]);
+        });
+
+        it('holds both ends for a curve half a frame earlier, which has them half a share of the life each', () => {
+            const halfwide = through([0, -0.5], [1, 15.5]);
+            const back = through([0, 15.5], [1, -0.5]);
+            const lives = [0, 0.03, 0.0625, 0.5, 0.9375, 0.97];
+            expect(at(flipbook(halfwide), lives)).toEqual([0, 0, 0.5, 7.5, 14.5, 15]);
+            expect(at(flipbook(back), lives)).toEqual([15, 15, 14.5, 7.5, 0.5, 0]);
+            // Between two rounds each fades into the other, before the first and after the last neither does.
+            const seam = [0, 0.01, 0.48, 0.49, 0.5, 0.51, 0.52, 0.99, 0.9999];
+            expect(at(flipbook(halfwide, {cycles: 2}), seam)).toEqual([0, 0, 14.86, 15.18, -0.5, -0.18, 0.14, 15, 15]);
+            expect(at(flipbook(back, {cycles: 2}), seam)).toEqual([15, 15, 0.14, -0.18, 15.5, 15.18, 14.86, 0, 0]);
+            const jumps = seam.filter((t) => t !== 0.5);
+            expect(at(flipbook(teeth(2, 15.5, -0.5)), jumps)).toEqual([0, 0, 14.86, 15.18, -0.18, 0.14, 15, 15]);
+            expect(at(flipbook(teeth(2, -0.5, 15.5)), jumps)).toEqual([15, 15, 0.14, -0.18, 15.18, 14.86, 0, 0]);
+            // One that goes on for ever fades at the ends as well.
+            expect(at(flipbook(halfwide, {loop: true}), [0, 0.99])).toEqual([-0.5, 15.34]);
+            expect(at(flipbook(back, {loop: true}), [0, 0.99])).toEqual([15.5, -0.34]);
+        });
+
+        it('leaves a curve that means to run past the last frame to go round', () => {
+            // Two rounds, the second of which ends like one.
+            expect(at(flipbook(upTo(32)), [0.25, 0.49, 0.5, 0.75, 0.9, 0.99])).toEqual([8, 15.68, 16, 24, 28.8, 31]);
+            expect(at(flipbook(upTo(24)), [0.65, 0.7, 0.99])).toEqual([15.6, 16.8, 23.76]);
+            expect(at(flipbook(upTo(17)), [0.93, 0.99])).toEqual([15.81, 16.83]);
+            expect(at(flipbook(upTo(16.5)), [0.95, 0.99])).toEqual([15.68, 16.33]);
+            // A frame or more before the first is one of the sheet's last.
+            expect(at(flipbook(through([0, -2], [1, 14])), [0, 0.1, 0.5])).toEqual([-2, -0.4, 6]);
+        });
+
+        it('comes at the end of the last round, between which the last frame leads on to the first', () => {
+            // The last of 16 frames begins at 0.46875 and 0.96875 of the life.
+            const round = [0, 0.46, 0.49, 0.5, 0.51, 0.96, 0.99, 0.9999];
+            const twice = [0, 14.72, 15.68, 0, 0.32, 14.72, 15, 15];
+            expect(at(flipbook(upTo(16), {cycles: 2}), round)).toEqual(twice);
+            // Jumps of the curve are rounds as well, whose last step runs back through the sheet.
+            const jumps = [0, 0.46, 0.49, 0.51, 0.96, 0.99, 0.9999];
+            const written = [0, 14.72, 15.68, 0.32, 14.72, 15, 15];
+            expect(at(flipbook(teeth(2, 16)), jumps)).toEqual(written);
+            expect(at(flipbook(teeth(2, 15.999)), jumps)).toEqual(written);
+            const more = [0.32, 0.33, 0.34, 0.65, 0.66, 0.68, 0.97, 0.99];
+            const thrice = [15.36, 15.84, 0.32, 15.2, 15.68, 0.64, 14.56, 15];
+            expect(at(flipbook(upTo(16), {cycles: 3}), more)).toEqual(thrice);
+            expect(at(flipbook(teeth(3, 16)), more)).toEqual(thrice);
+            // Rounds of a curve that has two of its own.
+            expect(at(flipbook(teeth(2, 16), {cycles: 2}), [0.24, 0.26, 0.49, 0.51, 0.74, 0.76, 0.99])).toEqual([
+                15.36, 0.64, 15.36, 0.64, 15.36, 0.64, 15,
+            ]);
+            // One that waits on its last frame before it starts over.
+            const waits = new PiecewiseBezier([
+                [new Bezier(0, 16 / 3, 32 / 3, 16), 0],
+                [new Bezier(16, 16, 16, 16), 0.4],
+                [new Bezier(0, 16 / 3, 32 / 3, 16), 0.5],
+                [new Bezier(16, 16, 16, 16), 0.9],
+            ]);
+            expect(at(flipbook(waits), [0.39, 0.45, 0.6, 0.89, 0.95])).toEqual([15.6, 16, 4, 15, 15]);
+        });
+
+        it('comes before the first round, backwards', () => {
+            const back = through([0, 16], [1, 0]);
+            const lives = [0, 0.01, 0.49, 0.51, 0.99];
+            expect(at(flipbook(back, {cycles: 2}), lives)).toEqual([15, 15, 0.32, 15.68, 0.32]);
+            expect(at(flipbook(teeth(2, 0, 16)), lives)).toEqual([15, 15, 0.32, 15.68, 0.32]);
+            expect(at(flipbook(teeth(3, 0, 16)), [0.01, 0.32, 0.34, 0.65, 0.68])).toEqual([
+                15, 0.64, 15.68, 0.8, 15.36,
+            ]);
+        });
+
+        it('comes in a life that ends within a cycle only where the frames get to it', () => {
+            expect(at(flipbook(upTo(16), {cycles: 1.5}), [0.66, 0.67, 0.99])).toEqual([15.84, 0.08, 7.76]);
+            expect(at(flipbook(upTo(16), {cycles: 2.97}), [0.67, 0.99, 0.9999])).toEqual([15.84, 15, 15]);
+            expect(at(flipbook(through([0, 16], [1, 0]), {cycles: 0.5}), [0, 0.5])).toEqual([15, 12]);
+            // A jump that the life does not get to takes nothing round.
+            expect(at(flipbook(teeth(2, 16), {cycles: 0.5}), [0.5, 0.99])).toEqual([8, 15]);
+            // No cycles is one, and so is one but for rounding.
+            for (const cycles of [0, -1, 1 + Number.EPSILON]) {
+                expect(at(flipbook(upTo(16), {cycles}), [0.5, 0.97])).toEqual([8, 15]);
+            }
+            // A life of 2.2 seconds over the 0.2 that five frames take: 11.000000000000002.
+            const cycles = (2.2 * 25) / 5;
+            expect(cycles).toBeGreaterThan(11);
+            const inLast = [9.9, 10.7, 10.9, 10.99].map((played) => played / 11);
+            expect(at(flipbook(upTo(5), {frameCount: 5, cycles}), inLast)).toEqual([4.5, 3.5, 4, 4]);
+        });
+
+        it('leaves a jump to another frame than the first a cut from the last', () => {
+            // Up to the last frame, back into the middle of the sheet, and up to it again.
+            const again = new PiecewiseBezier([
+                [new Bezier(0, 16 / 3, 32 / 3, 16), 0],
+                [new Bezier(8, 32 / 3, 40 / 3, 16), 0.5],
+            ]);
+            expect(at(flipbook(again), [0.45, 0.48, 0.6, 0.96, 0.99])).toEqual([14.4, 15, 9.6, 15, 15]);
+        });
+
+        it('is the last of the segment, else of the row', () => {
+            expect(at(flipbook(upTo(5), {frameCount: 5}), [0.5, 0.79, 0.97])).toEqual([2.5, 3.95, 4]);
+            // An eased curve overshoots the segment, one that leaves it runs on over the sheet.
+            const eased = through([0, 0], [0.8, 5.4], [1, 5]);
+            expect(at(flipbook(eased, {frameCount: 5}), [0.4, 0.8, 0.97])).toEqual([2.7, 4, 4]);
+            expect(at(flipbook(upTo(16), {frameCount: 5}), [0.35, 0.5, 0.97])).toEqual([5.6, 8, 15]);
+            expect(at(flipbook(upTo(5.5), {frameCount: 5}), [0.9, 0.97])).toEqual([4.95, 5.34]);
+            // One that is past the segment all along does not play it.
+            expect(at(flipbook(through([0, 5], [0.5, 5.8], [1, 5]), {frameCount: 5}), [0, 0.5])).toEqual([5, 5.8]);
+            expect(at(flipbook(through([0, 16], [1, 16])), [0, 0.97])).toEqual([15, 15]);
             const row = {rowLength: 4, rowCount: 4, row: 2};
-            // Without it the row's last frame runs on towards the first of the next row.
-            expect(at(new FrameOverLife(upTo(4), row), [0.5, 0.97])).toEqual([10, 11.88]);
-            expect(at(held(upTo(4), row), [0.5, 0.97])).toEqual([10, 11]);
-            expect(at(held(upTo(3), {...row, frameCount: 3}), [0.5, 0.97])).toEqual([9.5, 10]);
-            // A segment that is longer than the row ends with it.
-            expect(at(held(upTo(8), {...row, frameCount: 8}), [0.25, 0.97])).toEqual([10, 11]);
-            // Part of a frame is none, and there is always one.
-            expect(at(held(upTo(8), {frameCount: 7.5}), [0.5, 0.97])).toEqual([4, 6]);
-            expect(at(held(upTo(8), {frameCount: 0.5}), [0.05, 0.97])).toEqual([0, 0]);
-            const random = framesOf(held(upTo(4), {...row, randomRow: true}), new Array(128).fill(0.97), 1);
+            expect(at(flipbook(upTo(4), row), [0.5, 0.97])).toEqual([10, 11]);
+            expect(at(flipbook(upTo(3), {...row, frameCount: 3}), [0.5, 0.97])).toEqual([9.5, 10]);
+            // What runs past the row stays on its last frame, however far and in every cycle.
+            expect(at(flipbook(upTo(8), row), [0.25, 0.45, 0.97])).toEqual([10, 11, 11]);
+            expect(at(flipbook(upTo(4.5), {...row, cycles: 2}), [0.25, 0.4, 0.49, 0.75, 0.9])).toEqual([
+                10.25, 11, 11, 10.25, 11,
+            ]);
+            expect(at(flipbook(upTo(8), {...row, frameCount: 8}), [0.25, 0.97])).toEqual([10, 11]);
+            const random = framesOf(flipbook(upTo(4), {...row, randomRow: true}), new Array(128).fill(0.97), 1);
             expect(new Set(random.map((frame) => frame % 4))).toEqual(new Set([3]));
             expect(new Set(random.map((frame) => Math.floor(frame / 4)))).toEqual(new Set([0, 1, 2, 3]));
         });
 
-        it('ends a particle that starts on another frame on the one before it, whole', () => {
-            const lives = [0, 0.6, 0.72, 0.97];
-            const from = (frames: number, options: FrameOverLifeOptions = {}) => ({
-                ...options,
-                startFrame: new ConstantValue(frames),
-            });
-            // The sheet goes round from the last frame to the first on the way there, faded as ever.
-            expect(at(held(upTo(16), from(4, {frameCount: 16})), lives)).toEqual([4, 13.6, 15.52, 3]);
-            expect(at(held(upTo(16), from(4.8, {frameCount: 16})), lives)).toEqual([4.8, 14.4, 0.32, 3]);
-            expect(at(held(upTo(16), from(-0.5, {frameCount: 16})), lives)).toEqual([15.5, 9.1, 11.02, 14]);
-            // A curve that starts below 0 starts on the start frame.
-            const dips = through([0, -1], [1, 15]);
-            expect(at(held(dips, from(4, {frameCount: 16})), [0, 0.03, 0.5])).toEqual([4, 4, 11]);
-            // Not wrapped without a segment, which the shader does.
-            expect(at(held(upTo(16), from(4.8)), lives)).toEqual([4.8, 14.4, 16.32, 19]);
-            const row = {rowLength: 4, rowCount: 4, row: 2};
-            expect(at(held(upTo(4), from(2, {...row, frameCount: 4})), [0, 0.25, 0.97])).toEqual([10, 11, 9]);
-            // One longer than the row goes round in the row, not on into the next.
-            expect(at(held(upTo(8), from(2, {...row, frameCount: 8})), [0, 0.25, 0.3, 0.97])).toEqual([10, 8, 8.4, 9]);
-            // In a row without one nothing brings the frames round: they end with the row.
-            expect(at(held(upTo(4), from(2, row)), [0, 0.2, 0.3, 0.97])).toEqual([10, 10.8, 11, 11]);
-            expect(at(held(upTo(4), from(3.5, row)), [0, 0.97])).toEqual([11, 11]);
-        });
-
-        it('goes round a part of the sheet from its last frame to its first, as round the sheet', () => {
-            const segment = {frameCount: 5, startFrame: new ConstantValue(2)};
-            const lives = [0.3, 0.5, 0.6, 0.97];
-            expect(at(new FrameOverLife(upTo(5), segment), lives)).toEqual([3.5, 4.5, 0, 1.85]);
-            expect(at(held(upTo(5), segment), lives)).toEqual([3.5, 4.5, 0, 1]);
-        });
-
-        it('lets one cycle run on into the next, and holds the frame at the ends of the life', () => {
-            // The last of 16 frames begins at 0.46875 and 0.96875 of the life.
-            const lives = [0.46, 0.49, 0.5, 0.96, 0.99];
-            expect(at(held(upTo(16), {cycles: 2}), lives)).toEqual([14.72, 15.68, 0, 14.72, 15]);
-            // A frame on the way is the one of the sheet: 0 for 16, 15.32 for -0.68.
-            const back = through([0, 16], [1, 0]);
-            expect(at(held(back, {cycles: 2}), [0, 0.01, 0.49, 0.5, 0.51])).toEqual([15, 15, 0.32, 0, 15.68]);
-            // Written the other way: down to -1, which is the last frame again.
-            const toMinusOne = through([0, 15], [1, -1]);
-            expect(at(held(toMinusOne, {cycles: 2}), [0, 0.49, 0.99])).toEqual([15, 15.32, 0]);
-            // Past them at the start and at the end alike: held only where the life starts and ends.
-            const dips = through([0, 17], [0.5, 5], [1, 17]);
-            expect(at(held(dips, {cycles: 2}), [0, 0.25, 0.49, 0.5, 0.51, 0.99])).toEqual([15, 5, 0, 0, 0, 15]);
-            // Outside all along, a frame is on the way to the nearer joint, from half the cycle on the next.
-            const beyond = through([0, 17], [1, 19]);
-            const around = [0.24, 0.25, 0.26, 0.74, 0.75, 0.76];
-            expect(at(held(beyond, {cycles: 2}), around)).toEqual([15, 0, 0, 0, 15, 15]);
-            // Past the last frame in the middle of a cycle that ends below the first, on the last again.
-            expect(at(held(through([0, 0], [0.5, 18], [1, -2]), {cycles: 2}), [0.25, 0.49])).toEqual([15, 15]);
-            // A life that ends within a cycle has only those joints it gets to.
-            expect(at(held(upTo(16), {cycles: 1.5}), [0.66, 0.67, 0.99])).toEqual([15.84, 0.08, 7.76]);
-            expect(at(held(back, {cycles: 0.5}), [0, 0.5])).toEqual([15, 12]);
-            // No cycles is one.
-            expect(at(held(upTo(16), {cycles: 0}), [0.5, 0.97])).toEqual([8, 15]);
-            // The start frame goes round with it.
-            const from = held(upTo(16), {cycles: 2, frameCount: 16, startFrame: new ConstantValue(4)});
-            expect(at(from, [0.49, 0.5, 0.99])).toEqual([3.68, 4, 3]);
-        });
-
-        it('ends with the last of cycles that are whole but for rounding, and on the last of such frames', () => {
-            // A life of 2.2 seconds over the 0.2 that five frames take: 11.000000000000002.
-            const cycles = (2.2 * 25) / 5;
-            expect(cycles).toBeGreaterThan(11);
-            const inLast = [10.7, 10.9, 10.99].map((played) => played / 11);
-            expect(at(held(upTo(5), {frameCount: 5, cycles}), inLast)).toEqual([3.5, 4, 4]);
-            expect(at(held(upTo(5), {frameCount: 5, cycles}), [9.9 / 11])).toEqual([4.5]);
-            expect(at(held(upTo(16), {cycles: 1 + Number.EPSILON}), [0.9, 0.97])).toEqual([14.4, 15]);
+        it('counts a segment that is whole but for rounding, and has part of a frame for one', () => {
             // 7.000000000000001 and 28.999999999999996 frames, on a sheet of more.
             for (const frameCount of [0.07 * 100, 0.29 * 100]) {
                 const whole = Math.round(frameCount);
-                expect(at(held(upTo(whole), {frameCount}), [0.999], sheet(8, 8))).toEqual([whole - 1]);
+                expect(at(flipbook(upTo(whole), {frameCount}), [0.999], sheet(8, 8))).toEqual([whole - 1]);
             }
+            expect(at(flipbook(upTo(7.5), {frameCount: 7.5}), [0.5, 0.96, 0.99])).toEqual([3.75, 7, 7]);
+            expect(at(flipbook(upTo(1), {frameCount: 0.5}), [0.05, 0.97])).toEqual([0, 0]);
+            // From a start frame it comes round within that part, as it is written.
+            const part = flipbook(upTo(4.5), {frameCount: 4.5, startFrame: from(0)});
+            expect(at(part, [0.5, 0.95])).toEqual([2.25, 4.28]);
         });
 
-        it('lets the cycles of a row or of a part of the sheet run on into one another too', () => {
+        it('comes between the cycles of a row, or of a part of the sheet, only at the last', () => {
             const lives = [0.36, 0.45, 0.5, 0.86, 0.95];
             const row = {rowLength: 4, rowCount: 4, row: 2, cycles: 2};
-            expect(at(new FrameOverLife(upTo(4), row), lives)).toEqual([10.88, 11.6, 8, 10.88, 11.6]);
-            expect(at(held(upTo(4), row), lives)).toEqual([10.88, 11.6, 8, 10.88, 11]);
-            expect(at(held(upTo(5), {frameCount: 5, cycles: 2}), lives)).toEqual([3.6, 4.5, 0, 3.6, 4]);
-            const startFrame = new ConstantValue(2);
-            expect(at(held(upTo(5), {frameCount: 5, cycles: 2, startFrame}), lives)).toEqual([0.6, 1.5, 2, 0.6, 1]);
-            // From another frame a row without a segment ends with it, and so does each cycle.
-            expect(at(held(upTo(4), {...row, startFrame}), lives)).toEqual([11, 11, 10, 11, 11]);
-            expect(at(held(upTo(4), {rowLength: 4, cycles: 2}), lives, sheet(4, 1))).toEqual([2.88, 3.6, 0, 2.88, 3]);
-            // A segment of all the cells is the sheet, and so is one that goes round it twice.
-            expect(at(held(upTo(16), {frameCount: 16, cycles: 2}), lives)).toEqual([11.52, 14.4, 0, 11.52, 14.4]);
-            expect(at(held(upTo(16), {frameCount: 16, cycles: 2}), [0.49, 0.99])).toEqual([15.68, 15]);
-            expect(at(held(upTo(32), {frameCount: 32, cycles: 2}), [0.49, 0.99])).toEqual([31.36, 31]);
+            expect(at(flipbook(upTo(4), row), lives)).toEqual([10.88, 11.6, 8, 10.88, 11]);
+            expect(at(flipbook(upTo(5), {frameCount: 5, cycles: 2}), lives)).toEqual([3.6, 4.5, 0, 3.6, 4]);
+            expect(at(flipbook(teeth(2, 4), {rowLength: 4}), [0.36, 0.45, 0.86, 0.95])).toEqual([2.88, 3.6, 2.88, 3]);
         });
 
-        it('shows no more than the first frame again on the way from one cycle to the next', () => {
-            // Frame 16 is the first one again; the curve runs on to 24.
-            const lives = [0.32, 0.34, 0.49, 0.5, 0.82, 0.99];
-            expect(at(held(upTo(24), {cycles: 2}), lives)).toEqual([15.36, 0, 0, 0, 15, 15]);
-            // And frame -1 the last.
-            const fromBelow = through([0, -8], [1, 8]);
-            expect(at(held(fromBelow, {cycles: 2}), [0, 0.2, 0.5, 0.7, 0.8])).toEqual([0, 0, 15, 15, 1.6]);
-            // The same wherever in its cycle the curve leaves the frames for good, and however it came.
-            for (const from of [0, -1]) {
-                const early = held(through([0, from], [0.4, 16], [1, 20]), {cycles: 2});
-                expect(at(early, [0.21, 0.3, 0.49, 0.71, 0.99])).toEqual([0, 0, 0, 15, 15]);
+        it('is the last of a round that a start frame leads to', () => {
+            const segment = {frameCount: 16};
+            const lives = [0, 0.6, 0.72, 0.97];
+            // A whole round on from another frame it is that frame again, all the way.
+            expect(at(flipbook(upTo(16), {...segment, startFrame: from(4)}), lives)).toEqual([4, 13.6, 15.52, 3.52]);
+            // From between the last and the first it goes on to the first, and ends on the last.
+            expect(at(flipbook(upTo(16), {...segment, startFrame: from(-0.5)}), lives)).toEqual([15.5, 9.1, 11.02, 15]);
+            expect(at(flipbook(upTo(16), {startFrame: from(4.8)}), lives)).toEqual([4.8, 14.4, 16.32, 20.32]);
+            // From the first, or up to the last frame of a round, it ends there.
+            expect(at(flipbook(upTo(16), {...segment, startFrame: from(0)}), lives)).toEqual([0, 9.6, 11.52, 15]);
+            expect(at(flipbook(upTo(12), {...segment, startFrame: from(4)}), [0.5, 0.97])).toEqual([10, 15]);
+            expect(at(flipbook(upTo(28), {...segment, startFrame: from(4)}), [0.42, 0.5, 0.97])).toEqual([
+                15.76, 2, 15,
+            ]);
+            expect(at(flipbook(upTo(12), {startFrame: from(4)}), [0.5, 0.97])).toEqual([10, 15]);
+            // A row does not go round without a segment: it ends with its last frame, in every cycle.
+            const row = {rowLength: 4, rowCount: 4, row: 2};
+            expect(at(flipbook(upTo(4), {...row, startFrame: from(2)}), [0, 0.2, 0.3, 0.97])).toEqual([
+                10, 10.8, 11, 11,
+            ]);
+            expect(at(flipbook(upTo(4), {...row, startFrame: from(2), cycles: 2}), [0.1, 0.45, 0.5, 0.95])).toEqual([
+                10.8, 11, 10, 11,
+            ]);
+            expect(at(flipbook(upTo(4), {...row, frameCount: 4, startFrame: from(2)}), [0, 0.45, 0.97])).toEqual([
+                10, 11.8, 9.88,
+            ]);
+        });
+
+        it('is where each particle gets to, by a frame, a start frame or a curve of its own', () => {
+            /** The frames of 64 particles at `t` of their lives, whose rolls are spread evenly. */
+            const frames = (behavior: FrameOverLife, t = 0.97) => {
+                let rolls = 0;
+                setRandomSource(() => (rolls++ * 0.6180339887498949) % 1);
+                try {
+                    return framesOf(behavior, new Array(64).fill(t), 1, {system: sheet(4, 4)});
+                } finally {
+                    setRandomSource(null);
+                }
+            };
+            const share = (all: number[], test: (frame: number) => boolean) => all.filter(test).length / all.length;
+            // From any frame of the sheet on, a round later.
+            const round = frames(flipbook(upTo(16), {startFrame: new IntervalValue(0, 16)}));
+            expect(Math.max(...round)).toBe(31);
+            expect(share(round, (frame) => frame > 15 && frame < 16)).toBeGreaterThan(0);
+            const own = frames(flipbook(new RandomBetweenCurves(upTo(12), upTo(16))));
+            expect(Math.max(...own)).toBe(15);
+            expect(share(own, (frame) => frame === 15)).toBeCloseTo(0.13, 1);
+            // Of two curves either may have the frames come round.
+            const rounds = flipbook(new RandomBetweenCurves(teeth(2, 0), teeth(2, 16)));
+            expect(Math.max(...frames(rounds, 0.48))).toBeGreaterThan(15);
+            expect(Math.max(...frames(rounds, 0.99))).toBe(15);
+            for (const curves of [
+                [upTo(12), teeth(2, 16)],
+                [teeth(2, 16), upTo(12)],
+            ]) {
+                expect(flipbook(new RandomBetweenCurves(curves[0], curves[1]))._ends(sheet(4, 4)).rounds).toBe(true);
             }
         });
 
-        it('holds a frame past the last in the middle of any cycle, which joins it to nothing', () => {
-            const upAndDown = through([0, 0], [0.5, 16], [1, 0]);
-            const lives = [0.245, 0.25, 0.255, 0.5, 0.745, 0.755];
-            expect(at(new FrameOverLife(upAndDown, {cycles: 2}), lives)).toEqual([15.68, 16, 15.68, 0, 15.68, 15.68]);
-            expect(at(held(upAndDown, {cycles: 2}), lives)).toEqual([15, 15, 15, 0, 15, 15]);
-        });
-
-        it('keeps a frame that does not change over the life the same in every cycle', () => {
-            const lives = Array.from({length: 40}, (_, i) => i / 40);
-            const frames = (frame: ValueGenerator, options: FrameOverLifeOptions = {}) =>
-                new Set(at(new FrameOverLife(frame, {clampBlending: true, cycles: 3, ...options}), lives));
-            expect(frames(new ConstantValue(15.7))).toEqual(new Set([15]));
-            expect(frames(new ConstantValue(-0.4))).toEqual(new Set([0]));
-            expect(frames(new IntervalValue(15.7, 15.7))).toEqual(new Set([15]));
-            expect(frames(new ConstantValue(4.5))).toEqual(new Set([4.5]));
-        });
-
-        it('holds the frame at the very end of the life, where a ring buffer keeps it', () => {
-            // Out at both ends of a cycle, on frame 17.
-            const dips = through([0, 17], [0.5, 5], [1, 17]);
-            const rises = through([0, -1], [1, 17]);
-            const end = (curve: PiecewiseBezier, cycles: number) =>
-                rounded(framesOf(held(curve, {cycles}), [0.99], 1, {system: sheet(4, 4), delta: 0.02}))[0];
-            for (const cycles of [1, 2]) {
-                expect(end(dips, cycles)).toBe(15);
-                expect(end(rises, cycles)).toBe(15);
+        it('leaves a frame that does not move as it is', () => {
+            const lives = [0, 0.5, 0.99];
+            for (const still of [4.5, 15.7, 16, 17.2, -0.5]) {
+                expect(at(flipbook(from(still)), lives)).toEqual([still, still, still]);
+                expect(at(flipbook(from(still), {cycles: 3}), lives)).toEqual([still, still, still]);
+                expect(at(flipbook(from(0), {startFrame: from(still)}), lives)).toEqual([still, still, still]);
             }
-            // The life cuts the third cycle short: among the frames, on the way in from the second
-            // cycle, and past the last frame with no other cycle to come.
-            expect(end(dips, 2.3)).toBe(9.8);
-            expect(end(rises, 2.3)).toBe(4.4);
-            expect(end(dips, 2.05)).toBe(15.8);
-            expect(end(dips, 2.95)).toBe(15);
+            const random = framesOf(flipbook(new IntervalValue(15.1, 15.9)), [0, 0.5, 0.99], 1, {system: sheet(4, 4)});
+            expect(random.every((frame) => frame > 15.1 && frame < 15.9)).toBe(true);
+            // Unity's Start Frame at 1 is the first frame again.
+            expect(at(flipbook(from(0), {startFrame: from(16), frameCount: 16}), lives)).toEqual([0, 0, 0]);
+            // In a row it fades within that, whatever tells where it is.
+            const row = {rowLength: 4, rowCount: 4, row: 2};
+            const other = {type: 'value', startGen() {}, genValue: () => 3.5} as unknown as ValueGenerator;
+            for (const frame of [from(3.5), other]) {
+                const [stepped] = steppedFramesOf(flipbook(frame, row), [0.5], 1, {system: sheet(4, 4)});
+                expect(stepped).toEqual([11.5, -3]);
+            }
+        });
+
+        it('waits for a ring buffer to let the particle go', () => {
+            const ring = (pause: boolean, loopStart: number, loopEnd: number) =>
+                ({...sheet(4, 4), _ringBufferStep: () => ({pause, loopStart, loopEnd})}) as IParticleSystem;
+            const end = [0.5, 0.97];
+            // Held at the end of its life, it stays on the last frame.
+            expect(at(flipbook(upTo(16)), end, ring(true, 0, 1))).toEqual([8, 15]);
+            // Living it over again it goes round, unless that does not take it to the first frame.
+            expect(at(flipbook(upTo(16)), end, ring(false, 0, 1))).toEqual([8, 15.52]);
+            expect(at(flipbook(through([0, 16], [1, 0])), [0.03, 0.5], ring(false, 0, 1))).toEqual([15.52, 8]);
+            expect(at(flipbook(upTo(16)), end, ring(false, 0.5, 1))).toEqual([8, 15]);
+            expect(at(flipbook(upTo(16)), end, ring(false, 1, 1))).toEqual([8, 15]);
+            expect(at(flipbook(upTo(16), {cycles: 2}), [0.49, 0.99], ring(false, 0.5, 1))).toEqual([15.68, 15.68]);
+            // Half the sheet to come in with, and all of it over and over: back to where the curve has jumped.
+            const intro = new PiecewiseBezier([
+                [new Bezier(0, 8 / 3, 16 / 3, 8), 0],
+                [new Bezier(0, 16 / 3, 32 / 3, 16), 0.25],
+            ]);
+            expect(at(flipbook(intro), [0.2, 0.97], ring(false, 0.25, 1))).toEqual([6.4, 15.36]);
+            expect(at(flipbook(intro), [0.2, 0.97], ring(false, 0, 1))).toEqual([6.4, 15.36]);
+            expect(at(flipbook(intro), [0.2, 0.97], ring(false, 0.1, 1))).toEqual([6.4, 15]);
+            const between = new RandomBetweenCurves(upTo(0), upTo(16));
+            expect(flipbook(between)._ends(ring(false, 0, 1)).lastFrom).toBe(Infinity);
+            expect(
+                at(flipbook(upTo(16)), end, {...sheet(4, 4), _ringBufferStep: () => undefined} as IParticleSystem)
+            ).toEqual([8, 15]);
+        });
+
+        it('holds where the particle stays past its life', () => {
+            const end = (behavior: FrameOverLife) =>
+                rounded(framesOf(behavior, [0.99], 1, {system: sheet(4, 4), delta: 0.02}))[0];
+            expect(end(flipbook(upTo(16)))).toBe(15);
+            expect(end(flipbook(upTo(16), {cycles: 3}))).toBe(15);
+            expect(end(flipbook(upTo(16), {cycles: 2.25}))).toBe(4);
+            expect(end(flipbook(upTo(16), {loop: true}))).toBe(16);
         });
 
         it('has the shader draw no cell that is not among the frames', () => {
             const lives = Array.from({length: 97}, (_, i) => i / 97);
             const drawn = (curve: PiecewiseBezier, options: FrameOverLifeOptions) =>
                 new Set(
-                    steppedFramesOf(held(curve, options), lives, 1, {system: sheet(4, 4)}).flatMap((frame) => [
+                    steppedFramesOf(flipbook(curve, options), lives, 1, {system: sheet(4, 4)}).flatMap((frame) => [
                         ...cellsDrawn(frame, 16).keys(),
                     ])
                 );
+            const outside = (cellsDrawn: Set<number>, first: number, last: number) =>
+                [...cellsDrawn].filter((cell) => cell < first || cell > last);
             const curves = [upTo(4), upTo(5), upTo(9), through([0, 5], [1, -1]), through([0, 0], [0.5, 6], [1, 0])];
-            for (const curve of curves) {
-                for (const cycles of [1, 2, 2.5]) {
-                    for (const start of [undefined, 2, 2.6, -1, 7.5]) {
-                        const played = {cycles, startFrame: start === undefined ? start : new ConstantValue(start)};
-                        const row = {rowLength: 4, rowCount: 4, row: 2, ...played};
-                        const outside = (cellsDrawn: Set<number>, from: number, to: number) =>
-                            [...cellsDrawn].filter((cell) => cell < from || cell > to);
-                        expect(outside(drawn(curve, row), 8, 11)).toEqual([]);
-                        expect(outside(drawn(curve, {...row, frameCount: 3}), 8, 10)).toEqual([]);
-                        expect(outside(drawn(curve, {...row, frameCount: 9}), 8, 11)).toEqual([]);
-                        expect(outside(drawn(curve, {...played, frameCount: 5}), 0, 4)).toEqual([]);
+            for (const loop of [undefined, true]) {
+                for (const curve of curves) {
+                    for (const cycles of [1, 2, 2.5]) {
+                        for (const start of [undefined, 2, 2.6, -1, 7.5]) {
+                            const startFrame = start === undefined ? start : from(start);
+                            const played = {cycles, startFrame, loop};
+                            const row = {rowLength: 4, rowCount: 4, row: 2, ...played};
+                            expect(outside(drawn(curve, row), 8, 11)).toEqual([]);
+                            expect(outside(drawn(curve, {...row, frameCount: 9}), 8, 11)).toEqual([]);
+                            if (start !== undefined) {
+                                expect(outside(drawn(curve, {...row, frameCount: 3}), 8, 10)).toEqual([]);
+                                expect(outside(drawn(curve, {...played, frameCount: 5}), 0, 4)).toEqual([]);
+                            }
+                        }
                     }
                 }
             }
         });
 
-        it('holds for each particle the frame its own curve runs past', () => {
-            const between = new RandomBetweenCurves(upTo(8), upTo(24));
-            const behavior = new FrameOverLife(between, {clampBlending: true});
-            const frames = framesOf(behavior, new Array(64).fill(0.97), 1, {system: sheet(4, 4)});
-            expect(Math.max(...frames)).toBe(15);
-            expect(frames.filter((frame) => frame === 15).length).toBeGreaterThan(8);
-            expect(frames.filter((frame) => frame < 15).length).toBeGreaterThan(8);
-            // And lets it run on between two cycles.
-            const early = () => through([0, 0], [0.4, 16], [1, 20]);
-            const cycles = new FrameOverLife(new RandomBetweenCurves(early(), early()), {
-                clampBlending: true,
-                cycles: 2,
-            });
-            expect(at(cycles, [0.21, 0.3, 0.49, 0.71, 0.99])).toEqual([0, 0, 0, 15, 15]);
-        });
-
-        it('leaves a frame rate to `loop`', () => {
-            const ages = [0.05, 0.75, 0.79, 0.85];
-            const played = (options: FrameOverLifeOptions) =>
-                at(new FrameOverLife(new ConstantValue(0), {fps: 10, ...options}), ages, sheet(4, 2));
-            for (const options of [{}, {frameCount: 8}, {frameCount: 8, loop: false}]) {
-                expect(played({...options, clampBlending: true})).toEqual(played(options));
-            }
-            expect(played({frameCount: 8, clampBlending: true})).toEqual([0.5, 7.5, 7.9, 0.5]);
-        });
-
-        it('knows the sheet from the system it was last told of, and has no end to it without one', () => {
-            const behavior = held(upTo(16));
+        it('is not known, and left out, without the size of the sheet or for a generator that does not tell', () => {
+            const behavior = flipbook(upTo(16));
             expect(rounded(framesOf(behavior, [0, 0.97], 1))).toEqual([0, 15.52]);
             expect(at(behavior, [0, 0.97], {} as IParticleSystem)).toEqual([0, 15.52]);
-            expect(at(behavior, [0.97], sheet(2, 2))).toEqual([3]);
-            expect(at(behavior, [0.97])).toEqual([15]);
+            expect(at(behavior, [0.97], sheet(2, 8))).toEqual([15]);
             // Not told again.
             expect(rounded(framesOf(behavior, [0.97], 1))).toEqual([15]);
             // A segment needs none.
-            expect(rounded(framesOf(held(upTo(16), {frameCount: 16}), [0.97], 1))).toEqual([15]);
+            expect(rounded(framesOf(flipbook(upTo(16), {frameCount: 16}), [0.97], 1))).toEqual([15]);
             // Told at a birth alone, by a host that passes no system to `frameUpdate`.
-            const born = held(upTo(16));
-            born.initialize(new SpriteParticle(), sheet(4, 2));
-            expect(rounded(framesOf(born, [0.97], 1))).toEqual([7]);
+            const born = flipbook(upTo(16));
+            born.initialize(new SpriteParticle(), sheet(4, 4));
+            expect(rounded(framesOf(born, [0.97], 1))).toEqual([15]);
+            const other = {
+                type: 'function',
+                startGen() {},
+                genValue: (_: unknown, t = 0) => t * 16,
+            } as unknown as FunctionValueGenerator;
+            expect(at(flipbook(other), [0.5, 0.97])).toEqual([8, 15.52]);
+            // It cannot leave its row.
+            expect(at(flipbook(other, {rowLength: 4}), [0.1, 0.5, 0.97])).toEqual([1.6, 3, 3]);
+            expect(at(flipbook(new PiecewiseBezier([])), [0.5])).toEqual([0]);
         });
 
-        it('counts the frames as the options are, asked for one before any step', () => {
+        it('goes by the options as they are, asked for a frame before any step', () => {
             const p = particle(new ParticleStore(1), 0, 0.97, 1);
-            const segment = held(upTo(16), {frameCount: 8, startFrame: new ConstantValue(3)});
-            expect(segment.frameAt(p, 0.97, 0.97)).toBe(2);
-            segment.frameCount = 5;
-            expect(segment.frameAt(p, 0.97, 0.97)).toBe(2);
+            const segment = flipbook(upTo(16), {frameCount: 8, startFrame: from(0)});
+            expect(segment.frameAt(p, 0.97, 0.97)).toBe(7);
             segment.startFrame = undefined;
-            expect(segment.frameAt(p, 0.97, 0.97)).toBe(4);
-            expect(held(upTo(4), {rowLength: 4, rowCount: 4, row: 1}).frameAt(p, 0.97, 0.97)).toBe(7);
+            expect(segment.frameAt(p, 0.97, 0.97)).toBeCloseTo(15.52, 5);
+            segment.frameCount = 16;
+            expect(segment.frameAt(p, 0.97, 0.97)).toBe(15);
+            expect(flipbook(upTo(4), {rowLength: 4, rowCount: 4, row: 1}).frameAt(p, 0.97, 0.97)).toBe(7);
         });
 
-        it('gives the first and the last frame half a frame each, as VFX Graph, from a curve half a frame wider', () => {
-            const behavior = held(through([0, -0.5], [1, 15.5]));
-            const lives = [0, 0.03, 0.0625, 0.5, 0.9375, 0.97, 0.9999];
-            expect(at(behavior, lives)).toEqual([0, 0, 0.5, 7.5, 14.5, 15, 15]);
-            behavior.cycles = 2;
-            // Half of the fade from the last to the first on either side of the joint.
-            expect(at(behavior, [0, 0.49, 0.5, 0.51, 0.99])).toEqual([0, 15.18, 15.5, 15.82, 15]);
+        it('is a matter of `loop` alone at a frame rate', () => {
+            const ages = [0.05, 0.75, 0.79, 0.85];
+            const played = (options: FrameOverLifeOptions) =>
+                at(flipbook(from(0), {fps: 10, ...options}), ages, sheet(4, 2));
+            expect(played({frameCount: 8})).toEqual([0.5, 7.5, 7.9, 0.5]);
+            expect(played({frameCount: 8, loop: true})).toEqual([0.5, 7.5, 7.9, 0.5]);
+            expect(played({frameCount: 8, loop: false})).toEqual([0.5, 7, 7, 7]);
+            expect(played({})).toEqual([0.5, 7.5, 7.9, 8.5]);
+        });
+    });
+
+    describe('loop', () => {
+        it('is a property of the behavior like the others, for a subclass to declare and a copy by hand to take', () => {
+            const first = new ConstantValue(0);
+            const behavior = new FrameOverLife(first, {fps: 10, frameCount: 16, loop: false});
+            expect(Object.keys(behavior)).toContain('loop');
+            expect({...behavior}.loop).toBe(false);
+            expect(new FrameOverLife(behavior.frame, {...behavior, fps: 20}).loop).toBe(false);
+            class Ends extends FrameOverLife {
+                override loop = false;
+            }
+            const ends = new Ends(first, {fps: 10, frameCount: 16});
+            // As a class field that is defined rather than set.
+            const defined = new FrameOverLife(first, {fps: 10, frameCount: 16});
+            Object.defineProperty(defined, 'loop', {
+                value: false,
+                writable: true,
+                enumerable: true,
+                configurable: true,
+            });
+            for (const one of [ends, defined]) {
+                expect(one.loop).toBe(false);
+                expect(one.toJSON().loop).toBe(false);
+                expect((one.clone() as FrameOverLife).loop).toBe(false);
+                const p = particle(new ParticleStore(1), 0, 1.7, 2);
+                one.initialize(p);
+                expect(one.frameAt(p, 1.7, 0.85)).toBe(15);
+            }
         });
 
-        it('is not plain, and can be turned on and off while it plays', () => {
+        it('goes by the mode until it is set: round at a frame rate, once over the life', () => {
             const behavior = new FrameOverLife(upTo(16));
+            expect(behavior.loop).toBe(false);
+            expect(new FrameOverLife(upTo(16), {fps: 10, frameCount: 16}).loop).toBe(true);
+            behavior.fps = 10;
+            expect(behavior.loop).toBe(true);
+            behavior.loop = false;
+            expect(behavior.loop).toBe(false);
+            behavior.fps = 0;
+            behavior.loop = true;
+            expect(behavior.loop).toBe(true);
             expect(behavior.isPlain()).toBe(true);
-            expect(at(behavior, [0.97])).toEqual([15.52]);
-            behavior.clampBlending = true;
-            expect(behavior.isPlain()).toBe(false);
-            expect(at(behavior, [0.97])).toEqual([15]);
-            behavior.clampBlending = false;
-            expect(at(behavior, [0.97])).toEqual([15.52]);
         });
 
-        it('is off by default, and is written, read and copied only when on', () => {
-            const plain = new FrameOverLife(upTo(16));
-            expect(plain.clampBlending).toBe(false);
-            expect(plain.toJSON()).toEqual({type: 'FrameOverLife', frame: upTo(16).toJSON()});
-            const behavior = held(upTo(16));
-            expect(behavior.toJSON()).toEqual({...plain.toJSON(), clampBlending: true});
-            const copies = [FrameOverLife.fromJSON(behavior.toJSON()), behavior.clone()] as FrameOverLife[];
-            expect(copies.map((copy) => copy.clampBlending)).toEqual([true, true]);
-            const read = (clampBlending: unknown) =>
-                (FrameOverLife.fromJSON({...plain.toJSON(), clampBlending} as never) as FrameOverLife).clampBlending;
-            expect([read(undefined), read(false), read('yes'), read(1)]).toEqual([false, false, false, false]);
+        it('is written where it is not what the mode has it be, and kept by a copy', () => {
+            const written = (options: FrameOverLifeOptions) => new FrameOverLife(upTo(16), options).toJSON();
+            const plain = {type: 'FrameOverLife', frame: upTo(16).toJSON()};
+            expect(written({})).toEqual(plain);
+            expect(written({loop: true})).toEqual({...plain, loop: true});
+            expect(written({fps: 10})).toEqual({...plain, fps: 10});
+            expect(written({fps: 10, loop: true})).toEqual({...plain, fps: 10});
+            expect(written({fps: 10, loop: false})).toEqual({...plain, fps: 10, loop: false});
+            // Over the life it says nothing new, but may be meant for a frame rate that is set later.
+            expect(written({loop: false})).toEqual({...plain, loop: false});
+            for (const loop of [true, false, undefined]) {
+                for (const fps of [0, 10]) {
+                    const behavior = new FrameOverLife(upTo(16), {fps, loop});
+                    const copies = [FrameOverLife.fromJSON(behavior.toJSON()), behavior.clone()] as FrameOverLife[];
+                    expect(copies.map((copy) => copy.loop)).toEqual([behavior.loop, behavior.loop]);
+                }
+            }
+            // One that was not set still goes by the mode, in a copy as well.
+            const copy = new FrameOverLife(upTo(16)).clone() as FrameOverLife;
+            copy.fps = 10;
+            expect(copy.loop).toBe(true);
+            const read = (loop: unknown) => (FrameOverLife.fromJSON({...plain, loop} as never) as FrameOverLife).loop;
+            expect([read(true), read(false), read(undefined), read('yes'), read(1), read(null)]).toEqual([
+                true,
+                false,
+                false,
+                false,
+                false,
+                false,
+            ]);
         });
     });
 
@@ -619,42 +791,67 @@ describe('FrameOverLife', () => {
                 [9, 1],
                 [10.5, -1],
             ]);
-            // In cycles, from a start frame, and to the end of the life too, as a whole sheet.
+            // In cycles, up to the end of the last, and from a start frame.
             const lives = [0.25, 0.45, 0.5, 0.95];
             expect(at(flipbook(upTo(4), {...row, cycles: 2}), lives)).toEqual([
                 [10, 1],
                 [11.6, -3],
                 [8, 1],
-                [11.6, -3],
+                [11, -3],
             ]);
             expect(at(flipbook(upTo(5), {frameCount: 5, cycles: 2}), lives)).toEqual([
                 [2.5, 1],
                 [4.5, -4],
                 [0, 1],
-                [4.5, -4],
+                [4, -4],
             ]);
             expect(at(flipbook(upTo(5), {frameCount: 5, startFrame: from(2)}), [0.25, 0.5, 0.75])).toEqual([
                 [3.25, 1],
                 [4.5, -4],
                 [0.75, 1],
             ]);
-            expect(at(flipbook(upTo(4), row), [0.5, 0.95])).toEqual([
+            // Rounds that the curve itself has are the same.
+            const twice = through([0, 0], [1, 4]).functions[0][0];
+            const jumps = () =>
+                new PiecewiseBezier([
+                    [twice, 0],
+                    [twice, 0.5],
+                ]);
+            for (const part of [row, {rowLength: 8, rowCount: 2, row: 1, frameCount: 4}]) {
+                expect(at(flipbook(jumps(), part), [0.45, 0.95])).toEqual([
+                    [11.6, -3],
+                    [11, -3],
+                ]);
+            }
+            expect(at(flipbook(jumps(), {frameCount: 4}), [0.45, 0.95])).toEqual([
+                [3.6, -3],
+                [3, -3],
+            ]);
+            // At the end of the life too for one that loops, as round a whole sheet.
+            const loop = true;
+            expect(at(flipbook(upTo(4), {...row, loop}), [0.5, 0.95])).toEqual([
                 [10, 1],
                 [11.8, -3],
             ]);
+            expect(at(flipbook(upTo(5), {frameCount: 5, loop}), [0.5, 0.95])).toEqual([
+                [2.5, 1],
+                [4.75, -4],
+            ]);
+            expect(at(flipbook(upTo(3), {...row, frameCount: 3, loop}), [0.9])).toEqual([[10.7, -2]]);
             // What rounding adds to the end of a curve does not run past the frames.
-            expect(at(flipbook(upTo(4.0004), row), [0.95])).toEqual([[11.8, -3]]);
+            expect(at(flipbook(upTo(4.0004), {...row, loop}), [0.95])).toEqual([[11.8, -3]]);
             expect(at(flipbook(upTo(5.0004), {frameCount: 5, cycles: 2}), [0.45])).toEqual([[4.5, -4]]);
         });
 
         it('leads back to the first only where a part plays again, and to the first of a row always', () => {
-            // Over the life once, the last frame runs on into the cell after the part, blank on many a sheet.
-            expect(at(flipbook(upTo(5), {frameCount: 5}), [0.5, 0.95, 0.99])).toEqual([
-                [2.5, 1],
-                [4.75, 1],
-                [4.95, 1],
-            ]);
-            expect(at(flipbook(upTo(3), {...row, frameCount: 3}), [0.9])).toEqual([[10.7, 1]]);
+            // Over the life once, a part and a row end on their last frame, whole, which fades into none.
+            for (const options of [{frameCount: 4}, {rowLength: 4}]) {
+                expect(at(flipbook(upTo(4), options), [0.5, 0.9, 0.99])).toEqual([
+                    [2, 1],
+                    [3, 1],
+                    [3, 1],
+                ]);
+            }
             // At a frame rate it goes by how long each particle lives, from its own start frame.
             const rate = {fps: 10, frameCount: 5};
             const once = flipbook(zero(), rate);
@@ -733,14 +930,14 @@ describe('FrameOverLife', () => {
                 expect(cell).toBeGreaterThanOrEqual(first[i]);
                 expect(cell).toBeLessThan(first[i] + 3);
             });
-            const rows = at(flipbook(upTo(4), {...row, randomRow: true}), new Array(128).fill(0.9));
+            const rows = at(flipbook(upTo(4), {...row, randomRow: true, loop: true}), new Array(128).fill(0.9));
             expect(new Set(rows.map(([frame]) => Math.floor(frame / 4))).size).toBe(4);
             expect(rows.map(([frame, step]) => [Math.floor(frame) % 4, step])).toEqual(rows.map(() => [3, -3]));
         });
 
         it('is none from a last frame that stays, whichever part of it the frame has got to', () => {
             // What runs on past the row stays on its last frame, and so does what does not come round.
-            expect(at(flipbook(upTo(8), row), [0.25, 0.45, 0.97])).toEqual([
+            expect(at(flipbook(upTo(8), {...row, startFrame: from(0), frameCount: 8}), [0.25, 0.45, 0.97])).toEqual([
                 [10, 1],
                 [11.6, 0],
                 [12, 0],
@@ -768,9 +965,9 @@ describe('FrameOverLife', () => {
         });
 
         it('takes a frame past the last, or before the first, for the one it comes back to', () => {
-            // From half a frame before the segment to half a frame short of its end.
+            // From half a frame before the segment to half a frame short of its end, round after round.
             expect(
-                at(flipbook(through([0, -0.5], [1, 4.5]), {frameCount: 5, cycles: 2}), [0, 0.25, 0.45, 0.5])
+                at(flipbook(through([0, -0.5], [1, 4.5]), {frameCount: 5, cycles: 2, loop: true}), [0, 0.25, 0.45, 0.5])
             ).toEqual([
                 [4.5, -4],
                 [2, 1],
@@ -871,9 +1068,9 @@ describe('FrameOverLife', () => {
                 ],
                 ['cycles of the sheet', flipbook(upTo(16), {cycles: 2}), 0, 15],
             ];
-            for (const clampBlending of [false, true]) {
+            for (const loop of [undefined, true]) {
                 for (const [name, behavior, first, last] of looping) {
-                    behavior.clampBlending = clampBlending;
+                    if (loop !== undefined) behavior.loop = loop;
                     // As the shader takes them: the same whichever system tells of the sheet.
                     const pictures = steppedFramesOf(behavior, ages, 2, {system: sheet(4, 4)}).map((frame) =>
                         cellsDrawn(frame, 16)
@@ -896,12 +1093,14 @@ describe('FrameOverLife', () => {
         it('is asked for only where a frame fades into another cell than the next', () => {
             const steps = (behavior: FrameOverLife, system = sheet(4, 4)) => behavior._stepsTiles(system);
             const rate = {fps: 10, frameCount: 4};
-            const clampBlending = true;
+            const loop = true;
             const other = {type: 'function', genValue: () => 1} as unknown as FunctionValueGenerator;
+            const another = {type: 'value', genValue: () => 1} as unknown as ValueGenerator;
             const down = (to: number, from = 4) => through([0, from], [1, to]);
             const without: Array<[string, FrameOverLife, IParticleSystem?]> = [
                 ['the sheet', flipbook(upTo(16))],
-                ['the sheet in cycles', flipbook(upTo(16), {cycles: 3, clampBlending})],
+                ['the sheet in a loop', flipbook(upTo(16), {loop})],
+                ['the sheet in cycles', flipbook(upTo(16), {cycles: 3})],
                 ['the sheet from a start frame', flipbook(upTo(16), {frameCount: 16, startFrame: from(4.8)})],
                 ['the sheet twice', flipbook(upTo(32), {frameCount: 32, cycles: 2})],
                 ['the sheet at a rate', flipbook(new IntervalValue(0, 16), {fps: 10, frameCount: 16})],
@@ -911,18 +1110,17 @@ describe('FrameOverLife', () => {
                 ['a part to its last frame', flipbook(upTo(4), {frameCount: 5, cycles: 2})],
                 ['a part to a rounding past its last frame', flipbook(upTo(4.0004), {frameCount: 5, cycles: 2})],
                 ['a frame that stays', flipbook(from(2.5), {...row, cycles: 2})],
-                ['a frame of a part that stays, held', flipbook(from(2.5), {frameCount: 5, cycles: 2, clampBlending})],
                 ['a part held at a rate', flipbook(from(2), {...rate, loop: false})],
                 ['a held part from a rounding below a frame', flipbook(from(1.9996), {...rate, loop: false})],
                 ['a row held at a rate', flipbook(zero(), {...row, ...rate, loop: false})],
                 ['random frames', flipbook(from(2), {...rate, random: true})],
-                ['a row played once, held', flipbook(upTo(4), {...row, clampBlending})],
-                ['a part played once, held', flipbook(upTo(5), {frameCount: 5, clampBlending})],
-                ['a part longer than its row, held', flipbook(upTo(8), {...row, frameCount: 8, clampBlending})],
-                [
-                    'a row from a start frame, held',
-                    flipbook(upTo(4), {...row, cycles: 2, startFrame: from(2), clampBlending}),
-                ],
+                ['a row played once', flipbook(upTo(4), row)],
+                ['a row that a curve runs past', flipbook(upTo(4.5), {...row, cycles: 2})],
+                ['a part longer than its row', flipbook(upTo(8), {...row, frameCount: 8})],
+                ['a part from a start frame to its last', flipbook(upTo(4), {frameCount: 5, startFrame: from(1)})],
+                ['a row from a start frame', flipbook(upTo(4), {...row, cycles: 2, startFrame: from(2)})],
+                ['a curve of another kind for a row', flipbook(other, row)],
+                ['curves one of which goes through a row', flipbook(new RandomBetweenCurves(upTo(3), upTo(4)), row)],
                 ['a curve that leaves its part', flipbook(upTo(16), {frameCount: 5, cycles: 2})],
                 ['a curve that leaves its part below', flipbook(down(-3, 4.5), {frameCount: 5, cycles: 2})],
                 [
@@ -940,14 +1138,17 @@ describe('FrameOverLife', () => {
             ];
             expect(without.filter(([, behavior, system]) => steps(behavior, system)).map(([name]) => name)).toEqual([]);
             const withSteps: Array<[string, FrameOverLife, IParticleSystem?]> = [
-                ['a row', flipbook(upTo(4), row)],
-                ['a row in cycles, held at the end', flipbook(upTo(4), {...row, cycles: 2, clampBlending})],
+                ['any frame of a row', flipbook(new IntervalValue(4, 0), row)],
+                ['a frame of another kind for a row', flipbook(another, row)],
+                ['a frame past its row', flipbook(from(6), row)],
+                ['a row in a loop', flipbook(upTo(4), {...row, loop})],
+                ['a row in cycles', flipbook(upTo(4), {...row, cycles: 2})],
+                ['a part in a loop', flipbook(upTo(5), {frameCount: 5, loop})],
                 ['a row at a rate', flipbook(zero(), {...row, ...rate})],
                 ['a row that frames run past', flipbook(zero(), {...row, fps: 10})],
-                ['a row that a curve runs past', flipbook(upTo(4.5), {rowLength: 4}), sheet(4, 1)],
                 [
-                    'a row that a start frame runs past',
-                    flipbook(upTo(3), {...row, startFrame: new IntervalValue(0, 1)}),
+                    'a row that a longer part runs past',
+                    flipbook(upTo(8), {...row, frameCount: 8, startFrame: new IntervalValue(0, 1)}),
                 ],
                 ['a part in cycles', flipbook(upTo(5), {frameCount: 5, cycles: 2})],
                 ['a part written just short of its end', flipbook(upTo(4.999), {frameCount: 5, cycles: 2})],
@@ -957,8 +1158,7 @@ describe('FrameOverLife', () => {
                     flipbook(new RandomBetweenCurves(down(0), down(-1)), {frameCount: 5, cycles: 2}),
                 ],
                 ['the sheet held from half a frame', flipbook(from(0.5), {fps: 10, frameCount: 16, loop: false})],
-                ['a part from a start frame', flipbook(upTo(4), {frameCount: 5, startFrame: from(1)})],
-                ['one held at the end', flipbook(upTo(4), {frameCount: 5, startFrame: from(1), clampBlending})],
+                ['a part from a start frame', flipbook(upTo(5), {frameCount: 5, startFrame: from(1)})],
                 ['a part at a rate', flipbook(zero(), rate)],
                 ['a part at a rate from any frame', flipbook(new IntervalValue(0, 16), rate)],
                 ['a held part from any frame', flipbook(new IntervalValue(0, 16), {...rate, loop: false})],
@@ -966,9 +1166,10 @@ describe('FrameOverLife', () => {
                 ['random frames from half a frame', flipbook(from(0.5), {...rate, random: true})],
                 ['a row past its end', flipbook(from(1), {...row, ...rate, loop: false})],
                 ['a sheet and a bit', flipbook(zero(), {fps: 10, frameCount: 20})],
-                ['curves one of which comes round', flipbook(new RandomBetweenCurves(upTo(3), upTo(4)), row)],
-                ['any frame of a row', flipbook(new IntervalValue(4, 0), row)],
-                ['a generator of another kind', flipbook(other, row)],
+                [
+                    'curves one of which comes round',
+                    flipbook(new RandomBetweenCurves(upTo(3), upTo(4)), {...row, cycles: 2}),
+                ],
             ];
             expect(withSteps.filter(([, behavior, system]) => !steps(behavior, system)).map(([name]) => name)).toEqual(
                 []
@@ -977,7 +1178,7 @@ describe('FrameOverLife', () => {
 
         it('goes by the curve, the options and the sheet as they are at the time', () => {
             const curve = upTo(3);
-            const behavior = flipbook(curve, row);
+            const behavior = flipbook(curve, {...row, loop: true});
             const system = sheet(4, 4);
             behavior.frameUpdate(0, system);
             expect(behavior._stepsTiles()).toBe(false);
@@ -987,6 +1188,8 @@ describe('FrameOverLife', () => {
             behavior.rowLength = 0;
             expect(behavior._stepsTiles()).toBe(false);
             behavior.frameCount = 4;
+            expect(behavior._stepsTiles()).toBe(true);
+            behavior.loop = false;
             expect(behavior._stepsTiles()).toBe(false);
             behavior.cycles = 2;
             expect(behavior._stepsTiles()).toBe(true);
@@ -1019,9 +1222,14 @@ describe('FrameOverLife', () => {
         });
 
         it('never shows the next row, however far the curve runs', () => {
-            const [frame] = framesOf(new FrameOverLife(new ConstantValue(6), {rowLength: 4, rowCount: 3, row: 1}), [0]);
-            expect(frame).toBeLessThan(8);
-            expect(frame).toBeCloseTo(7.999, 6);
+            const row = {rowLength: 4, rowCount: 3, row: 1};
+            expect(framesOf(new FrameOverLife(upTo(9), row), [1, 1.9])).toEqual([7, 7]);
+            // One that stays, or runs on at a frame rate, is kept just short of the next.
+            for (const options of [{}, {frameCount: 8, startFrame: new ConstantValue(0)}, {fps: 10}]) {
+                const [frame] = framesOf(new FrameOverLife(new ConstantValue(6), {...row, ...options}), [0]);
+                expect(frame).toBeLessThan(8);
+                expect(frame).toBeCloseTo(7.999, 6);
+            }
         });
 
         it('plays the first row for a particle born before it had the behavior', () => {

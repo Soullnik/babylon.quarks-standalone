@@ -1067,24 +1067,34 @@ export interface FormatReadOptions {
     strict?: boolean;
 }
 
+// @internal
+export interface FrameEnds {
+    firstFrom: number;
+    firstTo: number;
+    frames: number;
+    last: number;
+    lastFrom: number;
+    lastTo: number;
+    low: number;
+    reach: number;
+    rounds: boolean;
+}
+
 // @public
 export class FrameOverLife implements Behavior {
     constructor(frame: FunctionValueGenerator | ValueGenerator, options?: FrameOverLifeOptions);
-    clampBlending: boolean;
     // (undocumented)
     clone(): Behavior;
     // @internal
     _cycleEnd(): number;
     cycles: number;
     // @internal
-    _fadesRound(system?: IParticleSystem | undefined): boolean;
+    _ends(system?: IParticleSystem | undefined): FrameEnds;
     fps: number;
     get frame(): FunctionValueGenerator | ValueGenerator;
     set frame(frame: FunctionValueGenerator | ValueGenerator);
     frameAt(particle: Particle, age: number, t: number): number;
     frameCount: number;
-    // @internal
-    _framesPlayed(system?: IParticleSystem | undefined): number;
     // (undocumented)
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     static fromJSON(json: FrameOverLifeJSON): Behavior;
@@ -1092,6 +1102,8 @@ export class FrameOverLife implements Behavior {
     initialize(particle: Particle, particleSystem?: IParticleSystem): void;
     isPlain(): boolean;
     loop: boolean;
+    // @internal
+    _loop?: boolean;
     random: boolean;
     randomRow: boolean;
     // (undocumented)
@@ -1120,7 +1132,6 @@ export class FrameOverLife implements Behavior {
 
 // @public
 export interface FrameOverLifeJSON extends BehaviorJSON {
-    clampBlending?: boolean;
     cycles?: number;
     fps?: number;
     frame: ValueGeneratorJSON;
@@ -1136,7 +1147,6 @@ export interface FrameOverLifeJSON extends BehaviorJSON {
 
 // @public
 export interface FrameOverLifeOptions {
-    clampBlending?: boolean;
     cycles?: number;
     fps?: number;
     frameCount?: number;
@@ -1473,6 +1483,12 @@ export interface IParticleSystem {
     rendererEmitterSettings: RendererEmitterSettings;
     restart(): void;
     readonly ringBufferActive?: boolean;
+    // @internal
+    _ringBufferStep?(): {
+        pause: boolean;
+        loopStart: number;
+        loopEnd: number;
+    } | undefined;
     simulationResidual?: number;
     simulationStep?: number;
     stop(): void;

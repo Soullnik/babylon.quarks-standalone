@@ -336,9 +336,9 @@ describe('the step to the next cell', () => {
         };
         const before = seen();
         const edits: Array<() => void> = [
-            // The last frame of the row fades into its first now, and then stays.
+            // The last frame of the row fades into its first now, at the end of the life as well.
             () => (curve.functions[0][0].p[3] = 4),
-            () => (behavior.clampBlending = true),
+            () => (behavior.loop = true),
             () => (behavior.rowLength = 0),
             () => (behavior.frameCount = 4),
             () => (behavior.fps = 10),

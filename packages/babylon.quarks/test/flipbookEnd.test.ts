@@ -22,9 +22,9 @@ import {RenderMode} from '../src/VFXBatch';
 import {emptyMeta, shaderOptions} from './internals';
 
 /**
- * A flipbook that holds its last frame (`FrameOverLife.clampBlending`) in a system: what each
- * render mode draws, what the setting leaves alone, and what a file keeps of it. The frames
- * themselves are tested with the behavior, in quarks.core.
+ * How a flipbook over the life ends in a system, on its last frame or, with `FrameOverLife.loop`, on
+ * the way back to its first: what each render mode draws, what the setting leaves alone, and what a
+ * file keeps of it. The frames themselves are tested with the behavior, in quarks.core.
  */
 let engine: NullEngine;
 let scene: Scene;
@@ -45,8 +45,10 @@ afterAll(() => {
 const LIFE = 60;
 
 const curve = (a: number, b: number, c: number, d: number) => new PiecewiseBezier([[new Bezier(a, b, c, d), 0]]);
-/** Frames that go past the last of a 4 x 4 sheet: 15 at 5/6 of the life, 18 at its end. */
-const past = () => curve(0, 6, 12, 18);
+/** Once through a 4 x 4 sheet, each frame of which has its share of the life: the last from 15/16 on. */
+const once = () => curve(0, 16 / 3, 32 / 3, 16);
+/** Once through it, a third of a frame past the end of it at 3/4 of the life. */
+const eased = () => curve(0, 8, 20, 16);
 
 /** One particle of a 4 x 4 sheet, its cells blended, that lives a second. */
 function system(options: FrameOverLifeOptions = {}, parameters: ParticleSystemParameters = {}): ParticleSystem {
@@ -65,7 +67,7 @@ function system(options: FrameOverLifeOptions = {}, parameters: ParticleSystemPa
         uTileCount: 4,
         vTileCount: 4,
         blendTiles: true,
-        behaviors: [new SizeOverLife(curve(1, 1, 1, 1)), new FrameOverLife(past(), options)],
+        behaviors: [new SizeOverLife(curve(1, 1, 1, 1)), new FrameOverLife(once(), options)],
         ...parameters,
     });
 }
@@ -94,7 +96,7 @@ function drawnCell(renderer: BatchedRenderer): number[] {
     return [Math.floor(Math.min(uv[0], uv[2]) * 4), 4 - Math.round(Math.max(uv[1], uv[3]) * 4)];
 }
 
-describe('a flipbook that holds its last frame', () => {
+describe('a flipbook over the life', () => {
     it.each([
         ['billboard', RenderMode.BillBoard],
         ['stretched billboard', RenderMode.StretchedBillBoard],
@@ -102,41 +104,54 @@ describe('a flipbook that holds its last frame', () => {
         ['horizontal billboard', RenderMode.HorizontalBillBoard],
         ['vertical billboard', RenderMode.VerticalBillBoard],
         ['beam', RenderMode.Beam],
-    ])('stays on it, whole, to the end of the life as a %s', (_name, renderMode) => {
-        const held = played(system({clampBlending: true}, {renderMode}), LIFE / 2);
-        expect(drawnFrame(held)).toBeCloseTo(9, 5);
-        for (let i = LIFE / 2; i < LIFE - 1; i++) held.update(1 / 60);
+    ])('ends on its last frame, whole, as a %s', (_name, renderMode) => {
+        const once = played(system({}, {renderMode}), LIFE / 2);
+        expect(drawnFrame(once)).toBeCloseTo(8, 5);
+        for (let i = LIFE / 2; i < LIFE - 1; i++) once.update(1 / 60);
         // No fraction left, so nothing of the next cell: the shader would take the sheet's first.
-        expect(drawnFrame(held)).toBe(15);
-        expect(drawnFrame(played(system({}, {renderMode}), LIFE - 1))).toBeCloseTo(17.7, 4);
+        expect(drawnFrame(once)).toBe(15);
+        expect(drawnFrame(played(system({loop: true}, {renderMode}), LIFE - 1))).toBeCloseTo((16 * 59) / 60, 4);
     });
 
-    it('stays on it as a trail, which cuts its cell on the CPU', () => {
-        const trail = (options: FrameOverLifeOptions) =>
-            played(system(options, {renderMode: RenderMode.Trail}), LIFE - 1);
-        expect(drawnCell(trail({clampBlending: true}))).toEqual([3, 3]);
-        // Frame 17 of 16: the second cell of the sheet.
-        expect(drawnCell(trail({}))).toEqual([1, 0]);
+    it('ends on it as a trail, which cuts its cell on the CPU', () => {
+        const trail = (options: FrameOverLifeOptions, steps: number) => {
+            const behaviors = [new SizeOverLife(curve(1, 1, 1, 1)), new FrameOverLife(eased(), options)];
+            return drawnCell(played(system({}, {renderMode: RenderMode.Trail, behaviors}), steps));
+        };
+        expect(trail({}, 45)).toEqual([3, 3]);
+        expect(trail({}, LIFE - 1)).toEqual([3, 3]);
+        // Frame 16 of 16: the first cell of the sheet.
+        expect(trail({loop: true}, 45)).toEqual([0, 0]);
     });
 
-    it('stays on it for as long as a ring buffer keeps the particle past its life', () => {
-        const kept: ParticleSystemParameters = {ringBufferMode: 'pauseUntilReplaced', maxParticles: 1};
-        expect(drawnFrame(played(system({clampBlending: true}, kept), 3 * LIFE))).toBe(15);
-        expect(drawnFrame(played(system({}, kept), 3 * LIFE))).toBe(18);
+    it('stays on it for as long as a ring buffer keeps the particle, and goes round while that repeats its life', () => {
+        const inBuffer = (ringBufferMode: 'pauseUntilReplaced' | 'loopUntilReplaced', steps: number) =>
+            drawnFrame(played(system({}, {ringBufferMode, maxParticles: 1}), steps));
+        expect(inBuffer('pauseUntilReplaced', LIFE - 1)).toBe(15);
+        expect(inBuffer('pauseUntilReplaced', 3 * LIFE)).toBe(15);
+        expect(inBuffer('loopUntilReplaced', LIFE - 1)).toBeCloseTo((16 * 59) / 60, 4);
+        expect(inBuffer('loopUntilReplaced', 2 * LIFE - 1)).toBeCloseTo((16 * 59) / 60, 3);
     });
 
     it('goes by the sheet the system has at the time', () => {
-        const ps = system({clampBlending: true});
-        const renderer = played(ps, LIFE - 2);
+        const ps = system();
+        const renderer = played(ps, LIFE - 3);
+        /** The frame at the next step, of a sheet of 4 columns and `rows` rows. */
+        const next = (rows: number) => {
+            ps.vTileCount = rows;
+            renderer.update(1 / 60);
+            return ps.particles[0].uvTile;
+        };
         expect(ps.particles[0].uvTile).toBe(15);
-        ps.vTileCount = 2;
-        renderer.update(1 / 60);
-        expect(ps.particles[0].uvTile).toBe(7);
+        // Of twice as many cells it is one in the middle, which fades into the next.
+        expect(next(8)).toBeCloseTo((16 * 58) / 60, 4);
+        // Of half as many it is the last again, a round later.
+        expect(next(2)).toBe(15);
     });
 
-    it('is drawn in one batch with one that does not, by the same shader', () => {
+    it('is drawn in one batch with one that loops, by the same shader', () => {
         const renderer = new BatchedRenderer('shared', scene);
-        const systems = [system(), system({clampBlending: true})];
+        const systems = [system(), system({loop: true})];
         systems.forEach((ps) => renderer.addSystem(ps));
         expect(renderer.batches).toHaveLength(1);
         const alone = (ps: ParticleSystem) => shaderOptions(played(ps, 1).batches[0].mesh.material);
@@ -159,26 +174,26 @@ describe('a flipbook that holds its last frame', () => {
         };
 
         it('survives serializeEffect and QuarksLoader, toJSON and fromJSON, and clone', () => {
-            const ps = system({clampBlending: true, cycles: 2}, {texture: null});
+            const ps = system({loop: true, cycles: 2}, {texture: null});
             const {written, read} = throughFile(ps);
             expect(written).toEqual({
                 type: 'FrameOverLife',
                 frame: expect.anything(),
                 cycles: 2,
-                clampBlending: true,
+                loop: true,
             });
-            expect(read.clampBlending).toBe(true);
+            expect(read.loop).toBe(true);
             const meta = emptyMeta();
             const systemJSON = JSON.parse(JSON.stringify(ps.toJSON(meta)));
-            expect(flipbook(ParticleSystem.fromJSON(systemJSON, meta, scene)).clampBlending).toBe(true);
-            expect(flipbook(ps.clone()).clampBlending).toBe(true);
+            expect(flipbook(ParticleSystem.fromJSON(systemJSON, meta, scene)).loop).toBe(true);
+            expect(flipbook(ps.clone()).loop).toBe(true);
             expect(warn).not.toHaveBeenCalled();
         });
 
-        it('is written only when it is on, and read as off from a file without it', () => {
+        it('is written only when it is set, and ends from a file without it', () => {
             const {written, read} = throughFile(system());
             expect(written).toEqual({type: 'FrameOverLife', frame: expect.anything()});
-            expect(read.clampBlending).toBe(false);
+            expect(read.loop).toBe(false);
         });
     });
 });
