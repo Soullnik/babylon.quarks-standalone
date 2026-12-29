@@ -22,6 +22,9 @@ class NotedDevice {
     readonly descriptors: GPUComputePipelineDescriptor[] = [];
     /** The pipelines Babylon made within a dispatch, with the page waiting. */
     made = 0;
+    /** What the driver has against those, if anything: told to the innermost scope for its kind. */
+    refusal: {readonly filter: string; readonly error: Error} | undefined;
+    readonly scopes: Array<{readonly filter: string; error: Error | null}> = [];
     readonly used: unknown[] = [];
     readonly queue = {};
     readonly ahead = {name: 'made ahead', getBindGroupLayout: () => ({})};
@@ -39,11 +42,23 @@ class NotedDevice {
     createComputePipeline(descriptor: GPUComputePipelineDescriptor): unknown {
         this.descriptors.push(descriptor);
         this.made++;
+        const {refusal} = this;
+        for (const scope of this.scopes) {
+            scope.error = scope.filter === refusal?.filter ? refusal.error : null;
+        }
         return {name: 'made at the dispatch', getBindGroupLayout: () => ({})};
     }
 
     createBindGroup(): unknown {
         return {};
+    }
+
+    pushErrorScope(filter: string): void {
+        this.scopes.push({filter, error: null});
+    }
+
+    popErrorScope(): Promise<Error | null> {
+        return Promise.resolve(this.scopes.pop()!.error);
     }
 
     readonly encoder = {
@@ -124,4 +139,20 @@ it("makes the pipeline of what Babylon's dispatch would make it of", async () =>
     ];
     expect(ahead.descriptors.map(shape)).toEqual(late.descriptors.map(shape));
     expect(ahead.descriptors).toHaveLength(1);
+});
+
+it.each(['internal', 'validation'])("hears of an %s error of the driver within Babylon's dispatch", async (filter) => {
+    const warnings = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const device = new NotedDevice();
+    device.refusal = {filter, error: new Error('too many registers')};
+    const kernel = kernelOn(device);
+    kernel.poll();
+    await settled();
+    expect(kernel.poll()).toBe('ready');
+    kernel.run(1);
+    expect([device.made, device.scopes.length]).toEqual([1, 0]);
+    await settled();
+    expect(kernel.poll()).toBe('failed');
+    expect(warnings).toHaveBeenCalledTimes(1);
+    warnings.mockRestore();
 });
