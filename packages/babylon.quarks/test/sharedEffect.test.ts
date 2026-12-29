@@ -1826,6 +1826,26 @@ describe('SharedEffect', () => {
             expect(drawAgain()).toEqual(all.map(([x, ...rest]) => [x === 0 ? 2 : x, ...rest]));
         });
 
+        it('are seen at once when they are back, alone in view, though no step has measured them', () => {
+            const shared = share(spark({...lasting, worldSpace: true}));
+            shared.play(at(1000));
+            const play = shared.play(at(0));
+            stage.run(3);
+            play.root.setEnabled(false);
+            stage.run(1);
+            const {mesh} = stage.renderer.batches[0];
+            // By the bounds of the one far off, no camera sees any of it.
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(false);
+            expect(mesh.getBoundingInfo().boundingBox.minimumWorld.x).toBeGreaterThan(900);
+            play.root.setEnabled(true);
+            // Too short for a step.
+            stage.run(1, 1e-3);
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(true);
+            stage.run(1);
+            expect(mesh.alwaysSelectAsActiveMesh).toBe(false);
+            expect(mesh.getBoundingInfo().boundingBox.minimumWorld.x).toBeLessThan(0);
+        });
+
         it('keep their particles in the step that runs, though a picture is asked for from inside it', () => {
             const system = spark({...lasting, startLife: new ConstantValue(0.1)});
             const play = share(system).play();
@@ -2043,6 +2063,113 @@ describe('SharedEffect', () => {
         // Half of a quad of 2 scaled 4 times, its corner included.
         expect(max.x).toBeGreaterThan(5 + 4 * Math.SQRT2);
         expect(max.x).toBeLessThan(5 + 16);
+    });
+
+    describe.each([
+        ['in one batch', 1],
+        ['in two batches', 2],
+    ])('with its layers %s', (_name, blendMode) => {
+        it.each([
+            ['', false],
+            [' that prewarm', true],
+        ])('draws them in their order as plays%s come and go', (_kind, prewarm) => {
+            // On one node, so that nothing but their particles tells which is behind the other.
+            const layer = (speed: number, settings: Settings): ParticleSystem =>
+                spark({
+                    looping: true,
+                    prewarm,
+                    startLife: new ConstantValue(1),
+                    startSpeed: new ConstantValue(speed),
+                    emissionOverTime: new ConstantValue(20),
+                    ...settings,
+                });
+            const flames = layer(0.5, {});
+            const smoke = layer(12, {blendMode});
+            const shared = share(flames, smoke);
+            const {batches} = stage.renderer;
+            expect(batches).toHaveLength(blendMode);
+            const inOrder = (): IParticleSystem[] => {
+                const runs = batches.flatMap((batch) =>
+                    Array.from({length: batch['runCount']}, (_, run) => ({
+                        place: batch['runSequences'][run],
+                        systems: batch['visibleSystems'].slice(
+                            run === 0 ? 0 : batch['runEnds'][run - 1],
+                            batch['runEnds'][run]
+                        ),
+                    }))
+                );
+                return runs.sort((a, b) => a.place - b.place).flatMap(({systems}) => systems);
+            };
+            const stays = (): void => {
+                // Every third frame or so without a step.
+                for (let i = 0; i < 8; i++) {
+                    stage.run(1, 1 / 144);
+                    expect(inOrder()).toEqual([smoke, flames]);
+                }
+            };
+            shared.play(at(-3));
+            const play = shared.play(at(3));
+            stage.run(60);
+            stays();
+            play.root.setEnabled(false);
+            stays();
+            play.root.setEnabled(true);
+            stays();
+            play.clear();
+            stays();
+            shared.play(at(6)).root.setEnabled(false);
+            stays();
+            play.root.dispose();
+            stays();
+            shared.play(at(0));
+            stays();
+        });
+    });
+
+    describe('keeps bounds of what it draws', () => {
+        /** The least x of the bounds, those out of date too, and whether they are not. */
+        const boundsOf = (system: ParticleSystem): [number, boolean] | undefined => {
+            const min = {x: 0, y: 0, z: 0};
+            const max = {x: 0, y: 0, z: 0};
+            return system._lastWorldBounds(min, max)
+                ? [Math.round(min.x / 100) * 100 + 0, system.getWorldBounds(min, max)]
+                : undefined;
+        };
+        /** Shorter than a step, so that none measures them. */
+        const MOMENT = 1e-3;
+
+        it('until the last of it is gone, the next play somewhere else', () => {
+            const system = spark({looping: true, startLife: new ConstantValue(1)});
+            const shared = share(system);
+            const first = shared.play(at(500));
+            stage.run(5);
+            expect(boundsOf(system)).toEqual([500, true]);
+            first.root.setEnabled(false);
+            stage.run(1);
+            shared.play(at(0));
+            stage.run(1, MOMENT);
+            expect(boundsOf(system)).toBeUndefined();
+        });
+
+        it('out of date, but none of a play alone, as that is warmed up', () => {
+            const system = spark({
+                looping: true,
+                prewarm: true,
+                worldSpace: true,
+                startLife: new ConstantValue(1),
+                emissionOverTime: new ConstantValue(20),
+            });
+            const shared = share(system);
+            shared.play(at(500));
+            stage.run(5);
+            const alive = system.particleNum;
+            shared.play(at(0));
+            stage.run(1, MOMENT);
+            expect(system.particleNum).toBeGreaterThan(alive);
+            expect(boundsOf(system)).toEqual([500, false]);
+            stage.run(1);
+            expect(boundsOf(system)).toEqual([0, true]);
+        });
     });
 
     it('costs a frame nothing while nothing plays, and steps no system that has nothing to do', () => {

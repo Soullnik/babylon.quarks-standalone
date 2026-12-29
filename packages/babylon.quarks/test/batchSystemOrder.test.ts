@@ -160,6 +160,39 @@ describe('the order of the systems', () => {
         renderer.dispose();
     });
 
+    it('keeps a system in its place when code gives it particles, before a step has measured them', () => {
+        const renderer = new BatchedRenderer('order', scene);
+        const left = system(5, RenderMode.BillBoard);
+        renderer.addSystem(left);
+        renderer.addSystem(system(1, RenderMode.BillBoard, {blendMode: 2}));
+        step(renderer);
+        // Its emitter goes to the front of the other, the particle it left stays behind both.
+        left.emitter.position.z = 0;
+        step(renderer, 1);
+        expect(drawnZ()).toEqual([5, 1]);
+        left.emitParticles(1);
+        for (const frame of [() => renderer.refreshBatches(), () => renderer.update(1e-3), () => step(renderer, 1)]) {
+            frame();
+            expect(drawnZ()).toEqual([5, 1]);
+        }
+        renderer.dispose();
+    });
+
+    it('goes by where the emitter of a system is once all it drew is gone', () => {
+        const renderer = new BatchedRenderer('order', scene);
+        const gone = system(5, RenderMode.BillBoard, {startLife: new ConstantValue(0.05)});
+        renderer.addSystem(gone);
+        renderer.addSystem(system(1, RenderMode.BillBoard, {blendMode: 2}));
+        step(renderer);
+        expect(drawnZ()).toEqual([1]);
+        gone.emitter.position.z = 0;
+        gone.emitter.computeWorldMatrix(true);
+        gone.emitParticles(1);
+        renderer.refreshBatches();
+        expect(drawnZ()).toEqual([1, 0]);
+        renderer.dispose();
+    });
+
     it('keeps the batches of systems that are not transparent whole', () => {
         const renderer = new BatchedRenderer('order', scene);
         renderer.addSystem(system(0, RenderMode.BillBoard, {transparent: false}));

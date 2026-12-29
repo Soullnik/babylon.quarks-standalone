@@ -350,7 +350,7 @@ export class SimulationHost {
         system.particles.forEach(leavePlay);
         system.liveCount = 0;
         system.particles.length = 0;
-        system.bounds.valid = false;
+        system.bounds.forget();
         system._renderer?._simulationMoved(system);
     }
 }

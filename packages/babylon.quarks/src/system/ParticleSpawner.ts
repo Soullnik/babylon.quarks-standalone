@@ -24,6 +24,7 @@ import {
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode} from '../VFXBatch';
 import type {BehaviorPlan} from './BehaviorPlan';
+import {BoundsTracker} from './BoundsTracker';
 import {standStill, stopTurning} from './integrate';
 import {MemoryLayout} from './MemoryLayout';
 import {leavePlay, PlayEmission} from './PlayEmission';
@@ -292,8 +293,8 @@ export class ParticleSpawner {
     /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
     runApart(during: () => void): void {
         const system = this.system;
-        const pool = system as {store: ParticleStore; particles: Particle[]};
-        const {store, particles} = pool;
+        const pool = system as {store: ParticleStore; particles: Particle[]; bounds: BoundsTracker};
+        const {store, particles, bounds} = pool;
         const {liveCount} = system;
         const apart = new ParticleStore(0);
         const born: Particle[] = [];
@@ -301,6 +302,7 @@ export class ParticleSpawner {
         const layoutApart = memoryLayout.copy();
         pool.store = apart;
         pool.particles = born;
+        pool.bounds = new BoundsTracker();
         system.liveCount = 0;
         this.memoryLayout = layoutApart;
         try {
@@ -310,6 +312,7 @@ export class ParticleSpawner {
             this.memoryLayout = memoryLayout;
             pool.store = store;
             pool.particles = particles;
+            pool.bounds = bounds;
             system.liveCount = liveCount;
             // The generators read the slots of the last birth, which may have been an edited list's.
             memoryLayout.follow(layoutApart);

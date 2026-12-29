@@ -633,8 +633,8 @@ export abstract class VFXBatch {
 
     /**
      * The key `system` is sorted by among the renderer's transparent systems, back to front: the
-     * distance from `eye` to the centre of its world bounds (where its emitter is until it has
-     * any) plus the batch's sorting fudge.
+     * distance from `eye` to the centre of its world bounds, the last measured (where its emitter is
+     * until it has any), plus the batch's sorting fudge.
      * @internal
      */
     drawKey(system: IParticleSystem, eye: BVector3): number {
@@ -651,7 +651,7 @@ export abstract class VFXBatch {
     protected sortCentre(system: ParticleSystem, out: Vector3): Vector3 {
         const min = this.boundsMin_;
         const max = this.boundsMax_;
-        if (typeof system.getWorldBounds === 'function' && system.getWorldBounds(min, max)) {
+        if (typeof system._lastWorldBounds === 'function' && system._lastWorldBounds(min, max)) {
             return out.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
         }
         const e = system.emitter.matrixWorld.elements;

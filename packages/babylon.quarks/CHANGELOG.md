@@ -221,8 +221,23 @@ and the package's version moves in lockstep with `quarks.core`.
   same went for an emitter disabled, moved and enabled, one out of view with `cullingMode`
   `'pause'`, one taken out of the renderer and put back, one whose system a `playbackSpeed`, a
   `timeDilation` or a prefab's `timeScale` of 0 had frozen, and the sub emitters of a local-space
-  system it carried along. Only `restart()` was right. `'pauseAndCatchUp'` still lays the
-  particles of the way it missed.
+  system, or of trails with `followLocalOrigin`, it carried along, down a chain of them too. Only
+  `restart()` was right. `'pauseAndCatchUp'` still lays the particles of the way it missed.
+- **A system done emitting takes part in its emitter's motion again.** Once its last particle was
+  gone it lost sight of the emitter, and took all the way since for the way of its next frame. A
+  one-shot effect moved to each hit and given particles with `emitParticles()` had trails begin on the
+  way there, and `InheritVelocity` gave the newborn the speed of the jump; so did the splashes that a
+  Death sub emitter adds to a moving effect every now and then. They have the emitter's own speed now,
+  and one moved to where code emits next is placed there.
+- **A trail system out of view with nothing alive goes on.** With `cullingMode` `'pause'` or
+  `'pauseAndCatchUp'` it went by where its last ribbon had been: once no camera saw that place, it
+  never emitted again, wherever its emitter was.
+- **A system told to draw something else while it plays keeps its particles on screen.** Switched to
+  or from `RenderMode.Mesh`, the particles alive had a turn of the other kind, an angle or a
+  quaternion, and were drawn with none: gone until new ones took their place. They are drawn unturned.
+- **A system that code gives particles keeps its place in the draw order.** Until its next step it was
+  sorted by where its emitter was instead of by what it draws, so it could show over, or under, the
+  systems beside it for a frame or two.
 - **`InheritVelocity` gives the emitter's own speed after a slow frame.** The way of a frame longer
   than 0.1 s, a loading hitch or a tab come back to, was divided by 0.1 s, so the newborn flew off
   many times faster than their emitter.

@@ -1779,8 +1779,11 @@ export class ParticleSystem implements IParticleSystem {
         this.forgetMotion();
         this.emissionState.previousWorldPos = undefined;
         this.plays?.forEach((emission) => emission.forgetWay());
-        this.forgetSubEmitterWay();
+        this.placedAnew = true;
     }
+
+    /** Whether the next frame is to {@link placeCarried} what the emitter carries. */
+    private placedAnew = false;
 
     /** {@link forgetWay} but for the particles owed to the way. */
     private forgetMotion(): void {
@@ -1788,13 +1791,41 @@ export class ParticleSystem implements IParticleSystem {
         this.previousEmitterPos = undefined;
     }
 
-    /** Has the sub emissions, those of `play` or all, take their parents for placed as the emitter was. */
-    private forgetSubEmitterWay(play?: ParticlePlay): void {
-        // In world space the particles, and with them the places of their sub emissions, stayed.
-        if (!this.worldSpace) {
-            this.forSubEmitters((behavior) => behavior._forgetWay(play));
+    /**
+     * Has the sub emissions on the particles that came along with the emitter, placed anew, those of
+     * `play` or all, take these for placed too, and so on down a chain of sub emitters.
+     */
+    private placeCarried(play?: ParticlePlay): void {
+        const {rendererSettings, rendererEmitterSettings, worldSpace} = this;
+        if (worldSpace) {
+            const {followLocalOrigin} = rendererEmitterSettings as TrailSettings;
+            if (rendererSettings.renderMode !== RenderMode.Trail || !followLocalOrigin) {
+                // The particles, and with them the places of their sub emissions, stayed.
+                return;
+            }
+            for (let i = 0; i < this.liveCount; i++) {
+                const trail = this.particles[i] as TrailParticle;
+                if (trail.localPosition && !trail.died && (play === undefined || trail.play === play)) {
+                    // Here, as a step does so only after its behaviors, which would find them where they were.
+                    trail.position
+                        .copy(trail.localPosition)
+                        .applyMatrix4(trail.parentMatrix ?? this.emitter.matrixWorld);
+                }
+            }
         }
+        this.placesCarried = true;
+        this.forSubEmitters((behavior) => {
+            behavior._forgetWay(play);
+            const target = behavior.targetSystem;
+            // One that emits into itself, through others maybe, is on its way through here already.
+            if (target instanceof ParticleSystem && !target.worldSpace && !target.placesCarried) {
+                target.placeCarried(play);
+            }
+        });
+        this.placesCarried = false;
     }
+
+    private placesCarried = false;
 
     /** Goes on where its emitter, enabled again, is now, from a standstill as at a start. @internal */
     _wake(): void {
@@ -1817,7 +1848,7 @@ export class ParticleSystem implements IParticleSystem {
      */
     clear(): void {
         this.spawner.dropAll();
-        this.bounds.valid = false;
+        this.bounds.forget();
         this._simulation.simulation?.clear();
         this._simulation.steered();
         this._unseenEmits.clear();
@@ -1915,6 +1946,10 @@ export class ParticleSystem implements IParticleSystem {
                 return;
             }
         }
+        if (this.finishedEventFired && this.particleNum === 0) {
+            // Done, and put where these are wanted: placed there, not moved. It has the speed it was last seen at.
+            this.forgetMotion();
+        }
         const matrix = this.emitter.matrixWorld;
         const overrides = params === undefined ? undefined : this.overridesFor(params, matrix);
         this.spawnFromCode(whole, matrix, overrides);
@@ -1930,7 +1965,7 @@ export class ParticleSystem implements IParticleSystem {
         if (simulation === undefined) {
             // Bounds measured before these particles would keep a system that pauses off screen
             // paused while they are in view. On the GPU they are extended by where these start.
-            this.bounds.valid = false;
+            this.bounds.outdate();
         } else if (!simulation.started && !simulation.standsStill && simulation.poll() !== 'ready') {
             this._unseenEmits.add(count, matrix, overrides);
         }
@@ -2168,6 +2203,10 @@ export class ParticleSystem implements IParticleSystem {
     _addPlay(emission: PlayEmission): void {
         this.plays!.push(emission);
         this.standIn(emission);
+        if (this.particleNum === 0) {
+            // Those there may be are of a play that stands still, elsewhere.
+            this.bounds.forget();
+        }
         if (this.destroyed) {
             this.endPlays();
         }
@@ -2208,7 +2247,7 @@ export class ParticleSystem implements IParticleSystem {
         const plays = new Set(emissions.map(({play}) => play!));
         emissions.forEach((emission) => this.takeOff(emission));
         this.spawner.hold(plays, this.behaviorPlan.behaviors);
-        this.bounds.valid = false;
+        this.bounds.outdate();
         this.forSubEmitters((behavior) => behavior._hold(plays));
     }
 
@@ -2220,13 +2259,13 @@ export class ParticleSystem implements IParticleSystem {
         const play = emission.play!;
         if (this._heldOf(play) !== undefined) {
             this.spawner.resume(play, this.behaviorPlan);
-            this.bounds.valid = false;
+            this.bounds.outdate();
             this.forSubEmitters((behavior) => behavior._resume(play));
             this._addPlay(emission);
         }
         emission.forgetWay();
         emission.velocity.set(0, 0, 0);
-        this.forgetSubEmitterWay(play);
+        this.placeCarried(play);
     }
 
     /** The particles that {@link _holdPlays} took out for `play`; undefined for one that does not stand still. @internal */
@@ -2242,7 +2281,7 @@ export class ParticleSystem implements IParticleSystem {
     /** Removes the particles and the running sub emissions of `play`, as {@link clear} does all. @internal */
     _clearPlay(play: ParticlePlay): void {
         this.spawner.dropPlay(play);
-        this.bounds.valid = false;
+        this.bounds.outdate();
         this.forSubEmitters((behavior) => behavior._endEmissions(play));
     }
 
@@ -2295,7 +2334,7 @@ export class ParticleSystem implements IParticleSystem {
         }
         this.paused = false;
         this.spawner.dropAll();
-        this.bounds.valid = false;
+        this.bounds.forget();
         this.clock.reset();
         if (this.seedValue !== undefined) {
             // The same seed again, so a restart replays the same effect.
@@ -2375,6 +2414,10 @@ export class ParticleSystem implements IParticleSystem {
             this.forgetWay();
             return;
         }
+        if (this.placedAnew) {
+            this.placedAnew = false;
+            this.placeCarried();
+        }
         if (this.clock.owesCatchUp) {
             this.catchUp(catchUpDeadline ?? performance.now() + ParticleSystem.catchUpBudgetMs);
             if (this.paused || this.destroyed) return;
@@ -2396,6 +2439,15 @@ export class ParticleSystem implements IParticleSystem {
             // Finished; the stop action may still be waiting for the sub emitters' particles.
             this.applyStopAction();
             if (this.destroyed) return;
+            // Its emitter may go on, and what it is given next starts out in that motion.
+            if (plays !== null) {
+                for (let p = 0; p < plays.length; p++) {
+                    plays[p].rest(passed);
+                }
+            } else {
+                this.measureVelocity(passed);
+                this.motion.startAt(this.emitter.matrixWorld);
+            }
             // Still tick the fixed-step clock. A sub-emitter target
             // (onlyUsedByOther) goes empty between parent bursts; skipping the
             // accumulator here desyncs it from the parent, so the next particles
@@ -2425,12 +2477,7 @@ export class ParticleSystem implements IParticleSystem {
             return;
         }
 
-        const emitterElements = this.emitter.matrixWorld.elements;
-        this.tempEmitterPos.set(emitterElements[12], emitterElements[13], emitterElements[14]);
-        if (this.previousEmitterPos !== undefined && passed > 0) {
-            this.emitterVelocity.copy(this.tempEmitterPos).sub(this.previousEmitterPos).divideScalar(passed);
-        }
-        (this.previousEmitterPos ??= new Vector3()).copy(this.tempEmitterPos);
+        this.measureVelocity(passed);
 
         // Start delay holds back emission once per play/restart (ignored with
         // prewarm, matching Unity). The clock carries the remainder of the
@@ -2450,6 +2497,16 @@ export class ParticleSystem implements IParticleSystem {
         if (!this.destroyed) {
             this.motion.endFrame();
         }
+    }
+
+    /** Takes {@link emitterVelocity} from the way since the last frame, `passed` seconds ago. */
+    private measureVelocity(passed: number): void {
+        const {elements} = this.emitter.matrixWorld;
+        this.tempEmitterPos.set(elements[12], elements[13], elements[14]);
+        if (this.previousEmitterPos !== undefined && passed > 0) {
+            this.emitterVelocity.copy(this.tempEmitterPos).sub(this.previousEmitterPos).divideScalar(passed);
+        }
+        (this.previousEmitterPos ??= new Vector3()).copy(this.tempEmitterPos);
     }
 
     /** Whether the frame's step `step` is the last it runs of `steps`. */
@@ -2672,7 +2729,7 @@ export class ParticleSystem implements IParticleSystem {
                 this.plays = plays;
                 // A listener may have changed it meanwhile.
                 this.behaviorPlan.seeTo(behaviors, this.store, this.particles, this.particleNum);
-                this.bounds.valid = false;
+                this.bounds.outdate();
                 for (const behavior of this.behaviors) {
                     if (behavior instanceof EmitSubParticleSystem) {
                         behavior._onlyPlay = undefined;
@@ -2697,6 +2754,15 @@ export class ParticleSystem implements IParticleSystem {
      * measurement is a few frames old when it arrives, and padded for those too.
      */
     getWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
+        return this.bounds.valid && this._lastWorldBounds(min, max);
+    }
+
+    /**
+     * {@link getWorldBounds}, or, where particles came or went since these were measured, the ones
+     * before: the renderer sorts the system by them, and it is not to change places for a frame.
+     * @internal
+     */
+    _lastWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
         if (!this.bounds.toWorld(min, max, this.emitter)) {
             return false;
         }
@@ -3017,6 +3083,11 @@ export class ParticleSystem implements IParticleSystem {
                 );
                 recordTrailHistory(delta, particles, particleCount, trailSettings, this.worldSpace, emitterMatrix);
                 liveParticleCount = removeDeadTrails(particles, store, liveParticleCount, onDied, tells);
+                if (liveParticleCount === 0) {
+                    // The renderer measures ribbons, and has none to measure: culled by where the
+                    // last of them were, the system would never emit another.
+                    this.bounds.forget();
+                }
             }
             // A particleDied listener may have disposed the system, which drops every particle.
             this.liveCount = this.destroyed ? 0 : liveParticleCount;

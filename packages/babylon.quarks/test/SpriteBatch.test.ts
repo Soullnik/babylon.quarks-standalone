@@ -8,10 +8,12 @@ import {Scene} from '@babylonjs/core/scene';
 import {
     ConstantColor,
     ConstantValue,
+    EmitSubParticleSystem,
     IntervalValue,
     Matrix4,
     PointEmitter,
     Vector3 as QVector3,
+    SubParticleEmitMode,
     Vector4,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -432,6 +434,40 @@ describe('SpriteBatch', () => {
         renderer.dispose();
         system.dispose();
     });
+    it.each([
+        ['billboards as meshes', RenderMode.BillBoard, RenderMode.Mesh, [0, 0, 0, 1]],
+        ['stretched billboards as meshes', RenderMode.StretchedBillBoard, RenderMode.Mesh, [0, 0, 0, 1]],
+        ['meshes as billboards', RenderMode.Mesh, RenderMode.BillBoard, [0]],
+        ['meshes as beams', RenderMode.Mesh, RenderMode.Beam, [0]],
+    ])('draws the particles of a system that came to draw %s, unturned', (_name, from, to, unturned) => {
+        const renderer = new BatchedRenderer('sprite-switched', scene);
+        // One system emits for itself, the other particles that each have a frame of their own.
+        const parent = createSpriteSystem({
+            emissionOverTime: new ConstantValue(0),
+            emissionBursts: [{time: 0, count: new ConstantValue(2), cycle: 1, interval: 0, probability: 1}],
+        });
+        parent.rendererEnabled = false;
+        const systems = [0, 1].map(() => createSpriteSystem({worldSpace: false, renderMode: from}));
+        for (const system of systems) system.beamEnd = new QVector3(0, 0, 9);
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, systems[1].emitter, SubParticleEmitMode.Birth));
+        for (const system of [parent, ...systems]) renderer.addSystem(system);
+        for (let i = 0; i < 10; i++) renderer.update(1 / 60);
+        const alive = systems.map(({particleNum}) => particleNum);
+        expect(Math.min(...alive)).toBeGreaterThan(5);
+
+        for (const system of systems) system.renderMode = to;
+        renderer.update(1 / 60);
+        expect(systems.map(({particleNum}, i) => particleNum > alive[i])).toEqual([true, true]);
+        const count = systems[0].particleNum + systems[1].particleNum;
+        const batch = renderer.batches.find((each) => each.drawnInstances() === count) as SpriteBatch;
+        expect(batch.settings.renderMode).toBe(to);
+        const width = unturned.length;
+        const rotations = batch['rotationBuffer'].subarray(0, count * width);
+        expect(Array.from(rotations)).toEqual(Array.from({length: count}, () => unturned).flat());
+        expect(batch['offsetBuffer'].subarray(0, count * 3).every(Number.isFinite)).toBe(true);
+        renderer.dispose();
+    });
+
     it('range-copies local space attributes through the emitter transform', () => {
         const renderer = new BatchedRenderer('sprite-bulk-local', scene);
         const system = createSpriteSystem({worldSpace: false, startSpeed: new ConstantValue(3)});

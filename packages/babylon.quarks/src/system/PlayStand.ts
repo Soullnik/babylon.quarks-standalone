@@ -61,9 +61,13 @@ export class PlayStand {
      * emissions, for the caller to tell once of all the plays that are.
      */
     heed(standing: Map<ParticleSystem, PlayEmission[]>): void {
+        const rests = this.switched ? !this.root.isEnabled() : this.resting;
+        if (!rests) {
+            // First: one enabled again goes on from where it is now.
+            this.follow();
+        }
         if (this.switched) {
             this.switched = false;
-            const rests = !this.root.isEnabled();
             for (const {system, emission} of this.layers) {
                 if (!rests) {
                     system._wakePlay(emission);
@@ -77,9 +81,6 @@ export class PlayStand {
                 }
             }
             this.resting = rests;
-        }
-        if (!this.resting) {
-            this.follow();
         }
     }
 

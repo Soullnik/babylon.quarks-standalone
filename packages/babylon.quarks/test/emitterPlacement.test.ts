@@ -3,10 +3,20 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantValue, EmitSubParticleSystem, InheritVelocity, PointEmitter, SubParticleEmitMode} from 'quarks.core';
+import {
+    ConstantValue,
+    EmitSubParticleSystem,
+    InheritVelocity,
+    type Particle,
+    PointEmitter,
+    SubParticleEmitMode,
+    type TrailParticle,
+} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {QuarksUtil} from '../src/QuarksUtil';
 import {SharedEffect} from '../src/SharedEffect';
+import {RenderMode} from '../src/VFXBatch';
 
 /**
  * An emitter moved while its system's time stands still (paused, disabled, out of view) is placed
@@ -182,6 +192,227 @@ describe('an emitter moved while its system is held up', () => {
         expect(smoke.particleNum).toBeLessThanOrEqual(before + 2);
         go(body.emitter, 12);
         expect(smoke.particleNum).toBeGreaterThanOrEqual(before + 19);
+    });
+});
+
+/** Ribbons in world space whose particles the emitter carries along. */
+const PINNED: Partial<ParticleSystemParameters> = {
+    worldSpace: true,
+    renderMode: RenderMode.Trail,
+    rendererEmitterSettings: {startLength: new ConstantValue(5), followLocalOrigin: true},
+};
+
+/** What lays `smoke` along the way of the particles it carries: the system to hold up, and all to be drawn. */
+const CARRIERS: Array<[string, (smoke: ParticleSystem) => ParticleSystem[]]> = [
+    ['a system in local space', (smoke) => [smoking(smoke)]],
+    ['ribbons in local space', (smoke) => [smoking(smoke, {...PINNED, worldSpace: false})]],
+    ['ribbons pinned to the emitter', (smoke) => [smoking(smoke, PINNED)]],
+    [
+        'a system that emits into one in local space, whose particles do',
+        (smoke) => {
+            const middle = smoking(smoke, {onlyUsedByOther: true});
+            return [smoking(middle), middle];
+        },
+    ],
+    [
+        'a system that emits into two that emit into each other',
+        (smoke) => {
+            const middle = smoking(smoke, {onlyUsedByOther: true});
+            const last = smoking(middle, {onlyUsedByOther: true});
+            middle.addBehavior(new EmitSubParticleSystem(middle, false, last.emitter, SubParticleEmitMode.Death));
+            return [smoking(middle), middle, last];
+        },
+    ],
+];
+
+describe.each(CARRIERS)('what the emitter carries along, %s', (_name, make) => {
+    const laying = () => {
+        const smoke = system({behaviors: []});
+        return {smoke, carriers: make(smoke)};
+    };
+
+    it.each(HOLDS)('lays nothing along the jump of one %s', (_hold, hold, release) => {
+        const {smoke, carriers} = laying();
+        for (const each of [...carriers, smoke]) renderer.addSystem(each);
+        const [body] = carriers;
+        const rest = carriers.slice(1).map(({emitter}) => emitter);
+        const goAll = (frames: number): void => {
+            for (let i = 0; i < frames; i++) {
+                for (const emitter of rest) emitter.position.x += SPEED * STEP;
+                for (const emitter of rest) emitter.computeWorldMatrix(true);
+                go(body.emitter, 1);
+            }
+        };
+        body.play();
+        goAll(13);
+        const before = smoke.particleNum;
+        expect(before).toBeGreaterThan(10);
+
+        hold(body);
+        for (const emitter of [body.emitter, ...rest]) emitter.position.x += JUMP;
+        release(body);
+        goAll(1);
+        // Of the frame's own way at most.
+        expect(smoke.particleNum).toBeLessThanOrEqual(before + 2);
+        goAll(12);
+        expect(smoke.particleNum).toBeGreaterThanOrEqual(before + 16);
+        expect(smoke.particleNum).toBeLessThanOrEqual(before + 23);
+    });
+
+    it.each([
+        ['first', 0],
+        ['second', 1],
+    ])(
+        'lays nothing along the jump of the %s play as it stands still, and as ever along that of another',
+        (_at, at) => {
+            /** Where the smoke of two plays lies and how old it is, one of them `held` up as it jumps or not. */
+            const laid = (held: boolean): number[][][] => {
+                const {smoke, carriers} = laying();
+                const root = new TransformNode('effect', scene);
+                for (const each of [...carriers, smoke]) each.emitter.parent = root;
+                QuarksUtil.addToBatchRenderer(root, renderer);
+                const effect = new SharedEffect(root);
+                const plays = [0, 1000].map((y) => effect.play({position: new Vector3(0, y, 0)}));
+                const goOn = (frames: number): void => {
+                    for (let i = 0; i < frames; i++) {
+                        for (const each of plays) each.root.position.x += SPEED * STEP;
+                        // As a render does; the nodes of the plays read their places again from there.
+                        scene.incrementRenderId();
+                        renderer.update(STEP);
+                    }
+                };
+                goOn(13);
+                plays[at].root.setEnabled(!held);
+                goOn(1);
+                plays[at].root.position.x += held ? JUMP : 0;
+                plays[at].root.setEnabled(true);
+                goOn(12);
+                const puffs: number[][][] = [[], []];
+                for (let i = 0; i < smoke.particleNum; i++) {
+                    const {position, age} = smoke.particles[i];
+                    puffs[position.y > 500 ? 1 : 0].push([position.x, age]);
+                }
+                effect.dispose();
+                return at === 0 ? puffs : puffs.reverse();
+            };
+            const [mine, others] = laid(true);
+            const [usual, othersAsUsual] = laid(false);
+            expect(usual.length).toBeGreaterThan(30);
+            // Less by no more than the frame it stood still in, and those it was there and back.
+            expect(mine.length).toBeGreaterThanOrEqual(usual.length - 8);
+            expect(mine.length).toBeLessThanOrEqual(usual.length);
+            expect(mine.filter(([x]) => x > 3 && x < JUMP)).toEqual([]);
+            expect(others).toEqual(othersAsUsual);
+        }
+    );
+});
+
+describe('a system that has run its course', () => {
+    /** One done, with nothing alive, that code or another system gives particles. */
+    function done(parameters: Partial<ParticleSystemParameters> = {}): ParticleSystem {
+        const ps = system({looping: false, duration: 0.1, emissionOverDistance: new ConstantValue(0), ...parameters});
+        renderer.addSystem(ps);
+        ps.play();
+        for (let i = 0; i < 10; i++) renderer.update(STEP);
+        expect(ps.particleNum).toBe(0);
+        return ps;
+    }
+
+    it('gives what code emits the speed its emitter goes at by then', () => {
+        const ps = done();
+        go(ps.emitter, 60);
+        ps.emitParticles(1);
+        go(ps.emitter, 1);
+        ps.emitParticles(1);
+        expect([0, 1].map((i) => ps.particles[i].velocity.x)).toEqual([
+            expect.closeTo(SPEED, 3),
+            expect.closeTo(SPEED, 3),
+        ]);
+    });
+
+    it('is placed where it is moved to for them, not in motion', () => {
+        const ps = done();
+        ps.emitter.position.x += JUMP;
+        ps.emitter.computeWorldMatrix(true);
+        ps.emitParticles(1);
+        renderer.update(STEP);
+        ps.emitParticles(1);
+        renderer.update(STEP);
+        expect(ps.particleNum).toBe(2);
+        expect(fastest(ps)).toBe(0);
+    });
+
+    it.each([1, 2, 3])('has no ribbon begin on the way there, %d steps a frame', (steps) => {
+        const long = {...PINNED.rendererEmitterSettings, startLength: new ConstantValue(9)};
+        const slash = done({...PINNED, rendererEmitterSettings: long, behaviors: []});
+        slash.emitter.position.x = JUMP;
+        slash.emitter.computeWorldMatrix(true);
+        slash.emitParticles(1);
+        for (let i = 0; i < 2; i++) renderer.update(steps * STEP);
+        const ribbon = slash.particles[0] as TrailParticle;
+        const samples = Array.from(
+            {length: ribbon.historyCount},
+            (_, i) => ribbon.historyPositions[ribbon.getHistoryIndex(i) * 3]
+        );
+        expect(samples).toEqual(Array.from({length: 2 * steps}, () => JUMP));
+    });
+
+    describe.each([
+        ['looping', true, false],
+        ['that ends', false, false],
+        ['looping, played in many places', true, true],
+        ['that ends, played in many places', false, true],
+    ])('that the drops of a moving effect splash into (%s)', (_kind, looping, shared) => {
+        /** Has a drop die each second for a while, with a splash of `parameters` alive a tenth, looked at each frame. */
+        function rain(parameters: Partial<ParticleSystemParameters>, seconds: number, look: (p: Particle) => void) {
+            const splash = system({
+                looping,
+                duration: 0.1,
+                startLife: new ConstantValue(0.1),
+                emissionOverDistance: new ConstantValue(0),
+                emissionBursts: [{time: 0, count: new ConstantValue(3), cycle: 1, interval: 1, probability: 1}],
+                onlyUsedByOther: true,
+                ...parameters,
+            });
+            const drops = system({
+                duration: 1,
+                startLife: new ConstantValue(0.3),
+                emissionOverDistance: new ConstantValue(0),
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 1, probability: 1}],
+                behaviors: [],
+            });
+            drops.addBehavior(new EmitSubParticleSystem(drops, false, splash.emitter, SubParticleEmitMode.Death));
+            const root = new TransformNode('effect', scene);
+            for (const each of [drops, splash]) each.emitter.parent = root;
+            QuarksUtil.addToBatchRenderer(root, renderer);
+            const node = shared ? new SharedEffect(root).play().root : root;
+            for (let time = 0; time < 3.5; time += seconds) {
+                node.position.x += SPEED * seconds;
+                scene.incrementRenderId();
+                renderer.update(seconds);
+                for (let i = 0; i < splash.particleNum; i++) look(splash.particles[i]);
+            }
+        }
+
+        it('hands on the speed of the effect to every splash', () => {
+            const speeds = new Set<number>();
+            rain({}, STEP, ({velocity}) => speeds.add(Math.round(velocity.length() * 100) / 100));
+            expect([...speeds]).toEqual([SPEED]);
+        });
+
+        it.each([1, 2, 3])('has no ribbon of a splash begin where the last one ended, %d steps a frame', (steps) => {
+            let longest = 0;
+            rain({...PINNED, behaviors: []}, steps * STEP, (particle) => {
+                const ribbon = particle as TrailParticle;
+                for (let i = 0; i < ribbon.historyCount; i++) {
+                    const x = ribbon.historyPositions[ribbon.getHistoryIndex(i) * 3];
+                    longest = Math.max(longest, Math.abs(x - ribbon.position.x));
+                }
+            });
+            // No longer than the way of five steps and those of its first frame.
+            expect(longest).toBeGreaterThan(0);
+            expect(longest).toBeLessThan(SPEED * (5 + steps) * STEP);
+        });
     });
 });
 

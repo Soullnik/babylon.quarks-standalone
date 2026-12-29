@@ -69,6 +69,9 @@ export const STRETCH_DIRECTION_ONLY = 1e-4;
 /** How far toward its geometry a mesh system's sorting centre moves, see `sortCentre`. */
 const SORT_NUDGE = 1e-3;
 
+/** How a mesh lies that nothing has turned. */
+const UNTURNED: Readonly<Quaternion> = new Quaternion();
+
 /** The batch of billboard, stretched, mesh and beam particles. @internal */
 export class SpriteBatch extends VFXBatch {
     private static whiteTextureByScene = new WeakMap<Scene, RawTexture>();
@@ -1192,10 +1195,13 @@ export class SpriteBatch extends VFXBatch {
                     const particle = particles[j] as SpriteParticle;
 
                     if (isMeshRender) {
+                        // One born while the system drew no meshes turns by an angle, which
+                        // says nothing of how a mesh lies.
+                        const turned = particle.rotation;
                         // Turning behaviors leave the last step's turn on the
                         // particle; a fraction of it carries the mesh the rest of
                         // the way to now.
-                        let own = particle.rotation as Quaternion;
+                        let own = typeof turned === 'number' ? UNTURNED : turned;
                         const step = particle.angularVelocity;
                         if (stepFraction !== 0 && step instanceof Quaternion) {
                             own = this.quaternion4_
@@ -1225,7 +1231,11 @@ export class SpriteBatch extends VFXBatch {
                         this.rotationBuffer[ri + 3] = q.w;
                     } else {
                         const spin = particle.angularVelocity;
-                        const angle = (particle.rotation as number) + (typeof spin === 'number' ? spin * residual : 0);
+                        const turned = particle.rotation;
+                        // One born as a mesh has no angle.
+                        const angle =
+                            (typeof turned === 'number' ? turned : 0) +
+                            (typeof spin === 'number' ? spin * residual : 0);
                         if (alignsQuads) {
                             let frame: Quaternion | null = null;
                             if (quadsTurnWithEmitter) {

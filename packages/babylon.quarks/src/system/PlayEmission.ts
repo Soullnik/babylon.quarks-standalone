@@ -104,6 +104,12 @@ export class PlayEmission implements EmissionState {
         this.motion.beginFrame(matrix, steps);
     }
 
+    /** Goes through a frame `seconds` after the last in which its system, done for now, runs no step. */
+    rest(seconds: number): void {
+        this.beginFrame(seconds, 0);
+        this.endFrame();
+    }
+
     /** Puts {@link frame} where the play is at the frame's step `step`, counted from 0. */
     toStep(step: number): void {
         this.frame.copy(this.motion.atStep(step));

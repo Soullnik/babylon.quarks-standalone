@@ -565,7 +565,7 @@ export class GpuSimulation {
         this.box.fill(-Infinity);
         this.acceleration = 0;
         this.startSize = 0;
-        this.system.bounds.valid = false;
+        this.system.bounds.forget();
     }
 
     /**
