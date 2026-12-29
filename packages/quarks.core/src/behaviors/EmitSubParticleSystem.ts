@@ -460,6 +460,17 @@ export class EmitSubParticleSystem implements Behavior {
         }
     }
 
+    /**
+     * Has the emissions running owe no particles to the way their parents, carried by a node that
+     * was placed anew, have come since the last step.
+     * @internal
+     */
+    _forgetWay(): void {
+        for (const state of this.subEmissions) {
+            state.previousWorldPos = undefined;
+        }
+    }
+
     /** Has the emissions running for `play` go on without it, as those of a system in no play. @internal */
     _leavePlay(play: ParticlePlay): void {
         for (const state of this.subEmissions) {

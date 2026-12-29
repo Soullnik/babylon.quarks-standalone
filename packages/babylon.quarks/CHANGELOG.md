@@ -190,6 +190,16 @@ and the package's version moves in lockstep with `quarks.core`.
   ends the particle where it touches the plane, which is where the splash starts and what
   `particleDied` reports.
   - **Breaking for a look:** effects that have both start to show the emission they ask for.
+- **An emitter moved while its system stands still is placed anew, not in motion.** Paused, moved and
+  played again, a system with emission over distance laid a line of particles along the whole jump,
+  and `InheritVelocity` gave the newborn the speed of the jump, thousands of units a second. The
+  same went for an emitter disabled, moved and enabled, one out of view with `cullingMode`
+  `'pause'`, one taken out of the renderer and put back, and the sub emitters of a local-space
+  system it carried along. Only `restart()` was right. `'pauseAndCatchUp'` still lays the
+  particles of the way it missed.
+- **`InheritVelocity` gives the emitter's own speed after a slow frame.** The way of a frame longer
+  than 0.1 s, a loading hitch or a tab come back to, was divided by 0.1 s, so the newborn flew off
+  many times faster than their emitter.
 - **An application that esbuild splits into lazily loaded parts can import the library.** Where two or
   more such parts use it, the import failed with "Cannot read properties of undefined (reading
   'includes')": esbuild may run the library before a shader of Babylon's that it read as it loaded.

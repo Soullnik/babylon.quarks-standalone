@@ -505,6 +505,9 @@ export class BatchedRenderer extends TransformNode {
         if (slot.awake !== awake) {
             slot.awake = awake;
             this.updateOrder.wokenOrAsleep(slot);
+            if (awake) {
+                (slot.system as ParticleSystem)._wake();
+            }
         }
         // Even when that is no news: the system may have joined its batch in between, before the calls came.
         const batchIndex = this.batchIndexOf.get(slot.system);

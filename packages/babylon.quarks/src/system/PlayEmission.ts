@@ -63,12 +63,17 @@ export class PlayEmission implements EmissionState {
         this.travelDistance = 0;
         this.shapeProgress.value = 0;
         this.shapeProgress.memory.length = 0;
-        this.previousWorldPos = undefined;
         this.ended = !emits;
         this.cold = emits;
         this.delayLeft = delay > 0 ? delay : 0;
-        this.motion.forget();
+        this.forgetWay();
         this.velocity.set(0, 0, 0);
+    }
+
+    /** Has the next frame take the play for placed where it finds it, not moved there. */
+    forgetWay(): void {
+        this.motion.forget();
+        this.previousWorldPos = undefined;
         this.stood = false;
     }
 
@@ -87,7 +92,7 @@ export class PlayEmission implements EmissionState {
         (this.previousWorldPos ??= new Vector3()).copy(this.position);
     }
 
-    /** Before the steps of a frame `seconds` long. */
+    /** Before the steps of a frame `seconds` after the last. */
     beginFrame(seconds: number, steps: number): void {
         const matrix = this.placed.matrix;
         const e = matrix.elements;

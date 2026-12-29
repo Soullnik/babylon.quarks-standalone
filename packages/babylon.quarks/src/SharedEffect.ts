@@ -312,6 +312,10 @@ export class SharedEffect {
         beforeSteps: () => {
             this.findOutside();
             this.updating = true;
+            if (this.starting.length > 0) {
+                // First: the systems wake up, which forgets the way of the plays they have.
+                this.effect.setEnabled(true);
+            }
             for (const play of this.starting) {
                 play.stand.start();
                 for (const {system, emission} of play.stand.layers) {
@@ -319,10 +323,7 @@ export class SharedEffect {
                 }
                 this.playing.push(play);
             }
-            if (this.starting.length > 0) {
-                this.starting.length = 0;
-                this.effect.setEnabled(true);
-            }
+            this.starting.length = 0;
             for (const play of this.playing) {
                 play.stand.follow();
             }
