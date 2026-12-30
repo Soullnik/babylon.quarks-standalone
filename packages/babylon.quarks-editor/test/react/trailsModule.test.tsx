@@ -93,6 +93,9 @@ describe('Trails module', () => {
             alphaTest: 0.25,
         });
         expect(system.trails!.widthOverTrail).toBe(width);
+        // Back to none, which is the default.
+        type(control('Tessellation'), '0');
+        expect(system.trails!.tessellation).toBe(0);
     });
 
     it('edits its curves and colours', () => {

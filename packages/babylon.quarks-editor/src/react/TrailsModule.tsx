@@ -119,9 +119,10 @@ export function TrailsModule({
                     <Row label="Tessellation">
                         <NumberField
                             value={trails.tessellation}
-                            min={1}
+                            min={0}
+                            max={16}
                             step={1}
-                            onChange={(v) => patch({tessellation: Math.max(1, Math.round(v))})}
+                            onChange={(v) => patch({tessellation: Math.round(v)})}
                         />
                     </Row>
                     <Row label="Texture" hintKey="trails.texture">
