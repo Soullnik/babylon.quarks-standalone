@@ -4,6 +4,8 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+## [1.5.1] — 2026-12-30
+
 ### Fixed
 
 - Texture Sheet Animation's Cycles are written as `cycles` of `FrameOverLife`, with one round of Frame

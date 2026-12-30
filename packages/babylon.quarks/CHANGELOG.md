@@ -50,12 +50,20 @@ and the package's version moves in lockstep with `quarks.core`.
   other behaviors listed above throw when constructed without a generator they need, where one could be
   set afterwards; construct them with a number instead, such as `new RotationOverLife(0)`. A
   `speedRange` given as a plain `{a, b}` object throws too: write `[a, b]`. Files are read as before.
-- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
 
 ### Fixed
 
 - A file whose `startColor` is a bare number loads with a warning and white particles. It loaded without
   a word and failed at the first particle.
+
+## [1.5.1] — 2026-12-30
+
+### Changed
+
+- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
+
+### Fixed
+
 - **A number missing from an effect file no longer breaks the effect in silence.** A value, a curve or
   a gradient's key without its number (`startSpeed` without `value`, a curve point without `p1`)
   loaded as NaN without a word: the particles did not show, or, for `startRotation`, every update of
