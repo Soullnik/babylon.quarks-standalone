@@ -17,6 +17,8 @@ All notable changes to the Unity Quarks Exporter are documented here.
 - Files are written as format 6 (`metadata.quarksFormat`). An earlier babylon.quarks reads them after
   a warning that the format is newer, and draws the particles without their trails.
 
+## [1.5.1] — 2026-12-30
+
 ### Fixed
 
 - Texture Sheet Animation's Cycles are written as `cycles` of `FrameOverLife`, with one round of Frame
