@@ -29,10 +29,8 @@ namespace BabylonQuarks.UnityExporter
             var main = ps.main;
             var behaviors = new JArray();
 
-            // Unity draws trails in a pass of their own beside the particles, but a quarks system has
-            // one render mode. A system that draws only its trails (Render Mode None, or particles
-            // that never show) becomes a quarks trail system; one that draws both keeps its particles
-            // and loses the trails.
+            // A system that draws only its trails (Render Mode None, or particles that never show)
+            // becomes a quarks trail system; one that draws both, a system with trails (see AddTrails).
             bool trailOnly = IsTrailOnly(ps, renderer);
             WarnAboutTrails(ps, renderer, trailOnly);
 
@@ -129,6 +127,7 @@ namespace BabylonQuarks.UnityExporter
             }
 
             BuildTextureSheet(ps, renderer, material, obj, behaviors, trailOnly);
+            if (!trailOnly) AddTrails(ps, renderer, material, ctx, obj);
 
             // Blending, depth and alpha test are the material entry's.
             obj.Set("worldSpace", main.simulationSpace != ParticleSystemSimulationSpace.Local);
@@ -621,14 +620,21 @@ namespace BabylonQuarks.UnityExporter
             }
             if (!trailOnly)
             {
-                Debug.LogWarning($"{who} draws particles and trails; a quarks system has one render mode, so only the particles are exported.");
+                if (trails.textureMode == ParticleSystemTrailTextureMode.Static)
+                {
+                    Debug.LogWarning($"{who} trail Texture Mode Static is exported as Stretch.");
+                }
+                if (trails.generateLightingData)
+                {
+                    Debug.LogWarning($"{who} trail Generate Lighting Data is skipped: quarks draws trails unlit.");
+                }
                 return;
             }
             if (trails.textureMode != ParticleSystemTrailTextureMode.Stretch)
             {
                 Debug.LogWarning($"{who} trail Texture Mode {trails.textureMode} is exported as Stretch.");
             }
-            if (ConstantOf(trails.ratio) < 0.999f)
+            if (trails.ratio < 0.999f)
             {
                 Debug.LogWarning($"{who} trail Ratio below 1 is exported as 1 (every particle gets a trail).");
             }
@@ -637,6 +643,73 @@ namespace BabylonQuarks.UnityExporter
                 Debug.LogWarning($"{who} trail Color over Trail varies along the trail; only its value at the head is exported.");
             }
         }
+
+        /// <summary>
+        /// The Trails module of a system that draws its particles too, as the system's <c>trails</c>:
+        /// each setting that is not the default, which is Unity's, and the trail material.
+        /// </summary>
+        private static void AddTrails(
+            ParticleSystem ps, ParticleSystemRenderer renderer, ParticleMaterial particles, ExportContext ctx, JObject obj)
+        {
+            var module = ps.trails;
+            if (!module.enabled || module.mode != ParticleSystemTrailMode.PerParticle || WhyNothingIsDrawn(ps) != null) return;
+
+            var trails = new JObject();
+            if (module.ratio < 1f) trails.Set("ratio", module.ratio);
+            if (!IsOne(module.lifetime)) trails.Set("lifetime", ValueConverter.Curve(module.lifetime));
+            if (!Mathf.Approximately(module.minVertexDistance, 0.2f)) trails.Set("minVertexDistance", module.minVertexDistance);
+            if (module.worldSpace) trails.Set("worldSpace", true);
+            if (!module.dieWithParticles) trails.Set("dieWithParticles", false);
+            if (!module.sizeAffectsWidth) trails.Set("sizeAffectsWidth", false);
+            if (module.sizeAffectsLifetime) trails.Set("sizeAffectsLifetime", true);
+            if (!IsOne(module.widthOverTrail)) trails.Set("widthOverTrail", ValueConverter.Curve(module.widthOverTrail));
+            switch (module.textureMode)
+            {
+                case ParticleSystemTrailTextureMode.Tile:
+                    trails.Set("textureMode", "tile");
+                    break;
+                case ParticleSystemTrailTextureMode.DistributePerSegment:
+                    trails.Set("textureMode", "distributePerSegment");
+                    break;
+                case ParticleSystemTrailTextureMode.RepeatPerSegment:
+                    trails.Set("textureMode", "repeatPerSegment");
+                    break;
+            }
+
+            ParticleMaterial material = ctx.AddMaterialForRenderer(renderer, true);
+            if (material.ParticleColor)
+            {
+                if (!module.inheritParticleColor) trails.Set("inheritParticleColor", false);
+                if (!IsWhite(module.colorOverLifetime))
+                    trails.Set("colorOverLifetime", ValueConverter.ColorKeys(module.colorOverLifetime));
+                if (!IsWhite(module.colorOverTrail))
+                    trails.Set("colorOverTrail", ValueConverter.ColorKeys(module.colorOverTrail));
+            }
+            else
+            {
+                // Unity's mesh shaders draw a trail without its colour, the module's as the particle's.
+                trails.Set("inheritParticleColor", false);
+            }
+            trails.Set("material", material.Uuid);
+            if (material.PremultipliedTexture) trails.Set("premultipliedMap", true);
+            AddMaterialColor(trails, material);
+            obj.Set("trails", trails);
+
+            // Trails fade out before the scene as their system's particles do.
+            if (material.SoftParticles != particles.SoftParticles
+                || (material.SoftParticles
+                    && (!Mathf.Approximately(material.SoftNearFade, particles.SoftNearFade)
+                        || !Mathf.Approximately(material.SoftFarFade, particles.SoftFarFade))))
+            {
+                Debug.LogWarning($"[Quarks Exporter] '{ps.name}': the trail material's Soft Particles differ from the particles'; quarks takes the particles' for both.");
+            }
+        }
+
+        private static bool IsOne(ParticleSystem.MinMaxCurve curve) =>
+            curve.mode == ParticleSystemCurveMode.Constant && curve.constant == 1f;
+
+        private static bool IsWhite(ParticleSystem.MinMaxGradient color) =>
+            color.mode == ParticleSystemGradientMode.Color && color.color.Equals(Color.white);
 
         /// <summary>
         /// The trail width as quarks reads it — from the particle size. Unity's width is

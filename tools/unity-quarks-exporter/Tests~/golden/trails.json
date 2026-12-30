@@ -7,7 +7,7 @@
   },
   "geometries": [
     {
-      "uuid": "quarks_geometry-11",
+      "uuid": "quarks_geometry-14",
       "type": "QuarksGeometry",
       "positions": [
         -0.5,
@@ -45,27 +45,27 @@
   ],
   "materials": [
     {
-      "uuid": "quarks_material-8",
+      "uuid": "quarks_material-11",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 7,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-7"
+      "texture": "quarks_texture-10"
     },
     {
-      "uuid": "quarks_material-10",
+      "uuid": "quarks_material-13",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 7,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-9"
+      "texture": "quarks_texture-12"
     },
     {
-      "uuid": "quarks_material-14",
+      "uuid": "quarks_material-17",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 3,
@@ -74,90 +74,198 @@
       "alphaTest": 0
     },
     {
-      "uuid": "quarks_material-16",
+      "uuid": "quarks_material-19",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 7,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-15"
+      "texture": "quarks_texture-18"
     },
     {
-      "uuid": "quarks_material-18",
+      "uuid": "quarks_material-21",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 7,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-17"
+      "texture": "quarks_texture-20"
     },
     {
-      "uuid": "quarks_material-20",
+      "uuid": "quarks_material-23",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 7,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-22"
+    },
+    {
+      "uuid": "quarks_material-25",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 2,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-24"
+    },
+    {
+      "uuid": "quarks_material-27",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 1,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-26"
+    },
+    {
+      "uuid": "quarks_material-29",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 1,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-28"
+    },
+    {
+      "uuid": "quarks_material-31",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 1,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-30"
+    },
+    {
+      "uuid": "quarks_material-33",
+      "type": "QuarksMaterial",
+      "transparent": true,
+      "alphaMode": 7,
+      "depthTest": true,
+      "depthWrite": false,
+      "alphaTest": 0,
+      "texture": "quarks_texture-32"
+    },
+    {
+      "uuid": "quarks_material-35",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 6,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-19"
+      "texture": "quarks_texture-34"
     },
     {
-      "uuid": "quarks_material-22",
+      "uuid": "quarks_material-37",
       "type": "QuarksMaterial",
       "transparent": true,
       "alphaMode": 6,
       "depthTest": true,
       "depthWrite": false,
       "alphaTest": 0,
-      "texture": "quarks_texture-21"
+      "texture": "quarks_texture-36"
     }
   ],
   "textures": [
     {
-      "uuid": "quarks_texture-7",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-10",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
       ]
     },
     {
-      "uuid": "quarks_texture-9",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-12",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
       ]
     },
     {
-      "uuid": "quarks_texture-15",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-18",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
       ]
     },
     {
-      "uuid": "quarks_texture-17",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-20",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
       ]
     },
     {
-      "uuid": "quarks_texture-19",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-22",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
       ]
     },
     {
-      "uuid": "quarks_texture-21",
-      "image": "quarks_image-6",
+      "uuid": "quarks_texture-24",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-26",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-28",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-30",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-32",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-34",
+      "image": "quarks_image-9",
+      "wrap": [
+        1000,
+        1000
+      ]
+    },
+    {
+      "uuid": "quarks_texture-36",
+      "image": "quarks_image-9",
       "wrap": [
         1000,
         1000
@@ -166,7 +274,7 @@
   ],
   "images": [
     {
-      "uuid": "quarks_image-6",
+      "uuid": "quarks_image-9",
       "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
     }
   ],
@@ -184,7 +292,7 @@
       },
       "shape": {
         "type": "mesh_surface",
-        "mesh": "node-12"
+        "mesh": "node-15"
       },
       "startLife": {
         "type": "ConstantValue",
@@ -228,7 +336,7 @@
         "speedFactor": 0.1,
         "lengthFactor": 3
       },
-      "material": "quarks_material-10",
+      "material": "quarks_material-13",
       "layers": 1,
       "maxParticleSize": 0.5,
       "pivot": [
@@ -428,7 +536,7 @@
         },
         {
           "type": "EmitSubParticleSystem",
-          "subParticleSystem": "node-4",
+          "subParticleSystem": "node-7",
           "useVelocityAsBasis": false,
           "mode": 1,
           "emitProbability": 0.5
@@ -437,7 +545,7 @@
     },
     "children": [
       {
-        "uuid": "node-13",
+        "uuid": "node-16",
         "name": "Rocket trail",
         "type": "ParticleEmitter",
         "ps": {
@@ -512,7 +620,7 @@
             "lifetime": 5,
             "minVertexDistance": 0.1
           },
-          "material": "quarks_material-8",
+          "material": "quarks_material-11",
           "layers": 1,
           "worldSpace": false,
           "scalingMode": "shape",
@@ -657,7 +765,7 @@
             "dieWithParticle": true,
             "recordWorldSpace": true
           },
-          "material": "quarks_material-14",
+          "material": "quarks_material-17",
           "layers": 1,
           "startTileIndex": {
             "type": "ConstantValue",
@@ -956,7 +1064,7 @@
             "colorFromParticle": true,
             "dieWithParticle": true
           },
-          "material": "quarks_material-16",
+          "material": "quarks_material-19",
           "layers": 1,
           "startTileIndex": {
             "type": "ConstantValue",
@@ -1230,7 +1338,365 @@
           "renderMode": 0,
           "renderOrder": 0,
           "rendererEmitterSettings": {},
-          "material": "quarks_material-18",
+          "material": "quarks_material-21",
+          "layers": 1,
+          "maxParticleSize": 0.5,
+          "startTileIndex": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "uTileCount": 1,
+          "vTileCount": 1,
+          "blendTiles": false,
+          "trails": {
+            "inheritParticleColor": false,
+            "material": "quarks_material-23",
+            "premultipliedMap": true,
+            "materialColor": [
+              0.5,
+              0.5,
+              0.5,
+              0.5
+            ],
+            "materialColorScale": 2
+          },
+          "worldSpace": false,
+          "premultipliedMap": true,
+          "materialColor": [
+            0.5,
+            0.5,
+            0.5,
+            0.5
+          ],
+          "materialColorScale": 2,
+          "behaviors": []
+        }
+      },
+      {
+        "uuid": "node-4",
+        "name": "Comet",
+        "type": "ParticleEmitter",
+        "ps": {
+          "looping": true,
+          "prewarm": false,
+          "duration": 5,
+          "startDelay": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "shape": {
+            "type": "cone",
+            "radius": 1,
+            "thickness": 1,
+            "arc": 6.2831855,
+            "mode": 0,
+            "spread": 0,
+            "speed": {
+              "type": "ConstantValue",
+              "value": 1
+            },
+            "angle": 0.43633232
+          },
+          "startLife": {
+            "type": "ConstantValue",
+            "value": 5.016667
+          },
+          "startSpeed": {
+            "type": "ConstantValue",
+            "value": 5
+          },
+          "startRotation": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "startSize": {
+            "type": "ConstantValue",
+            "value": 1
+          },
+          "startColor": {
+            "type": "ConstantColor",
+            "color": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "emissionOverTime": {
+            "type": "ConstantValue",
+            "value": 10
+          },
+          "emissionOverDistance": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "emissionBursts": [],
+          "maxParticles": 1000,
+          "onlyUsedByOther": false,
+          "renderMode": 0,
+          "renderOrder": 0,
+          "rendererEmitterSettings": {},
+          "material": "quarks_material-25",
+          "layers": 1,
+          "maxParticleSize": 0.5,
+          "startTileIndex": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "uTileCount": 1,
+          "vTileCount": 1,
+          "blendTiles": false,
+          "trails": {
+            "ratio": 0.5,
+            "lifetime": {
+              "type": "IntervalValue",
+              "a": 0.2,
+              "b": 0.6
+            },
+            "minVertexDistance": 0.05,
+            "worldSpace": true,
+            "dieWithParticles": false,
+            "sizeAffectsWidth": false,
+            "sizeAffectsLifetime": true,
+            "widthOverTrail": {
+              "type": "PiecewiseBezier",
+              "functions": [
+                {
+                  "function": {
+                    "p0": 0.5,
+                    "p1": 0.3333333,
+                    "p2": 0.16666667,
+                    "p3": 0
+                  },
+                  "start": 0
+                }
+              ]
+            },
+            "textureMode": "tile",
+            "colorOverLifetime": {
+              "type": "RandomColor",
+              "a": {
+                "r": 1,
+                "g": 1,
+                "b": 1,
+                "a": 1
+              },
+              "b": {
+                "r": 1,
+                "g": 0.5,
+                "b": 0,
+                "a": 1
+              }
+            },
+            "colorOverTrail": {
+              "type": "Gradient",
+              "color": {
+                "type": "CLinearFunction",
+                "subType": "Vector3",
+                "keys": [
+                  {
+                    "value": {
+                      "x": 1,
+                      "y": 1,
+                      "z": 1
+                    },
+                    "pos": 0
+                  },
+                  {
+                    "value": {
+                      "x": 1,
+                      "y": 0.8,
+                      "z": 0.8
+                    },
+                    "pos": 0.2
+                  },
+                  {
+                    "value": {
+                      "x": 1,
+                      "y": 0,
+                      "z": 0
+                    },
+                    "pos": 1
+                  }
+                ]
+              },
+              "alpha": {
+                "type": "CLinearFunction",
+                "subType": "Number",
+                "keys": [
+                  {
+                    "value": 1,
+                    "pos": 0
+                  },
+                  {
+                    "value": 1,
+                    "pos": 0.2
+                  },
+                  {
+                    "value": 0,
+                    "pos": 1
+                  }
+                ]
+              }
+            },
+            "material": "quarks_material-27",
+            "materialColor": [
+              1,
+              0.8,
+              0.6,
+              1
+            ]
+          },
+          "worldSpace": false,
+          "behaviors": []
+        }
+      },
+      {
+        "uuid": "node-5",
+        "name": "Ember",
+        "type": "ParticleEmitter",
+        "ps": {
+          "looping": true,
+          "prewarm": false,
+          "duration": 5,
+          "startDelay": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "shape": {
+            "type": "cone",
+            "radius": 1,
+            "thickness": 1,
+            "arc": 6.2831855,
+            "mode": 0,
+            "spread": 0,
+            "speed": {
+              "type": "ConstantValue",
+              "value": 1
+            },
+            "angle": 0.43633232
+          },
+          "startLife": {
+            "type": "ConstantValue",
+            "value": 5.016667
+          },
+          "startSpeed": {
+            "type": "ConstantValue",
+            "value": 5
+          },
+          "startRotation": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "startSize": {
+            "type": "ConstantValue",
+            "value": 1
+          },
+          "startColor": {
+            "type": "ConstantColor",
+            "color": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "emissionOverTime": {
+            "type": "ConstantValue",
+            "value": 10
+          },
+          "emissionOverDistance": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "emissionBursts": [],
+          "maxParticles": 1000,
+          "onlyUsedByOther": false,
+          "renderMode": 0,
+          "renderOrder": 0,
+          "rendererEmitterSettings": {},
+          "material": "quarks_material-29",
+          "layers": 1,
+          "maxParticleSize": 0.5,
+          "startTileIndex": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "uTileCount": 1,
+          "vTileCount": 1,
+          "blendTiles": false,
+          "trails": {
+            "material": "quarks_material-31"
+          },
+          "worldSpace": false,
+          "behaviors": []
+        }
+      },
+      {
+        "uuid": "node-6",
+        "name": "Chain",
+        "type": "ParticleEmitter",
+        "ps": {
+          "looping": true,
+          "prewarm": false,
+          "duration": 5,
+          "startDelay": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "shape": {
+            "type": "cone",
+            "radius": 1,
+            "thickness": 1,
+            "arc": 6.2831855,
+            "mode": 0,
+            "spread": 0,
+            "speed": {
+              "type": "ConstantValue",
+              "value": 1
+            },
+            "angle": 0.43633232
+          },
+          "startLife": {
+            "type": "ConstantValue",
+            "value": 5.016667
+          },
+          "startSpeed": {
+            "type": "ConstantValue",
+            "value": 5
+          },
+          "startRotation": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "startSize": {
+            "type": "ConstantValue",
+            "value": 1
+          },
+          "startColor": {
+            "type": "ConstantColor",
+            "color": {
+              "r": 1,
+              "g": 1,
+              "b": 1,
+              "a": 1
+            }
+          },
+          "emissionOverTime": {
+            "type": "ConstantValue",
+            "value": 10
+          },
+          "emissionOverDistance": {
+            "type": "ConstantValue",
+            "value": 0
+          },
+          "emissionBursts": [],
+          "maxParticles": 1000,
+          "onlyUsedByOther": false,
+          "renderMode": 0,
+          "renderOrder": 0,
+          "rendererEmitterSettings": {},
+          "material": "quarks_material-33",
           "layers": 1,
           "maxParticleSize": 0.5,
           "startTileIndex": {
@@ -1253,7 +1719,7 @@
         }
       },
       {
-        "uuid": "node-4",
+        "uuid": "node-7",
         "name": "TrailSparks",
         "type": "ParticleEmitter",
         "ps": {
@@ -1316,7 +1782,7 @@
           "renderMode": 0,
           "renderOrder": 0,
           "rendererEmitterSettings": {},
-          "material": "quarks_material-20",
+          "material": "quarks_material-35",
           "layers": 1,
           "maxParticleSize": 0.5,
           "startTileIndex": {
@@ -1377,7 +1843,7 @@
         }
       },
       {
-        "uuid": "node-5",
+        "uuid": "node-8",
         "name": "Tracer",
         "scale": [
           0,
@@ -1458,7 +1924,7 @@
             "minVertexDistance": 0.05,
             "textureMode": "tile"
           },
-          "material": "quarks_material-22",
+          "material": "quarks_material-37",
           "layers": 1,
           "worldSpace": false,
           "scalingMode": "shape",
@@ -1511,11 +1977,11 @@
         }
       },
       {
-        "uuid": "node-12",
+        "uuid": "node-15",
         "name": "Quad (emitter source)",
         "type": "Mesh",
         "isVisible": false,
-        "geometry": "quarks_geometry-11"
+        "geometry": "quarks_geometry-14"
       }
     ]
   }

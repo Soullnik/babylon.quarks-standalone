@@ -175,6 +175,45 @@ namespace BabylonQuarks.UnityExporter
             }
         }
 
+        /// <summary>
+        /// Unity MinMaxGradient → a quarks color generator as <see cref="StartColor"/>, its gradients
+        /// in the form the current format writes: color and alpha keys.
+        /// </summary>
+        public static JToken ColorKeys(ParticleSystem.MinMaxGradient g)
+        {
+            switch (g.mode)
+            {
+                case ParticleSystemGradientMode.Gradient:
+                case ParticleSystemGradientMode.RandomColor:
+                    return ColorKeys(g.gradient);
+                case ParticleSystemGradientMode.TwoGradients:
+                    return new JObject()
+                        .Set("type", "RandomColorBetweenGradient")
+                        .Set("gradient1", ColorKeys(g.gradientMin))
+                        .Set("gradient2", ColorKeys(g.gradientMax));
+                default:
+                    return StartColor(g, UnityEngine.Color.white);
+            }
+        }
+
+        private static JToken ColorKeys(Gradient g)
+        {
+            var times = new SortedSet<float> { 0f, 1f };
+            AddKeyTimes(times, g);
+            var color = new JArray();
+            var alpha = new JArray();
+            foreach (float t in times)
+            {
+                Color c = g != null ? g.Evaluate(t) : UnityEngine.Color.white;
+                color.Add(new JObject().Set("value", new JObject().Set("x", c.r).Set("y", c.g).Set("z", c.b)).Set("pos", t));
+                alpha.Add(new JObject().Set("value", c.a).Set("pos", t));
+            }
+            return new JObject()
+                .Set("type", "Gradient")
+                .Set("color", new JObject().Set("type", "CLinearFunction").Set("subType", "Vector3").Set("keys", color))
+                .Set("alpha", new JObject().Set("type", "CLinearFunction").Set("subType", "Number").Set("keys", alpha));
+        }
+
         private static JToken GradientFromColors(Color a, Color b)
         {
             var range = new JObject().Set("type", "ColorRange").Set("a", Color(a)).Set("b", Color(b));

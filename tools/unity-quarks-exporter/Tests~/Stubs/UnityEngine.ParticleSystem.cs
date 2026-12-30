@@ -473,7 +473,8 @@ namespace UnityEngine
         {
             public bool enabled { get; set; }
             public ParticleSystemTrailMode mode { get; set; }
-            public MinMaxCurve ratio { get; set; } = 1f;
+            public float ratio { get; set; } = 1f;
+            public float minVertexDistance { get; set; } = 0.2f;
             public MinMaxCurve lifetime { get; set; } = 1f;
             public bool dieWithParticles { get; set; } = true;
             public ParticleSystemTrailTextureMode textureMode { get; set; }
@@ -484,6 +485,7 @@ namespace UnityEngine
             public MinMaxCurve widthOverTrail { get; set; } = 1f;
             public MinMaxGradient colorOverTrail { get; set; } = Color.white;
             public bool worldSpace { get; set; }
+            public bool generateLightingData { get; set; }
         }
 
         public MainModule main { get; } = new MainModule();

@@ -81,7 +81,7 @@ root.parent = batchedRenderer; // your BatchedRenderer
 | **Collision**                        | `ApplyCollision`: Planes → `planes`; Bounce, Dampen, Lifetime Loss, Radius Scale                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Trail Renderer**                   | a trail system riding on its node: Time, Min Vertex Distance, width curve → `WidthOverLength`, Color → `ColorOverLength`, Texture Mode                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **Texture Sheet Animation**          | tiles U/V, `FrameOverLife`: Lifetime mode (frame curve, constant or random range over every tile; Cycles repeat the curve), FPS mode → `fps` round the frames, Start Frame (a fraction of the frames, constant or random) → `startFrame` in frames, Single Row with a custom or random row → `rowLength` / `row` / `randomRow`; Flip-Book Blending → `blendTiles` (see the material table)                                                                                                                                                               |
-| **Trails**                           | per-particle trails of a system whose Render Mode is **None** → quarks trail render mode: trail material + texture, Width over Trail (× particle size), Lifetime → trail length, Color over Lifetime / Color over Trail folded into `ColorOverLife`, Die with Particles, World Space; texture runs from the particle like Unity's Stretch mode                                                                                                                                                                                                           |
+| **Trails**                           | a system that draws particles too → `trails`: the trail material with its texture, blending and tint, Ratio, Lifetime, Minimum Vertex Distance, World Space, Die with Particles, Size affects Width / Lifetime, Inherit Particle Color, Width over Trail, Color over Lifetime / Trail, Texture Mode. One whose Render Mode is **None** → the quarks trail render mode, Color over Lifetime / Trail folded into `ColorOverLife`                                                                                                                           |
 | **Sub Emitters**                     | child systems wired via `EmitSubParticleSystem` (Birth / Death; Collision, Trigger and Manual are skipped with a warning)                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **Renderer**                         | render mode (billboard ×4 / stretched / mesh), sort mode and order, min/max particle size, **Pivot** → `pivot` and **Flip** → `flip` (billboards and stretched billboards), mesh geometry (positions / indices / **both UV sets** / normals), **Render Alignment** on meshes and billboards → `renderAlignment` (View → `'view'` on meshes, World → `'world'`, Local → `'local'`), the material (see below), optional **reflectionAtlas** (3×2 cubemap bake) + reflectionLevel when the material has a Cubemap                                           |
 
@@ -122,8 +122,9 @@ Each of these logs a warning naming the system.
   the camera. Stretched, horizontal and vertical billboards take no alignment, which Unity ignores
   for them too.
 - **Sub Emitters** of type Collision, Trigger and Manual are skipped; Birth and Death are exported.
-- **Trails** of a system that also draws particles, and Ribbon trails, are skipped (a babylon.quarks
-  system has one render mode).
+- **Trails** in Ribbon mode are skipped. Those in Particles mode are exported, in the particles' sort
+  order and with their Soft Particles; Generate Lighting Data is left out, Texture Mode Static is
+  exported as Stretch, and the module's Texture Scale is not read.
 
 ## Notes
 
@@ -180,10 +181,10 @@ Each of these logs a warning naming the system.
   `_ReflectionCubemap`, …, or any Cubemap-typed texture property), it is baked into a 3×2
   `reflectionAtlas` (px py pz / nx ny nz) so babylon.quarks can sample reflections on iOS.
   Materials without a cubemap export lit/diffuse only. Skybox is not used as a fallback.
-- **Trails:** a quarks system has a single render mode, so a system that draws both particles
-  and trails exports only the particles, and ribbon trails are skipped (both log a warning).
-  Trail-only systems export with Stretch texturing, every particle trailed (Ratio 1) and
-  Color over Trail taken at the head; Minimum Vertex Distance does not apply (quarks records one
+- **Trails:** a system that draws particles and trails becomes one quarks system with `trails`
+  (babylon.quarks 1.6 or later; an earlier one draws the particles alone). Ribbon trails are skipped
+  with a warning. Trail-only systems (Render Mode None, or particles that never show) export with
+  Stretch texturing, every particle trailed (Ratio 1) and Color over Trail taken at the head; Minimum Vertex Distance does not apply (quarks records one
   sample per 1/60s step).
 - Modules with no quarks counterpart (Lights, Custom Data, External Forces, Triggers) are skipped.
 
