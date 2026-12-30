@@ -2763,6 +2763,7 @@ export class TrailParticle implements Particle {
     ensureSideHistory(): void;
     _fading: boolean;
     getHistoryIndex(i: number): number;
+    _growHistory(capacity: number): void;
     readonly headColorScale: Float32Array<ArrayBuffer>;
     headWidthScale: number;
     historyAges: Float32Array;

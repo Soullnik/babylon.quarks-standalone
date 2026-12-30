@@ -12,11 +12,15 @@ import {
     ColorRange,
     ConstantColor,
     ConstantValue,
+    CustomData,
     EmitSubParticleSystem,
+    Gradient,
     IntervalValue,
     PiecewiseBezier,
     PointEmitter,
+    RandomBetweenCurves,
     RandomColor,
+    RandomColorBetweenGradient,
     SubParticleEmitMode,
     type TrailParticle,
     Vector4,
@@ -339,6 +343,58 @@ describe('the look along the trail', () => {
             expect(size).toBeCloseTo(2 * (1 - along), 3);
             expect(color[0]).toBeCloseTo(along, 3);
         }
+    });
+
+    test('between two curves or gradients, each trail keeps its own mix', () => {
+        const flat = (value: number) => new PiecewiseBezier([[new Bezier(value, value, value, value), 0]]);
+        const grey = (value: number) =>
+            new Gradient([
+                [{r: value, g: value, b: value}, 0],
+                [{r: value, g: value, b: value}, 1],
+            ]);
+        const system = make(
+            {
+                widthOverTrail: new RandomBetweenCurves(flat(1), flat(2)),
+                colorOverTrail: new RandomColorBetweenGradient(grey(0), grey(1)),
+            },
+            {emissionBursts: [burst(4)]}
+        );
+        const look = () =>
+            ribbonsOf(system)
+                .particles.map(points)
+                .map((ribbon) => {
+                    const {size, color} = ribbon[0];
+                    for (const point of ribbon) {
+                        expect(point.size).toBeCloseTo(size, 5);
+                        expect(point.color[0]).toBeCloseTo(color[0], 5);
+                    }
+                    return [size, color[0]];
+                });
+        run(10);
+        const early = look();
+        expect(new Set(early.map(([size]) => size)).size).toBe(4);
+        expect(new Set(early.map(([, grade]) => grade)).size).toBe(4);
+        run(20);
+        look().forEach(([size, grade], i) => {
+            expect(size).toBeCloseTo(early[i][0], 5);
+            expect(grade).toBeCloseTo(early[i][1], 5);
+        });
+    });
+
+    test('a surface layer reads the custom data of the trail s particle', () => {
+        const system = make(
+            {erosion: {bind: {level: 'custom1.x'}}},
+            {
+                behaviors: [
+                    new Along(),
+                    new CustomData({custom1: {x: new PiecewiseBezier([[new Bezier(0, 1 / 3, 2 / 3, 1), 0]])}}),
+                ],
+            }
+        );
+        run(30);
+        const {customData} = ribbonsOf(system).store;
+        expect(customData[0]).toBeGreaterThan(0.4);
+        expect(customData[0]).toBeCloseTo(system.store.customData[0], 5);
     });
 
     test('width and colour are the particle s, or not', () => {
@@ -881,6 +937,26 @@ describe('in a SharedEffect', () => {
         run(70);
         expect(second.isFinished).toBe(true);
         expect(ribbonsOf(system).particleNum).toBe(0);
+        shared.dispose();
+    });
+
+    test('a play does not wait for trails in a system outside that became a ring buffer', () => {
+        const outside = make(
+            {dieWithParticles: false},
+            {onlyUsedByOther: true, startLife: new ConstantValue(10), maxParticles: 8, emissionBursts: []}
+        );
+        const {system, shared} = effect({}, {emissionBursts: [burst(1)]});
+        const spawn = new EmitSubParticleSystem(system, false, outside.emitter, SubParticleEmitMode.Death, 1);
+        outside.emissionBursts = [burst(1)];
+        system.addBehavior(spawn);
+        const play = shared.play({position: new Vector3()});
+        run(90);
+        expect(ribbonsOf(outside).particleNum).toBe(1);
+        expect(play.isFinished).toBe(false);
+        outside.ringBufferMode = 'pauseUntilReplaced';
+        run(2);
+        expect(play.isFinished).toBe(true);
+        expect(ribbonsOf(outside).particleNum).toBe(1);
         shared.dispose();
     });
 

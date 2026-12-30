@@ -122,8 +122,8 @@ interface Case {
     bound?: boolean;
     /** Crossfades the cells of the sheet. */
     blended?: boolean;
-    /** Trails behind the particles. */
-    trails?: ParticleSystemParameters['trails'];
+    /** Trails behind the particles, made for each system as its behaviors are. */
+    trails?: () => ParticleSystemParameters['trails'];
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -250,13 +250,15 @@ const crossfadedCases = (
 }));
 
 /** Trails that keep `seconds` of the way of particles that live for `life`, with a curve and a gradient along them. */
-const trails = (seconds: number, life: number): Case['trails'] => ({
-    lifetime: new ConstantValue(seconds / life),
-    minVertexDistance: 0,
-    widthOverTrail: curve(),
-    colorOverTrail: fade(),
-    colorOverLifetime: fade(),
-});
+const trails =
+    (seconds: number, life: number): Case['trails'] =>
+    () => ({
+        lifetime: new ConstantValue(seconds / life),
+        minVertexDistance: 0,
+        widthOverTrail: curve(),
+        colorOverTrail: fade(),
+        colorOverLifetime: fade(),
+    });
 
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
@@ -353,7 +355,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
         uTileCount: 4,
         vTileCount: 4,
         blendTiles: testCase.blended,
-        trails: testCase.trails,
+        trails: testCase.trails?.(),
     });
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);
@@ -447,7 +449,6 @@ const emitted: Case[] = [
         renderMode,
         behaviors: () => [],
     })),
-    // Two particles' worth: each trail has a generator memory of its own.
     {name: 'BillBoard, trails', renderMode: RenderMode.BillBoard, behaviors: () => [], trails: trails(0.2, 1)},
 ];
 for (const testCase of emitted) {

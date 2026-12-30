@@ -2326,6 +2326,8 @@ export class ParticleSystem implements IParticleSystem {
     set gradientMap(gradientMap: Partial<ParticleGradientMap> | undefined);
     hasPendingEmission(state?: EmissionState): boolean;
     // @internal
+    get _hasTrails(): boolean;
+    // @internal
     get _heldNum(): number;
     // @internal
     _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined;
@@ -2428,6 +2430,10 @@ export class ParticleSystem implements IParticleSystem {
     get _reportsDeaths(): boolean;
     restart(): void;
     resume(): void;
+    // Warning: (ae-forgotten-export) The symbol "ParticleRibbons" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _ribbons?: ParticleRibbons;
     get rim(): MeshRim | undefined;
     set rim(rim: Partial<MeshRim> | undefined);
     get ringBufferActive(): boolean;
@@ -2498,6 +2504,8 @@ export class ParticleSystem implements IParticleSystem {
     get tint(): Color4Like | undefined;
     set tint(value: Color4Like | undefined);
     toJSON(metaData?: BabylonMetaData | string): ParticleSystemJSONParameters;
+    get trails(): ParticleTrails | undefined;
+    set trails(trails: ParticleTrailsParameters | undefined);
     get transparent(): boolean;
     set transparent(transparent: boolean);
     // Warning: (ae-forgotten-export) The symbol "EmitQueue" needs to be exported by the entry point index.d.ts
@@ -2594,6 +2602,7 @@ export interface ParticleSystemJSONParameters {
     startTileIndex?: ValueGeneratorJSON | number;
     stopAction?: StopAction;
     texture?: string;
+    trails?: ParticleTrailsJSON;
     transparent?: boolean;
     uTileCount?: number;
     version?: string;
@@ -2671,9 +2680,65 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     startTileIndex?: ValueGenerator;
     stopAction?: StopAction;
     texture?: Texture | null;
+    trails?: ParticleTrailsParameters;
     transparent?: boolean;
     uTileCount?: number;
     vTileCount?: number;
+    worldSpace?: boolean;
+}
+
+// @public
+export type ParticleTrails = Readonly<Required<Omit<ParticleTrailsParameters, 'material' | keyof SurfaceLayerParameters>> & Pick<ParticleTrailsParameters, keyof SurfaceLayerParameters>>;
+
+// @public
+export interface ParticleTrailsJSON {
+    colorOverLifetime?: ColorGeneratorJSON;
+    colorOverTrail?: ColorGeneratorJSON;
+    curveTension?: number;
+    dieWithParticles?: boolean;
+    inheritParticleColor?: boolean;
+    lifetime?: ValueGeneratorJSON | number;
+    material?: string;
+    materialColor?: [number, number, number, number];
+    materialColorScale?: number;
+    minVertexDistance?: number;
+    premultipliedMap?: boolean;
+    ratio?: number;
+    sizeAffectsLifetime?: boolean;
+    sizeAffectsWidth?: boolean;
+    tessellation?: number;
+    textureMode?: TrailTextureMode;
+    textureScale?: number;
+    widthOverTrail?: ValueGeneratorJSON | number;
+    worldSpace?: boolean;
+}
+
+// @public
+export interface ParticleTrailsParameters extends SurfaceLayerParameters {
+    alphaTest?: number;
+    blendMode?: number;
+    colorOverLifetime?: ColorGenerator | FunctionColorGenerator;
+    colorOverTrail?: ColorGenerator | FunctionColorGenerator;
+    curveTension?: number;
+    depthTest?: boolean;
+    depthWrite?: boolean;
+    dieWithParticles?: boolean;
+    inheritParticleColor?: boolean;
+    lifetime?: ValueGenerator | FunctionValueGenerator;
+    material?: ParticleMaterialSource | null;
+    materialColor?: Color4Like;
+    materialColorScale?: number;
+    minVertexDistance?: number;
+    premultipliedMap?: boolean;
+    ratio?: number;
+    sizeAffectsLifetime?: boolean;
+    sizeAffectsWidth?: boolean;
+    tessellation?: number;
+    texture?: Texture | null;
+    textureMode?: TrailTextureMode;
+    textureScale?: number;
+    transparent?: boolean;
+    widthOverTrail?: ValueGenerator | FunctionValueGenerator;
     worldSpace?: boolean;
 }
 
@@ -2797,7 +2862,7 @@ export interface ProgramCompiledInfo {
 }
 
 // @public
-export const QUARKS_FORMAT_VERSION = 5;
+export const QUARKS_FORMAT_VERSION = 6;
 
 // @public
 export interface QuarksBatchLoadOptions extends QuarksLoadOptions {
@@ -4051,6 +4116,7 @@ export class TrailParticle implements Particle {
     ensureSideHistory(): void;
     _fading: boolean;
     getHistoryIndex(i: number): number;
+    _growHistory(capacity: number): void;
     readonly headColorScale: Float32Array<ArrayBuffer>;
     headWidthScale: number;
     historyAges: Float32Array;
