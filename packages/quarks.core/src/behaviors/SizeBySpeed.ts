@@ -6,9 +6,12 @@ import {
     Vector3Generator,
 } from '../functions';
 import type {IntervalValueJSON, ValueGeneratorJSON, Vector3GeneratorJSON} from '../functions/FunctionJSON';
+import {speedRangeFrom} from '../functions/inputs';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {scaleStartSize} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a size by speed: a {@link SizeBySpeed}. */
@@ -26,6 +29,8 @@ export interface SizeBySpeedJSON extends BehaviorJSON {
  */
 export class SizeBySpeed implements Behavior {
     type = 'SizeBySpeed';
+    /** The speeds that map to 0 and 1 on the curve (`a` and `b`). */
+    speedRange: IntervalValue;
 
     initialize(particle: Particle): void {
         this.size.startGen(particle.memory);
@@ -34,12 +39,15 @@ export class SizeBySpeed implements Behavior {
     /**
      * @param size - The size multiplier over the speed range: one curve, or a {@link
      *   Vector3Function} for each axis.
-     * @param speedRange - The speeds that map to 0 and 1 on the curve (`a` and `b`).
+     * @param speedRange - The span of speeds that maps to 0..1 on the curve, `[min, max]` or an
+     *   `IntervalValue`. Nothing is random here.
      */
     constructor(
         public size: FunctionValueGenerator | Vector3Generator,
-        public speedRange: IntervalValue
-    ) {}
+        speedRange: readonly [min: number, max: number] | IntervalValue
+    ) {
+        this.speedRange = speedRangeFrom(speedRange);
+    }
 
     update(particle: Particle): void {
         const t = speedFraction(particle, this.speedRange);
@@ -63,8 +71,8 @@ export class SizeBySpeed implements Behavior {
     /** Reads {@link SizeBySpeed.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: SizeBySpeedJSON): Behavior {
         return new SizeBySpeed(
-            GeneratorFromJSON(json.size) as FunctionValueGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'size', GeneratorFromJSON) as FunctionValueGenerator,
+            readSpeedRange(json)
         );
     }
 

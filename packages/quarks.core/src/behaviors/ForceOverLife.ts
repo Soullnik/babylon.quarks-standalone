@@ -1,8 +1,10 @@
 import {FunctionValueGenerator, GeneratorMemory, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import {Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 import {stepEndLife} from './stepAge';
@@ -40,6 +42,12 @@ export interface ForceOverLifeJSON extends BehaviorJSON {
  */
 export class ForceOverLife implements Behavior {
     type = 'ForceOverLife';
+    /** Force along X over the particle's life, in units per second squared. */
+    x: FunctionValueGenerator | ValueGenerator;
+    /** Force along Y over the particle's life, in units per second squared. */
+    y: FunctionValueGenerator | ValueGenerator;
+    /** Force along Z over the particle's life, in units per second squared. */
+    z: FunctionValueGenerator | ValueGenerator;
     /**
      * Scratch value.
      * @internal
@@ -58,12 +66,12 @@ export class ForceOverLife implements Behavior {
     }
 
     constructor(
-        /** Force along X over the particle's life, in units per second squared. */
-        public x: FunctionValueGenerator | ValueGenerator,
-        /** Force along Y over the particle's life, in units per second squared. */
-        public y: FunctionValueGenerator | ValueGenerator,
-        /** Force along Z over the particle's life, in units per second squared. */
-        public z: FunctionValueGenerator | ValueGenerator,
+        /** See {@link ForceOverLife.x}; a number, `[min, max]` or a generator. */
+        x: ValueInput,
+        /** See {@link ForceOverLife.y}; a number, `[min, max]` or a generator. */
+        y: ValueInput,
+        /** See {@link ForceOverLife.z}; a number, `[min, max]` or a generator. */
+        z: ValueInput,
         /** The space the force is authored in; `'world'` by default. */
         public space: BehaviorSpace = 'world',
         /**
@@ -81,7 +89,11 @@ export class ForceOverLife implements Behavior {
          * smaller copy of an effect then falls as fast as the full-size one.
          */
         public scaleWithEmitter = true
-    ) {}
+    ) {
+        this.x = valueGeneratorFrom(x, 'x');
+        this.y = valueGeneratorFrom(y, 'y');
+        this.z = valueGeneratorFrom(z, 'z');
+    }
 
     /**
      * Rolls the random components of a {@link randomized} force again for `memory`'s particle.
@@ -176,9 +188,9 @@ export class ForceOverLife implements Behavior {
     /** Reads {@link ForceOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ForceOverLifeJSON): Behavior {
         return new ForceOverLife(
-            ValueGeneratorFromJSON(json.x) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.y) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.z) as FunctionValueGenerator,
+            readPart(json, 'x', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'y', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'z', ValueGeneratorFromJSON) as FunctionValueGenerator,
             readBehaviorSpace(json.space, 'world'),
             json.randomized === true,
             json.scaleWithEmitter !== false

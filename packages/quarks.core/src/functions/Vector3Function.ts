@@ -1,6 +1,8 @@
 import {Vector3} from '../math';
+import {readPart} from '../util/JSONUtil';
 import type {Vector3FunctionJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {valueGeneratorFrom, type ValueInput} from './inputs';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from './ValueGenerator';
 import {Vector3Generator} from './Vector3Generator';
 
@@ -8,17 +10,22 @@ import {Vector3Generator} from './Vector3Generator';
 export class Vector3Function implements Vector3Generator {
     /** Always `'vec3function'`. */
     type: 'vec3function';
+    /** The x generator. */
+    x: FunctionValueGenerator | ValueGenerator;
+    /** The y generator. */
+    y: FunctionValueGenerator | ValueGenerator;
+    /** The z generator. */
+    z: FunctionValueGenerator | ValueGenerator;
 
     /**
-     * @param x - The x generator.
-     * @param y - The y generator.
-     * @param z - The z generator.
+     * @param x - The x generator; a number or `[min, max]` makes one.
+     * @param y - The y generator, as x.
+     * @param z - The z generator, as x.
      */
-    constructor(
-        public x: FunctionValueGenerator | ValueGenerator,
-        public y: FunctionValueGenerator | ValueGenerator,
-        public z: FunctionValueGenerator | ValueGenerator
-    ) {
+    constructor(x: ValueInput, y: ValueInput, z: ValueInput) {
+        this.x = valueGeneratorFrom(x, 'x');
+        this.y = valueGeneratorFrom(y, 'y');
+        this.z = valueGeneratorFrom(z, 'z');
         this.type = 'vec3function';
     }
 
@@ -50,9 +57,9 @@ export class Vector3Function implements Vector3Generator {
     /** Reads {@link Vector3Function.toJSON} output. */
     static fromJSON(json: Vector3FunctionJSON): Vector3Generator {
         return new Vector3Function(
-            ValueGeneratorFromJSON(json.x) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.y) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.z) as FunctionValueGenerator
+            readPart(json, 'x', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'y', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'z', ValueGeneratorFromJSON) as FunctionValueGenerator
         );
     }
 

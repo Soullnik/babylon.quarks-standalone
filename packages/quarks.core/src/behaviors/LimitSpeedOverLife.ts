@@ -1,8 +1,10 @@
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON, Vector3Function} from '../functions';
 import type {ValueGeneratorJSON, Vector3FunctionJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import {Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 import {stepEndLife} from './stepAge';
@@ -37,6 +39,11 @@ export interface LimitSpeedOverLifeJSON extends BehaviorJSON {
 export class LimitSpeedOverLife implements Behavior {
     type = 'LimitSpeedOverLife';
     /**
+     * The speed limit over the particle's life: one curve for the speed, or a
+     * {@link Vector3Function} with a limit for each axis (Unity's Separate Axes).
+     */
+    speed: FunctionValueGenerator | ValueGenerator | Vector3Function;
+    /**
      * The system this behavior is run by; undefined until its first step or particle there. Its
      * space decides whether per-axis limits are converted.
      */
@@ -59,11 +66,8 @@ export class LimitSpeedOverLife implements Behavior {
     }
 
     constructor(
-        /**
-         * The speed limit over the particle's life: one curve for the speed, or a
-         * {@link Vector3Function} with a limit for each axis (Unity's Separate Axes).
-         */
-        public speed: FunctionValueGenerator | ValueGenerator | Vector3Function,
+        /** See {@link LimitSpeedOverLife.speed}; a number, `[min, max]` or a generator. */
+        speed: ValueInput<FunctionValueGenerator | ValueGenerator | Vector3Function>,
         /**
          * How much of the excess speed goes, from 0 (none) to 1, clamped, as Unity's Dampen:
          * `dampen` of it in each 1/30 s, compounded over other step lengths so the result does not
@@ -76,7 +80,9 @@ export class LimitSpeedOverLife implements Behavior {
          * limit has no axes and ignores it.
          */
         public space: BehaviorSpace = 'local'
-    ) {}
+    ) {
+        this.speed = valueGeneratorFrom(speed, 'speed');
+    }
 
     /**
      * Whether the frame is read: per-axis limits authored in another space than the simulation's.
@@ -179,9 +185,11 @@ export class LimitSpeedOverLife implements Behavior {
     static fromJSON(json: LimitSpeedOverLifeJSON): Behavior {
         return new LimitSpeedOverLife(
             // A per-axis limit, or one for the speed; anything else warns and reads as 0.
-            json.speed?.type === 'Vector3Function'
-                ? (Vector3Function.fromJSON(json.speed as Vector3FunctionJSON) as Vector3Function)
-                : ValueGeneratorFromJSON(json.speed as ValueGeneratorJSON),
+            readPart(json, 'speed', (speed) =>
+                speed?.type === 'Vector3Function'
+                    ? (Vector3Function.fromJSON(speed as Vector3FunctionJSON) as Vector3Function)
+                    : ValueGeneratorFromJSON(speed as ValueGeneratorJSON)
+            ),
             typeof json.dampen === 'number' ? json.dampen : 1,
             readBehaviorSpace(json.space, 'local')
         );

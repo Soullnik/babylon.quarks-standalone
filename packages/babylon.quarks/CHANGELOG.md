@@ -6,6 +6,37 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Plain values where a generator is taken**, as Unity's MinMaxCurve and MinMaxGradient are made of a
+  float or a colour. A number is a constant and `[min, max]` a random range; a colour with its alpha is
+  a constant and `[a, b]` a random blend of the two: `startLife: [0.8, 1.4]`,
+  `startColor: new Color4(1, 0.6, 0.2, 1)`, `system.startSpeed = 3`, `new ForceOverLife(0, -9.8, 0)`.
+  Generators work as before, a setting still reads back as its generator, and effect files are the
+  same.
+  - `startDelay`, `startLife`, `startSpeed`, `startRotation`, `startSize`, `startColor`,
+    `startTileIndex`, `emissionOverTime` and `emissionOverDistance` take them in the constructor and
+    when set later.
+  - In the constructor only: burst counts, a trail's `startLength`, the `speed` of the arc and edge
+    shapes, `Vector3Function`, `EulerGenerator` and `AxisAngleGenerator`, and the behaviors
+    `ApplyForce`, `ForceOverLife`, `VelocityOverLife`, `LimitSpeedOverLife`, `Noise` (but its remap),
+    `OrbitOverLife`, `RotationOverLife`, `RotationBySpeed`, `InheritVelocity`, `ChangeEmitDirection`
+    and `CustomData`, with the `startFrame` of `FrameOverLife`. What is put there afterwards is a
+    generator, as before.
+  - A burst given to the constructor needs only its `count`: `emissionBursts: [{count: 30}]`. New type
+    `BurstOptions`.
+  - `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]`, a span of
+    speeds with nothing random in it. `FrameOverLife` takes a number for its `frame` but no pair, which
+    would read as playing from one frame to the other; settings that need a curve, such as
+    `SizeOverLife`, take neither.
+  - Where these forms are taken, anything that is neither one of them nor a generator throws a
+    `TypeError` at once that names the setting, where it used to fail at the first particle with
+    `startGen is not a function`. So do a `NaN`, a colour generator given for a number and a number
+    generator given for a colour. A vector or rotation generator in the wrong place is left to
+    TypeScript, and in plain JavaScript still fails at the first particle.
+  - `valueGeneratorFrom` and `colorGeneratorFrom`, with the types `ValueInput` and `ColorInput`, let a
+    custom behavior or shape take the same forms.
+
 ### Changed
 
 - **A birth takes the place of a particle that dies in the same step, in a system at its
@@ -24,6 +55,18 @@ and the package's version moves in lockstep with `quarks.core`.
   - On the GPU the newborn need slots while the dying still have theirs, so the buffers of a system
     that stays at its limit may be a quarter larger than for `maxParticles`. Where the device has no
     more, the births are dropped as before.
+- Typing: a value read back from a `ParticleSystemParameters` object, from the parameters of a shape,
+  from `FrameOverLifeOptions` or from `CustomDataSettings` may now be a plain one, so code that calls
+  `parameters.startLife.clone()` or reads `parameters.emissionBursts[0].cycle` has to check or cast it
+  first. What reads back from a `ParticleSystem`, a behavior or a shape is typed as before.
+- The nine settings above are accessors of `ParticleSystem.prototype`, no longer own properties of the
+  system: `Object.keys(system)` does not list them. A subclass that declares one of them as a field
+  compiles and runs as before.
+- Plain JavaScript only, since the types never allowed it: `ApplyForce`, `RotationOverLife` and the
+  other behaviors listed above throw when constructed without a generator they need, where one could be
+  set afterwards; construct them with a number instead, such as `new RotationOverLife(0)`. A
+  `speedRange` given as a plain `{a, b}` object throws too: write `[a, b]`. Files are read as before.
+- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
 
 ### Fixed
 
@@ -51,6 +94,45 @@ and the package's version moves in lockstep with `quarks.core`.
     step longer than the others, as before.
   - A life made a step or 1% longer to bridge the gap needs no change: the Unity exporter still writes
     it, for older versions.
+- A file whose `startColor` is a bare number loads with a warning and white particles. It loaded without
+  a word and failed at the first particle.
+- **A number missing from an effect file no longer breaks the effect in silence.** A value, a curve or
+  a gradient's key without its number (`startSpeed` without `value`, a curve point without `p1`)
+  loaded as NaN without a word: the particles did not show, or, for `startRotation`, every update of
+  the renderer threw. The same went for a number that is no number, and for the `null` that saving a
+  NaN or an Infinity leaves. Such a number now warns, and reads as 0; where a curve's piece starts or a
+  key sits, a missing one reads as the entry before it. The warning names the number's own path, such
+  as `object.children[0].ps.behaviors[2].size.functions[0].function.p1`, in the console and through
+  `onFormatWarning`.
+  - A gradient's alpha key without its `value` was read as 0 before too, so the particles were
+    transparent; now it says so.
+  - A string that holds a number (`"0.5"`) reads as that number everywhere in a value, a curve or a
+    colour. In a colour it was joined to others as text, and in an alpha key read as 0.
+  - A gradient's colour key that leaves out `r` keeps its `g` and `b`; it was read as black.
+- **A curve or colour with a part missing costs only itself**, as docs/FORMAT.md says of any part the
+  loader cannot read. A curve without its pieces, a random colour without its second colour, a
+  gradient's key without its colour, a rotation without its axis and the like made the whole load
+  fail with a `TypeError`, and a gradient with an empty list of keys threw at its first particle. Each
+  now warns with its path and takes its default: 0 for a curve, white for a colour, 0 to 1 for a
+  `speedRange` that is no range.
+- **A gradient whose list of keys has no `subType`, or a wrong one, plays.** Its alpha or colours were
+  NaN. The keys of `color` are now read as colours and those of `alpha` as numbers, whatever it says.
+- **The warning about a missing or unknown curve or colour names its own path**, such as
+  `behaviors[0].y` or `emissionBursts[1].count`, where it named the behavior, the setting or the list
+  of bursts that holds it.
+- **`strict` loads throw for the files that now warn**, since they are not read as written. A check that loads a
+  set of assets with `strict: true` may fail for one it let through; the error names the parts.
+- **A flipbook exported from Unity with Cycles above 1 no longer flashes a frame from the middle of the
+  sheet** where one round ends and the next begins. The exporter wrote the rounds one after another in
+  the frame curve, and a curve is read from a table of samples, so it passed through the frames in
+  between on its way back to the first. A `FrameOverLife` in a file whose `frame` curve repeats the same
+  round from the start of the life, each started by a jump, is now read as that round and `cycles`, so
+  most files exported before need no new export. Away from there the frames differ by about a tenth of one
+  at most. After loading, `frame` holds one round and `cycles` counts them, and the effect saves so; a
+  curve set in code stays as it is. **Re-export** an effect with Cycles whose Frame over Time has its first
+  key after 0, if the Unity exporter 1.0.0-rc.1 or before wrote it: that one left out the wait before the
+  first key, so the rounds do not repeat from the start of the life, and the file plays as before, stray
+  frame included.
 
 ## [1.5.0] — 2026-12-29
 

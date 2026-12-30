@@ -1,9 +1,12 @@
 import {IntervalValue} from '../functions';
 import type {IntervalValueJSON, ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {speedRangeFrom, valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Quaternion} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a rotation by speed: a {@link RotationBySpeed}. */
@@ -21,16 +24,22 @@ export interface RotationBySpeedJSON extends BehaviorJSON {
  */
 export class RotationBySpeed implements Behavior {
     type = 'RotationBySpeed';
+    /** Turn rate in radians per second over the speed range. */
+    angularVelocity: ValueGenerator | FunctionValueGenerator;
+    /** The speeds that map to 0 and 1 on the curve (`a` and `b`). */
+    speedRange: IntervalValue;
     private tempQuat = new Quaternion();
 
     /**
-     * @param angularVelocity - Turn rate in radians per second over the speed range.
-     * @param speedRange - The speeds that map to 0 and 1 on the curve (`a` and `b`).
+     * @param angularVelocity - Turn rate in radians per second over the speed range: a number,
+     *   `[min, max]` or a generator.
+     * @param speedRange - The span of speeds that maps to 0..1 on the curve, `[min, max]` or an
+     *   `IntervalValue`. Nothing is random here.
      */
-    constructor(
-        public angularVelocity: ValueGenerator | FunctionValueGenerator,
-        public speedRange: IntervalValue
-    ) {}
+    constructor(angularVelocity: ValueInput, speedRange: readonly [min: number, max: number] | IntervalValue) {
+        this.angularVelocity = valueGeneratorFrom(angularVelocity, 'angularVelocity');
+        this.speedRange = speedRangeFrom(speedRange);
+    }
 
     initialize(particle: Particle): void {
         if (typeof particle.rotation === 'number') {
@@ -61,8 +70,8 @@ export class RotationBySpeed implements Behavior {
      */
     static fromJSON(json: RotationBySpeedJSON): Behavior {
         return new RotationBySpeed(
-            ValueGeneratorFromJSON(json.angularVelocity) as FunctionValueGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'angularVelocity', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readSpeedRange(json)
         );
     }
 

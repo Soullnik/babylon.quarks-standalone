@@ -765,7 +765,11 @@ namespace BabylonQuarks.UnityExporter
                 bool startsLater = !IsZero(tsa.startFrame);
                 var frameOverLife = new JObject()
                     .Set("type", "FrameOverLife")
-                    .Set("frame", tsa.timeMode == ParticleSystemAnimationTimeMode.FPS ? ValueConverter.Constant(0) : FrameOverTime(ps, tsa, frames));
+                    .Set("frame", tsa.timeMode == ParticleSystemAnimationTimeMode.FPS ? ValueConverter.Constant(0) : FrameOverTime(tsa, frames));
+                // Cycles replay Frame over Time that many times over the particle's life; a constant or
+                // random frame is the same in every one of them. FPS mode does not read them.
+                if (tsa.timeMode != ParticleSystemAnimationTimeMode.FPS && tsa.cycleCount > 1 && IsCurved(tsa.frameOverTime))
+                    frameOverLife.Set("cycles", tsa.cycleCount);
                 if (tsa.timeMode == ParticleSystemAnimationTimeMode.Speed)
                 {
                     Debug.LogWarning($"[Quarks Exporter] '{ps.name}': Texture Sheet Animation Time Mode Speed has no quarks counterpart; the sheet plays over lifetime.");
@@ -797,9 +801,9 @@ namespace BabylonQuarks.UnityExporter
         }
 
         /// <summary>
-        /// The frame over the particle's life in Lifetime mode, from Frame over Time and Cycles.
+        /// The frame over one of the Cycles of the particle's life in Lifetime mode, from Frame over Time.
         /// </summary>
-        private static JToken FrameOverTime(ParticleSystem ps, ParticleSystem.TextureSheetAnimationModule tsa, int frames)
+        private static JToken FrameOverTime(ParticleSystem.TextureSheetAnimationModule tsa, int frames)
         {
             // Unity frameOverTime is authored in normalized tile space (0..1) and shows tile
             // floor(value x tiles), holding 1.0 on the last tile. quarks floors the value it is
@@ -807,20 +811,12 @@ namespace BabylonQuarks.UnityExporter
             // sweep, where scaling by tiles - 1 left the last tile on screen for an instant at
             // most (and a random pick never chose it). Constants, random ranges and curves keep
             // their shape.
-            float frameScale = frames - 0.001f;
-            var frameOverTime = tsa.frameOverTime;
-            int cycles = Mathf.Max(1, tsa.cycleCount);
-            bool curved = frameOverTime.mode == ParticleSystemCurveMode.Curve
-                || frameOverTime.mode == ParticleSystemCurveMode.TwoCurves;
-            // Cycles replay the curve that many times over the particle's life; a constant or
-            // random frame is the same in every cycle.
-            float frameMultiplier = frameOverTime.curveMultiplier * frameScale;
-            return !curved || cycles <= 1
-                ? ScaleCurve(frameOverTime, frameScale)
-                : frameOverTime.mode == ParticleSystemCurveMode.TwoCurves
-                    ? ValueConverter.TwoCurves(frameOverTime.curveMin, frameOverTime.curveMax, frameMultiplier, cycles)
-                    : ValueConverter.Bezier(frameOverTime.curve, frameMultiplier, cycles);
+            return ScaleCurve(tsa.frameOverTime, frames - 0.001f);
         }
+
+        /// <summary>Whether a value changes over time: a curve, or random between two.</summary>
+        private static bool IsCurved(ParticleSystem.MinMaxCurve c) =>
+            c.mode == ParticleSystemCurveMode.Curve || c.mode == ParticleSystemCurveMode.TwoCurves;
 
         /// <summary>
         /// Whether Unity blends each frame into the next. The shader does it from the next tile's

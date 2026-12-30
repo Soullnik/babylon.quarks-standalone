@@ -1,4 +1,4 @@
-import {describePart, warnFormat} from '../util/JSONUtil';
+import {describePart, readPart, warnFormat} from '../util/JSONUtil';
 import {random} from '../util/random';
 import {Bezier} from './Bezier';
 import type {PiecewiseBezierJSON, RandomBetweenCurvesJSON} from './FunctionJSON';
@@ -94,7 +94,7 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
      * (throws when strict) and reads as a flat 0 curve, so one bad value does not cost the effect.
      */
     static fromJSON(json: RandomBetweenCurvesJSON): RandomBetweenCurves {
-        return new RandomBetweenCurves(readBound(json.curve1, 'curve1'), readBound(json.curve2, 'curve2'));
+        return new RandomBetweenCurves(readBound(json, 'curve1'), readBound(json, 'curve2'));
     }
 
     /** A copy with copies of both curves. */
@@ -104,10 +104,12 @@ export class RandomBetweenCurves implements FunctionValueGenerator {
 }
 
 /** One bound of a {@link RandomBetweenCurves} from JSON; see its `fromJSON`. */
-function readBound(json: PiecewiseBezierJSON | undefined, name: string): PiecewiseBezier {
-    if (json?.type === 'PiecewiseBezier' && Array.isArray(json.functions)) {
-        return PiecewiseBezier.fromJSON(json);
-    }
-    warnFormat(`RandomBetweenCurves ${name}: ${describePart('curve', json)}; using a flat 0 curve.`);
-    return new PiecewiseBezier([[new Bezier(0, 0, 0, 0), 0]]);
+function readBound(curves: RandomBetweenCurvesJSON, name: 'curve1' | 'curve2'): PiecewiseBezier {
+    return readPart(curves, name, (json: PiecewiseBezierJSON | undefined) => {
+        if (json?.type === 'PiecewiseBezier') {
+            return PiecewiseBezier.fromJSON(json);
+        }
+        warnFormat(`RandomBetweenCurves ${name}: ${describePart('curve', json)}; using a flat 0 curve.`);
+        return new PiecewiseBezier([[new Bezier(0, 0, 0, 0), 0]]);
+    });
 }

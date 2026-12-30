@@ -1,7 +1,7 @@
 import type {Color4Like} from '../Like';
 import {Vector4} from '../math';
 import {vector4FromColor} from '../math/fromLike';
-import {ColorToJSON, describePart, JSONToColor, warnFormat} from '../util/JSONUtil';
+import {ColorToJSON, describePart, readColor, warnFormat} from '../util/JSONUtil';
 import {ColorRange} from './ColorRange';
 import type {ColorGeneratorJSON, ConstantColorJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
@@ -101,7 +101,7 @@ export class ConstantColor implements ColorGenerator {
 
     /** Reads {@link ConstantColor.toJSON} output. */
     static fromJSON(json: ConstantColorJSON): ConstantColor {
-        return new ConstantColor(JSONToColor(json.color));
+        return new ConstantColor(readColor(json, 'color'));
     }
 
     /** A copy with its own colour. */
