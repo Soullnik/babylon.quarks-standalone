@@ -9,6 +9,7 @@ export * from './FunctionJSON';
 export * from './GeneratorMemory';
 export * from './Generators';
 export * from './Gradient';
+export {colorGeneratorFrom, valueGeneratorFrom, type ColorInput, type ValueInput} from './inputs';
 export * from './IntervalValue';
 export * from './PiecewiseBezier';
 export * from './PiecewiseFunction';

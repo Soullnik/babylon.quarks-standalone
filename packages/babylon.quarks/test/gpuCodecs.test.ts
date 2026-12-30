@@ -1650,10 +1650,10 @@ describe('what keeps a behavior on the CPU', () => {
         expect(turning(new EulerGenerator(constant(1), constant(1), constant(1), 'XYX' as never))).toEqual([
             'a rotation generator of its own kind (EulerGenerator)',
         ]);
-        // Given nothing at all, by a caller without types.
-        expect(reasons(new ApplyForce(v(0, 1, 0), undefined as never))).toEqual([
-            'a value generator of its own kind (undefined)',
-        ]);
+        // Left with nothing at all, by a caller without types.
+        const force = new ApplyForce(v(0, 1, 0), 1);
+        force.magnitude = undefined as never;
+        expect(reasons(force)).toEqual(['a value generator of its own kind (undefined)']);
     });
 });
 

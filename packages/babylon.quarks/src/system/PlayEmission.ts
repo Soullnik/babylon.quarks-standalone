@@ -6,6 +6,17 @@ import {EmitterMotion} from './EmitterMotion';
 import type {ScalingMode} from './types';
 
 /**
+ * What the emission into a system, or for one play in it, has come to since the system's last step:
+ * nothing, no birth yet but one due by the next step, or a birth. A particle at the end of its life
+ * waits for one that is due, see `ParticleSystem._births`.
+ * @internal
+ */
+export type Births = typeof NO_BIRTH | typeof BIRTH_DUE | typeof BORN;
+export const NO_BIRTH = 0;
+export const BIRTH_DUE = 1;
+export const BORN = 2;
+
+/**
  * What a system emits for one play of a `SharedEffect`: the emission it would run at its own
  * emitter, as an effect started where the play stands runs it. Taken again for a later play once
  * nothing of the last one is alive.
@@ -28,6 +39,8 @@ export class PlayEmission implements EmissionState {
     ended = true;
     /** Whether it has yet to be warmed up, in a system that prewarms. */
     cold = false;
+    /** As `ParticleSystem._births`, of this play. */
+    _births: Births = NO_BIRTH;
     /** What a seeded system rolls on for this play, from its seed on; the system's own source without. */
     random?: RandomSource;
     /** What the system-level generators rolled for this play, see `EmissionController.memory`. */
@@ -67,6 +80,7 @@ export class PlayEmission implements EmissionState {
         this.shapeProgress.memory.length = 0;
         this.ended = !emits;
         this.cold = emits;
+        this._births = NO_BIRTH;
         this.delayLeft = delay > 0 ? delay : 0;
         this.forgetWay();
         this.velocity.set(0, 0, 0);

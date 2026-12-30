@@ -5,10 +5,9 @@ import type {
     Behavior,
     BehaviorJSON,
     Color4Like,
-    ColorGenerator,
     ColorGeneratorJSON,
+    ColorInput,
     EmitterShape,
-    FunctionColorGenerator,
     FunctionValueGenerator,
     RendererEmitterSettings,
     RotationGenerator,
@@ -17,6 +16,7 @@ import type {
     StretchedBillBoardSettings,
     ValueGenerator,
     ValueGeneratorJSON,
+    ValueInput,
     Vector2Like,
     Vector3ArrayJSON,
     Vector3Generator,
@@ -73,6 +73,15 @@ export interface BurstParameters {
     interval: number;
     /** Chance from 0 to 1 that a wave spawns at all, rolled per wave. */
     probability: number;
+}
+
+/**
+ * A burst as the constructor of a {@link ParticleSystem} takes it: `count` alone is enough, a number,
+ * `[min, max]` or a generator. The rest takes its default: a single wave at time 0 that always fires.
+ */
+export interface BurstOptions extends Partial<Omit<BurstParameters, 'count'>> {
+    /** See {@link BurstParameters.count}. */
+    count: ValueInput;
 }
 
 /**
@@ -252,7 +261,9 @@ export type BeamEnd =
 
 /**
  * Settings for a new {@link ParticleSystem}. Every one is optional: a setting left out takes the
- * default named on it, the same default `fromJSON` gives a file that leaves it out. The surface
+ * default named on it, the same default `fromJSON` gives a file that leaves it out. A number
+ * setting that takes a generator takes a plain number and `[min, max]` too, and a colour setting a
+ * plain colour and `[a, b]`, see {@link ValueInput} and {@link ColorInput}. The surface
  * layers (`mapUV`, `uvDistortion`, `mask`, `gradientMap`, `erosion`, see {@link SURFACE_LAYERS}) are given
  * each partial, or left out for none.
  */
@@ -268,25 +279,25 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     /** See {@link ParticleSystem.duration}. Default 1 second. */
     duration?: number;
     /** See {@link ParticleSystem.startDelay}. Default 0. */
-    startDelay?: ValueGenerator | FunctionValueGenerator;
+    startDelay?: ValueInput;
     /** Where particles are born and which way they start, see {@link ParticleSystem.emitterShape}. Default a `SphereEmitter`. */
     shape?: EmitterShape;
     /** See {@link ParticleSystem.startLife}. Default 5 seconds. */
-    startLife?: ValueGenerator | FunctionValueGenerator;
+    startLife?: ValueInput;
     /** See {@link ParticleSystem.startSpeed}. Default 0. */
-    startSpeed?: ValueGenerator | FunctionValueGenerator;
+    startSpeed?: ValueInput;
     /** See {@link ParticleSystem.startRotation}. Default 0. */
-    startRotation?: ValueGenerator | FunctionValueGenerator | RotationGenerator;
+    startRotation?: ValueInput<ValueGenerator | FunctionValueGenerator | RotationGenerator>;
     /** See {@link ParticleSystem.startSize}. Default 1. */
-    startSize?: ValueGenerator | FunctionValueGenerator | Vector3Generator;
+    startSize?: ValueInput<ValueGenerator | FunctionValueGenerator | Vector3Generator>;
     /** See {@link ParticleSystem.startColor}. Default opaque white. */
-    startColor?: ColorGenerator | FunctionColorGenerator;
+    startColor?: ColorInput;
     /** See {@link ParticleSystem.emissionOverTime}. Default 10 per second. */
-    emissionOverTime?: ValueGenerator | FunctionValueGenerator;
+    emissionOverTime?: ValueInput;
     /** See {@link ParticleSystem.emissionOverDistance}. Default 0. */
-    emissionOverDistance?: ValueGenerator | FunctionValueGenerator;
-    /** See {@link ParticleSystem.emissionBursts}. Default none. */
-    emissionBursts?: Array<BurstParameters>;
+    emissionOverDistance?: ValueInput;
+    /** See {@link ParticleSystem.emissionBursts}; `[{count: 30}]` is enough. Default none. */
+    emissionBursts?: Array<BurstParameters | BurstOptions>;
     /** Most particles alive at once; emission past it is dropped. Leave unset for no limit. */
     maxParticles?: number;
     /** What a full system does with new particles, see {@link RingBufferMode}. Default `'disabled'`. */
@@ -315,14 +326,17 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     instancingColors?: Float32Array;
     /** See {@link ParticleSystem.renderMode}. Default `RenderMode.BillBoard`. */
     renderMode?: RenderMode;
-    /** See {@link ParticleSystem.rendererEmitterSettings}. Default the render mode's own. */
+    /**
+     * See {@link ParticleSystem.rendererEmitterSettings}. A trail's `startLength` may be a number or
+     * `[min, max]` here. Default the render mode's own.
+     */
     rendererEmitterSettings?: RendererEmitterSettings;
     /** See {@link ParticleSystem.material}. Default none. */
     material?: ParticleMaterialSource | null;
     /** See {@link ParticleSystem.texture}. Unset takes the material's texture; null draws without one. */
     texture?: Texture | null;
     /** See {@link ParticleSystem.startTileIndex}. Default 0. */
-    startTileIndex?: ValueGenerator;
+    startTileIndex?: ValueInput<ValueGenerator>;
     /** See {@link ParticleSystem.uTileCount}. Default 1. */
     uTileCount?: number;
     /** See {@link ParticleSystem.vTileCount}. Default 1. */

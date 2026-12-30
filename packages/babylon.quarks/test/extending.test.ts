@@ -1,7 +1,18 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Color4} from '@babylonjs/core/Maths/math.color';
 import {Scene} from '@babylonjs/core/scene';
-import type {Behavior, BehaviorJSON, EmitterShape, IParticleSystem, Particle, ShapeJSON} from '../src';
+import type {
+    Behavior,
+    BehaviorJSON,
+    EmitterShape,
+    FunctionValueGenerator,
+    IParticleSystem,
+    Particle,
+    ShapeJSON,
+    ValueGenerator,
+    ValueGeneratorJSON,
+    ValueInput,
+} from '../src';
 import {
     BatchedRenderer,
     BehaviorTypes,
@@ -10,12 +21,14 @@ import {
     ConstantValue,
     EmitterShapes,
     Gradient,
+    IntervalValue,
     loadPlugin,
     ParticleSystem,
     PointEmitter,
     random,
     readFormat,
     unloadPlugin,
+    valueGeneratorFrom,
 } from '../src';
 import {emptyMeta} from './internals';
 
@@ -41,6 +54,36 @@ class Drag implements Behavior {
 
     clone(): Behavior {
         return new Drag(this.drag);
+    }
+
+    reset(): void {}
+}
+
+/** Speeds particles up along y over their life: `new Updraft(2)`, `new Updraft([1, 3])` or a curve. */
+class Updraft implements Behavior {
+    type = 'Updraft';
+    strength: ValueGenerator | FunctionValueGenerator;
+
+    constructor(strength: ValueInput = 1) {
+        this.strength = valueGeneratorFrom(strength, 'strength');
+    }
+
+    initialize(particle: Particle): void {
+        this.strength.startGen(particle.memory);
+    }
+
+    update(particle: Particle, delta: number): void {
+        particle.velocity.y += this.strength.genValue(particle.memory, particle.age / particle.life) * delta;
+    }
+
+    frameUpdate(delta: number): void {}
+
+    toJSON(): BehaviorJSON & {strength: ValueGeneratorJSON} {
+        return {type: 'Updraft', strength: this.strength.toJSON()};
+    }
+
+    clone(): Behavior {
+        return new Updraft(this.strength.clone());
     }
 
     reset(): void {}
@@ -122,6 +165,23 @@ describe('extending quarks (docs/EXTENDING.md)', () => {
             shape: new LineEmitter(length),
             behaviors: [new Drag(drag)],
         });
+
+    it('takes plain values for the generator of a custom behavior', () => {
+        expect(new Updraft().strength).toEqual(new ConstantValue(1));
+        expect(new Updraft([1, 3]).strength).toEqual(new IntervalValue(1, 3));
+        expect(() => new Updraft('2' as never)).toThrow('strength: expected a number');
+        const ps = new ParticleSystem({
+            scene,
+            emissionBursts: [{count: 1}],
+            emissionOverTime: 0,
+            behaviors: [new Updraft(2)],
+        });
+        ps.update(1 / 60);
+        const before = ps.particles[0].velocity.y;
+        ps.update(1 / 60);
+        expect(ps.particles[0].velocity.y - before).toBeCloseTo(2 / 60);
+        ps.dispose();
+    });
 
     it('runs a custom behavior and shape in a renderer', () => {
         const renderer = new BatchedRenderer('extending', scene);

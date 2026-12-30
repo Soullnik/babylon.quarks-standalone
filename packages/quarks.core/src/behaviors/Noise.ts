@@ -6,9 +6,11 @@ import {
     ValueGeneratorFromJSON,
 } from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {Quaternion, QuaternionView, Vector3} from '../math';
 import {Particle} from '../Particle';
 import {ParticleStore} from '../ParticleStore';
+import {readPart} from '../util/JSONUtil';
 import {randomInt} from '../util/MathUtil';
 import SimplexNoise from '../util/SimplexNoise';
 import {Behavior, BehaviorJSON} from './Behavior';
@@ -109,6 +111,20 @@ export interface NoiseJSON extends BehaviorJSON {
  */
 export class Noise implements Behavior {
     type = 'Noise';
+    /** How fast the noise changes along a particle's age (Unity's Frequency). */
+    frequency: FunctionValueGenerator | ValueGenerator;
+    /** How strong the noise is (Unity's Strength). */
+    power: FunctionValueGenerator | ValueGenerator;
+    /** How much of the noise moves the position. */
+    positionAmount: FunctionValueGenerator | ValueGenerator;
+    /** How much of the noise turns the rotation. */
+    rotationAmount: FunctionValueGenerator | ValueGenerator;
+    /**
+     * How fast the noise field moves past the particles (Unity's Scroll
+     * Speed), in noise time per second; 0 leaves it still. Sampled once per
+     * frame, so a curve is read at t = 0.
+     */
+    scrollSpeed: FunctionValueGenerator | ValueGenerator;
     /**
      * Seconds the behavior has run, which scrolls the field.
      * @internal
@@ -116,6 +132,8 @@ export class Noise implements Behavior {
     duration = 0;
 
     /**
+     * All but `remap` take a number, `[min, max]` or a generator.
+     *
      * @param frequency - How fast the noise changes along a particle's age (Unity's Frequency).
      * @param power - How strong the noise is (Unity's Strength).
      * @param positionAmount - How much of it moves the position; 1 by default.
@@ -124,16 +142,11 @@ export class Noise implements Behavior {
      * @param remap - See the property.
      */
     constructor(
-        public frequency: FunctionValueGenerator | ValueGenerator,
-        public power: FunctionValueGenerator | ValueGenerator,
-        public positionAmount: FunctionValueGenerator | ValueGenerator = new ConstantValue(1),
-        public rotationAmount: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
-        /**
-         * How fast the noise field moves past the particles (Unity's Scroll
-         * Speed), in noise time per second; 0 leaves it still. Sampled once per
-         * frame, so a curve is read at t = 0.
-         */
-        public scrollSpeed: FunctionValueGenerator | ValueGenerator = new ConstantValue(0),
+        frequency: ValueInput,
+        power: ValueInput,
+        positionAmount: ValueInput = 1,
+        rotationAmount: ValueInput = 0,
+        scrollSpeed: ValueInput = 0,
         /**
          * Reshapes the raw noise (Unity's Remap): the curve is read at the
          * noise value mapped from [-1, 1] to [0, 1], and what it returns is
@@ -141,6 +154,11 @@ export class Noise implements Behavior {
          */
         public remap?: FunctionValueGenerator
     ) {
+        this.frequency = valueGeneratorFrom(frequency, 'frequency');
+        this.power = valueGeneratorFrom(power, 'power');
+        this.positionAmount = valueGeneratorFrom(positionAmount, 'positionAmount');
+        this.rotationAmount = valueGeneratorFrom(rotationAmount, 'rotationAmount');
+        this.scrollSpeed = valueGeneratorFrom(scrollSpeed, 'scrollSpeed');
         this.scrollSpeed.startGen(this.scrollMemory);
     }
 
@@ -624,13 +642,13 @@ export class Noise implements Behavior {
     /** Reads {@link Noise.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: NoiseJSON): Behavior {
         return new Noise(
-            ValueGeneratorFromJSON(json.frequency),
-            ValueGeneratorFromJSON(json.power),
+            readPart(json, 'frequency', ValueGeneratorFromJSON),
+            readPart(json, 'power', ValueGeneratorFromJSON),
             // Files written before the amounts existed take the constructor's.
-            json.positionAmount ? ValueGeneratorFromJSON(json.positionAmount) : undefined,
-            json.rotationAmount ? ValueGeneratorFromJSON(json.rotationAmount) : undefined,
-            json.scrollSpeed ? ValueGeneratorFromJSON(json.scrollSpeed) : new ConstantValue(0),
-            json.remap ? (ValueGeneratorFromJSON(json.remap) as FunctionValueGenerator) : undefined
+            json.positionAmount ? readPart(json, 'positionAmount', ValueGeneratorFromJSON) : undefined,
+            json.rotationAmount ? readPart(json, 'rotationAmount', ValueGeneratorFromJSON) : undefined,
+            json.scrollSpeed ? readPart(json, 'scrollSpeed', ValueGeneratorFromJSON) : new ConstantValue(0),
+            json.remap ? (readPart(json, 'remap', ValueGeneratorFromJSON) as FunctionValueGenerator) : undefined
         );
     }
 

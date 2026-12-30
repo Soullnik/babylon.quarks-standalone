@@ -29,6 +29,9 @@ type StoreBackedParticle = Particle & {storeIndex: number; setStoreIndex(index: 
 /** Called with each particle that died this step, when the system has `particleDied` listeners. */
 export type DeathListener = (particle: Particle) => void;
 
+/** Whether a particle that dies of age in this step stays until the next, see `ParticleSystem._births`. */
+export type StaysOn = (particle: Particle) => boolean;
+
 /** Settings the bounds measurement reads, see {@link BoundsTracker.store}. */
 export interface BoundsSettings {
     /** The render settings, for the particle size the bounds are padded by. */
@@ -310,7 +313,8 @@ export function stopTurning(store: ParticleStore, i: number): void {
  * A particle whose age reached its life is swapped with the last live one, rows included. The
  * survivor moved into the slot has not been visited yet, so the slot is processed again. With
  * `tells`, for a system whose behaviors {@link tellDeaths} tells, one that they were not told of
- * stays. With a `ring` buffer no particle dies: it is frozen at the end of its life, or sent back
+ * stays, as does one that `staysOn` holds for a step, see {@link removeEnded}. With a `ring` buffer no
+ * particle dies: it is frozen at the end of its life, or sent back
  * into it.
  *
  * The bounds fall out of the same pass. Measuring every particle on every step costs about as
@@ -329,7 +333,8 @@ export function integrateSprites(
     settings: BoundsSettings,
     onDied: DeathListener | undefined,
     tells: boolean,
-    ring?: RingBufferStep
+    ring?: RingBufferStep,
+    staysOn?: StaysOn
 ): number {
     const scalars = store.scalars;
     const pause = ring !== undefined && ring.pause;
@@ -454,6 +459,10 @@ export function integrateSprites(
                 }
             }
         } else if (age >= life && (!tells || (particles[i] as SpriteParticle)._told)) {
+            // One that was ended before its time goes at once.
+            if (staysOn !== undefined && !still && staysOn(particles[i])) {
+                continue;
+            }
             const particle = retire(particles, store, i, liveParticleCount - 1);
             liveParticleCount--;
             i--;
@@ -480,6 +489,28 @@ export function integrateSprites(
         settings._ownFrames && !settings.worldSpace
     );
     return liveParticleCount;
+}
+
+/**
+ * Removes the sprite particles of `system` that the last step held at the end of their life, the way
+ * that step would have: before anything else happens to the system, so that all is from here on as if
+ * they had gone then. With `tells`, one the behaviors were not told of was not held.
+ */
+export function removeEnded(
+    system: {readonly particles: Particle[]; readonly store: ParticleStore; liveCount: number},
+    tells: boolean,
+    onDied: DeathListener | undefined
+): void {
+    const {particles, store} = system;
+    // Counted down one by one: a listener may clear the system.
+    for (let i = 0; i < system.liveCount; i++) {
+        const particle = particles[i] as SpriteParticle;
+        if (particle.age >= particle.life && (!tells || particle._told)) {
+            retire(particles, store, i, --system.liveCount);
+            i--;
+            onDied?.(particle);
+        }
+    }
 }
 
 /** Copies `length` numbers from `start` on of what a particle is now over what it was. */

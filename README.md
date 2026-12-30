@@ -43,9 +43,7 @@ import {
     BatchedRenderer,
     ColorOverLife,
     ConeEmitter,
-    ConstantValue,
     Gradient,
-    IntervalValue,
     ParticleSystem,
 } from 'babylon.quarks';
 
@@ -56,10 +54,10 @@ const batchRenderer = new BatchedRenderer('particles', scene);
 const fire = new ParticleSystem({
     scene,
     looping: true,
-    startLife: new IntervalValue(0.8, 1.4),
-    startSpeed: new IntervalValue(1, 2.5),
-    startSize: new IntervalValue(0.5, 1),
-    emissionOverTime: new ConstantValue(60),
+    startLife: [0.8, 1.4], // random between the two, in seconds
+    startSpeed: [1, 2.5],
+    startSize: [0.5, 1],
+    emissionOverTime: 60,
     shape: new ConeEmitter({radius: 0.3, angle: 0.15}),
     texture: new Texture('textures/glow.png', scene),
 });
@@ -89,6 +87,11 @@ scene.onBeforeRenderObservable.add(() => {
     batchRenderer.update(scene.getEngine().getDeltaTime() / 1000);
 });
 ```
+
+Where a setting takes a value generator, a number is a constant and `[min, max]` a random range; where
+it takes a colour, a `Color4` is a constant and `[a, b]` a random blend of the two. Before 1.6 these
+had to be written out, as `new ConstantValue(60)` and `new IntervalValue(0.8, 1.4)`, which work as
+before.
 
 The texture is a white picture with its shape in the alpha channel:
 [`glow.png`](examples/public/textures/base/glow.png) and

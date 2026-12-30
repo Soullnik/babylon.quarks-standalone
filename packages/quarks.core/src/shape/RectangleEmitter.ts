@@ -1,12 +1,14 @@
 import {
-    ConstantValue,
     FunctionValueGenerator,
     GeneratorMemory,
     ValueGenerator,
+    valueGeneratorFrom,
     ValueGeneratorFromJSON,
+    ValueInput,
 } from '../functions';
 import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {shellRadius} from '../util/MathUtil';
 import {random} from '../util/random';
 import {ArcShape} from './ArcShape';
@@ -44,9 +46,9 @@ export interface RectangleEmitterParameters {
     spread?: number;
     /**
      * The speed of the emitter start point travels when mode is EmitterMode.Loop or EmitterMode.PingPong.
-     * {@link EmitterMode}
+     * {@link EmitterMode}. A number, `[min, max]` or a generator; 1 by default.
      */
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     /**
      * Offset, rotation and scale of the shape within the particle system.
      * {@link ShapeTransform}
@@ -99,7 +101,7 @@ export class RectangleEmitter extends ArcShape implements EmitterShape {
         this.thickness = parameters.thickness ?? 1;
         this.mode = parameters.mode ?? EmitterMode.Random;
         this.spread = parameters.spread ?? 0;
-        this.speed = parameters.speed ?? new ConstantValue(1);
+        this.speed = valueGeneratorFrom(parameters.speed ?? 1, 'speed');
         this.memory = [];
         this.transform = parameters.transform;
     }
@@ -176,7 +178,7 @@ export class RectangleEmitter extends ArcShape implements EmitterShape {
             height: json.height,
             thickness: json.thickness,
             mode: json.mode,
-            speed: json.speed ? ValueGeneratorFromJSON(json.speed) : undefined,
+            speed: json.speed ? readPart(json, 'speed', ValueGeneratorFromJSON) : undefined,
             transform: ShapeTransform.fromJSON(json.transform),
             spread: json.spread,
         });

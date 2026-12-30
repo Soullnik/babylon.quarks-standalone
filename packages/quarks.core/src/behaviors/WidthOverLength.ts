@@ -1,6 +1,7 @@
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import {FunctionValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Particle, TrailParticle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 
 /** The JSON of a trail width over length: a {@link WidthOverLength}. */
@@ -89,7 +90,10 @@ export class WidthOverLength implements Behavior {
      */
     static fromJSON(json: WidthOverLengthJSON): Behavior {
         // JSON from before `absolute` existed was authored against absolute widths.
-        return new WidthOverLength(ValueGeneratorFromJSON(json.width) as FunctionValueGenerator, json.absolute ?? true);
+        return new WidthOverLength(
+            readPart(json, 'width', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            json.absolute ?? true
+        );
     }
 
     clone(): Behavior {
