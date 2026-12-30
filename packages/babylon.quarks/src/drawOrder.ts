@@ -1,7 +1,8 @@
 import type {Vector3} from '@babylonjs/core/Maths/math.vector';
 import type {IParticleSystem} from 'quarks.core';
+import {distance} from './lineOfSight';
 import type {ParticleSystem} from './ParticleSystem';
-import {distanceTo, type SceneMeshes} from './sceneMeshes';
+import type {SceneMeshes} from './sceneMeshes';
 import {sceneAlphaIndex} from './transparentSort';
 import type {VFXBatch} from './VFXBatch';
 
@@ -108,7 +109,7 @@ export class DrawOrder {
                 continue;
             }
             if (batch !== previous) {
-                batch.startRun(entry.key, sequence++);
+                batch.startRun(entry.system!, entry.key, sequence++);
                 previous = batch;
             }
             batch.addToRun(entry.system!);
@@ -134,7 +135,7 @@ export class DrawOrder {
             const entry = this.entryAt(count++);
             entry.group = mesh.renderingGroupId;
             entry.alphaIndex = sceneAlphaIndex(mesh, mesh.alphaIndex);
-            entry.key = distanceTo(subMesh, eye);
+            entry.key = distance(subMesh.getBoundingInfo().boundingSphere.centerWorld, eye);
         }
         return count;
     }

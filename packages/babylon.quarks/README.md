@@ -229,6 +229,9 @@ renderer.sortWithSceneMeshes = true;
 - **It holds for the whole scene**, as soon as one of its renderers has it on. The scene's own meshes
   without an `alphaIndex` are then also drawn before those with one above 0.
 - **A mesh that comes into view** parts a batch from the next frame on.
+- **With several active cameras** each view sorts by the distance from its own camera, but the batches
+  are parted once, as the first camera sees it. In the other views a batch with systems on either side of
+  the glass may be drawn whole, on one side of it.
 - **Mirrors, other render targets and frame graphs** sort in lists of their own, which it does not reach.
 
 It is off by default, since it changes the look of a scene. Without it, `water.alphaIndex = 0` sorts the

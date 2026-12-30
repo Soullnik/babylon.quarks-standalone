@@ -1,4 +1,3 @@
-import type {Vector3} from '@babylonjs/core/Maths/math.vector';
 import type {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import type {Observer} from '@babylonjs/core/Misc/observable';
 import type {SmartArray} from '@babylonjs/core/Misc/smartArray';
@@ -101,13 +100,4 @@ export class SceneMeshes {
     dispose(): void {
         this.observer.remove();
     }
-}
-
-/** The distance Babylon sorts `subMesh` by, as seen from `eye`. @internal */
-export function distanceTo(subMesh: SubMesh, eye: Vector3): number {
-    const {centerWorld} = subMesh.getBoundingInfo().boundingSphere;
-    const dx = centerWorld.x - eye.x;
-    const dy = centerWorld.y - eye.y;
-    const dz = centerWorld.z - eye.z;
-    return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }

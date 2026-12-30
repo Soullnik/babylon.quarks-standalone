@@ -32,7 +32,6 @@ import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSuppor
 import type {DepthBinding} from './softDepth';
 import {surfaceReadsCustomData} from './surface/shader';
 import {writeTileSteps} from './tileSteps';
-import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
 /** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
@@ -1474,12 +1473,7 @@ export class SpriteBatch extends VFXBatch {
     protected placeDraw(mesh: Mesh, run: number, from: number, to: number): void {
         this.refreshBoundingInfo(mesh, from, to);
         const subMesh = mesh.subMeshes[0];
-        const key = this.runKeys[run];
-        if (Number.isNaN(key)) {
-            clearDrawOrder(subMesh);
-        } else {
-            setDrawOrder(subMesh, key, this.runSequences[run]);
-        }
+        this.orderDraw(subMesh, run);
         joinFrozenDraws(mesh, subMesh);
     }
 

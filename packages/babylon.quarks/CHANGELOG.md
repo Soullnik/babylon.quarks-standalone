@@ -19,6 +19,8 @@ and the package's version moves in lockstep with `quarks.core`.
   - It holds for the whole scene while any of its renderers has it on, the scene's own meshes among each
     other included. Where a mesh is now drawn after others for want of an `alphaIndex`, give it a large
     one.
+  - With several active cameras each view is sorted from its own camera, and the batches are parted as the
+    first one sees it.
   - It costs up to one draw call more for each mesh that comes between two systems of a batch.
   - Off by default, and then nothing changes. It is a setting of the application, which effect files do
     not carry. The package README's Water and glass section has the details.

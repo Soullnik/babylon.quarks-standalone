@@ -4473,6 +4473,8 @@ export abstract class VFXBatch {
     // @internal
     protected measureSystems(from: number, to: number): 'measured' | 'empty' | 'unmeasured';
     mesh: Mesh;
+    // @internal
+    protected orderDraw(subMesh: SubMesh, run: number): void;
     // @internal (undocumented)
     abstract rebuildMaterial(): void;
     // @internal
@@ -4494,10 +4496,6 @@ export abstract class VFXBatch {
     protected runCount: number;
     // @internal
     protected readonly runEnds: number[];
-    // @internal
-    protected readonly runKeys: number[];
-    // @internal
-    protected readonly runSequences: number[];
     // @internal (undocumented)
     protected scene: Scene;
     // @internal
@@ -4511,7 +4509,7 @@ export abstract class VFXBatch {
     // @internal
     protected sortCentre(system: ParticleSystem, out: Vector3): Vector3;
     // @internal
-    startRun(key: number, sequence: number): void;
+    startRun(first: IParticleSystem, key: number, sequence: number): void;
     // @internal
     protected syncDrawMesh(mesh: Mesh): void;
     systems: Set<IParticleSystem>;

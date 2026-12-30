@@ -14,7 +14,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {isDrawMesh} from '../src/frozenScene';
 import {GpuSpriteBatch} from '../src/gpu/GpuSpriteBatch';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
-import {quarksTransparentSortCompare, sceneMeshesOf} from '../src/transparentSort';
+import {quarksSortDistance, quarksTransparentSortCompare, sceneMeshesOf} from '../src/transparentSort';
 import {RenderMode} from '../src/VFXBatch';
 import {FakeComputeEngine, loadCompute} from './fakeCompute';
 
@@ -384,6 +384,61 @@ describe('with sortWithSceneMeshes', () => {
         expect(drawn(3).slice(-2)).toEqual([[5, -5], 'glass']);
     });
 
+    // With what is told of the draws when the systems are not parted: of a trail its first point alone.
+    it.each<[string, Partial<ParticleSystemParameters>, number[][]]>([
+        ['billboards', {}, [[5, -5]]],
+        ['trails', {renderMode: RenderMode.Trail, rendererEmitterSettings: {startLength: new ConstantValue(8)}}, [[5]]],
+        ['billboards simulated on the GPU', {simulationTarget: 'gpu'}, [[5], [-5]]],
+    ])('sorts the draws of %s in each of several views from its own camera', (_name, parameters, systems) => {
+        renderer.cullingEnabled = false;
+        play(-5, parameters);
+        play(5, parameters);
+        const glass = pane(0);
+        const viewsOf = (z: number) => {
+            scene.activeCameras = [camera, eye(z)];
+            return drawn(8);
+        };
+        const parted = [[5], 'glass', [-5]];
+        // Farther away on the same side, nearer, and across.
+        expect(viewsOf(-60)).toEqual([...parted, ...parted]);
+        expect(viewsOf(-7)).toEqual([...parted, ...parted]);
+        expect(viewsOf(60)).toEqual([...parted, [-5], 'glass', [5]]);
+        // In front of both systems, or behind them, as each camera sees it.
+        glass.position.z = -8;
+        expect(viewsOf(-60)).toEqual([...systems, 'glass', ...systems, 'glass']);
+        expect(viewsOf(60).slice(systems.length + 1)[0]).toBe('glass');
+    });
+
+    it('counts the sorting fudge in every view, and gives an own compare the distances of the view', () => {
+        renderer.cullingEnabled = false;
+        play(-5);
+        play(5, {sortingFudge: -7});
+        pane(0);
+        const views: number[][] = [];
+        scene.onAfterRenderCameraObservable.add(() => {
+            const list = scene.renderingManager.renderingGroups[0]['_transparentSubMeshes'];
+            views.push(
+                list.data
+                    .slice(0, list.length)
+                    .map(quarksSortDistance)
+                    .sort((a, b) => a - b)
+            );
+        });
+        scene.activeCameras = [camera, eye(-60)];
+        expect(drawn(3)).toEqual(['glass', [5], [-5], 'glass', [5], [-5]]);
+        expect(views.slice(-2)).toEqual([
+            [5, 8, 10],
+            [55, 58, 60],
+        ]);
+        // As the renderer measured them from the first camera, for both, once it is off.
+        renderer.sortWithSceneMeshes = false;
+        drawn();
+        expect(views.slice(-2)).toEqual([
+            [5, 8, 10],
+            [5, 8, 60],
+        ]);
+    });
+
     it('takes what either eye of a camera sees', () => {
         const left = eye(-10);
         const right = eye(-10);
@@ -495,21 +550,40 @@ describe('with sortWithSceneMeshes', () => {
         play(-5, {renderingGroupId: 2});
         pane(0);
         expect(drawn(3)).toEqual([[5], 'glass', [-5], [-5]]);
-        const own = {opaque, alphaTest, transparent: comparesOf(0).transparent};
-        expect(own.transparent).not.toBe(quarksTransparentSortCompare);
+        const own = {opaque, alphaTest, transparent: quarksTransparentSortCompare};
         expect(comparesOf(2)).toEqual(own);
         renderer.sortWithSceneMeshes = false;
         expect(drawn()).toEqual([[5, -5], 'glass', [-5]]);
-        expect(comparesOf(0).transparent).toBe(quarksTransparentSortCompare);
-        expect(comparesOf(2)).toEqual({...own, transparent: quarksTransparentSortCompare});
+        expect(comparesOf(2)).toEqual(own);
         expect(isWatched()).toBe(false);
         renderer.sortWithSceneMeshes = true;
         // What was drawn last is known at once.
         expect(drawn()).toEqual([[5], 'glass', [-5], [-5]]);
         renderer.dispose();
-        expect(comparesOf(2)).toEqual({...own, transparent: quarksTransparentSortCompare});
+        expect(comparesOf(2)).toEqual(own);
         expect(isWatched()).toBe(false);
     });
+
+    it.each(['before it is on', 'before there are systems', 'after them'])(
+        "holds where the application set the library's compare itself, %s",
+        (when) => {
+            const set = () => scene.setRenderingOrder(0, () => 0, null, quarksTransparentSortCompare);
+            if (when === 'before it is on') {
+                renderer.sortWithSceneMeshes = false;
+                set();
+                renderer.sortWithSceneMeshes = true;
+            } else if (when === 'before there are systems') {
+                set();
+            }
+            play(-5);
+            play(5);
+            if (when === 'after them') {
+                set();
+            }
+            pane(0);
+            expect(drawn(3)).toEqual([[5], 'glass', [-5]]);
+        }
+    );
 
     it("leaves an application's own compare, and parts the batches for it", () => {
         const warn = jest.spyOn(Logger, 'Warn').mockImplementation(() => {});

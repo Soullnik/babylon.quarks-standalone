@@ -363,8 +363,13 @@ export class BatchedRenderer extends TransformNode {
      * An `alphaIndex` or a `renderOrder` that was set means what it did and comes before distance: a
      * system with a higher one is drawn over the glass it stands behind. A mesh and a system are each
      * sorted as a whole, by the centre of their bounds, so a wide sheet of water may want
-     * `alphaIndex = -1`, drawn before every system. All of it is sorted from the scene's first active
-     * camera. A mesh that comes into view parts a batch from the next frame on.
+     * `alphaIndex = -1`, drawn before every system. A mesh that comes into view parts a batch from the
+     * next frame on.
+     *
+     * With several active cameras, each view sorts the meshes and the draws of the systems by the
+     * distance from its own camera. The batches are parted once for all of them, as the first active
+     * camera sees it: in the other views, a batch whose systems stand on either side of a mesh may be
+     * drawn whole, on one side of it.
      *
      * It holds for the whole scene, in the rendering groups where transparent systems are drawn, while
      * any renderer of the scene has it on: for the systems of the other renderers, and for the scene's

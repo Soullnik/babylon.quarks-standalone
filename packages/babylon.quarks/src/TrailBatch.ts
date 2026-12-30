@@ -25,7 +25,7 @@ import {
     trailTextureMode,
     trailTextureScale,
 } from './trailSettings';
-import {clearDrawOrder, setDrawOrder} from './transparentSort';
+import {clearDrawOrder} from './transparentSort';
 import {VFXBatch} from './VFXBatch';
 
 /** The texture modes as the vertex loop tells them apart, see `TrailSettings.textureMode`. */
@@ -1138,12 +1138,7 @@ export class TrailBatch extends VFXBatch {
                 const meshInfo = this.mesh.getBoundingInfo();
                 info.reConstruct(meshInfo.minimum, meshInfo.maximum);
             }
-            const key = this.runKeys[r];
-            if (Number.isNaN(key)) {
-                clearDrawOrder(subMesh);
-            } else {
-                setDrawOrder(subMesh, key, this.runSequences[r]);
-            }
+            this.orderDraw(subMesh, r);
             subMeshes.push(subMesh);
             joinFrozenDraws(this.mesh, subMesh);
         }

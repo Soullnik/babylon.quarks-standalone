@@ -671,8 +671,9 @@ export class ParticleSystem implements IParticleSystem {
      * from different batches. Default 0: by distance alone.
      *
      * It decides among systems of one {@link renderOrder}, and among transparent meshes of the scene
-     * only where their `alphaIndex` equals it: by default Babylon draws those after every system,
-     * see {@link renderOrder}. For a transparent compare of your own, see
+     * where their `alphaIndex` equals it. A mesh that was given none has 0 with
+     * {@link BatchedRenderer.sortWithSceneMeshes} on; without it Babylon draws such a mesh after
+     * every system, whatever the fudge. For a transparent compare of your own, see
      * {@link quarksTransparentSortCompare}.
      */
     get sortingFudge(): number {
@@ -1244,7 +1245,10 @@ export class ParticleSystem implements IParticleSystem {
      *
      * A transparent mesh of the scene, such as water or glass, has the highest `alphaIndex` there is
      * until it is given one, so it is drawn after the particles and over them, those in front of it
-     * too. Give it the systems' order (`water.alphaIndex = 0`) and the two sort by distance.
+     * too. With {@link BatchedRenderer.sortWithSceneMeshes} on it has 0 instead and is sorted by
+     * distance with the systems of order 0, and those of a higher order are drawn over it. Without
+     * the option, giving the mesh the systems' order (`water.alphaIndex = 0`) sorts it with them too,
+     * but systems that share a batch stay in one draw, on one side of it.
      */
     get renderOrder(): number {
         return this.rendererSettings.renderOrder;
