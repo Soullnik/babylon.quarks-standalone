@@ -6,6 +6,10 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- Developed and tested against `@babylonjs/core` 9.40 (was 9.32); the peer range stays `^9.24.0`.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added
