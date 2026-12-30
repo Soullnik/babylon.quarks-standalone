@@ -505,6 +505,7 @@ namespace BabylonQuarks.UnityExporter.Tests
                 var wispTrails = wisp.trails;
                 wispTrails.enabled = true;
                 wispTrails.lifetime = 1f;
+                wispTrails.textureScale = new Vector2(3f, 1f);
                 // Their own colour, not the particle's.
                 wispTrails.inheritParticleColor = false;
                 wispRenderer.sharedMaterial = legacy;
@@ -524,6 +525,7 @@ namespace BabylonQuarks.UnityExporter.Tests
             cometTrails.sizeAffectsLifetime = true;
             cometTrails.widthOverTrail = new ParticleSystem.MinMaxCurve(0.5f, AnimationCurve.Linear(0, 1, 1, 0));
             cometTrails.textureMode = ParticleSystemTrailTextureMode.Tile;
+            cometTrails.textureScale = new Vector2(2.5f, 1f);
             cometTrails.colorOverLifetime = new ParticleSystem.MinMaxGradient(Color.white, new Color(1f, 0.5f, 0f, 1f));
             cometTrails.colorOverTrail = Ramp(Color.white, new Color(1f, 0f, 0f), 1f, 0f);
             cometRenderer.sharedMaterial = Urp("CometAlpha", 1, 5, 10, Spark());
@@ -531,12 +533,13 @@ namespace BabylonQuarks.UnityExporter.Tests
             cometTail.SetColor("_BaseColor", new Color(1f, 0.8f, 0.6f, 1f));
             cometRenderer.trailMaterial = cometTail;
 
-            // What a system's trails cannot say: a texture that stays put, lighting, a softness of their own.
+            // What a system's trails cannot say: a texture that stays put or is scaled across, lighting, a softness of their own.
             var (_, ember, emberRenderer) = MakeSystem("Ember", go.transform);
             var emberTrails = ember.trails;
             emberTrails.enabled = true;
             emberTrails.textureMode = ParticleSystemTrailTextureMode.Static;
             emberTrails.generateLightingData = true;
+            emberTrails.textureScale = new Vector2(0f, 2f);
             emberRenderer.sharedMaterial = Urp("EmberAdd", 1, 5, 1, Spark());
             var emberSoft = Urp("EmberSoft", 1, 5, 1, Spark());
             emberSoft.SetFloat("_SoftParticlesEnabled", 1);

@@ -1062,7 +1062,8 @@
             "followLocalOrigin": false,
             "uvFromHead": true,
             "colorFromParticle": true,
-            "dieWithParticle": true
+            "dieWithParticle": true,
+            "textureScale": 3
           },
           "material": "quarks_material-19",
           "layers": 1,
@@ -1349,6 +1350,7 @@
           "vTileCount": 1,
           "blendTiles": false,
           "trails": {
+            "textureScale": 3,
             "inheritParticleColor": false,
             "material": "quarks_material-23",
             "premultipliedMap": true,
@@ -1473,6 +1475,7 @@
               ]
             },
             "textureMode": "tile",
+            "textureScale": 2.5,
             "colorOverLifetime": {
               "type": "RandomColor",
               "a": {

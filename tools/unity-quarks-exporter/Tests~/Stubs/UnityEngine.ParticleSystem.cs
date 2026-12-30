@@ -486,6 +486,7 @@ namespace UnityEngine
             public MinMaxGradient colorOverTrail { get; set; } = Color.white;
             public bool worldSpace { get; set; }
             public bool generateLightingData { get; set; }
+            public Vector2 textureScale { get; set; } = Vector2.one;
         }
 
         public MainModule main { get; } = new MainModule();

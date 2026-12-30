@@ -354,6 +354,7 @@ describe('Unity exporter output', () => {
         const wisp = system('Wisp');
         expect(wisp.renderMode).toBe(RenderMode.Trail);
         expect(wisp.startColor.toJSON()).toMatchObject({color: {a: 1}});
+        expect(wisp.rendererEmitterSettings).toMatchObject({textureScale: 3});
     });
 
     it('draws the trails of particles that show, behind them', () => {
@@ -382,6 +383,7 @@ describe('Unity exporter output', () => {
             sizeAffectsLifetime: true,
             inheritParticleColor: true,
             textureMode: 'tile',
+            textureScale: 2.5,
             blendMode: Constants.ALPHA_ADD,
             materialColor: {r: 1, g: 0.8, b: 0.6, a: 1},
         });

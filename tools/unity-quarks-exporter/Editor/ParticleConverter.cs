@@ -618,6 +618,15 @@ namespace BabylonQuarks.UnityExporter
                 Debug.LogWarning($"{who} Ribbon trails have no quarks counterpart and are skipped.");
                 return;
             }
+            Vector2 scale = TrailTextureScale(trails);
+            if (scale.x <= 0f)
+            {
+                Debug.LogWarning($"{who} trail Texture Scale X of {scale.x} is exported as 1; quarks takes one above 0.");
+            }
+            if (!Mathf.Approximately(scale.y, 1f))
+            {
+                Debug.LogWarning($"{who} trail Texture Scale Y is skipped: quarks scales the texture along the trail, not across it.");
+            }
             if (!trailOnly)
             {
                 if (trails.textureMode == ParticleSystemTrailTextureMode.Static)
@@ -676,6 +685,8 @@ namespace BabylonQuarks.UnityExporter
                     break;
             }
 
+            SetTextureScale(trails, module);
+
             ParticleMaterial material = ctx.AddMaterialForRenderer(renderer, true);
             if (material.ParticleColor)
             {
@@ -703,6 +714,22 @@ namespace BabylonQuarks.UnityExporter
             {
                 Debug.LogWarning($"[Quarks Exporter] '{ps.name}': the trail material's Soft Particles differ from the particles'; quarks takes the particles' for both.");
             }
+        }
+
+        /// <summary>The module's Texture Scale along the trail, when it is not the default.</summary>
+        private static void SetTextureScale(JObject settings, ParticleSystem.TrailModule trails)
+        {
+            float scale = TrailTextureScale(trails).x;
+            if (scale > 0f && !Mathf.Approximately(scale, 1f)) settings.Set("textureScale", scale);
+        }
+
+        /// <summary>
+        /// The module's Texture Scale, by its name: the oldest Unity the exporter supports has none.
+        /// </summary>
+        private static Vector2 TrailTextureScale(ParticleSystem.TrailModule trails)
+        {
+            var property = typeof(ParticleSystem.TrailModule).GetProperty("textureScale");
+            return property != null ? (Vector2)property.GetValue(trails) : Vector2.one;
         }
 
         private static bool IsOne(ParticleSystem.MinMaxCurve curve) =>
@@ -776,6 +803,7 @@ namespace BabylonQuarks.UnityExporter
             {
                 settings.Set("recordWorldSpace", true);
             }
+            SetTextureScale(settings, trails);
             return settings;
         }
 

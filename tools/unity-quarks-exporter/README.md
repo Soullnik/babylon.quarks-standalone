@@ -124,7 +124,7 @@ Each of these logs a warning naming the system.
 - **Sub Emitters** of type Collision, Trigger and Manual are skipped; Birth and Death are exported.
 - **Trails** in Ribbon mode are skipped. Those in Particles mode are exported, in the particles' sort
   order and with their Soft Particles; Generate Lighting Data is left out, Texture Mode Static is
-  exported as Stretch, and the module's Texture Scale is not read.
+  exported as Stretch, and of the module's Texture Scale only X is, which is along the trail.
 
 ## Notes
 
