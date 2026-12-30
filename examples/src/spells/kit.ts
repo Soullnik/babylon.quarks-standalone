@@ -38,8 +38,6 @@ export const SPELL_SHEETS = {
     explosion: {cols: 6, rows: 6},
     /** A billow rolling open, lit from above, greyscale; frames in order. */
     smoke: {cols: 5, rows: 5},
-    /** Four splashes thrown up from the bottom edge, in colour. */
-    splash: {cols: 2, rows: 2},
     /** Eight bolts along U, one per row. */
     bolts: {cols: 1, rows: 8},
 } as const;

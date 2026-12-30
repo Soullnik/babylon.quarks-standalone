@@ -464,60 +464,6 @@ def blood():
     save("blood", rgb, alpha)
 
 
-def splash():
-    """Four splashes thrown up from the bottom edge: jets that thin out, neck and break into drops."""
-    size, big = 256, 512
-    frames = []
-    for take in range(4):
-        rng = np.random.default_rng(140 + take)
-        field = np.zeros((big, big))
-
-        def blob(x, y, r):
-            k = int(r * big * 1.6) + 2
-            px, py = int((x * 0.5 + 0.5) * big), int((1 - y) * big)
-            x0, x1, y0, y1 = max(px - k, 0), min(px + k, big), max(py - k, 0), min(py + k, big)
-            if x0 >= x1 or y0 >= y1:
-                return
-            gy, gx = np.mgrid[y0:y1, x0:x1]
-            d = np.hypot(gx - px, gy - py) / (r * big)
-            field[y0:y1, x0:x1] += np.clip(1 - (d / 1.6) ** 2, 0, 1) ** 2
-
-        for _ in range(26):
-            lean = rng.normal(0, 0.42)
-            high = rng.uniform(0.35, 0.92) * (1 - 0.35 * min(abs(lean), 1))
-            root, width = rng.normal(0, 0.09), rng.uniform(0.009, 0.021)
-            breaks, beads = rng.uniform(0.4, 0.75), rng.uniform(14, 30)
-            for t in np.linspace(0, 1, 150):
-                x = root + lean * t * 0.95
-                y = 0.05 + high * (1.75 * t - 0.8 * t * t)
-                neck = 1 + smooth(breaks - 0.25, 1, t) * 0.95 * np.sin(t * beads + take)
-                if t > breaks and neck < 0.75:
-                    continue
-                blob(x, y, width * (1.5 - 1.0 * t) * max(neck, 0.3) * 0.62)
-        for _ in range(60):
-            a, far = rng.normal(0, 0.62), rng.uniform(0.3, 0.92)
-            blob(np.sin(a) * far, 0.05 + np.cos(a) * far * 0.95, rng.uniform(0.002, 0.009) * (1.3 - far * 0.6))
-        for _ in range(30):
-            blob(rng.normal(0, 0.16), rng.uniform(0.02, 0.12), rng.uniform(0.012, 0.03))
-        body = np.clip(field, 0, 2.2)
-        alpha = smooth(0.28, 0.5, body)
-        nx, ny, nz = slope(ni.gaussian_filter(np.sqrt(np.clip(body, 0, 1.6)), 1.4), 7)
-        diffuse = np.clip(-0.45 * nx - 0.62 * ny + 0.64 * nz, 0, 1)
-        gloss = np.clip(-0.26 * nx - 0.4 * ny + 0.88 * nz, 0, 1) ** 30
-        rgb = (0.12 + 0.5 * diffuse)[..., None] * np.array([0.78, 0.03, 0.03])
-        rgb += (gloss * 0.4)[..., None] * np.array([1, 0.5, 0.45])
-        window = frame_window(big, 0.86)
-        window[big // 2 :] = window[big // 2, None]
-        alpha = alpha * window * smooth(0, 0.05, np.linspace(1, 0, big))[:, None]
-        img = np.concatenate([np.clip(rgb, 0, 1), alpha[..., None]], -1)
-        frames.append(img.reshape(size, 2, size, 2, 4).mean((1, 3)))
-    s = sheet(frames, 2)
-    save("splash", s[..., :3], s[..., 3])
-
-
-# --- lightning -------------------------------------------------------------------------------
-
-
 def jag(rng, levels, rough):
     p = np.zeros(2)
     amp = 1.0
@@ -566,7 +512,7 @@ def bolts():
     save("bolts", np.ones_like(v), v)
 
 
-ALL = [explosion, fire, hearth, embers, smoke, spread, lava, scorch, rock, frost, ice, blood, splash, bolts]
+ALL = [explosion, fire, hearth, embers, smoke, spread, lava, scorch, rock, frost, ice, blood, bolts]
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)

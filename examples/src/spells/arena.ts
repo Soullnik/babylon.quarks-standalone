@@ -6,9 +6,10 @@ import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import {LoadAssetContainerAsync} from '@babylonjs/core/Loading/sceneLoader';
 import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
-import type {PBRMaterial} from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import {PBRMaterial} from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
+import type {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import '@babylonjs/core/Meshes/instancedMesh';
@@ -361,9 +362,22 @@ export class Arena {
         ]) {
             stand(trunk, x, 0.15, z, scale, new BVector3(1.5, turn, 0));
         }
+        // The scan's own maps are cut to its shape; the dried earth goes round any trunk.
+        const wood = new PBRMaterial('wood', this.scene);
+        wood.albedoTexture = spellTexture(this.scene, 'ground', true);
+        wood.bumpTexture = spellTexture(this.scene, 'ground_n', true);
+        for (const map of [wood.albedoTexture, wood.bumpTexture] as Texture[]) {
+            map.uScale = 0.5;
+            map.vScale = 0.35;
+        }
+        wood.albedoColor = new Color3(0.95, 0.82, 0.74);
+        wood.metallic = 0;
+        wood.roughness = 0.92;
+        wood.maxSimultaneousLights = 4;
+        wood.usePhysicalLightFalloff = false;
         const trees = [3.4, 4.2, 3.8, 3].map((height, i) => {
             const tree = deadTree(this.scene, `tree${i}`, seeded(41 + i * 7), height);
-            tree.material = bark;
+            tree.material = wood;
             tree.isVisible = false;
             return tree;
         });

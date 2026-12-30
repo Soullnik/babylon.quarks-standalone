@@ -8,6 +8,7 @@ import {
     Gradient,
     IntervalValue,
     RenderMode,
+    SizeOverLife,
     SphereEmitter,
     Vector3Function,
     WidthOverLength,
@@ -15,15 +16,17 @@ import {
 import {curve} from '../shared/curves';
 import {kenneySheet} from '../shared/textures';
 import type {Arena} from './arena';
-import {IN_OUT, type SpellKit, spellSheet, type Timeline} from './kit';
+import {HOLD, IN_OUT, type LayerOptions, type SpellKit, spellSheet, type Timeline} from './kit';
+import {crown, drop, gout, wetReflection} from './liquid';
 
 const DRAW = 0.62;
 
 /**
  * A blood surge: threads of blood torn out of everyone round the caster (one shared effect, three
  * plays a victim, each flown in on its own arc and drawing its trail) pool in and burst out again:
- * a wall of splashes runs outward over a pool that floods open behind a bright wet edge, an erosion
- * by a ragged radial mask, with roots of clotted blood standing in it.
+ * crowns of liquid run outward one behind another, throwing gouts and drops, over a pool that floods
+ * open behind a bright wet edge, an erosion by a ragged radial mask, with roots of clotted blood in
+ * it. All that flies is lit mesh particles with a reflection (`reflectionAtlas`); only the pool is flat.
  */
 export function createBloodSurge(kit: SpellKit, arena: Arena) {
     const wet = [
@@ -31,6 +34,28 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
         [0.75, 1],
         [1, 0],
     ] as const;
+    // Liquid is geometry: smooth meshes, lit, that mirror a few soft lights as they turn.
+    const mirror = {reflectionAtlas: wetReflection(kit.scene), reflectionLevel: 0.7};
+    const liquid: Omit<LayerOptions, 'life'> = {
+        texture: null,
+        material: mirror,
+        color: ['#b0060b', '#780307'],
+        alpha: HOLD,
+        renderMode: RenderMode.Mesh,
+        lighting: 'fixed',
+        rim: {color: [0.6, 0.02, 0.02], power: 2.4, strength: 0.6},
+        blendMode: Constants.ALPHA_DISABLE,
+        transparent: false,
+        alignToDirection: true,
+        grow: [
+            [0, 0.35],
+            [0.15, 1],
+            [0.7, 0.85],
+            [1, 0],
+        ],
+    };
+    const drops = drop();
+    const gouts = [gout(3), gout(11, 1.7), gout(23, 1.3)];
 
     const thread = kit.effect('Blood thread', (layer) => {
         const ribbon = layer('Thread', {
@@ -72,20 +97,16 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
             )
         );
         layer('Drops', {
-            texture: kit.base('disc'),
+            ...liquid,
+            ...drops,
             life: [0.25, 0.6],
-            size: [0.04, 0.11],
-            rate: 55,
+            size: [0.12, 0.3],
+            rate: 48,
             duration: DRAW,
             worldSpace: true,
             shape: new SphereEmitter({radius: 0.12}),
             speed: [0.2, 1.4],
-            color: ['#8d0508', '#4a0204'],
             gravity: 6,
-            blendMode: Constants.ALPHA_COMBINE,
-            renderMode: RenderMode.StretchedBillBoard,
-            rendererEmitterSettings: {speedFactor: 0.05, lengthFactor: 1.2},
-            renderOrder: 3,
         });
         layer('Head', {
             texture: kit.base('glow'),
@@ -102,39 +123,27 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
     });
 
     const wound = kit.effect('Wound', (layer) => {
-        layer('Splash', {
-            texture: kit.texture('splash'),
-            ...spellSheet('splash'),
-            life: [0.3, 0.45],
-            size: [1.1, 1.8],
-            count: 3,
-            startTileIndex: new IntervalValue(0, 4),
-            blendMode: Constants.ALPHA_COMBINE,
-            shape: new SphereEmitter({radius: 0.15}),
-            speed: [0.5, 1.5],
-            grow: [
-                [0, 0.3],
-                [0.3, 1],
-                [1, 1.15],
-            ],
-            alpha: wet,
-            gravity: 3,
-            cameraOffset: 0.4,
-            renderOrder: 3,
-        });
+        gouts.forEach((shape, i) =>
+            layer(`Gouts ${i + 1}`, {
+                ...liquid,
+                ...shape,
+                life: [0.35, 0.6],
+                size: [0.5, 1.15],
+                count: 3,
+                shape: new SphereEmitter({radius: 0.12}),
+                speed: [2, 4.6],
+                gravity: 11,
+            })
+        );
         layer('Spray', {
-            texture: kit.base('disc'),
+            ...liquid,
+            ...drops,
             life: [0.35, 0.8],
-            size: [0.04, 0.12],
-            count: 18,
+            size: [0.14, 0.38],
+            count: 22,
             shape: new SphereEmitter({radius: 0.1}),
-            speed: [2, 6],
+            speed: [2, 6.5],
             gravity: 13,
-            color: ['#a00609', '#540204'],
-            blendMode: Constants.ALPHA_COMBINE,
-            renderMode: RenderMode.StretchedBillBoard,
-            rendererEmitterSettings: {speedFactor: 0.05, lengthFactor: 1.3},
-            renderOrder: 3,
         });
     });
 
@@ -185,10 +194,10 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
             life: 2.9,
             size: 10.5,
             y: 0.03,
-            gain: 0.6,
+            gain: 0.36,
             blendMode: Constants.ALPHA_COMBINE,
             renderMode: RenderMode.HorizontalBillBoard,
-            erosion: {mask: kit.texture('spread'), softness: 0.05, edgeWidth: 0.1, edgeColor: [0.75, 0.02, 0.018]},
+            erosion: {mask: kit.texture('spread'), softness: 0.05, edgeWidth: 0.1, edgeColor: [0.42, 0.012, 0.012]},
             alpha: [
                 [0, 0.12],
                 [0.06, 0.72],
@@ -243,39 +252,72 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
             ],
             renderOrder: 6,
         });
-        for (const [name, delay, count, radius, speed, size] of [
-            ['Crown', 0, 13, 0.6, [6.5, 8], [2.3, 3.3]],
-            ['Second crown', 0.09, 16, 1.3, [6.5, 8.5], [1.7, 2.7]],
+        // The wave: rings of liquid thrown up one behind another, each running out as it falls back.
+        for (const [name, delay, life, shape, reach, height] of [
+            ['Crown', 0, 0.68, crown(27, 5), 4.1, 2.3],
+            ['Second crown', 0.1, 0.62, crown(21, 9), 2.9, 1.9],
+            ['Third crown', 0.2, 0.52, crown(14, 14), 1.7, 1.4],
         ] as const) {
-            layer(name, {
-                texture: kit.texture('splash'),
-                ...spellSheet('splash'),
+            const wave = layer(name, {
+                ...liquid,
+                ...shape,
                 delay,
-                life: [0.45, 0.65],
-                size,
-                count,
-                y: 0.02,
-                up: true,
-                shape: new ConeEmitter({radius, angle: 1.5, thickness: 0.1}),
-                speed,
-                ease: 0.15,
-                pivot: {x: 0, y: 0.45, z: 0},
-                startTileIndex: new IntervalValue(0, 4),
-                flip: {x: 0.5, y: 0},
-                gain: 2,
+                life,
+                y: 0.01,
+                color: '#9c050a',
+                alignToDirection: false,
+                grow: undefined,
+                // Torn open as it falls: holes that widen till only drops are left.
                 blendMode: Constants.ALPHA_COMBINE,
-                renderMode: RenderMode.VerticalBillBoard,
-                grow: [
-                    [0, 0.25],
-                    [0.3, 1],
-                    [0.65, 0.95],
-                    [1, 0.35],
+                transparent: true,
+                depthWrite: true,
+                erosion: {
+                    mask: kit.texture('rock', true),
+                    softness: 0.03,
+                    edgeWidth: 0.05,
+                    edgeColor: [0.5, 0.01, 0.01],
+                },
+                alpha: [
+                    [0, 1],
+                    [0.38, 1],
+                    [1, 0],
                 ],
-                alpha: wet,
-                sortMode: 'distance',
                 renderOrder: 3,
             });
+            const wide = curve([
+                [0, reach * 0.16],
+                [0.35, reach * 0.62],
+                [1, reach],
+            ]);
+            wave.addBehavior(
+                new SizeOverLife(
+                    new Vector3Function(
+                        wide,
+                        curve([
+                            [0, height * 0.25],
+                            [0.22, height],
+                            [0.5, height * 0.95],
+                            [1, height * 0.4],
+                        ]),
+                        wide
+                    )
+                )
+            );
         }
+        gouts.forEach((shape, i) =>
+            layer(`Gouts ${i + 1}`, {
+                ...liquid,
+                ...shape,
+                life: [0.6, 1],
+                size: [0.7, 1.7],
+                count: 11,
+                y: 0.5,
+                up: true,
+                shape: new ConeEmitter({radius: 0.9, angle: 1.05}),
+                speed: [5, 11],
+                gravity: 16,
+            })
+        );
         layer('Rising light', {
             texture: kit.kenney('shafts'),
             ...kenneySheet('shafts'),
@@ -300,20 +342,16 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
             renderOrder: 4,
         });
         layer('Drops', {
-            texture: kit.base('disc'),
+            ...liquid,
+            ...drops,
             life: [0.6, 1.2],
-            size: [0.05, 0.17],
-            count: 90,
+            size: [0.14, 0.4],
+            count: 110,
             y: 0.4,
             up: true,
             shape: new ConeEmitter({radius: 0.7, angle: 1.15}),
             speed: [4, 13],
             gravity: 15,
-            color: ['#b3070b', '#4c0204'],
-            blendMode: Constants.ALPHA_COMBINE,
-            renderMode: RenderMode.StretchedBillBoard,
-            rendererEmitterSettings: {speedFactor: 0.045, lengthFactor: 1.2},
-            renderOrder: 4,
         });
         layer('Red mist', {
             texture: kit.texture('smoke'),
