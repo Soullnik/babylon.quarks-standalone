@@ -22,7 +22,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Render modes** — billboard, vertical/horizontal billboard, stretched billboard, mesh particles, **trails** and **beams** (not available in Babylon's built-in particle systems).
 - **Sub-emitters** and a rich set of composable behaviors (color/size/speed over life, noise turbulence, forces, attractors, collision, and more from `quarks.core`).
 - **Texture effects** — per-texture UV layout (UV channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, texture tile animation with blending, soft particles, custom blend functions, rim lighting on mesh particles, smoothed trails with curve tension.
-- **Trails** — texture modes (stretch, tile, per segment) with a texture scale, a minimum vertex distance and a lifetime (Unity's TrailRenderer settings), swept weapon trails along an emitter axis, world-space recording behind a moving emitter, and `clearTrails()` for teleports.
+- **Trails** — behind the particles of any other render mode (`trails`, Unity's Trails module), or as a render mode of their own: texture modes (stretch, tile, per segment) with a texture scale, a minimum vertex distance and a lifetime (Unity's TrailRenderer settings), swept weapon trails along an emitter axis, world-space recording behind a moving emitter, and `clearTrails()` for teleports.
 - **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, a camera offset, an `EffectPool` that plays one-shot effects without allocating, and a `SharedEffect` that plays one effect in many places with the systems of one.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
@@ -184,6 +184,30 @@ ball.position.copyFrom(there);
 trail.play();
 trail.clearTrails();
 ```
+
+### Particles with trails
+
+`trails` has a system draw a ribbon behind each of its particles, next to the billboards, meshes or beams
+it draws, as Unity's Trails module does in Particles mode:
+
+```ts
+const sparks = new ParticleSystem({
+    // ...
+    trails: {
+        lifetime: new ConstantValue(0.25), // how long each point lasts, as a share of the particle's life
+        widthOverTrail: new PiecewiseBezier([[new Bezier(0.5, 0.35, 0.15, 0), 0]]), // times the particle's size
+        dieWithParticles: false, // runs out behind the last place, rather than vanishing
+        texture: ribbonTexture, // the trails have a material of their own
+    },
+});
+sparks.trails = {...sparks.trails, ratio: 0.5}; // change one by assigning a copy
+sparks.trails = undefined; // none, at no cost
+```
+
+Trails cost a point for each `minVertexDistance` a particle covers (0.2 units unless set, 0: one each step)
+within its trail's life, and a draw call for each batch of them. They are drawn right after their
+system's particles, are not in the Trail render mode, which is trails alone, and keep a system
+simulated on the CPU.
 
 ### Many systems, few draw calls
 
@@ -391,6 +415,7 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | every system on a WebGL engine                                       | WebGL has no compute shaders                                     |
 | the Trail render mode                                                | a trail's history is kept on the CPU                             |
+| `trails` behind the particles                                        | they are kept with a trail's history, on the CPU                 |
 | a `sortMode`                                                         | sorting reads every particle's position                          |
 | a `particleDied` listener                                            | it is handed the particle                                        |
 | behaviors, shapes and generators of your own (not the emission's)    | they are JavaScript                                              |

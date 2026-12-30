@@ -6,6 +6,30 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Trails behind the particles: `ParticleSystem.trails`**, Unity's Trails module in Particles mode.
+  Each particle, or the share of them that `ratio` gives, draws its way as a ribbon, next to what the
+  render mode draws of it: any but Trail, which is trails alone.
+  - `lifetime` is how long each point lasts, as a share of the particle's life, so a trail that
+    outlives its particle (`dieWithParticles: false`) runs out at the pace it was laid, and the system
+    finishes after the last of them. `minVertexDistance`, `worldSpace`, `sizeAffectsWidth`,
+    `sizeAffectsLifetime`, `inheritParticleColor`, `colorOverLifetime`, `widthOverTrail`,
+    `colorOverTrail` and `textureMode` are Unity's, with its defaults; `textureScale`, `tessellation`
+    and `curveTension` are those of the Trail render mode.
+  - The trails have a texture, blending and surface layers of their own. Order, layers, tint and soft
+    particles are the system's. They batch with the trails of other systems.
+  - A system with trails is simulated on the CPU, and `simulationFallbackReasons` says so.
+  - Unset, as it is, costs nothing.
+
+### Changed
+
+- Files are written as **format 6** (`metadata.quarksFormat`), which adds a system's `trails`. An older
+  file means what it did. babylon.quarks 1.2 to 1.5 read the new files after a warning that the format
+  is newer, and draw the particles without their trails.
+- The size budget of the bundles is 184 kB gzipped, from 180: the trails take about 4 kB, and about
+  2.5 kB of the old budget were left.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

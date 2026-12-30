@@ -44,13 +44,19 @@ function transact<T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => I
     });
 }
 
-/** The textures `system` draws with: its map and those of its surface layers (a ramp, a mask, a noise). */
+/**
+ * The textures `system` draws with: its map and those of its surface layers (a ramp, a mask, a noise),
+ * and the same of its trails.
+ */
 function texturesOf(system: ParticleSystem): Texture[] {
-    const textures: unknown[] = [system.texture];
-    for (const layer of SURFACE_LAYERS) {
-        const value = system[layer.name as SurfaceLayerName] as Record<string, unknown> | undefined;
-        for (const [name, field] of Object.entries(layer.fields)) {
-            if (field.kind === 'texture') textures.push(value?.[name]);
+    const textures: unknown[] = [];
+    for (const drawn of [system, system.trails]) {
+        textures.push(drawn?.texture);
+        for (const layer of SURFACE_LAYERS) {
+            const value = drawn?.[layer.name as SurfaceLayerName] as Record<string, unknown> | undefined;
+            for (const [name, field] of Object.entries(layer.fields)) {
+                if (field.kind === 'texture') textures.push(value?.[name]);
+            }
         }
     }
     return textures.filter((texture) => texture instanceof Texture);

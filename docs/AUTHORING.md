@@ -116,7 +116,8 @@ falls to near 0 at the end.
 
 - **Render mode**: *Billboard* faces the camera. *Stretched* stretches along the velocity, for
   sparks and rain. *Mesh* draws a 3D mesh per particle. *Trail* draws a ribbon behind each
-  particle, and *Beam* a quad from each particle to an end point your code sets.
+  particle, and *Beam* a quad from each particle to an end point your code sets. The **Trails**
+  module adds ribbons behind the particles of every mode but *Trail*.
 - **Blend mode**: *Additive* brightens what is behind and suits fire, magic and light. *Alpha* blend
   suits smoke and dust, which darken and hide what is behind them.
 - **Texture**: pick a preset, a URL or a file; the thumbnail shows it. A sprite sheet is animated

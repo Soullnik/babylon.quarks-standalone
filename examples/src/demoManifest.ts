@@ -287,8 +287,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Trails',
         description:
-            'Sparks thrown up in bursts, each with a trail white-hot at its head and cooling down its length (ColorOverLength, WidthOverLength), falling and bouncing on the floor through a collision plane.',
-        tags: ['Trail', 'ColorOverLength', 'WidthOverLength', 'ApplyCollision'],
+            'Sparks thrown up in bursts, each a trail white-hot at its head and cooling down its length (ColorOverLength, WidthOverLength), falling and bouncing on the floor through a collision plane; and billboards and meshes drawn with a trail behind each (trails).',
+        tags: ['Trail', 'trails', 'ColorOverLength', 'WidthOverLength', 'ApplyCollision'],
         captureAt: 0.6,
     },
     {

@@ -73,11 +73,11 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
 ## Later
 
 - **GPU simulation, what is left**: the systems that still fall back to the CPU. A sort on the GPU
-  for `sortMode`, the trail render mode (its history and its ribbon in buffers the kernels write),
-  and sub emitters whose parent runs on the GPU, which start on the CPU from the parent's
-  particles.
-- **Per-particle ribbon trails** on billboard systems (Unity's Trails module): a different
-  render architecture from the trail render mode.
+  for `sortMode`, the trail render mode and `trails` (the history and the ribbon in buffers the
+  kernels write), and sub emitters whose parent runs on the GPU, which start on the CPU from the
+  parent's particles.
+- **Ribbon mode of Unity's Trails module**: one ribbon through the particles in the order they were
+  born. The Particles mode is `ParticleSystem.trails`.
 - **Beams as ribbons** (Niagara's beam emitter): a beam is one quad from each particle to one
   end point per system. Tangents at both ends, subdivisions along the beam, noise and a per-particle
   end would make it a ribbon; the trail batch is the natural host.
