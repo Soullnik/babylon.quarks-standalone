@@ -1,4 +1,5 @@
 import {Vector3} from '../math';
+import {readPart} from '../util/JSONUtil';
 import type {Vector3FunctionJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from './ValueGenerator';
@@ -50,9 +51,9 @@ export class Vector3Function implements Vector3Generator {
     /** Reads {@link Vector3Function.toJSON} output. */
     static fromJSON(json: Vector3FunctionJSON): Vector3Generator {
         return new Vector3Function(
-            ValueGeneratorFromJSON(json.x) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.y) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.z) as FunctionValueGenerator
+            readPart(json, 'x', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'y', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'z', ValueGeneratorFromJSON) as FunctionValueGenerator
         );
     }
 

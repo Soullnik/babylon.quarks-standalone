@@ -1,3 +1,5 @@
+import {readNumber} from '../util/JSONUtil';
+
 /** The JSON form of a {@link Bezier}. */
 export interface BezierJSON {
     /** The value at t = 0. */
@@ -136,6 +138,11 @@ export class Bezier {
 
     /** Reads {@link Bezier.toJSON} output. */
     static fromJSON(json: BezierJSON): Bezier {
-        return new Bezier(json.p0, json.p1, json.p2, json.p3);
+        return new Bezier(
+            readNumber(json, 'p0'),
+            readNumber(json, 'p1'),
+            readNumber(json, 'p2'),
+            readNumber(json, 'p3')
+        );
     }
 }

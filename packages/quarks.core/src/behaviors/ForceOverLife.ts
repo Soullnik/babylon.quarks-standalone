@@ -3,6 +3,7 @@ import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import {IParticleSystem} from '../IParticleSystem';
 import {Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 import {stepEndLife} from './stepAge';
@@ -176,9 +177,9 @@ export class ForceOverLife implements Behavior {
     /** Reads {@link ForceOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ForceOverLifeJSON): Behavior {
         return new ForceOverLife(
-            ValueGeneratorFromJSON(json.x) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.y) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.z) as FunctionValueGenerator,
+            readPart(json, 'x', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'y', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'z', ValueGeneratorFromJSON) as FunctionValueGenerator,
             readBehaviorSpace(json.space, 'world'),
             json.randomized === true,
             json.scaleWithEmitter !== false

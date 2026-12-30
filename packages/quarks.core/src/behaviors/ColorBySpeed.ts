@@ -1,8 +1,10 @@
 import {ColorGeneratorFromJSON, FunctionColorGenerator, IntervalValue} from '../functions';
 import type {ColorGeneratorJSON, IntervalValueJSON} from '../functions/FunctionJSON';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {tintByStartColor} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a colour by speed: a {@link ColorBySpeed}. */
@@ -70,8 +72,8 @@ export class ColorBySpeed implements Behavior {
     /** Reads {@link ColorBySpeed.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ColorBySpeedJSON): Behavior {
         return new ColorBySpeed(
-            ColorGeneratorFromJSON(json.color) as FunctionColorGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'color', ColorGeneratorFromJSON) as FunctionColorGenerator,
+            readSpeedRange(json)
         );
     }
 

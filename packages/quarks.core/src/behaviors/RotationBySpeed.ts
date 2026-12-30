@@ -3,7 +3,9 @@ import type {IntervalValueJSON, ValueGeneratorJSON} from '../functions/FunctionJ
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Quaternion} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a rotation by speed: a {@link RotationBySpeed}. */
@@ -61,8 +63,8 @@ export class RotationBySpeed implements Behavior {
      */
     static fromJSON(json: RotationBySpeedJSON): Behavior {
         return new RotationBySpeed(
-            ValueGeneratorFromJSON(json.angularVelocity) as FunctionValueGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'angularVelocity', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readSpeedRange(json)
         );
     }
 

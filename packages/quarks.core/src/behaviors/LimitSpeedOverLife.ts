@@ -3,6 +3,7 @@ import type {ValueGeneratorJSON, Vector3FunctionJSON} from '../functions/Functio
 import {IParticleSystem} from '../IParticleSystem';
 import {Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 import {stepEndLife} from './stepAge';
@@ -179,9 +180,11 @@ export class LimitSpeedOverLife implements Behavior {
     static fromJSON(json: LimitSpeedOverLifeJSON): Behavior {
         return new LimitSpeedOverLife(
             // A per-axis limit, or one for the speed; anything else warns and reads as 0.
-            json.speed?.type === 'Vector3Function'
-                ? (Vector3Function.fromJSON(json.speed as Vector3FunctionJSON) as Vector3Function)
-                : ValueGeneratorFromJSON(json.speed as ValueGeneratorJSON),
+            readPart(json, 'speed', (speed) =>
+                speed?.type === 'Vector3Function'
+                    ? (Vector3Function.fromJSON(speed as Vector3FunctionJSON) as Vector3Function)
+                    : ValueGeneratorFromJSON(speed as ValueGeneratorJSON)
+            ),
             typeof json.dampen === 'number' ? json.dampen : 1,
             readBehaviorSpace(json.space, 'local')
         );

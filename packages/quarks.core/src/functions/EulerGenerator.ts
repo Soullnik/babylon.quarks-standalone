@@ -1,4 +1,5 @@
 import {Euler, EulerOrder, Quaternion} from '../math';
+import {readPart} from '../util/JSONUtil';
 import type {EulerJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
 import {RotationGenerator} from './RotationGenerator';
@@ -61,9 +62,9 @@ export class EulerGenerator implements RotationGenerator {
     /** Reads {@link EulerGenerator.toJSON} output. */
     static fromJSON(json: EulerJSON): EulerGenerator {
         return new EulerGenerator(
-            ValueGeneratorFromJSON(json.angleX) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.angleY) as FunctionValueGenerator,
-            ValueGeneratorFromJSON(json.angleZ) as FunctionValueGenerator,
+            readPart(json, 'angleX', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'angleY', ValueGeneratorFromJSON) as FunctionValueGenerator,
+            readPart(json, 'angleZ', ValueGeneratorFromJSON) as FunctionValueGenerator,
             json.eulerOrder
         );
     }

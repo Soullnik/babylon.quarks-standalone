@@ -3,6 +3,7 @@ import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import {IParticleSystem} from '../IParticleSystem';
 import {Quaternion, Vector3} from '../math';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -125,7 +126,7 @@ export class InheritVelocity implements Behavior {
     static fromJSON(json: InheritVelocityJSON): Behavior {
         return new InheritVelocity(
             json.multiplier
-                ? (ValueGeneratorFromJSON(json.multiplier) as FunctionValueGenerator)
+                ? (readPart(json, 'multiplier', ValueGeneratorFromJSON) as FunctionValueGenerator)
                 : new ConstantValue(1),
             json.mode === 'current' ? 'current' : 'initial'
         );

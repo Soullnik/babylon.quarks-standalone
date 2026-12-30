@@ -1,6 +1,7 @@
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import {FunctionValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -46,7 +47,7 @@ export class SpeedOverLife implements Behavior {
 
     /** Reads {@link SpeedOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: SpeedOverLifeJSON): Behavior {
-        return new SpeedOverLife(ValueGeneratorFromJSON(json.speed) as FunctionValueGenerator);
+        return new SpeedOverLife(readPart(json, 'speed', ValueGeneratorFromJSON) as FunctionValueGenerator);
     }
 
     frameUpdate(delta: number): void {

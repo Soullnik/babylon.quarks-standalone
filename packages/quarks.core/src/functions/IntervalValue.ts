@@ -1,4 +1,5 @@
 import {MathUtils} from '../math';
+import {readNumber} from '../util/JSONUtil';
 import {random} from '../util/random';
 import type {IntervalValueJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
@@ -77,7 +78,7 @@ export class IntervalValue implements ValueGenerator {
 
     /** Reads {@link IntervalValue.toJSON} output. */
     static fromJSON(json: IntervalValueJSON): IntervalValue {
-        return new IntervalValue(json.a, json.b);
+        return new IntervalValue(readNumber(json, 'a'), readNumber(json, 'b'));
     }
 
     /** A copy with the same range. */

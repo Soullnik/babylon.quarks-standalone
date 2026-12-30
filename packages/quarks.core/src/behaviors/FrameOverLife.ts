@@ -11,6 +11,7 @@ import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {GeneratorMemory} from '../functions/GeneratorMemory';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndAge, stepEndLife} from './stepAge';
 
@@ -836,7 +837,7 @@ export class FrameOverLife implements Behavior {
      * Unity exporter wrote Cycles up to 1.5.0, is read as one round, played that many times the `cycles`.
      */
     static fromJSON(json: FrameOverLifeJSON): Behavior {
-        let frame = ValueGeneratorFromJSON(json.frame) as FunctionValueGenerator | ValueGenerator;
+        let frame = readPart(json, 'frame', ValueGeneratorFromJSON) as FunctionValueGenerator | ValueGenerator;
         const fps = typeof json.fps === 'number' ? json.fps : 0;
         let cycles = typeof json.cycles === 'number' ? json.cycles : 1;
         const rounds = fps > 0 ? 1 : roundsOf(frame);
@@ -852,7 +853,9 @@ export class FrameOverLife implements Behavior {
             loop: typeof json.loop === 'boolean' ? json.loop : undefined,
             random: json.random === true,
             startFrame:
-                json.startFrame !== undefined ? (ValueGeneratorFromJSON(json.startFrame) as ValueGenerator) : undefined,
+                json.startFrame !== undefined
+                    ? (readPart(json, 'startFrame', ValueGeneratorFromJSON) as ValueGenerator)
+                    : undefined,
             rowLength: typeof json.rowLength === 'number' ? json.rowLength : undefined,
             rowCount: typeof json.rowCount === 'number' ? json.rowCount : undefined,
             row: typeof json.row === 'number' ? json.row : undefined,
