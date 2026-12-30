@@ -22,7 +22,9 @@
  */
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector3 as BabylonVector3} from '@babylonjs/core/Maths/math.vector';
+import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Logger} from '@babylonjs/core/Misc/logger';
 import {Scene} from '@babylonjs/core/scene';
 import {PerformanceObserver} from 'node:perf_hooks';
@@ -72,7 +74,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {RenderMode, type SortMode} from '../packages/babylon.quarks/src/batchSettings';
-import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
+import {ParticleSystem, type ParticleSystemParameters} from '../packages/babylon.quarks/src/ParticleSystem';
 
 /** Bytes a frame may allocate per particle more, between a small and a large system. */
 const PER_PARTICLE = 0.25;
@@ -120,6 +122,8 @@ interface Case {
     bound?: boolean;
     /** Crossfades the cells of the sheet. */
     blended?: boolean;
+    /** Sorts the system and another of its batch among this many panes of glass between them. */
+    panes?: number;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -290,6 +294,7 @@ function cases(): Case[] {
             behaviors: () => [],
             sortMode,
         })),
+        {name: 'BillBoard, among glass', renderMode: RenderMode.BillBoard, behaviors: () => [], panes: 50},
         ...[...behaviorCases, ...randomCases, ...flipbookCases].map(
             ([name, behavior, renderMode = RenderMode.BillBoard]) => ({
                 name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
@@ -306,8 +311,10 @@ const engine = new NullEngine();
 function build(testCase: Case, count: number, emitting: boolean) {
     const scene = new Scene(engine);
     // Sorting by distance sorts from the camera.
-    if (testCase.sortMode !== undefined) new FreeCamera('camera', new BabylonVector3(0, 0, -10), scene);
-    const system = new ParticleSystem({
+    if (testCase.sortMode !== undefined || testCase.panes) {
+        new FreeCamera('camera', new BabylonVector3(0, 0, -10), scene);
+    }
+    const parameters = (): ParticleSystemParameters => ({
         scene,
         duration: 1,
         looping: true,
@@ -335,12 +342,15 @@ function build(testCase: Case, count: number, emitting: boolean) {
         vTileCount: 4,
         blendTiles: testCase.blended,
     });
+    const system = new ParticleSystem(parameters());
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);
     system.play();
     return {
         system,
-        renderer,
+        frame: testCase.panes
+            ? amongPanes(scene, renderer, parameters(), testCase.panes)
+            : () => renderer.update(1 / 60),
         dispose: () => {
             renderer.dispose();
             scene.dispose();
@@ -349,10 +359,47 @@ function build(testCase: Case, count: number, emitting: boolean) {
 }
 
 /**
+ * Has `renderer` sort its system, and another with `parameters` far behind it, among `count` panes of
+ * glass between the two, and returns a frame: what the library does as the scene has listed what it
+ * draws, and the update. What Babylon does to list and draw the panes is left out.
+ */
+function amongPanes(
+    scene: Scene,
+    renderer: BatchedRenderer,
+    parameters: ParticleSystemParameters,
+    count: number
+): () => void {
+    const glass = new ShaderMaterial(
+        'glass',
+        scene,
+        {vertexSource: ' ', fragmentSource: ' '},
+        {needAlphaBlending: true}
+    );
+    for (let i = 0; i < count; i++) {
+        const pane = MeshBuilder.CreatePlane('glass', {size: 1}, scene);
+        pane.position.z = 1e8 + i;
+        pane.alwaysSelectAsActiveMesh = true;
+        pane.material = glass;
+    }
+    const far = new ParticleSystem(parameters);
+    far.emitter.position.z = 1e9;
+    renderer.addSystem(far);
+    renderer.sortWithSceneMeshes = true;
+    renderer.update(1 / 60);
+    scene.render();
+    let frame = 0;
+    scene.getFrameId = () => ++frame;
+    return () => {
+        scene.onAfterActiveMeshesEvaluationObservable.notifyObservers(scene);
+        renderer.update(1 / 60);
+    };
+}
+
+/**
  * Bytes a frame allocates, on average over a window with no collection in it: the least of a few
  * windows, since code the engine has not finished optimising boxes numbers that it later will not.
  */
-async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
+async function bytesPerFrame(frame: () => void): Promise<number> {
     let least = Infinity;
     for (let attempt = 0; attempt < 3; attempt++) {
         gc!();
@@ -360,7 +407,7 @@ async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
         await settle();
         const seen = collections;
         const before = process.memoryUsage().heapUsed;
-        for (let i = 0; i < WINDOW_FRAMES; i++) renderer.update(1 / 60);
+        for (let i = 0; i < WINDOW_FRAMES; i++) frame();
         const after = process.memoryUsage().heapUsed;
         await settle();
         // A window a collection ran in, even one the observer has not reported yet and that so
@@ -375,9 +422,9 @@ async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
 }
 
 async function steady(testCase: Case, count: number) {
-    const {system, renderer, dispose} = build(testCase, count, false);
-    for (let i = 0; i < WARM_FRAMES; i++) renderer.update(1 / 60);
-    const bytes = await bytesPerFrame(renderer);
+    const {system, frame, dispose} = build(testCase, count, false);
+    for (let i = 0; i < WARM_FRAMES; i++) frame();
+    const bytes = await bytesPerFrame(frame);
     const particles = system.particleNum;
     dispose();
     return {bytes, particles};
@@ -414,9 +461,9 @@ for (const testCase of cases()) {
 
 console.log('\nBytes emitting a particle allocates\n');
 async function emitting(testCase: Case, perSecond: number): Promise<number> {
-    const {renderer, dispose} = build(testCase, perSecond, true);
-    for (let i = 0; i < WARM_FRAMES; i++) renderer.update(1 / 60);
-    const bytes = await bytesPerFrame(renderer);
+    const {frame, dispose} = build(testCase, perSecond, true);
+    for (let i = 0; i < WARM_FRAMES; i++) frame();
+    const bytes = await bytesPerFrame(frame);
     dispose();
     return bytes;
 }

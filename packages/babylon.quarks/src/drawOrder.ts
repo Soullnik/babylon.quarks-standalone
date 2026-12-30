@@ -1,9 +1,14 @@
 import type {Vector3} from '@babylonjs/core/Maths/math.vector';
 import type {IParticleSystem} from 'quarks.core';
 import type {ParticleSystem} from './ParticleSystem';
+import {distanceTo, type SceneMeshes} from './sceneMeshes';
+import {sceneAlphaIndex} from './transparentSort';
 import type {VFXBatch} from './VFXBatch';
 
-/** A visible system of a transparent batch, with what it is ordered by. */
+/**
+ * A visible system of a transparent batch, with what it is ordered by, or, without a batch, a
+ * transparent mesh of the scene that the systems are sorted among.
+ */
 interface DrawEntry {
     system: IParticleSystem | null;
     batch: VFXBatch | null;
@@ -25,10 +30,18 @@ function after(a: DrawEntry, b: DrawEntry): boolean {
     if (a.key !== b.key) {
         return a.key < b.key;
     }
+    if ((a.batch === null) !== (b.batch === null)) {
+        return a.batch === null;
+    }
     if (a.rank !== b.rank) {
         return a.rank > b.rank;
     }
     return a.place > b.place;
+}
+
+/** Whether a mesh of the scene can come between two draws of `batch`. */
+function canPart(batch: VFXBatch): boolean {
+    return batch.settings.materialTransparent && batch.enabledSystems().length > 1;
 }
 
 /**
@@ -39,6 +52,9 @@ function after(a: DrawEntry, b: DrawEntry): boolean {
  * that come one after another, one draw each (see `VFXBatch.runCount`). Two systems at one key
  * go by the order the batches were made in, which keeps a batch's systems together; those that went
  * from the CPU to the GPU or back stay where they were in it (see `ParticleSystem._drawRank`).
+ *
+ * The scene's own transparent meshes take part when they are given: they draw themselves, and one
+ * that comes between two systems of a batch ends its run.
  * @internal
  */
 export class DrawOrder {
@@ -49,10 +65,14 @@ export class DrawOrder {
     /** Visible systems without particles, and their batches: they draw nothing and are not ordered. */
     private readonly idle: Array<IParticleSystem | VFXBatch> = [];
 
-    /** Orders the systems of the transparent `batches` as seen from `eye`, for their coming fill. */
-    order(batches: ReadonlyArray<VFXBatch>, eye: Vector3): void {
+    /**
+     * Orders the systems of the transparent `batches` as seen from `eye`, for their coming fill, among
+     * `sceneMeshes`, if any.
+     */
+    order(batches: ReadonlyArray<VFXBatch>, eye: Vector3, sceneMeshes?: SceneMeshes): void {
         const idle = this.idle;
-        let count = 0;
+        // First, as a world matrix brought up to date may call out to the application.
+        let count = sceneMeshes !== undefined && batches.some(canPart) ? this.addSceneMeshes(sceneMeshes, eye) : 0;
         for (let b = 0; b < batches.length; b++) {
             const batch = batches[b];
             if (batch.enabledSystems().length === 0 || !batch.settings.materialTransparent) {
@@ -82,7 +102,11 @@ export class DrawOrder {
         let sequence = 0;
         for (let i = 0; i < count; i++) {
             const entry = sorted[i];
-            const batch = entry.batch!;
+            const batch = entry.batch;
+            if (batch === null) {
+                previous = null;
+                continue;
+            }
             if (batch !== previous) {
                 batch.startRun(entry.key, sequence++);
                 previous = batch;
@@ -96,6 +120,23 @@ export class DrawOrder {
             (idle[i + 1] as VFXBatch).addIdle(idle[i] as IParticleSystem);
         }
         idle.length = 0;
+    }
+
+    /** Makes the first entries those of `meshes`, and returns how many. */
+    private addSceneMeshes(meshes: SceneMeshes, eye: Vector3): number {
+        let count = 0;
+        for (let i = 0; i < meshes.length; i++) {
+            const subMesh = meshes.at(i);
+            if (subMesh === null) {
+                continue;
+            }
+            const mesh = subMesh.getMesh();
+            const entry = this.entryAt(count++);
+            entry.group = mesh.renderingGroupId;
+            entry.alphaIndex = sceneAlphaIndex(mesh, mesh.alphaIndex);
+            entry.key = distanceTo(subMesh, eye);
+        }
+        return count;
     }
 
     private entryAt(index: number): DrawEntry {

@@ -211,20 +211,29 @@ Aggressive performance priority): its effects play on, those that start later to
 ### Water and glass
 
 Babylon draws a transparent mesh of the scene after the particles, and so over them, those in front
-of it too. Give the mesh the particles' `renderOrder` for its alpha index, and it is sorted by
-distance together with them:
+of it too. Have the renderer sort its systems among such meshes by distance, as Unity and Unreal do:
 
 ```ts
-water.alphaIndex = 0; // the renderOrder of a system that sets none
+renderer.sortWithSceneMeshes = true;
 ```
 
-Only systems with that `renderOrder` are sorted with the mesh: those with a higher one are always drawn
-over it, those with a lower one under it. So near water and glass leave the layers of an effect at one
-order, or the upper ones are drawn over the glass that they stand behind.
+- **What it costs:** systems of one material on either side of the glass go in two calls, one before it
+  and one after. That is up to one call more for each mesh between the systems of a batch.
+- **Order comes before distance.** A mesh whose `alphaIndex` was never set counts as 0, the
+  `renderOrder` of a system that sets none. Systems with a higher `renderOrder` are always drawn over it,
+  those with a lower one under it. So near water and glass leave the layers of an effect at one order, or
+  the upper ones are drawn over the glass that they stand behind.
+- **Everything is sorted as a whole**, by the centre of its bounds. Effects over the far part of a wide
+  sheet of water can be drawn under it: `water.alphaIndex = -1` draws the water before every particle,
+  if nothing is under it.
+- **It holds for the whole scene**, as soon as one of its renderers has it on. The scene's own meshes
+  without an `alphaIndex` are then also drawn before those with one above 0.
+- **A mesh that comes into view** parts a batch from the next frame on.
+- **Mirrors, other render targets and frame graphs** sort in lists of their own, which it does not reach.
 
-Two systems of one material on either side of the glass still go in one call, on one side of it; a
-small `sortingFudge` (0.001) on one of them parts them. `water.alphaIndex = -1` draws the mesh before
-every particle, for water that nothing is under.
+It is off by default, since it changes the look of a scene. Without it, `water.alphaIndex = 0` sorts the
+mesh with the systems of order 0, but two of them that share a material stay in one call, on one side of
+the mesh, unless a small `sortingFudge` (0.001) on one of them parts them.
 
 ## Start from a template
 
@@ -550,7 +559,7 @@ QuarksUtil.play(effect);
 
 Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
 
-See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->34<!-- /demos:count --> interactive demos and usage patterns.
+See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->35<!-- /demos:count --> interactive demos and usage patterns.
 
 ## Custom behaviors and shapes
 

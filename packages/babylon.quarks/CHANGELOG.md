@@ -6,6 +6,25 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`BatchedRenderer.sortWithSceneMeshes`** sorts particle systems by distance among the scene's own
+  transparent meshes, water and glass, as Unity and Unreal do. Babylon draws a transparent mesh whose
+  `alphaIndex` was never set after every system, so smoke in front of a window looked as if it were
+  behind it.
+  - With it on, such a mesh has order 0, the default `renderOrder`, and is sorted with the systems by
+    distance. Systems of one batch on either side of it are drawn in separate calls, before it and after
+    it, in every render mode, simulated on the CPU or on the GPU. An `alphaIndex` that was set keeps its
+    meaning, and order comes before distance.
+  - It holds for the whole scene while any of its renderers has it on, the scene's own meshes among each
+    other included. Where a mesh is now drawn after others for want of an `alphaIndex`, give it a large
+    one.
+  - It costs up to one draw call more for each mesh that comes between two systems of a batch.
+  - Off by default, and then nothing changes. It is a setting of the application, which effect files do
+    not carry. The package README's Water and glass section has the details.
+- **A Water and Glass demo** turns a pane of glass between two columns of smoke and has smoke under and
+  over water, with a switch to compare.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

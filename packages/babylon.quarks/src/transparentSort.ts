@@ -2,6 +2,8 @@ import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
 import type {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {Logger} from '@babylonjs/core/Misc/logger';
 import type {Scene} from '@babylonjs/core/scene';
+import {isDrawMesh} from './frozenScene';
+import {SceneMeshes} from './sceneMeshes';
 
 // Unity's order of transparent particle systems in Babylon's sort of transparent meshes.
 //
@@ -15,6 +17,11 @@ import type {Scene} from '@babylonjs/core/scene';
 // groups its batches draw in, Babylon's default transparent compare reading those keys; other
 // meshes sort by their distance as before. A batch the renderer has not ordered (no camera yet)
 // sorts by Babylon's distance to its bounds plus its fudge.
+//
+// The scene's own transparent meshes, water and glass, are renderers like any other to Unity, all of
+// order 0 until they are given one. Babylon has a mesh without an alpha index drawn last instead.
+// Where a renderer asks for it (`BatchedRenderer.sortWithSceneMeshes`), another compare takes such a
+// mesh for one of order 0, and the renderers part their batches around the meshes they come upon.
 
 /** The sorting fudge of each batch mesh that has one. */
 const fudges = new WeakMap<AbstractMesh, number>();
@@ -76,12 +83,21 @@ export function quarksSortDistance(subMesh: SubMesh): number {
  * Babylon's default transparent compare (`RenderingGroup.defaultTransparentSortCompare`) with
  * {@link quarksSortDistance} for the distance: by alpha index, then back to front, and two draws of
  * the renderer at one key in the renderer's order. Other meshes sort exactly as Babylon sorts them.
+ *
+ * With {@link BatchedRenderer.sortWithSceneMeshes} on, the renderer sets a compare that also takes an
+ * alpha index of `Number.MAX_VALUE`, a mesh that was given none, for 0. A compare of your own should
+ * do the same then: the batches are parted for that order.
  */
 export function quarksTransparentSortCompare(a: SubMesh, b: SubMesh): number {
-    if (a._alphaIndex > b._alphaIndex) {
+    return compareAt(a, a._alphaIndex, b, b._alphaIndex);
+}
+
+/** {@link quarksTransparentSortCompare} of `a` at alpha index `ia` and `b` at `ib`. */
+function compareAt(a: SubMesh, ia: number, b: SubMesh, ib: number): number {
+    if (ia > ib) {
         return 1;
     }
-    if (a._alphaIndex < b._alphaIndex) {
+    if (ia < ib) {
         return -1;
     }
     const da = quarksSortDistance(a);
@@ -98,6 +114,25 @@ export function quarksTransparentSortCompare(a: SubMesh, b: SubMesh): number {
         return oa.sequence - ob.sequence;
     }
     return 0;
+}
+
+/**
+ * The alpha index `mesh` is sorted by among the systems, given its own, `alphaIndex`: 0 when it was
+ * never set, as for a renderer in Unity. A system whose `renderOrder` is that high keeps it.
+ * @internal
+ */
+export function sceneAlphaIndex(mesh: AbstractMesh, alphaIndex: number): number {
+    return alphaIndex === Number.MAX_VALUE && !isDrawMesh(mesh) ? 0 : alphaIndex;
+}
+
+/**
+ * {@link quarksTransparentSortCompare} for a scene whose meshes are sorted with the systems. Of a
+ * system and a mesh at one distance the system is drawn first, as `DrawOrder` has it.
+ */
+function sceneSortCompare(a: SubMesh, b: SubMesh): number {
+    const ia = sceneAlphaIndex(a.getMesh(), a._alphaIndex);
+    const ib = sceneAlphaIndex(b.getMesh(), b._alphaIndex);
+    return compareAt(a, ia, b, ib) || Number(drawOrders.has(b)) - Number(drawOrders.has(a));
 }
 
 type CompareFn = ((a: SubMesh, b: SubMesh) => number) | null | undefined;
@@ -124,11 +159,65 @@ export function readsCustomCompares(scene: Scene): boolean {
     );
 }
 
+/** The meshes of each scene that has them sorted with the systems. */
+const sceneMeshes = new WeakMap<Scene, SceneMeshes>();
+
+/**
+ * The transparent meshes of `scene` that its systems are sorted among, or undefined where no renderer
+ * asks for that. @internal
+ */
+export function sceneMeshesOf(scene: Scene): SceneMeshes | undefined {
+    return sceneMeshes.get(scene);
+}
+
+/**
+ * Has one renderer more of `scene` sort its systems among the scene's meshes, or one less. There is
+ * one compare for each rendering group, so it holds for the scene until the last has let go.
+ * @internal
+ */
+export function setSceneSorting(scene: Scene, on: boolean): void {
+    let meshes = sceneMeshes.get(scene);
+    if (meshes === undefined) {
+        meshes = new SceneMeshes(scene);
+        sceneMeshes.set(scene, meshes);
+    }
+    meshes.users += on ? 1 : -1;
+    if (meshes.users === 0) {
+        meshes.dispose();
+        sceneMeshes.delete(scene);
+    }
+    if (!readsCustomCompares(scene)) {
+        return;
+    }
+    const compares = (scene.renderingManager as unknown as CustomCompares)._customTransparentSortCompareFn!;
+    for (const group of Object.keys(compares).map(Number)) {
+        if (isOurs(compares[group])) {
+            setTransparentCompare(scene, group);
+        }
+    }
+}
+
+function isOurs(compare: CompareFn): boolean {
+    return compare === quarksTransparentSortCompare || compare === sceneSortCompare;
+}
+
+/** Sets our compare on a rendering group of `scene`, keeping its opaque and alpha test compares. */
+function setTransparentCompare(scene: Scene, group: number): void {
+    const manager = scene.renderingManager as unknown as CustomCompares;
+    scene.setRenderingOrder(
+        group,
+        manager._customOpaqueSortCompareFn![group] ?? null,
+        manager._customAlphaTestSortCompareFn![group] ?? null,
+        sceneMeshes.has(scene) ? sceneSortCompare : quarksTransparentSortCompare
+    );
+}
+
 const warned = new WeakMap<Scene, Set<number>>();
 
 /**
  * Sorts the transparent meshes of `scene`'s rendering group `group` with
- * {@link quarksTransparentSortCompare}, keeping its opaque and alpha test compares. A group that
+ * {@link quarksTransparentSortCompare}, or with the one that has the scene's own meshes among the
+ * systems, keeping its opaque and alpha test compares. A group that
  * already has a transparent compare of the application's own keeps it, with a warning once: that
  * compare can call {@link quarksSortDistance} to keep the order.
  * @internal
@@ -139,7 +228,7 @@ export function installTransparentSort(scene: Scene, group: number): void {
         return;
     }
     const transparent = manager._customTransparentSortCompareFn![group];
-    if (transparent === quarksTransparentSortCompare) {
+    if (isOurs(transparent)) {
         return;
     }
     if (transparent) {
@@ -155,10 +244,5 @@ export function installTransparentSort(scene: Scene, group: number): void {
         }
         return;
     }
-    scene.setRenderingOrder(
-        group,
-        manager._customOpaqueSortCompareFn![group] ?? null,
-        manager._customAlphaTestSortCompareFn![group] ?? null,
-        quarksTransparentSortCompare
-    );
+    setTransparentCompare(scene, group);
 }

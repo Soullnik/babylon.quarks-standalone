@@ -304,6 +304,8 @@ export class BatchedRenderer extends TransformNode {
     // @internal
     _simulationMoved(system: ParticleSystem): void;
     simulationTarget: SimulationTarget;
+    get sortWithSceneMeshes(): boolean;
+    set sortWithSceneMeshes(sort: boolean);
     get systemToBatchIndex(): ReadonlyMap<IParticleSystem, number>;
     update(delta: number): void;
     updateSystem(system: IParticleSystem): void;
