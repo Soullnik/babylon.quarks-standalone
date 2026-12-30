@@ -1,6 +1,6 @@
 import type {Texture} from '@babylonjs/core/Materials/Textures/texture.js';
 import type {TransformNode} from '@babylonjs/core/Meshes/transformNode.js';
-import type {ParticleSystem} from 'babylon.quarks';
+import {type ParticleSystem, RenderMode} from 'babylon.quarks';
 import React, {useEffect, useSyncExternalStore} from 'react';
 import {EffectBinding} from '../core/binding.js';
 import {
@@ -37,6 +37,7 @@ import {
 import {ObjectModule} from './ObjectModule.js';
 import {SubEmittersModule} from './SubEmittersModule.js';
 import {theme} from './theme.js';
+import {TrailsModule} from './TrailsModule.js';
 
 /** Props of {@link EffectEditor}. */
 export interface EffectEditorProps {
@@ -132,6 +133,13 @@ export const EffectEditor = React.memo(function EffectEditor(props: EffectEditor
             <TurbulenceModule binding={binding} />
             <CollisionModule binding={binding} />
             <WidthOverTrailModule binding={binding} />
+            {activeSystem.renderMode !== RenderMode.Trail && (
+                <TrailsModule
+                    binding={binding}
+                    textureOptions={props.textureOptions}
+                    resolveTexture={props.resolveTexture}
+                />
+            )}
             <SubEmittersModule binding={binding} rootBinding={props.binding} />
             <TextureSheetModule binding={binding} />
             <SequencesModule binding={binding} textureOptions={props.textureOptions} />

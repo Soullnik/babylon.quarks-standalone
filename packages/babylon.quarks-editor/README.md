@@ -59,7 +59,7 @@ sphere, hemisphere, circle, donut, rectangle, grid, box, edge, mesh surface, poi
 Direction, Velocity / Speed / Limit Speed / Force over Lifetime, Inherit Velocity, Gravity,
 Attractor, Orbit over Lifetime, Color over Lifetime and by Speed, Size over Lifetime and by Speed,
 Rotation over Lifetime (2D and 3D) and by Speed, Noise, Turbulence, Collision, Width over Trail,
-Sub Emitters, Texture Sheet Animation, Sequences, Renderer (render modes incl. trail, mesh and
+Trails, Sub Emitters, Texture Sheet Animation, Sequences, Renderer (render modes incl. trail, mesh and
 beam; material, texture layout, flip, gradient map, erosion, UV distortion, soft particles, sorting).
 Multi-system hierarchy with add/remove/rename, undo/redo via `EffectHistory`.
 

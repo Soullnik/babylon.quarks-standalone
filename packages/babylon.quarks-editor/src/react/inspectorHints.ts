@@ -25,6 +25,7 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Rotation by Speed': 'Maps angular velocity from current speed.',
     'Orbit over Lifetime': 'Orbits particles around a local axis over their lifetime.',
     'Width over Trail': 'Controls trail ribbon width along the particle path (trail render mode).',
+    Trails: 'Draws a ribbon behind each particle, next to what the render mode draws, with a texture and blending of its own.',
     'Texture Sheet Animation': 'Animates UV tiles on the texture like a flipbook sprite sheet.',
     'Sub Emitters': 'Spawns a linked child particle system on birth, death, or every frame.',
     Object: 'Transform of the selected node. Moving the stage parent is preview-only and not exported.',
@@ -71,6 +72,20 @@ const INSPECTOR_HINTS: Record<string, string> = {
     'Source mesh': 'Scene mesh whose surface particles spawn from (mesh surface shape).',
     'Emit mode': 'How particles are distributed across the shape: random, loop, ping-pong, or burst spread.',
     Spread: 'Randomizes spawn position within the shape (0 = exact shape, higher = more scatter).',
+
+    // Trails
+    Ratio: 'The share of particles that get a trail (0–1), picked at birth.',
+    'trails.lifetime': 'How long each point of a trail lasts, as a fraction of the particle’s life.',
+    'trails.worldSpace':
+        'Keeps the trails where they were drawn when the emitter moves, though the particles move with it.',
+    'Die with particles': 'Takes a trail away in the moment its particle dies; off, it runs out behind the last place.',
+    'Size affects width': 'Multiplies the width by the particle’s size; off, it is in units.',
+    'Size affects lifetime': 'Multiplies the lifetime by the particle’s size.',
+    'Inherit particle color': 'Multiplies the trail’s colour by the particle’s.',
+    'Color over lifetime': 'Colour of the whole trail over the particle’s life.',
+    'Width over trail': 'Width along the trail, from the particle to the tail.',
+    'Color over trail': 'Colour along the trail, from the particle to the tail.',
+    'trails.texture': 'Image drawn along the trail; none draws a plain ribbon.',
 
     // Renderer
     'Render mode': 'Orientation and geometry used to draw each particle.',
