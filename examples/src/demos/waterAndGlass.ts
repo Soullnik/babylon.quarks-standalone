@@ -50,7 +50,7 @@ function seeThrough(scene: Scene, name: string, color: Color3, alpha: number): S
  * near column looks as if it stood behind the pane, and the smoke over the basin as if it were in it.
  */
 export function init({scene, camera, batchRenderer, add, controls}: DemoContext): DemoRun {
-    camera.setPosition(new BVector3(0, 3.4, 12.5));
+    camera.setPosition(new BVector3(0, 5, 12));
     camera.setTarget(new BVector3(0, 0, 0));
     addGround(scene, FLOOR);
     const smoke = baseTexture(scene, 'smoke_puff');
@@ -141,8 +141,9 @@ export function init({scene, camera, batchRenderer, add, controls}: DemoContext)
         const height = WATER - FLOOR;
         solid(MeshBuilder.CreateBox('leg', {width: 0.12, height, depth: 0.12}, scene), basin, x, FLOOR + height / 2);
     }
-    column(basin, new BVector3(0, FLOOR + 0.2, 0), new Color4(0.45, 1, 0.55, 0.95), 0.6, 1.3);
-    column(basin, new BVector3(0, WATER + 0.7, 0), new Color4(1, 0.92, 0.8, 0.95), 1.2, 1.2);
+    column(basin, new BVector3(-0.7, FLOOR + 0.5, -0.3), new Color4(0.45, 1, 0.55, 0.95), 0.5, 1.3);
+    // Towards the camera, so that the water is behind most of it.
+    column(basin, new BVector3(0.5, WATER + 0.45, 0.9), new Color4(1, 0.92, 0.8, 0.95), 0.9, 1.1);
 
     const captions = new TransformNode('captions', scene);
     for (const [x, title] of [
