@@ -213,7 +213,7 @@ export const demoManifest: DemoManifestEntry[] = [
         description:
             "Particles sorted by distance among the scene's own transparent meshes: a pane of glass turning between two columns of smoke, and a basin with smoke under its water and over it, all four systems of one batch. Switch sortWithSceneMeshes off and Babylon draws the glass and the water over every particle, those in front of them too.",
         tags: ['sortWithSceneMeshes', 'renderOrder'],
-        captureAt: 3,
+        captureAt: 1,
     },
     {
         key: 'MeshParticlesDemo',
