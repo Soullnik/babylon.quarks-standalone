@@ -6,6 +6,7 @@ import {PrefixViews} from '../prefixViews';
 import {instanceLayoutOf} from '../SpriteBatch';
 import {maxAxisScale} from '../system/BoundsTracker';
 import type {SpawnOverrides} from '../system/ParticleSpawner';
+import {BIRTH_DUE} from '../system/PlayEmission';
 import {SIMULATION_STEP} from '../system/SimulationClock';
 import {ScalarGenerator, writeEnds} from './codecs/generators';
 import {shapeReach} from './codecs/shapes';
@@ -140,6 +141,8 @@ export class GpuSimulation {
     private nextStep = 0;
     /** Steps the GPU has run, or been told to. */
     private committedSteps = 0;
+    /** The last step that held particles at the end of their life, see `ParticleSystem._births`. */
+    private heldOn = -1;
     private serial = 0;
     private seed = 0;
     private readonly ledger = new LifeLedger();
@@ -157,7 +160,7 @@ export class GpuSimulation {
     private recordWords = new WordWriter(1024);
     /** The values of `ProgramBuilder.emitBlock`, anew for each queued spawn that found them changed. */
     private readonly emitWords = new WordWriter(256);
-    private readonly stepWords = new WordWriter(256);
+    private stepWords = new WordWriter(256);
     private readonly upload = new WordWriter(1024);
     private readonly uploadViews = new PrefixViews<Uint32Array>();
     /** The words that hold for a frame, as last dispatched: with nothing else new, there is no need to. */
@@ -411,9 +414,10 @@ export class GpuSimulation {
             if (readsFrame) {
                 this.program.frame.refresh(system);
             }
-            this.stepWords.clear();
+            const {stepWords} = this;
+            this.stepWords = new WordWriter(256);
             for (let i = 0; i < this.queuedSteps; i++) {
-                stepBlock.appendTo(this.stepWords);
+                stepBlock.carryTo(this.stepWords, old.stepBlock, stepWords, i * old.stepBlock.size);
             }
         }
     }
@@ -432,7 +436,7 @@ export class GpuSimulation {
         if (kept !== undefined && !program.ring && this.slots.size > most) {
             // Each takes more now, and the device has room for fewer; fitRing() sees to a ring buffer.
             // Only free slots can go: which particles of a run still live is known on the GPU alone.
-            this.slots.expire(this.committedSteps - 1);
+            this.expireSlots();
             if (!this.slots.shrink(most)) {
                 if (this.live > 0) {
                     console.warn(
@@ -589,6 +593,9 @@ export class GpuSimulation {
             // once, and none of it older.
             return;
         }
+        if (count > 0) {
+            ledger.release();
+        }
         if (maxParticles !== undefined) {
             count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live);
         }
@@ -719,7 +726,10 @@ export class GpuSimulation {
             program.frame.refresh(system);
         }
         program.builder.stepBlock.appendTo(this.stepWords);
-        this.ledger.pass(this.nextStep);
+        this.ledger.pass(this.nextStep, system._births === BIRTH_DUE);
+        if (this.ledger.held > 0) {
+            this.heldOn = this.nextStep;
+        }
         if (program.ring) {
             this.ringLive = Math.min(this.ringLive, this.ringLimit());
         }
@@ -820,12 +830,21 @@ export class GpuSimulation {
             this.fitRing(resources);
             return;
         }
-        this.slots.expire(this.committedSteps - 1);
+        this.expireSlots();
         if (this.spawnCount === 0 && this.ledger.live === 0 && this.slots.end > 0) {
             // Dead by now, if not on the GPU: a system that has finished runs no more steps there.
             this.slots.clear();
             this.wipes = true;
         }
+    }
+
+    /**
+     * Frees the slots of the particles that died by the last step the GPU has run. Those which that
+     * step held are drawn until the GPU runs another, which removes them.
+     */
+    private expireSlots(): void {
+        const last = this.committedSteps - 1;
+        this.slots.expire(last === this.heldOn ? last - 1 : last);
     }
 
     /** Leaves in the buffers only particles of this play, as this program keeps them. */
@@ -912,6 +931,8 @@ export class GpuSimulation {
         const {slots} = this;
         const words = this.program.builder.recordBlock.size;
         const missing = this.waiting - slots.available;
+        // The step the first of those to be drawn dies on.
+        const drawnFrom = this.heldOn === this.nextStep - 1 ? this.heldOn : this.nextStep;
         if (missing > 0) {
             this.grow(resources, slots.size + missing);
         }
@@ -919,7 +940,7 @@ export class GpuSimulation {
         for (let s = 0; s < this.spawnCount; s++) {
             const spawn = this.spawns[s];
             const {count, until} = spawn;
-            if (until < this.nextStep) {
+            if (until < drawnFrom) {
                 // Dead before the frame is drawn.
                 continue;
             }

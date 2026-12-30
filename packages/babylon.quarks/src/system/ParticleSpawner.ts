@@ -175,6 +175,7 @@ export class ParticleSpawner {
     /** Removes all particles, held ones too, with no death. */
     dropAll(): void {
         this.dropAfter(0);
+        this.system._holdsEnded = false;
         for (const play of this.held.keys()) {
             this.dropHeld(play);
         }
@@ -279,6 +280,7 @@ export class ParticleSpawner {
 
     /** Puts back what {@link hold} took for `play`, behind the live particles, to go on by the behaviors of `plan`. */
     resume(play: ParticlePlay, plan: BehaviorPlan): void {
+        const {system} = this;
         const held = this.held.get(play);
         if (held === undefined) {
             return;
@@ -288,6 +290,8 @@ export class ParticleSpawner {
         plan.seeTo(behaviors, store, particles, particles.length);
         this.startRing();
         this.takeIn(store, particles, particles.length);
+        // One held at the end of its life goes in the next step, as it would have then.
+        system._holdsEnded = true;
     }
 
     /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
@@ -295,7 +299,7 @@ export class ParticleSpawner {
         const system = this.system;
         const pool = system as {store: ParticleStore; particles: Particle[]; bounds: BoundsTracker};
         const {store, particles, bounds} = pool;
-        const {liveCount} = system;
+        const {liveCount, _holdsEnded: holdsEnded} = system;
         const apart = new ParticleStore(0);
         const born: Particle[] = [];
         const {memoryLayout} = this;
@@ -304,6 +308,7 @@ export class ParticleSpawner {
         pool.particles = born;
         pool.bounds = new BoundsTracker();
         system.liveCount = 0;
+        system._holdsEnded = false;
         this.memoryLayout = layoutApart;
         try {
             during();
@@ -314,6 +319,7 @@ export class ParticleSpawner {
             pool.particles = particles;
             pool.bounds = bounds;
             system.liveCount = liveCount;
+            system._holdsEnded ||= holdsEnded;
             // The generators read the slots of the last birth, which may have been an edited list's.
             memoryLayout.follow(layoutApart);
             this.takeIn(apart, born, bornCount);
@@ -397,6 +403,9 @@ export class ParticleSpawner {
         if (gpu !== undefined) {
             gpu.spawn(count, emissionState, matrix, overrides);
             return;
+        }
+        if (count > 0) {
+            system._removeEnded();
         }
         const {memoryLayout} = this;
         memoryLayout.begin();

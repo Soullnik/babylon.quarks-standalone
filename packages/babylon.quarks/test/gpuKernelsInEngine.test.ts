@@ -211,6 +211,94 @@ describe('the kernels, run on what the engine writes for them', () => {
         pair.dispose();
     });
 
+    /** Particles that follow one another, which keep moving and shrinking until the next one is there. */
+    const following = (parameters: Parameters): Parameters => ({
+        looping: true,
+        startLife: constant(0.3),
+        startSpeed: constant(2),
+        emissionBursts: [],
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.PingPong}),
+        behaviors: [...moving(), new SizeOverLife(curve(1, 1, 0.5, 0.25))],
+        ...parameters,
+    });
+    const once = {time: 0, count: constant(1), cycle: 1, interval: 0, probability: 1};
+    const handovers: Array<[string, Parameters]> = [
+        ['a rate', following({emissionOverTime: constant(1 / 0.3)})],
+        ['a burst each loop', following({duration: 0.3, emissionBursts: [once]})],
+        ['a rate, in world space', following({emissionOverTime: constant(1 / 0.3), worldSpace: true})],
+        ['meshes', following({emissionOverTime: constant(1 / 0.3), renderMode: RenderMode.Mesh})],
+    ];
+
+    it.each(handovers)('hold a particle until the next one is there, from %s', (_name, parameters) => {
+        // A step a frame, frames without a step, and three steps a frame.
+        // Between two steps the CPU draws a size from the last two, the GPU from the age.
+        for (const [delta, frames, tolerance] of [
+            [1 / 60, 60, 2e-3],
+            [1 / 150, 150, 0.025],
+            [1 / 20, 40, 2e-3],
+        ]) {
+            const pair = new Pair(() => ({
+                ...parameters,
+                shape: parameters.shape!.clone(),
+                behaviors: parameters.behaviors!.map((behavior) => behavior.clone()),
+            }));
+            pair.play({frames: Math.ceil(0.35 / delta), delta});
+            for (let i = 0; i < frames; i++) {
+                pair.play({frames: 1, delta}).expectSame(tolerance);
+                expect(pair.drawn().map((rows) => rows.length)).toEqual([1, 1]);
+                expect(pair.systems.map((system) => system.particleNum)).toEqual([1, 1]);
+            }
+            pair.dispose();
+        }
+    });
+
+    it('hold the particle in the steps that waited for the kernels of an edit', () => {
+        for (let wait = 1; wait < 20; wait++) {
+            const pair = new Pair(() =>
+                following({emissionOverTime: constant(1 / 0.3), behaviors: moving().slice(0, 1)})
+            );
+            const delta = 1 / 60;
+            pair.play({frames: 24, delta});
+            gpu.gpu.holdsCompiles = true;
+            pair.systems.forEach((system) => system.addBehavior(moving()[1].clone()));
+            pair.play({frames: wait, delta});
+            pair.systems.forEach((system) => system.addBehavior(new SizeOverLife(curve(1, 1, 0.5, 0.25))));
+            pair.play({frames: 1, delta});
+            gpu.gpu.finishCompiles();
+            gpu.gpu.holdsCompiles = false;
+            pair.play({frames: 1, delta});
+            expect([wait, ...pair.drawn().map((rows) => rows.length)]).toEqual([wait, 1, 1]);
+            pair.dispose();
+        }
+    });
+
+    it('count as the CPU does in every step', () => {
+        const moves = ({emitter}: ParticleSystem, frame: number) => {
+            emitter.position.set(Math.sin(frame / 9) * 3, 0, frame % 50 > 25 ? frame / 20 : 0);
+        };
+        const counted: Array<Parameters> = [
+            {emissionOverTime: constant(1 / 0.3)},
+            {emissionOverTime: constant(37), startLife: constant(0.3)},
+            {emissionOverTime: constant(37), startLife: constant(0.3), maxParticles: 8},
+            {emissionOverDistance: constant(4), worldSpace: true},
+            {emissionOverDistance: constant(4), emissionOverTime: constant(1 / 0.3), worldSpace: true},
+            {emissionOverTime: constant(3), emissionBursts: [once, {...once, time: 0.4, cycle: 3, interval: 0.2}]},
+            {duration: 0.55, looping: false, emissionOverTime: constant(1 / 0.3), emissionBursts: [once]},
+        ];
+        for (const parameters of counted) {
+            const pair = new Pair(() => following({...parameters, behaviors: []}));
+            for (let frame = 0; frame < 150; frame++) {
+                pair.play({frames: 1, delta: 1 / 60, drive: (system) => moves(system, frame)});
+                const [onCpu, onGpu] = pair.systems.map((system) => system.particleNum);
+                expect([frame, onGpu]).toEqual([frame, onCpu]);
+                if (updatesOf(pair.systems[1]).length > 0) {
+                    expect(pair.drawn().map((rows) => rows.length)).toEqual([onCpu, onCpu]);
+                }
+            }
+            pair.dispose();
+        }
+    });
+
     it.each([false, true])('spread what is emitted by distance along the way, in world space: %s', (worldSpace) => {
         const pair = new Pair(() => ({
             looping: true,

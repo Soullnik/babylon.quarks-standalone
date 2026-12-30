@@ -6,6 +6,29 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A glow whose particles follow one another no longer blinks.** Where one particle takes over from
+  the last, by a rate of one per lifetime or a burst in each loop, the last one died a step of 1/60 s
+  before the next was born, and the frame between them was empty. A particle that dies of age in a
+  step in which nothing is born, while a birth is due in the next, now stays for that step, at the
+  end of its life. It works on the CPU and the GPU, in every render mode but Trail, for sub emitters
+  and in each play of a `SharedEffect`; ring buffers never had the gap.
+  - What changes on screen: in those steps the dying particles are drawn once more, at the size and
+    the colour their curves end on, so one that does not fade out is there for 1/60 s longer. Where
+    several are alive, the count no longer dips by one now and then. The births, their random numbers
+    and the order they are drawn in stay as they were, for a `seed` too.
+  - `particleNum` counts such a particle, and a `particleDied` listener hears of it a step later than
+    before, when it goes; `Behavior.particleDied` and Death sub emitters hear of it in the same step
+    as before. A sub emitter's target that held one particle at a time no longer fires `finished`
+    between two of them.
+  - Emission over distance is not foreseen, since nobody knows how far the emitter will move. A sub
+    emitter of a parent that takes several steps in one frame can still show a gap, and so can a burst
+    in each loop, once, after a first loop whose `duration` the steps add up to exactly, such as 0.3 s:
+    that loop is a step longer than the others, as before.
+  - A life made a step or 1% longer to bridge the gap needs no change: the Unity exporter still writes
+    it, for older versions.
+
 ## [1.5.0] — 2026-12-29
 
 ### Added

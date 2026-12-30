@@ -269,11 +269,13 @@ namespace BabylonQuarks.UnityExporter
         }
 
         /// <summary>
-        /// When constant rate × constant life is a whole number, the quarks fixed
-        /// 1/60 step leaves one blank frame per period (age and emission sit one
-        /// step apart). Unity softens the same edge with "life 1.01"; we add one
-        /// simulation step of lifetime so occupancy is never exactly integer.
-        /// Curves and ranges are left alone — only the constant/constant case is
+        /// When constant rate × constant life is a whole number, the fixed 1/60 step
+        /// of babylon.quarks up to 1.5 leaves one blank frame per period (age and
+        /// emission sit one step apart). Unity softens the same edge with "life
+        /// 1.01"; we add one simulation step of lifetime so occupancy is never
+        /// exactly integer. From 1.6 on the runtime keeps the particle until the
+        /// next one is there, and the step more changes nothing there; it stays for
+        /// the older ones, which read the same files. Curves and ranges are left alone — only the constant/constant case is
         /// unambiguous enough to nudge.
         /// </summary>
         private static JToken AvoidKnifeEdgeLifetime(ParticleSystem.MinMaxCurve lifeCurve, ParticleSystem.EmissionModule emission)

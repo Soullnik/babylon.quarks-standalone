@@ -2260,6 +2260,10 @@ export class ParticleSystem implements IParticleSystem {
     get _awaitsPrewarm(): boolean;
     beamEnd?: BeamEnd;
     behaviors: Array<Behavior>;
+    // Warning: (ae-forgotten-export) The symbol "Births" needs to be exported by the entry point index.d.ts
+    //
+    // @internal
+    _births: Births;
     get blending(): number;
     set blending(blending: number);
     // @internal
@@ -2331,6 +2335,8 @@ export class ParticleSystem implements IParticleSystem {
     _heldOf(play: ParticlePlay): ReadonlyArray<Particle> | undefined;
     // @internal
     _holdPlays(emissions: readonly PlayEmission[]): void;
+    // @internal
+    _holdsEnded: boolean;
     ignoreStopAction: boolean;
     get instancingColors(): Float32Array | undefined;
     set instancingColors(colors: Float32Array | undefined);
@@ -2404,6 +2410,8 @@ export class ParticleSystem implements IParticleSystem {
     // @internal
     _refills(): boolean;
     removeAllEventListeners(event?: ParticleSystemEventType): void;
+    // @internal
+    _removeEnded(): void;
     removeEventListener(event: ParticleSystemEventType, callback: (event: ParticleSystemEvent) => void): void;
     // @internal
     _removePlay(emission: PlayEmission): void;

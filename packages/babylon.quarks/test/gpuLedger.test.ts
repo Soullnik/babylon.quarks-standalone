@@ -116,6 +116,51 @@ describe('LifeLedger', () => {
         expect(ledger.live).toBe(0);
     });
 
+    it('keeps those that die in a step it holds them in for one more', () => {
+        const ledger = new LifeLedger();
+        ledger.add(3, 0, 1);
+        ledger.add(4, 0, 2);
+        ledger.pass(0, true);
+        expect([ledger.live, ledger.held]).toEqual([7, 3]);
+        // Those of the step before go, whether this one holds or not.
+        ledger.pass(1, true);
+        expect([ledger.live, ledger.held]).toEqual([4, 4]);
+        ledger.pass(2);
+        expect([ledger.live, ledger.held]).toEqual([0, 0]);
+        ledger.pass(3, true);
+        expect([ledger.live, ledger.held]).toEqual([0, 0]);
+    });
+
+    it('lets go of the held at once for a birth between two steps, and forgets them with the rest', () => {
+        const ledger = new LifeLedger();
+        ledger.add(3, 0, 1);
+        ledger.add(1, 0, 2);
+        ledger.pass(0, true);
+        ledger.release();
+        expect([ledger.live, ledger.held]).toEqual([1, 0]);
+        ledger.release();
+        expect(ledger.live).toBe(1);
+        ledger.pass(1, true);
+        ledger.clear(2);
+        expect([ledger.live, ledger.held]).toEqual([0, 0]);
+        ledger.add(2, 2, 2);
+        ledger.pass(2);
+        expect(ledger.live).toBe(2);
+    });
+
+    it('holds lives that ended hours after they were entered', () => {
+        const ledger = new LifeLedger();
+        const long = 70000;
+        ledger.add(3, 0, long);
+        ledger.add(6, 0, 1e9);
+        for (let step = 0; step < long; step++) {
+            ledger.pass(step, step % 2 === 1);
+        }
+        expect([ledger.live, ledger.held]).toEqual([9, 3]);
+        ledger.pass(long);
+        expect(ledger.live).toBe(6);
+    });
+
     it('forgets everyone at once', () => {
         const ledger = new LifeLedger();
         ledger.add(3, 0, 2);

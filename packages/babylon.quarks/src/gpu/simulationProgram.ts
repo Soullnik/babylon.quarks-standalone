@@ -28,6 +28,7 @@ import type {ParticleSystem} from '../ParticleSystem';
 import {SpriteBatch, STRETCH_DIRECTION_ONLY} from '../SpriteBatch';
 import {validRenderAlignment} from '../system/normalize';
 import type {SpawnOverrides} from '../system/ParticleSpawner';
+import {BIRTH_DUE} from '../system/PlayEmission';
 import {SIMULATION_STEP} from '../system/SimulationClock';
 import {RenderMode} from '../VFXBatch';
 import {behaviorCode, keepDeparted} from './codecs/behaviors';
@@ -504,9 +505,12 @@ if ((${given} & ${SENT_IN_WORLD}u) != 0u) {
 function integrateCode(system: ParticleSystem, builder: ProgramBuilder, ring: boolean): string {
     const move = `p.position += p.velocity * (DT${builder.scalesSpeed ? ' * p.speedModifier' : ''});`;
     if (!ring) {
+        // One held for a birth due in the next step stays for that step alone, unless it was ended
+        // before its time.
+        const held = builder.step('f32', (out, at) => (out[at] = system._births === BIRTH_DUE ? 1 : 0), 'held');
         return `${move}
 p.age += 1.0;
-if (p.age >= life) {
+if (p.age >= life + ${held}) {
     p.life = 0.0;
     break;
 }`;

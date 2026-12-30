@@ -1049,6 +1049,49 @@ describe('SharedEffect', () => {
         expect(places(stage).map(([x]) => x)).toEqual([0, 0, 10, 10]);
     });
 
+    it('has a particle of every play in every frame, where they follow one another', () => {
+        for (const settings of [
+            {emissionOverTime: new ConstantValue(1 / 0.3), emissionBursts: []},
+            {duration: 0.3},
+            {duration: 0.3, worldSpace: true},
+        ]) {
+            const stages = [makeStage(), makeStage()];
+            const [shared, alone] = stages.map((stage) => {
+                const system = makeSystem(stage.scene, {looping: true, startLife: new ConstantValue(0.3), ...settings});
+                return {stage, system, shared: new SharedEffect(makeEffect(stage, system))};
+            });
+            // Started a few frames apart, none is held for the birth of another.
+            const room = new TransformNode('room', shared.stage.scene);
+            const plays = [0, 10, 20].map((x) => {
+                const play = shared.shared.play({...at(x), parent: x === 10 ? room : null});
+                shared.stage.run(4);
+                return play;
+            });
+            alone.shared.play(at(0));
+            alone.stage.run(12);
+            stages.forEach((each) => each.run(20));
+            for (let i = 0; i < 60; i++) {
+                stages.forEach((each) => each.run(1));
+                expect([shared.system.particleNum, alone.system.particleNum]).toEqual([3, 1]);
+                const near = places(shared.stage).map(([x]) => Math.round(x / 10));
+                expect(near).toEqual([0, 1, 2]);
+            }
+            // Off after any step of its life, the one it is held in too, it goes on from there.
+            for (let i = 0; i < 40; i++) {
+                room.setEnabled(false);
+                shared.stage.run(3);
+                expect(places(shared.stage).map(([x]) => Math.round(x / 10))).toEqual([0, 2]);
+                room.setEnabled(true);
+                shared.stage.run(1);
+                expect(places(shared.stage).map(([x]) => Math.round(x / 10))).toEqual([0, 1, 2]);
+            }
+            plays[0].stop();
+            shared.stage.run(20);
+            expect(shared.system.particleNum).toBe(2);
+            stages.forEach((each) => each.renderer.dispose());
+        }
+    });
+
     /** A slow parent that emits a child for as long as it lives, and one more where it dies. */
     function family(space: Settings): [ParticleSystem, ParticleSystem, ParticleSystem] {
         const child = spark({

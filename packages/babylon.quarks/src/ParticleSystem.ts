@@ -70,6 +70,7 @@ import {
     moveTrails,
     recordTrailHistory,
     removeDeadTrails,
+    removeEnded,
     RingBufferStep,
     runBehaviorSteps,
     snapshotPreviousState,
@@ -104,7 +105,15 @@ import {
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
-import {gatherParticles, isMotion, type HostedPlay, type PlayEmission} from './system/PlayEmission';
+import {
+    BIRTH_DUE,
+    gatherParticles,
+    isMotion,
+    NO_BIRTH,
+    type Births,
+    type HostedPlay,
+    type PlayEmission,
+} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -340,6 +349,16 @@ export class ParticleSystem implements IParticleSystem {
     }
     /** The live particle count behind {@link particleNum}, which the spawner and the step keep. @internal */
     liveCount = 0;
+    /**
+     * What the emission into the system has come to since its last step. In a step in which nothing
+     * is born and something is due in the next, a particle that dies of age stays as it is at the end
+     * of its life until then, so that a glow whose particles follow one another is there in every
+     * frame. Of a `SharedEffect`'s play, its emission has it.
+     * @internal
+     */
+    _births: Births = NO_BIRTH;
+    /** Whether the last step held particles so; {@link _removeEnded} removes them. @internal */
+    _holdsEnded = false;
     /** Set by {@link pause}: the renderer skips the system's simulation while true. */
     paused: boolean;
     /** The particle pool; the first {@link particleNum} are alive. Empty while the system runs on the GPU, see {@link simulationTarget}. */
@@ -2366,6 +2385,7 @@ export class ParticleSystem implements IParticleSystem {
         this.emissionState.travelDistance = 0;
         this.emissionState.burstParticleIndex = 0;
         this.emissionState.burstParticleCount = 0;
+        this._births = NO_BIRTH;
         // Bursts edited in place since the last play are put back in time order and in range.
         this.emissionBursts.forEach((burst) => Object.assign(burst, normalizeBurst(burst)));
         this.emissionBursts.sort((a, b) => a.time - b.time);
@@ -3035,6 +3055,13 @@ export class ParticleSystem implements IParticleSystem {
         if (this.destroyed) return;
         const simulation = this._simulation.current();
         if (simulation === undefined) {
+            if (this._holdsEnded) {
+                this._removeEnded();
+                // A listener told of one may have stopped the system, as after a step.
+                if (this.paused || this.destroyed) return;
+            }
+            // What such a listener emits, in here or in a parent's step since the last one.
+            this.deferredEmits.flush(this.spawnQueued);
             this.spawner.fitRing();
         } else if (simulation.standsStill || !simulation.makeRoom()) {
             // Time stops, in the middle of a frame too: what this step emits would be lost.
@@ -3051,6 +3078,7 @@ export class ParticleSystem implements IParticleSystem {
         if (gpu !== undefined) {
             this.emitterShape.update(this, delta);
             gpu.step(delta);
+            this.forgetBirths();
             this.deferredEmits.flush(this.spawnQueued);
             this.notifyFinished();
             return;
@@ -3113,7 +3141,8 @@ export class ParticleSystem implements IParticleSystem {
                     this,
                     onDied,
                     tells,
-                    this._ringBufferStep()
+                    this._ringBufferStep(),
+                    this.awaitsBirth() ? this.staysOn : undefined
                 );
             } else {
                 // Trails: the newborn collapse, then motion, then the trail history,
@@ -3143,8 +3172,54 @@ export class ParticleSystem implements IParticleSystem {
             // A listener that throws must not leave every later emitParticles() waiting for a step's end.
             this._integrating = false;
         }
+        this.forgetBirths();
         this.deferredEmits.flush(this.spawnQueued);
         this.notifyFinished();
+    }
+
+    /** Whether a birth is due in the next step, and none was in this one, for the system or some play in it. */
+    private awaitsBirth(): boolean {
+        let due = this._births === BIRTH_DUE;
+        for (let p = 0; this.plays !== null && p < this.plays.length; p++) {
+            due ||= this.plays[p]._births === BIRTH_DUE;
+        }
+        return due;
+    }
+
+    private readonly staysOn = (particle: Particle): boolean => {
+        const stays = (this._partIn(particle.play) ?? this)._births === BIRTH_DUE;
+        this._holdsEnded ||= stays;
+        return stays;
+    };
+
+    private forgetBirths(): void {
+        this._births = NO_BIRTH;
+        for (let p = 0; this.plays !== null && p < this.plays.length; p++) {
+            this.plays[p]._births = NO_BIRTH;
+        }
+    }
+
+    /**
+     * Removes the particles the last step held for the births of this one, before any of these: they
+     * find the rows, the room and the random numbers they would have found without.
+     * @internal
+     */
+    _removeEnded(): void {
+        if (!this._holdsEnded) {
+            return;
+        }
+        this._holdsEnded = false;
+        if (this.rendererSettings.renderMode === RenderMode.Trail) {
+            // Its particles are at their end for as long as their ribbons fade.
+            return;
+        }
+        this._integrating = true;
+        try {
+            const tells = this.behaviorPlan.toldOfDeaths.length > 0 && !this.ringBufferActive;
+            removeEnded(this, tells, this._reportsDeaths ? this.fireParticleDied : undefined);
+        } finally {
+            this._integrating = false;
+        }
     }
 
     /** Whether a sub emitter of this system still has an emission running into its target. */
@@ -3357,7 +3432,9 @@ export class ParticleSystem implements IParticleSystem {
      * A `'particleDied'` event and the particle on it are reused: read what you need inside the
      * callback and keep neither, since the particle's slot goes to the next one spawned. In trail
      * mode a particle dies when its trail is gone, so with a trail lifetime the event comes after
-     * the head stopped, once the last sample has faded.
+     * the head stopped, once the last sample has faded. A particle that dies of age while nothing is
+     * born and the next one is due a step later is drawn until then, at the end of its life, and the
+     * event comes in that step, before the birth.
      *
      * A callback added or removed while an event is firing takes effect from the next event; the
      * callbacks of the one firing are all called.

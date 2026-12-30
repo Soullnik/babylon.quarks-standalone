@@ -349,6 +349,7 @@ export class SimulationHost {
         const {system} = this;
         system.particles.forEach(leavePlay);
         system.liveCount = 0;
+        system._holdsEnded = false;
         system.particles.length = 0;
         system.bounds.forget();
         system._renderer?._simulationMoved(system);
