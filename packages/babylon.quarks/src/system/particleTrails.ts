@@ -1,6 +1,7 @@
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {
     type ColorGenerator,
+    colorGeneratorFrom,
     ColorGeneratorFromJSON,
     ColorRange,
     ConstantColor,
@@ -9,7 +10,9 @@ import {
     type FunctionValueGenerator,
     RandomColor,
     readFormatPart,
+    readPart,
     type ValueGenerator,
+    valueGeneratorFrom,
     ValueGeneratorFromJSON,
     warnFormat,
 } from 'quarks.core';
@@ -69,14 +72,18 @@ const PLAIN: {readonly [name in PlainName]: (value: unknown) => ParticleTrails[n
 const one = (): Generator => new ConstantValue(1);
 const white = (): Generator => new ConstantColor({r: 1, g: 1, b: 1, a: 1});
 
-/** Each generator setting's default and reader. */
+/** Each generator setting's default, reader, and what makes one of the short forms it may be given in. */
 const GENERATORS: {
-    readonly [name in GeneratorName]: readonly [fallback: () => Generator, read: (json: never) => Generator];
+    readonly [name in GeneratorName]: readonly [
+        fallback: () => Generator,
+        read: (json: never) => Generator,
+        from: (input: never, setting: string) => Generator,
+    ];
 } = {
-    lifetime: [one, ValueGeneratorFromJSON],
-    colorOverLifetime: [white, ColorGeneratorFromJSON],
-    colorOverTrail: [white, ColorGeneratorFromJSON],
-    widthOverTrail: [one, ValueGeneratorFromJSON],
+    lifetime: [one, ValueGeneratorFromJSON, valueGeneratorFrom],
+    colorOverLifetime: [white, ColorGeneratorFromJSON, colorGeneratorFrom],
+    colorOverTrail: [white, ColorGeneratorFromJSON, colorGeneratorFrom],
+    widthOverTrail: [one, ValueGeneratorFromJSON, valueGeneratorFrom],
 };
 
 /** The names of the generator settings, in the order each ribbon rolls them. */
@@ -93,10 +100,12 @@ export function isDefaultTrailGenerator(trails: ParticleTrails, name: GeneratorN
 
 /** A generator setting as given, or its default; a random colour is rolled once for each ribbon. */
 function validGenerator(name: GeneratorName, value: unknown): Generator {
-    if (value instanceof RandomColor) {
-        return new ColorRange(value.a, value.b);
+    const [fallback, , from] = GENERATORS[name];
+    if (value === undefined || value === null) {
+        return fallback();
     }
-    return value !== null && typeof value === 'object' ? (value as Generator) : GENERATORS[name][0]();
+    const generator = from(value as never, `trails.${name}`);
+    return generator instanceof RandomColor ? new ColorRange(generator.a, generator.b) : generator;
 }
 
 /** The `trails` of a system from what it was given: every default filled in, or undefined for none. */
@@ -201,7 +210,7 @@ export function trailsFromJSON(
             if (typeof value === 'number') {
                 out[name] = new ConstantValue(value);
             } else if (value !== undefined && value !== null) {
-                out[name] = readFormatPart(name, () => GENERATORS[name][1](value as never));
+                out[name] = readPart(given, name, (part) => GENERATORS[name][1](part as never));
             }
         }
         return {

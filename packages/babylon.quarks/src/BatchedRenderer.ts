@@ -27,6 +27,7 @@ import {SpriteBatch} from './SpriteBatch';
 import {ParticleRibbons} from './system/ParticleRibbons';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
+import {sceneMeshesOf, setSceneSorting} from './transparentSort';
 import {UpdateOrder, type UpdateSlot} from './updateOrder';
 import {
     defaultMeshLighting,
@@ -349,6 +350,48 @@ export class BatchedRenderer extends TransformNode {
      * {@link configureAdaptivePerformance} does not set it.
      */
     simulationBudgetMs = Infinity;
+
+    private sortsWithScene = false;
+
+    /**
+     * Whether the systems are sorted by distance among the scene's own transparent meshes, such as
+     * water and glass, as Unity and Unreal sort them. Such a mesh then has order 0, the default
+     * {@link ParticleSystem.renderOrder}, until its `alphaIndex` is set, where Babylon draws it after
+     * every system, those in front of it too. Systems that share a batch and stand on either side of a
+     * mesh are drawn in two calls, one before it and one after it: up to one call more for each mesh
+     * that comes between them.
+     *
+     * An `alphaIndex` or a `renderOrder` that was set means what it did and comes before distance: a
+     * system with a higher one is drawn over the glass it stands behind. A mesh and a system are each
+     * sorted as a whole, by the centre of their bounds, so a wide sheet of water may want
+     * `alphaIndex = -1`, drawn before every system. A mesh that comes into view parts a batch from the
+     * next frame on.
+     *
+     * With several active cameras, each view sorts the meshes and the draws of the systems by the
+     * distance from its own camera. The batches are parted once for all of them, as the first active
+     * camera sees it: in the other views, a batch whose systems stand on either side of a mesh may be
+     * drawn whole, on one side of it.
+     *
+     * It holds for the whole scene, in the rendering groups where transparent systems are drawn, while
+     * any renderer of the scene has it on: for the systems of the other renderers, and for the scene's
+     * meshes among each other, where one without an `alphaIndex` is now drawn before one whose index
+     * is above 0; give it a large one of its own to keep it last. Mirrors and other render targets, and
+     * a scene drawn by a frame graph, sort in lists of their own and are left as they are.
+     *
+     * A setting of the application, which effect files do not carry. It can be changed at any time.
+     * Default false: Babylon's order.
+     */
+    get sortWithSceneMeshes(): boolean {
+        return this.sortsWithScene;
+    }
+
+    set sortWithSceneMeshes(sort: boolean) {
+        const on = Boolean(sort) && !this.isDisposed();
+        if (on !== this.sortsWithScene) {
+            this.sortsWithScene = on;
+            setSceneSorting(this.getScene(), on);
+        }
+    }
 
     /** Frustum planes of each active camera, six per camera, reused across updates. */
     private readonly cameraPlanes: Plane[][] = [];
@@ -1225,7 +1268,12 @@ export class BatchedRenderer extends TransformNode {
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
         const camera = firstCamera(this.getScene());
         if (camera) {
-            this.drawOrder.order(running.items, camera.globalPosition);
+            const sceneMeshes = sceneMeshesOf(this.getScene());
+            if (sceneMeshes) {
+                // Their distance is measured as they are drawn, from where the camera is moved to by now.
+                camera.getViewMatrix();
+            }
+            this.drawOrder.order(running.items, camera.globalPosition, sceneMeshes);
         }
         // By `after`, as a fill may call out to the application, which may add and remove systems.
         for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
@@ -1345,6 +1393,7 @@ export class BatchedRenderer extends TransformNode {
         this.updateOrder.clear();
         this.batchIndexOf.clear();
         this.contextRestored.remove();
+        this.sortWithSceneMeshes = false;
         this.programs.dispose();
         super.dispose();
     }

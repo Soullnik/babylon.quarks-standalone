@@ -1,11 +1,12 @@
 import {ConstantValue, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON, Vector3ArrayJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
 import {Particle} from '../Particle';
-import {readVector3} from '../util/JSONUtil';
+import {readPart, readVector3} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
 
@@ -37,6 +38,8 @@ export interface ApplyForceJSON extends BehaviorJSON {
  */
 export class ApplyForce implements Behavior {
     type = 'ApplyForce';
+    /** The force's strength, in units per second squared, rolled per particle. */
+    magnitude: ValueGenerator;
     /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate}. */
@@ -61,8 +64,8 @@ export class ApplyForce implements Behavior {
     constructor(
         /** The direction of the force; its length scales it. */
         direction: Vector3Like,
-        /** The force's strength, in units per second squared, rolled per particle. */
-        public magnitude: ValueGenerator,
+        /** See {@link ApplyForce.magnitude}; a number, `[min, max]` or a generator. */
+        magnitude: ValueInput<ValueGenerator>,
         /** The space the direction is authored in; `'world'` by default. */
         public space: BehaviorSpace = 'world',
         /**
@@ -71,6 +74,7 @@ export class ApplyForce implements Behavior {
          */
         public scaleWithEmitter = true
     ) {
+        this.magnitude = valueGeneratorFrom(magnitude, 'magnitude');
         this._directionValue = vector3From(direction);
         this._direction.copy(this.direction);
     }
@@ -158,9 +162,11 @@ export class ApplyForce implements Behavior {
 
     /** Reads {@link ApplyForce.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ApplyForceJSON): Behavior {
+        // Files from before `magnitude` call it `force`.
+        const magnitude = !json.magnitude && json.force ? 'force' : 'magnitude';
         return new ApplyForce(
             readVector3(json.direction, new Vector3(0, 0, 0)),
-            ValueGeneratorFromJSON(json.magnitude ?? json.force) as ValueGenerator,
+            readPart(json, magnitude, ValueGeneratorFromJSON) as ValueGenerator,
             readBehaviorSpace(json.space, 'world'),
             json.scaleWithEmitter !== false
         );

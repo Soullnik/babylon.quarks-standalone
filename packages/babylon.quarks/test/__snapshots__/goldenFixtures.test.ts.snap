@@ -26454,3 +26454,296 @@ exports[`golden fixtures unity-exporter.SparkleSoloBlue.json loads, with the war
   ],
 }
 `;
+
+exports[`golden fixtures unity-exporter-1.5.0.FlipbookCycles.json loads, with the warnings it has, and saves to the format of today 1`] = `
+{
+  "saved": {
+    "geometries": [
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          0,
+          2,
+          3,
+        ],
+        "positions": [
+          -0.5,
+          -0.5,
+          0,
+          0.5,
+          -0.5,
+          0,
+          0.5,
+          0.5,
+          0,
+          -0.5,
+          0.5,
+          0,
+        ],
+        "type": "QuarksGeometry",
+        "uuid": "quarks_geometry_1",
+        "uvs": [
+          0,
+          0,
+          1,
+          0,
+          1,
+          1,
+          0,
+          1,
+        ],
+      },
+    ],
+    "images": [],
+    "materials": [
+      {
+        "alphaMode": 2,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "reflectionLevel": 1,
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_2",
+      },
+      {
+        "alphaMode": 6,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "reflectionLevel": 1,
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_3",
+      },
+      {
+        "alphaMode": 6,
+        "alphaTest": 0,
+        "depthTest": true,
+        "depthWrite": false,
+        "reflectionLevel": 1,
+        "transparent": true,
+        "type": "QuarksMaterial",
+        "uuid": "quarks_material_4",
+      },
+    ],
+    "metadata": {
+      "generator": "babylon.quarks",
+      "quarksFormat": 6,
+      "type": "Object3D",
+      "version": 4.5,
+    },
+    "object": {
+      "children": [
+        {
+          "name": "LifeStart",
+          "ps": {
+            "behaviors": [
+              {
+                "cycles": 2,
+                "frame": {
+                  "functions": [
+                    {
+                      "function": {
+                        "p0": 0,
+                        "p1": 5.333,
+                        "p2": 10.665999,
+                        "p3": 15.999,
+                      },
+                      "start": 0,
+                    },
+                  ],
+                  "type": "PiecewiseBezier",
+                },
+                "frameCount": 16,
+                "startFrame": {
+                  "type": "ConstantValue",
+                  "value": 4.8,
+                },
+                "type": "FrameOverLife",
+              },
+            ],
+            "blendTiles": true,
+            "blending": 2,
+            "duration": 5,
+            "instancingGeometry": "quarks_geometry_1",
+            "layers": 1,
+            "material": "quarks_material_2",
+            "maxParticleSize": 0.5,
+            "maxParticles": 1000,
+            "shape": {
+              "angle": 0.43633232,
+              "arc": 6.2831855,
+              "radius": 1,
+              "type": "cone",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 5.016667,
+            },
+            "startSpeed": {
+              "type": "ConstantValue",
+              "value": 5,
+            },
+            "uTileCount": 4,
+            "vTileCount": 4,
+          },
+          "type": "ParticleEmitter",
+          "uuid": "node-3",
+        },
+        {
+          "name": "LifeCycles",
+          "ps": {
+            "behaviors": [
+              {
+                "cycles": 3,
+                "frame": {
+                  "functions": [
+                    {
+                      "function": {
+                        "p0": 0,
+                        "p1": 0,
+                        "p2": 0,
+                        "p3": 0,
+                      },
+                      "start": 0,
+                    },
+                    {
+                      "function": {
+                        "p0": 0,
+                        "p1": 0,
+                        "p2": 9.86605,
+                        "p3": 11.999249,
+                      },
+                      "start": 0.100000005,
+                    },
+                    {
+                      "function": {
+                        "p0": 11.999249,
+                        "p1": 14.132449,
+                        "p2": 15.999,
+                        "p3": 15.999,
+                      },
+                      "start": 0.5000000099999999,
+                    },
+                    {
+                      "function": {
+                        "p0": 15.999,
+                        "p1": 15.999,
+                        "p2": 15.999,
+                        "p3": 15.999,
+                      },
+                      "start": 0.89999994,
+                    },
+                  ],
+                  "type": "PiecewiseBezier",
+                },
+                "type": "FrameOverLife",
+              },
+            ],
+            "blending": 6,
+            "duration": 5,
+            "instancingGeometry": "quarks_geometry_1",
+            "layers": 1,
+            "material": "quarks_material_3",
+            "maxParticleSize": 0.5,
+            "maxParticles": 1000,
+            "shape": {
+              "angle": 0.43633232,
+              "arc": 6.2831855,
+              "radius": 1,
+              "type": "cone",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 5.016667,
+            },
+            "startSpeed": {
+              "type": "ConstantValue",
+              "value": 5,
+            },
+            "uTileCount": 4,
+            "vTileCount": 4,
+          },
+          "type": "ParticleEmitter",
+          "uuid": "node-4",
+        },
+        {
+          "name": "LifeCyclesBetween",
+          "ps": {
+            "behaviors": [
+              {
+                "cycles": 3,
+                "frame": {
+                  "curve1": {
+                    "functions": [
+                      {
+                        "function": {
+                          "p0": 0,
+                          "p1": 2.6665,
+                          "p2": 5.3329997,
+                          "p3": 7.9995,
+                        },
+                        "start": 0,
+                      },
+                    ],
+                    "type": "PiecewiseBezier",
+                  },
+                  "curve2": {
+                    "functions": [
+                      {
+                        "function": {
+                          "p0": 0,
+                          "p1": 5.333,
+                          "p2": 10.665999,
+                          "p3": 15.999,
+                        },
+                        "start": 0,
+                      },
+                    ],
+                    "type": "PiecewiseBezier",
+                  },
+                  "type": "RandomBetweenCurves",
+                },
+                "type": "FrameOverLife",
+              },
+            ],
+            "blending": 6,
+            "duration": 5,
+            "instancingGeometry": "quarks_geometry_1",
+            "layers": 1,
+            "material": "quarks_material_4",
+            "maxParticleSize": 0.5,
+            "maxParticles": 1000,
+            "shape": {
+              "angle": 0.43633232,
+              "arc": 6.2831855,
+              "radius": 1,
+              "type": "cone",
+            },
+            "startLife": {
+              "type": "ConstantValue",
+              "value": 5.016667,
+            },
+            "startSpeed": {
+              "type": "ConstantValue",
+              "value": 5,
+            },
+            "uTileCount": 4,
+            "vTileCount": 4,
+          },
+          "type": "ParticleEmitter",
+          "uuid": "node-5",
+        },
+      ],
+      "name": "Flipbooks",
+      "type": "Group",
+      "uuid": "node-0",
+    },
+    "textures": [],
+  },
+  "warnings": [],
+}
+`;

@@ -1,10 +1,12 @@
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON, Vector3ArrayJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {addAnimatedVelocity} from './animatedVelocity';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
@@ -41,6 +43,8 @@ export interface OrbitOverLifeJSON extends BehaviorJSON {
  */
 export class OrbitOverLife implements Behavior {
     type = 'OrbitOverLife';
+    /** Angular speed around the axis over the particle's life, in radians per second. */
+    orbitSpeed: FunctionValueGenerator | ValueGenerator;
     /**
      * Scratch value.
      * @internal
@@ -75,13 +79,14 @@ export class OrbitOverLife implements Behavior {
     }
 
     constructor(
-        /** Angular speed around the axis over the particle's life, in radians per second. */
-        public orbitSpeed: FunctionValueGenerator | ValueGenerator,
+        /** See {@link OrbitOverLife.orbitSpeed}; a number, `[min, max]` or a generator. */
+        orbitSpeed: ValueInput,
         /** The axis orbited, in {@link OrbitOverLife.space | space}; its length is ignored. */
         axis: Vector3Like = new Vector3(0, 1, 0),
         /** The space the axis and the pivot are authored in; `'local'` (the emitter's) by default. */
         public space: BehaviorSpace = 'local'
     ) {
+        this.orbitSpeed = valueGeneratorFrom(orbitSpeed, 'orbitSpeed');
         this._axisValue = vector3From(axis);
         this.rotation = new Quaternion();
         this.refreshAxis();
@@ -193,7 +198,7 @@ export class OrbitOverLife implements Behavior {
     /** Reads {@link OrbitOverLife.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: OrbitOverLifeJSON): Behavior {
         return new OrbitOverLife(
-            ValueGeneratorFromJSON(json.orbitSpeed) as FunctionValueGenerator,
+            readPart(json, 'orbitSpeed', ValueGeneratorFromJSON) as FunctionValueGenerator,
             json.axis ? new Vector3(json.axis[0], json.axis[1], json.axis[2]) : undefined,
             readBehaviorSpace(json.space, 'local')
         );

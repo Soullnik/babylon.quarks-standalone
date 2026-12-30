@@ -389,17 +389,17 @@ exports[`seeded simulation snapshot beam keeps its particles, bounds and JSON 1`
     },
     {
       "checksum": {
-        "age": 23.58333,
+        "age": 24.96667,
         "color": [
-          23.53847,
-          12.12396,
+          24.03775,
+          12.23647,
           9.8679,
           17.117,
         ],
         "position": [
-          12.02311,
-          10.52133,
-          -1.59781,
+          3.76171,
+          7.26156,
+          -10.19359,
         ],
         "size": [
           7.08877,
@@ -407,13 +407,13 @@ exports[`seeded simulation snapshot beam keeps its particles, bounds and JSON 1`
           7.08877,
         ],
         "velocity": [
-          2.40177,
-          -53.35442,
-          23.22242,
+          0.7224,
+          -57.41756,
+          22.52697,
         ],
       },
       "frame": 90,
-      "particleNum": 40,
+      "particleNum": 41,
       "particles": [
         {
           "age": 0.26667,
@@ -1169,17 +1169,17 @@ exports[`seeded simulation snapshot billboard, local space keeps its particles, 
     },
     {
       "checksum": {
-        "age": 23.58333,
+        "age": 24.96667,
         "color": [
-          23.53847,
-          12.12396,
+          24.03775,
+          12.23647,
           9.8679,
           17.117,
         ],
         "position": [
-          12.02311,
-          10.52133,
-          -1.59781,
+          3.76171,
+          7.26156,
+          -10.19359,
         ],
         "size": [
           7.08877,
@@ -1187,13 +1187,13 @@ exports[`seeded simulation snapshot billboard, local space keeps its particles, 
           7.08877,
         ],
         "velocity": [
-          2.40177,
-          -53.35442,
-          23.22242,
+          0.7224,
+          -57.41756,
+          22.52697,
         ],
       },
       "frame": 90,
-      "particleNum": 40,
+      "particleNum": 41,
       "particles": [
         {
           "age": 0.26667,
@@ -1948,17 +1948,17 @@ exports[`seeded simulation snapshot billboard, world space keeps its particles, 
     },
     {
       "checksum": {
-        "age": 23.58333,
+        "age": 24.96667,
         "color": [
-          23.53847,
-          12.12396,
+          24.03775,
+          12.23647,
           9.8679,
           17.117,
         ],
         "position": [
-          19.78146,
-          32.79623,
-          -10.01986,
+          12.95478,
+          29.56671,
+          -19.47414,
         ],
         "size": [
           7.08877,
@@ -1966,13 +1966,13 @@ exports[`seeded simulation snapshot billboard, world space keeps its particles, 
           7.08877,
         ],
         "velocity": [
-          2.40177,
-          -56.51431,
-          2.31438,
+          0.7224,
+          -60.7628,
+          0.39252,
         ],
       },
       "frame": 90,
-      "particleNum": 40,
+      "particleNum": 41,
       "particles": [
         {
           "age": 0.26667,
@@ -2788,17 +2788,17 @@ exports[`seeded simulation snapshot mesh keeps its particles, bounds and JSON 1`
     },
     {
       "checksum": {
-        "age": 20.61667,
+        "age": 22.41667,
         "color": [
-          19.56248,
-          11.92695,
+          20.64316,
+          12.14993,
           11.59912,
           16.42299,
         ],
         "position": [
-          -29.01791,
-          43.51836,
-          -28.43024,
+          -38.48148,
+          54.64241,
+          -23.18091,
         ],
         "size": [
           7.98388,
@@ -2806,13 +2806,13 @@ exports[`seeded simulation snapshot mesh keeps its particles, bounds and JSON 1`
           7.98388,
         ],
         "velocity": [
-          -8.64881,
-          -48.45473,
-          -8.21122,
+          -11.73061,
+          -49.85312,
+          -7.07965,
         ],
       },
       "frame": 90,
-      "particleNum": 37,
+      "particleNum": 39,
       "particles": [
         {
           "age": 0.26667,
@@ -3599,17 +3599,17 @@ exports[`seeded simulation snapshot stretched billboard keeps its particles, bou
     },
     {
       "checksum": {
-        "age": 23.58333,
+        "age": 24.96667,
         "color": [
-          23.53847,
-          12.12396,
+          24.03775,
+          12.23647,
           9.8679,
           17.117,
         ],
         "position": [
-          19.78146,
-          32.79623,
-          -10.01986,
+          12.95478,
+          29.56671,
+          -19.47414,
         ],
         "size": [
           7.08877,
@@ -3617,13 +3617,13 @@ exports[`seeded simulation snapshot stretched billboard keeps its particles, bou
           7.08877,
         ],
         "velocity": [
-          2.40177,
-          -56.51431,
-          2.31438,
+          0.7224,
+          -60.7628,
+          0.39252,
         ],
       },
       "frame": 90,
-      "particleNum": 40,
+      "particleNum": 41,
       "particles": [
         {
           "age": 0.26667,

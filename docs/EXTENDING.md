@@ -240,6 +240,56 @@ instead of a plain number wherever an artist would want a curve or a random rang
 `genValue(particle.memory, t)`, where `t` is the particle's age over its life. Call `startGen`
 from `initialize` so random ranges pick their sample once per particle.
 
+To take a plain number and `[min, max]` too, as the built-in ones do, type the parameter `ValueInput`
+and pass it through `valueGeneratorFrom`, which returns the generator and throws an error that names
+the setting for anything else. `ColorInput` and `colorGeneratorFrom` do the same for colours:
+
+```ts
+import type {
+    Behavior,
+    BehaviorJSON,
+    FunctionValueGenerator,
+    Particle,
+    ValueGenerator,
+    ValueGeneratorJSON,
+    ValueInput,
+} from 'babylon.quarks';
+import {valueGeneratorFrom} from 'babylon.quarks';
+
+/** Speeds particles up along y over their life: `new Updraft(2)`, `new Updraft([1, 3])` or a curve. */
+export class Updraft implements Behavior {
+    type = 'Updraft';
+    strength: ValueGenerator | FunctionValueGenerator;
+
+    constructor(strength: ValueInput = 1) {
+        this.strength = valueGeneratorFrom(strength, 'strength');
+    }
+
+    initialize(particle: Particle): void {
+        this.strength.startGen(particle.memory);
+    }
+
+    update(particle: Particle, delta: number): void {
+        particle.velocity.y += this.strength.genValue(particle.memory, particle.age / particle.life) * delta;
+    }
+
+    frameUpdate(delta: number): void {}
+
+    toJSON(): BehaviorJSON & {strength: ValueGeneratorJSON} {
+        return {type: 'Updraft', strength: this.strength.toJSON()};
+    }
+
+    clone(): Behavior {
+        return new Updraft(this.strength.clone());
+    }
+
+    reset(): void {}
+}
+```
+
+Files keep the generator, so `loadJSON` reads it with `ValueGeneratorFromJSON`. Take no pair for a
+value that has to be a curve: `[1, 0]` reads as "from 1 to 0", and would be a random number.
+
 A behavior can be added to a system whose particles are already alive, and `initialize` never ran
 for those. The built-in generators give them the middle of the range. A behavior that keeps slots
 of its own in `particle.memory` (it takes `memory.length` as its slot in `initialize`, then pushes)

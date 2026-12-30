@@ -1,6 +1,6 @@
 import {JsonMetaData} from '../IParticleSystem';
 import {Constructable, ParameterPair} from '../TypeUtil';
-import {describePart, warnFormat, withoutDefaults} from '../util/JSONUtil';
+import {describePart, readWithin, warnFormat, withoutDefaults} from '../util/JSONUtil';
 import {BoxEmitter} from './BoxEmitter';
 import {CircleEmitter} from './CircleEmitter';
 import {ConeEmitter} from './ConeEmitter';
@@ -182,7 +182,7 @@ export function EmitterFromJSON(json: ShapeJSON, meta: JsonMetaData): EmitterSha
         warnFormat(`${describePart('emitter shape', json)}; using a point emitter.`);
         return new PointEmitter();
     }
-    return shape.loadJSON(json, meta);
+    return readWithin(json, () => shape.loadJSON(json, meta));
 }
 
 /**

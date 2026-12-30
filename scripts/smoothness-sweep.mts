@@ -19,6 +19,12 @@
  * in the first run but freezes on some frames of the second is not being carried
  * between steps.
  *
+ * A particle that goes a step before the one that follows it is there leaves the
+ * same kind of hole, a frame with nothing in it. So the sweep also drives
+ * systems that hold a single particle at a time, in every mode that draws
+ * sprites, and counts the frames that draw anything but one. Trails are left
+ * out: theirs is the ribbon, which outlives the particle by its own setting.
+ *
  * Discrete attributes are the honest exception — a flipbook's tile index is
  * meant to hold still between frames — so they are listed as accepted rather
  * than hidden, and the report says which is which.
@@ -60,6 +66,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
+import type {SpriteBatch} from '../packages/babylon.quarks/src/SpriteBatch';
 import {RenderMode} from '../packages/babylon.quarks/src/VFXBatch';
 
 /** Attributes the sprite batch uploads, by the buffer they land in. */
@@ -307,6 +314,61 @@ for (const testCase of cases()) {
     }
 }
 
+/** Frames that draw anything but one particle, once the first is there, while each follows the last. */
+function driveFollowing(renderMode: RenderMode, life: number, burst: boolean, frameSeconds: number): number {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const system = new ParticleSystem({
+        scene,
+        duration: burst ? life : 1,
+        looping: true,
+        startLife: new ConstantValue(life),
+        startSpeed: new ConstantValue(1),
+        startSize: new ConstantValue(1),
+        emissionOverTime: new ConstantValue(burst ? 0 : 1 / life),
+        emissionBursts: burst ? [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0.01, probability: 1}] : [],
+        shape: new PointEmitter(),
+        renderMode,
+    });
+    const renderer = new BatchedRenderer('handover', scene);
+    renderer.addSystem(system);
+    let others = 0;
+    let started = false;
+    for (let i = 0; i < FRAMES * 2; i++) {
+        renderer.update(frameSeconds);
+        const drawn = (renderer.batches[0] as SpriteBatch).drawnInstances();
+        started ||= drawn > 0;
+        others += started && drawn !== 1 ? 1 : 0;
+    }
+    renderer.dispose();
+    scene.dispose();
+    engine.dispose();
+    return started ? others : FRAMES * 2;
+}
+
+console.log('\nFrames without the one particle of a system whose particles follow one another\n');
+let blanks = 0;
+for (const [name, renderMode] of [
+    ['billboard', RenderMode.BillBoard],
+    ['stretched', RenderMode.StretchedBillBoard],
+    ['mesh', RenderMode.Mesh],
+    ['beam', RenderMode.Beam],
+] as const) {
+    let frames = 0;
+    // Not 0.3: with a duration the steps add up to exactly, the first loop is a step longer than the rest.
+    for (const life of [0.1, 0.5, 0.51, 1]) {
+        for (const burst of [false, true]) {
+            for (const frameSeconds of [1 / 60, 1 / 100, 1 / 144]) {
+                frames += driveFollowing(renderMode, life, burst, frameSeconds);
+            }
+        }
+    }
+    blanks += frames;
+    console.log(`  ${name.padEnd(29)} ${frames === 0 ? 'clean' : `${frames} frame(s)  <-- blinks`}`);
+}
+
 console.log('');
-console.log(`${gaps} attribute(s) not carried between steps, ${accepted} discrete by design.`);
-process.exit(gaps === 0 ? 0 : 1);
+console.log(
+    `${gaps} attribute(s) not carried between steps, ${accepted} discrete by design, ${blanks} blank frame(s).`
+);
+process.exit(gaps + blanks === 0 ? 0 : 1);

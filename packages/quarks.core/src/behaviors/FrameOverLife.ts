@@ -9,8 +9,10 @@ import {
 } from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {GeneratorMemory} from '../functions/GeneratorMemory';
+import {constantOrGenerator, refuseInput, valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndAge, stepEndLife} from './stepAge';
 
@@ -72,13 +74,13 @@ export interface FrameOverLifeOptions {
      */
     random?: boolean;
     /**
-     * Per-particle frame offset, sampled once at birth: an `IntervalValue(0, n)`
+     * Per-particle frame offset, sampled once at birth: `[0, n]`, an `IntervalValue(0, n)`,
      * starts each particle on a random frame (Unity's "Start Frame", which is a
      * fraction of the frames: this is that fraction times {@link frameCount}).
      * As in Unity it is added whole and fraction alike: 4.8 shows the frame 4
      * frames on, blended 0.8 into the next with `blendTiles`. Default none.
      */
-    startFrame?: ValueGenerator;
+    startFrame?: ValueInput<ValueGenerator>;
     /**
      * Play one row of a grid sheet instead of the whole sheet (Unity's Texture Sheet Animation
      * with Animation "Single Row"): the frames in a row, the sheet's columns. `frame`, the
@@ -175,6 +177,9 @@ const ROUNDING = 0.001;
 /** One step of a sampled curve, across which a jump of it is spread. */
 const CURVE_STEP = 1 / (PiecewiseBezier.TABLE_SIZE - 1);
 
+/** How far off the start of a piece in a file may be: the Unity exporter works them out as float32. */
+const START_ROUNDING = 1e-5;
+
 /** The memory a curve is read with that takes nothing from it. */
 const NO_MEMORY: GeneratorMemory = [];
 
@@ -205,6 +210,11 @@ const LOOP: PropertyDescriptor & ThisType<FrameOverLife> = {
  * add the rest of Unity's texture sheet animation: playing at a fixed frame rate,
  * several cycles per life, a frame segment that loops or holds, a random start
  * frame, and a random frame on every tick.
+ *
+ * To play the sheet several times, set {@link FrameOverLifeOptions.cycles} rather than write the rounds
+ * into the curve: a curve is read from a table of samples ({@link PiecewiseBezier}), so where it jumps
+ * back to the first frame it passes through those in between, for a 256th of the life. A curve in a
+ * file that repeats one round so is read as that round and its `cycles`.
  */
 export class FrameOverLife implements Behavior {
     type = 'FrameOverLife';
@@ -270,15 +280,23 @@ export class FrameOverLife implements Behavior {
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
 
-    constructor(frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
-        this.frame = frame;
+    /**
+     * @param frame - See {@link FrameOverLife.frame}. A number is that one frame. `[min, max]` is
+     *   refused, since it would hold each particle on one random frame where it reads as playing from
+     *   the one to the other: give a curve to play frames, or an `IntervalValue` for a random one.
+     * @param options - How the sheet plays.
+     */
+    constructor(frame: number | FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
+        this.frame =
+            constantOrGenerator(frame) ??
+            refuseInput('frame', 'a number, a curve that plays the frames or an IntervalValue for a random one', frame);
         this.fps = options.fps ?? 0;
         this.cycles = options.cycles ?? 1;
         this.frameCount = options.frameCount ?? 0;
         this._loop = options.loop ?? undefined;
         Object.defineProperty(this, 'loop', LOOP);
         this.random = options.random ?? false;
-        this.startFrame = options.startFrame;
+        this.startFrame = options.startFrame == null ? undefined : valueGeneratorFrom(options.startFrame, 'startFrame');
         this.rowLength = wholeAtLeast(options.rowLength, 0);
         this.rowCount = wholeAtLeast(options.rowCount, 1);
         this.row = wholeAtLeast(options.row, 0);
@@ -458,13 +476,13 @@ export class FrameOverLife implements Behavior {
      * Where the animation of the particles of `system` ends over the life, and where it begins.
      *
      * Its last frame fades into the first only where the animation goes on into it, from one round to
-     * the next: where a cycle ends, where the curve itself jumps back, as the Unity exporter writes
-     * Cycles, where it runs on past the last frame, and with {@link loop} at the end. Anywhere else,
-     * above all at the end of the last round, the last frame stays, whole. So does the first for a
-     * curve that dips below it by less than a frame, above all at the start of the first round. A
-     * frame that does not move has no end, nor has a curve of a kind that does not tell how far it
-     * goes, but for the row it plays, or in a system that does not say how large its sheet is. The
-     * object is reused.
+     * the next: where a cycle ends, where the curve itself jumps back, as the Unity exporter wrote
+     * Cycles up to 1.5.0, where it runs on past the last frame, and with {@link loop} at the end.
+     * Anywhere else, above all at the end of the last round, the last frame stays, whole. So does the
+     * first for a curve that dips below it by less than a frame, above all at the start of the first
+     * round. A frame that does not move has no end, nor has a curve of a kind that does not tell how
+     * far it goes, but for the row it plays, or in a system that does not say how large its sheet is.
+     * The object is reused.
      * @internal
      */
     _ends(system = this._system): FrameEnds {
@@ -822,16 +840,31 @@ export class FrameOverLife implements Behavior {
         };
     }
 
-    /** Reads {@link FrameOverLife.toJSON} output; a field the JSON leaves out takes its default. */
+    /**
+     * Reads {@link FrameOverLife.toJSON} output; a field the JSON leaves out takes its default. A
+     * curve over the life that repeats the same round from its start, each started by a jump, as the
+     * Unity exporter wrote Cycles up to 1.5.0, is read as one round, played that many times the `cycles`.
+     */
     static fromJSON(json: FrameOverLifeJSON): Behavior {
-        return new FrameOverLife(ValueGeneratorFromJSON(json.frame) as FunctionValueGenerator | ValueGenerator, {
-            fps: typeof json.fps === 'number' ? json.fps : undefined,
-            cycles: typeof json.cycles === 'number' ? json.cycles : undefined,
+        let frame = readPart(json, 'frame', ValueGeneratorFromJSON) as FunctionValueGenerator | ValueGenerator;
+        const fps = typeof json.fps === 'number' ? json.fps : 0;
+        let cycles = typeof json.cycles === 'number' ? json.cycles : 1;
+        const rounds = fps > 0 ? 1 : roundsOf(frame);
+        if (rounds > 1) {
+            frame = firstRound(frame, rounds);
+            // No cycles is one.
+            cycles = (cycles > 0 ? cycles : 1) * rounds;
+        }
+        return new FrameOverLife(frame, {
+            fps,
+            cycles,
             frameCount: typeof json.frameCount === 'number' ? json.frameCount : undefined,
             loop: typeof json.loop === 'boolean' ? json.loop : undefined,
             random: json.random === true,
             startFrame:
-                json.startFrame !== undefined ? (ValueGeneratorFromJSON(json.startFrame) as ValueGenerator) : undefined,
+                json.startFrame !== undefined
+                    ? (readPart(json, 'startFrame', ValueGeneratorFromJSON) as ValueGenerator)
+                    : undefined,
             rowLength: typeof json.rowLength === 'number' ? json.rowLength : undefined,
             rowCount: typeof json.rowCount === 'number' ? json.rowCount : undefined,
             row: typeof json.row === 'number' ? json.row : undefined,
@@ -902,6 +935,72 @@ function edgeOf(generator: FunctionValueGenerator | ValueGenerator): number {
  */
 function endsBy(end: number, reach: number, edge: number): boolean {
     return reach < end + 1 && edge <= end + ROUNDING;
+}
+
+/**
+ * How many times `frame` plays the same round, each started by a jump: the most there are, or 1 for
+ * one that does not repeat. Of two curves at least one jumps; the other may stay where it is.
+ */
+function roundsOf(frame: FunctionValueGenerator | ValueGenerator): number {
+    const curves = frame instanceof RandomBetweenCurves ? [frame.curve1, frame.curve2] : [frame];
+    if (!curves.every((curve) => curve instanceof PiecewiseBezier) || !curves.some(jumpsBack)) {
+        return 1;
+    }
+    let rounds = Math.max(...curves.map((curve) => curve.functions.length));
+    while (rounds > 1 && !curves.every((curve) => repeats(curve, rounds))) {
+        rounds--;
+    }
+    return rounds;
+}
+
+/** Whether `curve` ends elsewhere than it begins, so that a round of it starts with a jump. */
+function jumpsBack({functions}: PiecewiseBezier): boolean {
+    return functions.length > 0 && functions[functions.length - 1][0].p[3] !== functions[0][0].p[0];
+}
+
+/**
+ * Whether `curve` is the same round `rounds` times over: the same pieces, to the digit, each as far
+ * into its round. A single piece that stays at one value is that of any number of rounds.
+ */
+function repeats({functions}: PiecewiseBezier, rounds: number): boolean {
+    const length = functions.length / rounds;
+    // A curve is held before its first piece, once: with a later start no round is like the first.
+    if (!(Math.abs(functions[0]?.[1]) <= START_ROUNDING)) {
+        return false;
+    }
+    if (functions.length === 1) {
+        const {p} = functions[0][0];
+        return p.every((value) => value === p[0]);
+    }
+    return (
+        length % 1 === 0 &&
+        functions.slice(length).every(([{p}, start], i) => {
+            const [before, startBefore] = functions[i];
+            return (
+                p.every((value, k) => value === before.p[k]) &&
+                Math.abs(start - startBefore - 1 / rounds) <= START_ROUNDING
+            );
+        })
+    );
+}
+
+/** The first of the `rounds` that `frame` repeats, over the whole of the life. */
+function firstRound(
+    frame: FunctionValueGenerator | ValueGenerator,
+    rounds: number
+): FunctionValueGenerator | ValueGenerator {
+    if (frame instanceof RandomBetweenCurves) {
+        return new RandomBetweenCurves(
+            firstRound(frame.curve1, rounds) as PiecewiseBezier,
+            firstRound(frame.curve2, rounds) as PiecewiseBezier
+        );
+    }
+    const {functions} = frame as PiecewiseBezier;
+    return new PiecewiseBezier(
+        functions
+            .slice(0, Math.ceil(functions.length / rounds))
+            .map(([piece, start]) => [piece, Math.min(start * rounds, 1)])
+    );
 }
 
 /** How many rounds of `frames` a jump of `drop` frames is, to within one of them; else 0. */

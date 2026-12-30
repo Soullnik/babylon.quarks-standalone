@@ -111,8 +111,8 @@ export class ParameterBlock {
         const base = out.append(this.size);
         for (const parameter of this.parameters) {
             const {name, type, at} = parameter;
-            const same = before.parameters.find((other) => other.name === name && other.type === type);
-            if (same === undefined) {
+            const same = name && before.parameters.find((other) => other.name === name && other.type === type);
+            if (!same) {
                 ParameterBlock.write(parameter, out, base);
                 continue;
             }
@@ -395,9 +395,13 @@ export class ProgramBuilder {
         return true;
     }
 
-    /** A value of the step being run, written once per step; for use inside a step's code. */
-    step(type: WgslType, write: WriteParameter): string {
-        const at = this.stepBlock.add(type, write);
+    /**
+     * A value of the step being run, written once per step; for use inside a step's code. A step
+     * recorded for a program that is then written anew keeps the one that goes by the same `name`
+     * there, and takes the others as they are by then.
+     */
+    step(type: WgslType, write: WriteParameter, name?: string): string {
+        const at = this.stepBlock.add(type, write, name);
         return `(${readWords(type, (offset) => `stepAt + ${at + offset}u`)})`;
     }
 

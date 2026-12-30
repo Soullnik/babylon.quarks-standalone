@@ -1,9 +1,12 @@
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
+import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
+import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {Scene} from '@babylonjs/core/scene';
 import {
@@ -210,9 +213,32 @@ describe('trails behind particles', () => {
         // Values the types rule out, as a caller without types could give.
         forceSet(system, 'trails', 3);
         expect(system.trails).toBeUndefined();
-        forceSet(system, 'trails', {lifetime: 0.5, ratio: '1', worldSpace: 1});
+        forceSet(system, 'trails', {lifetime: null, ratio: '1', worldSpace: 1});
         expect(system.trails).toMatchObject({ratio: 1, worldSpace: false});
         expect(system.trails!.lifetime.toJSON()).toEqual(new ConstantValue(1).toJSON());
+    });
+
+    test('take plain numbers, ranges and colours, and refuse anything else by name', () => {
+        const red = {r: 1, g: 0, b: 0, a: 1};
+        const blue = {r: 0, g: 0, b: 1, a: 1};
+        const system = make({
+            lifetime: 0.25,
+            widthOverTrail: [1, 2],
+            colorOverTrail: red,
+            colorOverLifetime: [red, blue],
+        });
+        const {lifetime, widthOverTrail, colorOverTrail, colorOverLifetime} = system.trails!;
+        expect(lifetime).toEqual(new ConstantValue(0.25));
+        expect(widthOverTrail).toEqual(new IntervalValue(1, 2));
+        expect(colorOverTrail).toEqual(new ConstantColor(red));
+        expect(colorOverLifetime).toEqual(new ColorRange(red, blue));
+        system.trails = {...system.trails, lifetime: 0.5};
+        expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
+        expect(system.trails!.widthOverTrail).toBe(widthOverTrail);
+        expect(() => forceSet(system, 'trails', {lifetime: 'long'})).toThrow(/^trails\.lifetime: /);
+        expect(() => forceSet(system, 'trails', {colorOverTrail: 2})).toThrow(/^trails\.colorOverTrail: /);
+        // What was refused changes nothing.
+        expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
     });
 
     test('take their draw settings from a material, and those given win', () => {
@@ -1162,6 +1188,59 @@ describe('in a SharedEffect', () => {
             expect([...xs].sort((a, b) => a - b)).toEqual(xs);
         });
         shared.dispose();
+    });
+});
+
+describe('beside a particle held at the end of its life', () => {
+    test('a glow that follows itself keeps a trail in every step, one for each particle', () => {
+        const system = make(
+            {dieWithParticles: true, minVertexDistance: 0},
+            {looping: true, startLife: 0.5, emissionBursts: [], emissionOverTime: 2}
+        );
+        run(40);
+        for (let i = 0; i < 120; i++) {
+            run(1);
+            expect(system.particleNum).toBeGreaterThan(0);
+            const {particles} = ribbonsOf(system);
+            expect(particles).toHaveLength(system.particleNum);
+            particles.forEach((trail, at) =>
+                expect(last(points(trail)).x).toBeCloseTo(system.particles[at].position.x, 4)
+            );
+        }
+    });
+});
+
+describe('among the scene s glass', () => {
+    test('the trails stay on the side of the glass their particles are on, just before them', () => {
+        renderer.sortWithSceneMeshes = true;
+        const glass = MeshBuilder.CreatePlane('glass', {size: 2}, scene);
+        const material = new ShaderMaterial('glass', scene, {vertexSource: ' ', fragmentSource: ' '});
+        material.needAlphaBlending = () => true;
+        glass.material = material;
+        const still = {startLife: 100, startSpeed: 0, behaviors: [], worldSpace: true};
+        const [near, far] = [-5, 5].map((z) => {
+            const system = make({minVertexDistance: 0}, still);
+            system.emitter.position.z = z;
+            return system;
+        });
+        const order: string[] = [];
+        const spy = jest.spyOn(SubMesh.prototype, 'render').mockImplementation(function (this: SubMesh) {
+            const mesh = this.getMesh();
+            if (mesh === glass) {
+                order.push('glass');
+            } else if (mesh.isVisible && this.indexCount > 0) {
+                order.push(mesh === trailBatch().mesh ? 'trails' : 'particles');
+            }
+            return this;
+        });
+        scene.onBeforeRenderObservable.add(() => renderer.update(STEP));
+        for (let i = 0; i < 4; i++) {
+            order.length = 0;
+            scene.render();
+        }
+        spy.mockRestore();
+        expect(near.particleNum + far.particleNum).toBe(2);
+        expect(order).toEqual(['trails', 'particles', 'glass', 'trails', 'particles']);
     });
 });
 

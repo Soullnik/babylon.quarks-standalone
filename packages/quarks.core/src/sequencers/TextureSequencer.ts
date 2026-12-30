@@ -2,6 +2,7 @@ import type {Vector2JSON, Vector3ArrayJSON, Vector3JSON} from '../functions/Func
 import type {Vector3Like} from '../Like';
 import {Vector2, Vector3} from '../math';
 import {vector3From} from '../math/fromLike';
+import {readList} from '../util/JSONUtil';
 import type {Sequencer} from './Sequencer';
 
 /**
@@ -82,7 +83,9 @@ export class TextureSequencer implements Sequencer {
             ? new Vector3(p[0], p[1], p[2])
             : new Vector3(p?.x ?? 0, p?.y ?? 0, p?.z ?? 0);
         const textureSequencer = new TextureSequencer(json.scaleX ?? 0, json.scaleY ?? 0, position);
-        textureSequencer.locations = (json.locations ?? []).map((loc) => new Vector2(loc.x, loc.y));
+        const read = (point: Vector2JSON) => new Vector2(point.x, point.y);
+        const locations = json.locations && readList(json, 'locations', 'list of points', 'none', read);
+        textureSequencer.locations = locations || [];
         return textureSequencer;
     }
 

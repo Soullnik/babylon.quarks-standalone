@@ -770,6 +770,29 @@ each(
     {at: [10, 40, 90]}
 );
 
+// Particles that follow one another: each is there, at the end of its life, until the next one is.
+const frames = (first: number, count: number) => Array.from({length: count}, (_, i) => first + i);
+const following: Record<string, Partial<ParticleSystemParameters>> = {
+    'a rate': {emissionOverTime: constant(1 / 0.3), emissionBursts: []},
+    'a burst each loop': {
+        duration: 0.3,
+        emissionBursts: [{time: 0, count: constant(1), cycle: 1, interval: 0.01, probability: 1}],
+    },
+};
+for (const [from, emission] of Object.entries(following)) {
+    each(
+        `one after another, from ${from}`,
+        () => ({looping: true, startLife: constant(0.3), behaviors: [new SizeOverLife(twoPieces())], ...emission}),
+        {at: frames(24, 24)}
+    );
+    // Each dies in the step the next one is born in, and leaves it its place.
+    each(
+        `one after another, from ${from}, maxParticles`,
+        () => ({looping: true, startLife: constant(0.31), ...emission, maxParticles: 1}),
+        {at: frames(24, 24)}
+    );
+}
+
 // By a rate, so that each spawn goes on where the one before it stopped, in the middle of a row.
 each('Grid, cell by cell', () => ({
     looping: true,

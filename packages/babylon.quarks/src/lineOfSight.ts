@@ -11,6 +11,17 @@ export function meanScale({elements: e}: Matrix4): number {
     return (x + y + z) / 3;
 }
 
+/** A point, of quarks or of Babylon. */
+export type Point = Readonly<{x: number; y: number; z: number}>;
+
+/** The distance between two points, as Babylon's `Vector3.Distance` rounds it. */
+export function distance(a: Point, b: Point): number {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 /** The camera the scene draws first: what transparent systems and instances are sorted from. */
 export function firstCamera(scene: Scene): Camera | null {
     return scene.activeCameras?.[0] ?? scene.activeCamera;

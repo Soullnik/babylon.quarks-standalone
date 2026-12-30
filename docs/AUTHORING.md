@@ -207,10 +207,11 @@ in Unity with a camera that has no depth texture.
 One `BatchedRenderer` per scene draws every effect you add to it, and systems that share a material
 together.
 
-If the scene has water, glass or another transparent mesh, set its `alphaIndex` to 0. Babylon draws
-such a mesh after the particles otherwise, and so over them, those in front of it too. The mesh is then
-sorted with the systems whose **Render order** is 0; a layer with a higher one is drawn over the glass
-even from behind it.
+If the scene has water, glass or another transparent mesh, set `batchRenderer.sortWithSceneMeshes = true`.
+Babylon draws such a mesh after the particles otherwise, and so over them, those in front of it too. The
+mesh is then sorted by distance with the systems whose **Render order** is 0; a layer with a higher one is
+drawn over the glass even from behind it. See
+[Water and glass](../packages/babylon.quarks/README.md#water-and-glass).
 
 ### Many effects at once
 

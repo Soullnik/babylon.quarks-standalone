@@ -59,9 +59,7 @@ import {
     BatchedRenderer,
     ColorOverLife,
     ConeEmitter,
-    ConstantValue,
     Gradient,
-    IntervalValue,
     ParticleSystem,
 } from 'babylon.quarks';
 
@@ -72,10 +70,10 @@ const batchRenderer = new BatchedRenderer('particles', scene);
 const fire = new ParticleSystem({
     scene,
     looping: true,
-    startLife: new IntervalValue(0.8, 1.4),
-    startSpeed: new IntervalValue(1, 2.5),
-    startSize: new IntervalValue(0.5, 1),
-    emissionOverTime: new ConstantValue(60),
+    startLife: [0.8, 1.4], // random between the two, in seconds
+    startSpeed: [1, 2.5],
+    startSize: [0.5, 1],
+    emissionOverTime: 60,
     shape: new ConeEmitter({radius: 0.3, angle: 0.15}),
     texture: new Texture('textures/glow.png', scene),
 });
@@ -114,6 +112,56 @@ and dust take `blendMode: Constants.ALPHA_COMBINE` (`Constants` of `@babylonjs/c
 
 An effect made in the [editor](#author--load-effects) or exported from Unity loads from a file
 instead of being written in code.
+
+### Numbers, ranges and curves
+
+A setting that changes over time or from particle to particle holds a generator, as Unity's holds a
+MinMaxCurve or a MinMaxGradient. The common ones have a short form (since 1.6):
+
+| You write                    | It is                     | Meaning                   |
+| ---------------------------- | ------------------------- | ------------------------- |
+| `2`                          | `new ConstantValue(2)`    | always 2                  |
+| `[1, 3]`                     | `new IntervalValue(1, 3)` | random between 1 and 3    |
+| `new Color4(1, 0.6, 0.2, 1)` | `new ConstantColor(...)`  | always that colour        |
+| `[colorA, colorB]`           | `new ColorRange(...)`     | a random blend of the two |
+
+Curves (`PiecewiseBezier`), gradients (`Gradient`) and the other generators are written out as they
+are.
+
+```ts
+const sparks = new ParticleSystem({
+    scene,
+    startLife: [0.3, 0.6],
+    startSpeed: 6,
+    startColor: [new Color4(1, 0.8, 0.3, 1), new Color4(1, 0.4, 0.1, 1)],
+    emissionOverTime: 0,
+    emissionBursts: [{count: [20, 30]}],
+    behaviors: [new ForceOverLife(0, -9.8, 0), new RotationOverLife([-3, 3])],
+});
+sparks.startSpeed = 8; // reads back as a ConstantValue
+```
+
+- The start values, the start delay and the emission rates of a system take the short forms in the
+  constructor and when they are set later. Bursts, a trail's `startLength`, and the settings of
+  behaviors, shapes and generators take them in the constructor only: put a generator there
+  afterwards.
+- A random start value is rolled for each particle; a random rate, delay or burst count once each time
+  the system plays.
+- `startTileIndex: [0, 4]` starts each particle on one of the first four cells of its sheet.
+- What plays along a curve takes no pair, since `[1, 0]` would read as "from 1 to 0" and mean a random
+  number: `SizeOverLife`, `SpeedOverLife`, `WidthOverLength`, `ColorOverLife` and `ColorOverLength`
+  take curves, and `FrameOverLife` a number, a curve or an `IntervalValue`.
+- `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]` as the span of
+  speeds the curve covers. Nothing is random there.
+- A colour needs its alpha: a `Color3` is refused.
+- A setting that takes the short forms refuses a string, a `NaN`, a missing value and the like at once,
+  with an error that starts with the setting's name:
+  `startLife: expected a number, [min, max] or a generator, got "2"`. It also tells number and colour
+  generators apart. That a vector or rotation generator is in the wrong place, or that a setting which
+  needs a curve was given something else, only TypeScript reports; in plain JavaScript it fails when the
+  first particle is born.
+- In TypeScript an array kept in a variable first needs `as const`, or the type of what it is for, such
+  as `ParticleSystemParameters`: `const life = [1, 2]` alone is a `number[]` of any length.
 
 ## Recipes
 
@@ -161,15 +209,15 @@ never dies and stays on the emitter draws the trail of whatever the emitter is p
 const trail = new ParticleSystem({
     scene,
     looping: false,
-    startLife: new ConstantValue(1e6),
-    startSize: new ConstantValue(0.3), // the ribbon's width
-    startColor: new ConstantColor(new Color4(0.3, 0.7, 1, 1)),
-    emissionOverTime: new ConstantValue(0),
-    emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0.01, probability: 1}],
+    startLife: 1e6,
+    startSize: 0.3, // the ribbon's width
+    startColor: new Color4(0.3, 0.7, 1, 1),
+    emissionOverTime: 0,
+    emissionBursts: [{count: 1}],
     shape: new PointEmitter(),
     renderMode: RenderMode.Trail,
     rendererEmitterSettings: {
-        startLength: new ConstantValue(60), // how far back it reaches, in steps of 1/60 s
+        startLength: 60, // how far back it reaches, in steps of 1/60 s
         followLocalOrigin: true, // the particle stays on the emitter
         recordWorldSpace: true, // and the ribbon where the emitter was
     },
@@ -194,7 +242,7 @@ it draws, as Unity's Trails module does in Particles mode:
 const sparks = new ParticleSystem({
     // ...
     trails: {
-        lifetime: new ConstantValue(0.25), // how long each point lasts, as a share of the particle's life
+        lifetime: 0.25, // how long each point lasts, as a share of the particle's life
         widthOverTrail: new PiecewiseBezier([[new Bezier(0.5, 0.35, 0.15, 0), 0]]), // times the particle's size
         dieWithParticles: false, // runs out behind the last place, rather than vanishing
         texture: ribbonTexture, // the trails have a material of their own
@@ -235,20 +283,32 @@ Aggressive performance priority): its effects play on, those that start later to
 ### Water and glass
 
 Babylon draws a transparent mesh of the scene after the particles, and so over them, those in front
-of it too. Give the mesh the particles' `renderOrder` for its alpha index, and it is sorted by
-distance together with them:
+of it too. Have the renderer sort its systems among such meshes by distance, as Unity and Unreal do:
 
 ```ts
-water.alphaIndex = 0; // the renderOrder of a system that sets none
+renderer.sortWithSceneMeshes = true;
 ```
 
-Only systems with that `renderOrder` are sorted with the mesh: those with a higher one are always drawn
-over it, those with a lower one under it. So near water and glass leave the layers of an effect at one
-order, or the upper ones are drawn over the glass that they stand behind.
+- **What it costs:** systems of one material on either side of the glass go in two calls, one before it
+  and one after. That is up to one call more for each mesh between the systems of a batch.
+- **Order comes before distance.** A mesh whose `alphaIndex` was never set counts as 0, the
+  `renderOrder` of a system that sets none. Systems with a higher `renderOrder` are always drawn over it,
+  those with a lower one under it. So near water and glass leave the layers of an effect at one order, or
+  the upper ones are drawn over the glass that they stand behind.
+- **Everything is sorted as a whole**, by the centre of its bounds. Effects over the far part of a wide
+  sheet of water can be drawn under it: `water.alphaIndex = -1` draws the water before every particle,
+  if nothing is under it.
+- **It holds for the whole scene**, as soon as one of its renderers has it on. The scene's own meshes
+  without an `alphaIndex` are then also drawn before those with one above 0.
+- **A mesh that comes into view** parts a batch from the next frame on.
+- **With several active cameras** each view sorts by the distance from its own camera, but the batches
+  are parted once, as the first camera sees it. In the other views a batch with systems on either side of
+  the glass may be drawn whole, on one side of it.
+- **Mirrors, other render targets and frame graphs** sort in lists of their own, which it does not reach.
 
-Two systems of one material on either side of the glass still go in one call, on one side of it; a
-small `sortingFudge` (0.001) on one of them parts them. `water.alphaIndex = -1` draws the mesh before
-every particle, for water that nothing is under.
+It is off by default, since it changes the look of a scene. Without it, `water.alphaIndex = 0` sorts the
+mesh with the systems of order 0, but two of them that share a material stay in one call, on one side of
+the mesh, unless a small `sortingFudge` (0.001) on one of them parts them.
 
 ## Start from a template
 
@@ -275,11 +335,11 @@ var createScene = async function () {
         scene,
         duration: 5,
         looping: true,
-        startLife: new Q.IntervalValue(2, 3),
-        startSpeed: new Q.ConstantValue(2),
-        startSize: new Q.IntervalValue(0.5, 1),
-        startColor: new Q.ConstantColor(new BABYLON.Color4(1, 0.6, 0.2, 1)),
-        emissionOverTime: new Q.ConstantValue(60),
+        startLife: [2, 3],
+        startSpeed: 2,
+        startSize: [0.5, 1],
+        startColor: new BABYLON.Color4(1, 0.6, 0.2, 1),
+        emissionOverTime: 60,
         shape: new Q.ConeEmitter({radius: 0.3, angle: 0.4}),
         renderMode: Q.RenderMode.BillBoard,
         texture: new BABYLON.Texture('textures/flare.png', scene),
@@ -333,8 +393,8 @@ batchRenderer.simulationTarget = 'auto';
 const galaxy = new ParticleSystem({
     scene,
     simulationTarget: 'gpu',
-    startLife: new ConstantValue(6),
-    emissionOverTime: new ConstantValue(50000), // 300,000 alive
+    startLife: 6,
+    emissionOverTime: 50000, // 300,000 alive
     // ...
 });
 batchRenderer.addSystem(galaxy);
@@ -543,7 +603,7 @@ const system = new ParticleSystem({
     behaviors: [
         new CustomData({
             custom1: {x: new PiecewiseBezier([[new Bezier(1, 0.8, 0.3, 0), 0]])},
-            custom2: {x: new IntervalValue(0, 1), y: new IntervalValue(0, 1)},
+            custom2: {x: [0, 1], y: [0, 1]},
         }),
     ],
 });
@@ -575,7 +635,7 @@ QuarksUtil.play(effect);
 
 Effect files are described by a JSON Schema, shipped as `babylon.quarks/schema/effect.schema.json` and published at <https://soullnik.github.io/babylon.quarks-standalone/schema/effect-6.schema.json>; point a file's `$schema` at it for completion and checks in your editor. The [format reference](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md) has the details.
 
-See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->34<!-- /demos:count --> interactive demos and usage patterns.
+See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tree/main/examples) in the monorepo for <!-- demos:count -->35<!-- /demos:count --> interactive demos and usage patterns.
 
 ## Custom behaviors and shapes
 

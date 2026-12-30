@@ -3,6 +3,7 @@ import type {RotationGeneratorJSON} from '../functions/FunctionJSON';
 import {claimSlots, isRolled, type SlotHolder} from '../functions/rolls';
 import {Euler, EulerOrder, Quaternion, QuaternionView} from '../math';
 import {Particle, SpriteParticle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {stepEndLife} from './stepAge';
 
@@ -245,7 +246,7 @@ export class Rotation3DOverLife implements Behavior {
      * default, and an unknown integration reads as `'turn'`.
      */
     static fromJSON(json: Rotation3DOverLifeJSON): Behavior {
-        return new Rotation3DOverLife(RotationGeneratorFromJSON(json.angularVelocity), {
+        return new Rotation3DOverLife(readPart(json, 'angularVelocity', RotationGeneratorFromJSON), {
             integration: readIntegration(json.integration),
         });
     }

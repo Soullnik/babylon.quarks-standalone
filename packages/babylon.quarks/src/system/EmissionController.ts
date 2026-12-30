@@ -14,7 +14,7 @@ import {
 import {hasEnds, ScalarGenerator, writeEnds} from '../gpu/codecs/generators';
 import type {ParticleSystem} from '../ParticleSystem';
 import type {ParticleSpawner} from './ParticleSpawner';
-import {PlayEmission} from './PlayEmission';
+import {BIRTH_DUE, BORN, NO_BIRTH, PlayEmission} from './PlayEmission';
 import type {BurstParameters} from './types';
 
 /** Points sampled over the rest of the cycle when a non-Bezier rate curve is 0 now, to see if it rises later. */
@@ -292,9 +292,8 @@ export class EmissionController {
 
         const qualityFactor = system.emissionFactor();
 
-        if (system.emissionBursts.length > 0 && !endedBefore) {
-            this.emitBursts(emissionState, emitterMatrix);
-        }
+        const bursts = system.emissionBursts.length > 0 && !endedBefore;
+        const burst = bursts && this.emitBursts(emissionState, emitterMatrix);
 
         // Particles owed to the distance travelled this step, spawned along it.
         let pathSpawn = 0;
@@ -304,10 +303,12 @@ export class EmissionController {
         const previousWorldPos = emissionState.previousWorldPos;
         // What the rate had owed before this step, to place its particles along the step.
         const waitBefore = emissionState.waitEmiting;
+        let owed = 0;
         if (forPlay !== undefined ? !forPlay.ended : !system.isEmitEnded) {
             const timeRatio = emissionState.time / duration;
             const memory = this.memoryOf(emissionState);
-            emissionState.waitEmiting += delta * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
+            owed = delta * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
+            emissionState.waitEmiting += owed;
 
             if (previousWorldPos !== undefined) {
                 this.temp.set(emitterMatrix.elements[12], emitterMatrix.elements[13], emitterMatrix.elements[14]);
@@ -337,8 +338,7 @@ export class EmissionController {
             }
         }
 
-        // Accrue before spawning so replacement particles can appear on the same
-        // frame an old one dies (rate * lifetime ≈ 1 would otherwise flicker).
+        // Accrue before spawning, so that a particle owed by the end of this step is born in it.
         const totalSpawn = Math.floor(emissionState.waitEmiting);
         if (totalSpawn > 0) {
             // A world-space particle stays where it is born, so the rate's particles are born
@@ -379,6 +379,50 @@ export class EmissionController {
             emitterMatrix.elements[14]
         );
         emissionState.time += delta;
+
+        const receiver = forPlay ?? system._partIn(emissionState.play) ?? system;
+        if (burst || totalSpawn > 0 || pathSpawn > 0) {
+            receiver._births = BORN;
+        } else if (receiver._births === NO_BIRTH && this.birthDue(emissionState, owed)) {
+            receiver._births = BIRTH_DUE;
+        }
+    }
+
+    /**
+     * Whether the emission of `state`, which has just gone through a step that added `owed` to what
+     * the rate owes, gives birth in the next one. Goes by the rate as it is now and rolls nothing, so
+     * a rate that falls, or a burst whose probability fails, may break the word. Emission over
+     * distance is left out: its next particle is born somewhere else and takes the place of none.
+     */
+    private birthDue(state: EmissionState, owed: number): boolean {
+        const {system} = this;
+        const {duration, emissionBursts: bursts} = system;
+        const {time, burstIndex, burstWaves} = state;
+        const forPlay = state instanceof PlayEmission;
+        const forParent = !forPlay && state !== system.emissionState;
+        if (forPlay ? state.ended : !forParent && system.isEmitEnded) {
+            return false;
+        }
+        // At the end of its cycle a sub emission is over unless it lasts as long as its parent.
+        if (forParent ? time >= duration : time > duration) {
+            if (!system.looping || (forParent && !(state as {endsWithParent?: boolean}).endsWithParent)) {
+                return false;
+            }
+        }
+        if (state.waitEmiting + owed >= 1) {
+            return true;
+        }
+        if (time > duration) {
+            return bursts.length > 0 && bursts[0].time <= time - duration;
+        }
+        for (let b = 0; b < bursts.length; b++) {
+            const burst = bursts[b];
+            const wave = b < burstIndex ? (burstWaves?.[b] ?? 0) : 0;
+            if (wave < burstWaveCount(burst) && burst.time + wave * burstInterval(burst) <= time) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -391,9 +435,9 @@ export class EmissionController {
      * repeating never holds back a later one. Repeats falling past the
      * system's duration are dropped (a looping system starts them over on its
      * next loop), matching Unity, which never emits a burst cycle beyond the
-     * end of the duration.
+     * end of the duration. Returns whether any spawned particles.
      */
-    private emitBursts(emissionState: EmissionState, emitterMatrix: Matrix4): void {
+    private emitBursts(emissionState: EmissionState, emitterMatrix: Matrix4): boolean {
         const bursts = this.system.emissionBursts;
         const duration = this.system.duration;
         const burstCount = bursts.length;
@@ -404,6 +448,7 @@ export class EmissionController {
             emissionState.burstIndex++;
         }
         const started = emissionState.burstIndex;
+        let born = false;
         for (let b = 0; b < started; b++) {
             const burst = bursts[b];
             const cycles = burstWaveCount(burst);
@@ -422,17 +467,18 @@ export class EmissionController {
                     break;
                 }
                 emissionState.burstWaveIndex = wave;
-                this.fireBurstWave(burst, emissionState, emitterMatrix);
+                born = this.fireBurstWave(burst, emissionState, emitterMatrix) || born;
                 wave++;
             }
             waves[b] = wave;
         }
+        return born;
     }
 
-    /** Spawns one wave of `burst`, if its probability roll passes. */
-    private fireBurstWave(burst: BurstParameters, emissionState: EmissionState, emitterMatrix: Matrix4): void {
+    /** Spawns one wave of `burst`, if its probability roll passes; whether it had any particles. */
+    private fireBurstWave(burst: BurstParameters, emissionState: EmissionState, emitterMatrix: Matrix4): boolean {
         if (random() >= burst.probability) {
-            return;
+            return false;
         }
         // The count curve runs over the cycle like every other start curve, on the state that is
         // emitting (a sub emission samples the parent particle's time, not the system's).
@@ -444,6 +490,7 @@ export class EmissionController {
         emissionState.burstParticleCount = count;
         this.spawner.spawn(count, emissionState, emitterMatrix);
         emissionState.isBursting = false;
+        return count > 0;
     }
 
     /**

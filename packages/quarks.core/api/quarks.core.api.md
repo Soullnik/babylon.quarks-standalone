@@ -62,7 +62,7 @@ export interface ApplyCollisionOptions {
 export class ApplyForce implements Behavior {
     constructor(
     direction: Vector3Like,
-    magnitude: ValueGenerator,
+    magnitude: ValueInput<ValueGenerator>,
     space?: BehaviorSpace,
     scaleWithEmitter?: boolean);
     // (undocumented)
@@ -157,8 +157,7 @@ export abstract class ArcShape {
 
 // @public
 export class AxisAngleGenerator implements RotationGenerator {
-    constructor(axis: Vector3Like, angle: FunctionValueGenerator | ValueGenerator);
-    // (undocumented)
+    constructor(axis: Vector3Like, angle: ValueInput);
     angle: FunctionValueGenerator | ValueGenerator;
     get axis(): Vector3;
     set axis(value: Vector3Like);
@@ -292,8 +291,7 @@ export function ceilPowerOfTwo(value: number): number;
 
 // @public
 export class ChangeEmitDirection implements Behavior {
-    constructor(angle: ValueGenerator);
-    // (undocumented)
+    constructor(angle: ValueInput<ValueGenerator>);
     angle: ValueGenerator;
     // (undocumented)
     clone(): Behavior;
@@ -346,7 +344,7 @@ export interface CircleEmitterParameters {
     arc?: number;
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -398,7 +396,7 @@ export interface Color4Like extends Color3Like {
 
 // @public
 export class ColorBySpeed implements Behavior {
-    constructor(color: FunctionColorGenerator, speedRange: IntervalValue);
+    constructor(color: FunctionColorGenerator, speedRange: readonly [min: number, max: number] | IntervalValue);
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
@@ -410,7 +408,6 @@ export class ColorBySpeed implements Behavior {
     initialize(particle: Particle): void;
     // (undocumented)
     reset(): void;
-    // (undocumented)
     speedRange: IntervalValue;
     // (undocumented)
     toJSON(): ColorBySpeedJSON;
@@ -438,10 +435,16 @@ export interface ColorGenerator {
 }
 
 // @public
+export function colorGeneratorFrom(input: ColorInput, setting: string): ColorGenerator | FunctionColorGenerator;
+
+// @public
 export function ColorGeneratorFromJSON(json: ColorGeneratorJSON | undefined): ColorRange | Gradient | RandomColor | RandomColorBetweenGradient | ConstantColor;
 
 // @public
 export type ColorGeneratorJSON = ConstantColorJSON | ColorRangeJSON | RandomColorJSON | GradientJSON | RandomColorBetweenGradientJSON;
+
+// @public
+export type ColorInput = Color4Like | readonly [a: Color4Like, b: Color4Like] | ColorGenerator | FunctionColorGenerator;
 
 // @public
 export interface ColorJSON {
@@ -573,7 +576,7 @@ export interface ConeEmitterParameters {
     length?: number;
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -707,8 +710,12 @@ export interface CustomDataJSON extends BehaviorJSON {
 
 // @public
 export interface CustomDataSettings {
-    custom1?: CustomDataStream;
-    custom2?: CustomDataStream;
+    custom1?: {
+        [C in keyof CustomDataStream]?: ValueInput;
+    };
+    custom2?: {
+        [C in keyof CustomDataStream]?: ValueInput;
+    };
 }
 
 // @public
@@ -762,7 +769,7 @@ export interface DonutEmitterParameters {
     donutRadius?: number;
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -789,7 +796,7 @@ export class EdgeEmitter extends ArcShape implements EmitterShape {
 export interface EdgeEmitterParameters {
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     transform?: ShapeTransform;
 }
@@ -972,12 +979,9 @@ export class Euler {
 
 // @public
 export class EulerGenerator implements RotationGenerator {
-    constructor(angleX: FunctionValueGenerator | ValueGenerator, angleY: FunctionValueGenerator | ValueGenerator, angleZ: FunctionValueGenerator | ValueGenerator, eulerOrder?: EulerOrder);
-    // (undocumented)
+    constructor(angleX: ValueInput, angleY: ValueInput, angleZ: ValueInput, eulerOrder?: EulerOrder);
     angleX: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     angleY: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     angleZ: FunctionValueGenerator | ValueGenerator;
     clone(): RotationGenerator;
     euler: Euler;
@@ -1009,9 +1013,9 @@ export function floorPowerOfTwo(value: number): number;
 // @public
 export class ForceOverLife implements Behavior {
     constructor(
-    x: FunctionValueGenerator | ValueGenerator,
-    y: FunctionValueGenerator | ValueGenerator,
-    z: FunctionValueGenerator | ValueGenerator,
+    x: ValueInput,
+    y: ValueInput,
+    z: ValueInput,
     space?: BehaviorSpace,
     randomized?: boolean,
     scaleWithEmitter?: boolean);
@@ -1082,7 +1086,7 @@ export interface FrameEnds {
 
 // @public
 export class FrameOverLife implements Behavior {
-    constructor(frame: FunctionValueGenerator | ValueGenerator, options?: FrameOverLifeOptions);
+    constructor(frame: number | FunctionValueGenerator | ValueGenerator, options?: FrameOverLifeOptions);
     // (undocumented)
     clone(): Behavior;
     // @internal
@@ -1156,7 +1160,7 @@ export interface FrameOverLifeOptions {
     row?: number;
     rowCount?: number;
     rowLength?: number;
-    startFrame?: ValueGenerator;
+    startFrame?: ValueInput<ValueGenerator>;
 }
 
 // @public
@@ -1348,7 +1352,7 @@ export interface HemisphereEmitterParameters {
     arc?: number;
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -1371,7 +1375,7 @@ export interface IEmitter {
 
 // @public
 export class InheritVelocity implements Behavior {
-    constructor(multiplier?: FunctionValueGenerator | ValueGenerator, mode?: InheritVelocityMode);
+    constructor(multiplier?: ValueInput, mode?: InheritVelocityMode);
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
@@ -1383,7 +1387,6 @@ export class InheritVelocity implements Behavior {
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     // (undocumented)
     mode: InheritVelocityMode;
-    // (undocumented)
     multiplier: FunctionValueGenerator | ValueGenerator;
     ps?: IParticleSystem;
     // (undocumented)
@@ -1528,7 +1531,7 @@ export function lerp(x: number, y: number, t: number): number;
 // @public
 export class LimitSpeedOverLife implements Behavior {
     constructor(
-    speed: FunctionValueGenerator | ValueGenerator | Vector3Function,
+    speed: ValueInput<FunctionValueGenerator | ValueGenerator | Vector3Function>,
     dampen: number,
     space?: BehaviorSpace);
     // (undocumented)
@@ -1708,8 +1711,7 @@ export class NodeParticle implements IParticle {
 
 // @public
 export class Noise implements Behavior {
-    constructor(frequency: FunctionValueGenerator | ValueGenerator, power: FunctionValueGenerator | ValueGenerator, positionAmount?: FunctionValueGenerator | ValueGenerator, rotationAmount?: FunctionValueGenerator | ValueGenerator,
-    scrollSpeed?: FunctionValueGenerator | ValueGenerator,
+    constructor(frequency: ValueInput, power: ValueInput, positionAmount?: ValueInput, rotationAmount?: ValueInput, scrollSpeed?: ValueInput,
     remap?: FunctionValueGenerator | undefined);
     // (undocumented)
     clone(): Behavior;
@@ -1719,7 +1721,6 @@ export class Noise implements Behavior {
     static _forget(particle: Particle, behaviors: ReadonlyArray<Behavior>): void;
     // (undocumented)
     frameUpdate(delta: number): void;
-    // (undocumented)
     frequency: FunctionValueGenerator | ValueGenerator;
     static fromJSON(json: NoiseJSON): Behavior;
     // @internal
@@ -1732,16 +1733,13 @@ export class Noise implements Behavior {
     initialize(particle: Particle): void;
     // @internal
     static _permutation(index: number): Uint8Array;
-    // (undocumented)
     positionAmount: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     power: FunctionValueGenerator | ValueGenerator;
     remap?: FunctionValueGenerator | undefined;
     // (undocumented)
     reset(): void;
     // @internal
     _rewind(seconds: number): void;
-    // (undocumented)
     rotationAmount: FunctionValueGenerator | ValueGenerator;
     // @internal
     get _scroll(): number;
@@ -1779,7 +1777,7 @@ export interface ObjectValueType<T> {
 // @public
 export class OrbitOverLife implements Behavior {
     constructor(
-    orbitSpeed: FunctionValueGenerator | ValueGenerator,
+    orbitSpeed: ValueInput,
     axis?: Vector3Like,
     space?: BehaviorSpace);
     get axis(): Vector3;
@@ -2237,6 +2235,9 @@ export function readFormat<T>(options: FormatReadOptions, read: () => T): T;
 // @public
 export function readFormatPart<T>(segment: string, read: () => T): T;
 
+// @internal
+export function readPart<J extends object, K extends keyof J, T>(json: J, key: K, read: (part: J[K]) => T): T;
+
 // @public
 export class RectangleEmitter extends ArcShape implements EmitterShape {
     constructor(parameters?: RectangleEmitterParameters);
@@ -2260,7 +2261,7 @@ export class RectangleEmitter extends ArcShape implements EmitterShape {
 export interface RectangleEmitterParameters {
     height?: number;
     mode?: EmitterMode;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -2328,8 +2329,7 @@ export interface Rotation3DOverLifeOptions {
 
 // @public
 export class RotationBySpeed implements Behavior {
-    constructor(angularVelocity: ValueGenerator | FunctionValueGenerator, speedRange: IntervalValue);
-    // (undocumented)
+    constructor(angularVelocity: ValueInput, speedRange: readonly [min: number, max: number] | IntervalValue);
     angularVelocity: ValueGenerator | FunctionValueGenerator;
     // (undocumented)
     clone(): Behavior;
@@ -2340,7 +2340,6 @@ export class RotationBySpeed implements Behavior {
     initialize(particle: Particle): void;
     // (undocumented)
     reset(): void;
-    // (undocumented)
     speedRange: IntervalValue;
     // (undocumented)
     toJSON(): RotationBySpeedJSON;
@@ -2376,8 +2375,7 @@ export type RotationIntegration = 'turn' | 'angles';
 
 // @public
 export class RotationOverLife implements Behavior {
-    constructor(angularVelocity: ValueGenerator | FunctionValueGenerator);
-    // (undocumented)
+    constructor(angularVelocity: ValueInput);
     angularVelocity: ValueGenerator | FunctionValueGenerator;
     // (undocumented)
     clone(): Behavior;
@@ -2497,7 +2495,7 @@ export interface ShapeTransformJSON {
 
 // @public
 export class SizeBySpeed implements Behavior {
-    constructor(size: FunctionValueGenerator | Vector3Generator, speedRange: IntervalValue);
+    constructor(size: FunctionValueGenerator | Vector3Generator, speedRange: readonly [min: number, max: number] | IntervalValue);
     // (undocumented)
     clone(): Behavior;
     // (undocumented)
@@ -2509,7 +2507,6 @@ export class SizeBySpeed implements Behavior {
     reset(): void;
     // (undocumented)
     size: FunctionValueGenerator | Vector3Generator;
-    // (undocumented)
     speedRange: IntervalValue;
     // (undocumented)
     toJSON(): SizeBySpeedJSON;
@@ -2622,7 +2619,7 @@ export interface SphereEmitterParameters {
     arc?: number;
     mode?: EmitterMode;
     radius?: number;
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     spread?: number;
     thickness?: number;
     transform?: ShapeTransform;
@@ -2905,10 +2902,19 @@ export interface ValueGenerator {
 }
 
 // @public
+export function valueGeneratorFrom(input: number | readonly [min: number, max: number], setting: string): ValueGenerator;
+
+// @public
+export function valueGeneratorFrom<Generator extends Record<'genValue', unknown>>(input: ValueInput<Generator>, setting: string): Generator | ValueGenerator;
+
+// @public
 export function ValueGeneratorFromJSON(json: ValueGeneratorJSON | undefined): FunctionValueGenerator | ValueGenerator;
 
 // @public
 export type ValueGeneratorJSON = ConstantValueJSON | IntervalValueJSON | PiecewiseBezierJSON | RandomBetweenCurvesJSON;
+
+// @public
+export type ValueInput<Generator = ValueGenerator | FunctionValueGenerator> = number | readonly [min: number, max: number] | Generator;
 
 // @public
 export class Vector2 {
@@ -3082,18 +3088,15 @@ export function vector3FromColor(c: Color3Like): Vector3;
 
 // @public
 export class Vector3Function implements Vector3Generator {
-    constructor(x: FunctionValueGenerator | ValueGenerator, y: FunctionValueGenerator | ValueGenerator, z: FunctionValueGenerator | ValueGenerator);
+    constructor(x: ValueInput, y: ValueInput, z: ValueInput);
     clone(): Vector3Generator;
     static fromJSON(json: Vector3FunctionJSON): Vector3Generator;
     genValue(memory: GeneratorMemory, vec: Vector3, t?: number): Vector3;
     startGen(memory: GeneratorMemory): void;
     toJSON(): Vector3FunctionJSON;
     type: 'vec3function';
-    // (undocumented)
     x: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     y: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     z: FunctionValueGenerator | ValueGenerator;
 }
 
@@ -3239,8 +3242,7 @@ export class Vector4View extends Vector4 {
 
 // @public
 export class VelocityOverLife implements Behavior {
-    constructor(linearX?: FunctionValueGenerator | ValueGenerator, linearY?: FunctionValueGenerator | ValueGenerator, linearZ?: FunctionValueGenerator | ValueGenerator, orbitalX?: FunctionValueGenerator | ValueGenerator, orbitalY?: FunctionValueGenerator | ValueGenerator, orbitalZ?: FunctionValueGenerator | ValueGenerator, space?: VelocityOverLifeSpace,
-    radial?: FunctionValueGenerator | ValueGenerator,
+    constructor(linearX?: ValueInput, linearY?: ValueInput, linearZ?: ValueInput, orbitalX?: ValueInput, orbitalY?: ValueInput, orbitalZ?: ValueInput, space?: VelocityOverLifeSpace, radial?: ValueInput,
     orbitalOffset?: Vector3Like);
     _axisX: Vector3;
     // @internal
@@ -3257,19 +3259,13 @@ export class VelocityOverLife implements Behavior {
     static fromJSON(json: VelocityOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
-    // (undocumented)
     linearX: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     linearY: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     linearZ: FunctionValueGenerator | ValueGenerator;
     get orbitalOffset(): Vector3;
     set orbitalOffset(value: Vector3Like);
-    // (undocumented)
     orbitalX: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     orbitalY: FunctionValueGenerator | ValueGenerator;
-    // (undocumented)
     orbitalZ: FunctionValueGenerator | ValueGenerator;
     ps?: IParticleSystem;
     radial: FunctionValueGenerator | ValueGenerator;

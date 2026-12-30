@@ -1,8 +1,11 @@
 import {ColorGeneratorFromJSON, FunctionColorGenerator, IntervalValue} from '../functions';
 import type {ColorGeneratorJSON, IntervalValueJSON} from '../functions/FunctionJSON';
+import {speedRangeFrom} from '../functions/inputs';
 import {Particle} from '../Particle';
+import {readPart} from '../util/JSONUtil';
 import {tintByStartColor} from './aboveZero';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {readSpeedRange} from './readSpeedRange';
 import {speedFraction} from './speedFraction';
 
 /** The JSON of a colour by speed: a {@link ColorBySpeed}. */
@@ -20,14 +23,20 @@ export interface ColorBySpeedJSON extends BehaviorJSON {
  */
 export class ColorBySpeed implements Behavior {
     type = 'ColorBySpeed';
+    /** The speeds that map to 0 and 1 on the gradient (`a` and `b`). */
+    speedRange: IntervalValue;
+
     /**
      * @param color - The gradient over the speed range, multiplying the start colour.
-     * @param speedRange - The speeds that map to 0 and 1 on the gradient (`a` and `b`).
+     * @param speedRange - The span of speeds that maps to 0..1 on the gradient, `[min, max]` or an
+     *   `IntervalValue`. Nothing is random here.
      */
     constructor(
         public color: FunctionColorGenerator,
-        public speedRange: IntervalValue
-    ) {}
+        speedRange: readonly [min: number, max: number] | IntervalValue
+    ) {
+        this.speedRange = speedRangeFrom(speedRange);
+    }
 
     initialize(particle: Particle): void {
         this.color.startGen(particle.memory);
@@ -70,8 +79,8 @@ export class ColorBySpeed implements Behavior {
     /** Reads {@link ColorBySpeed.toJSON} output; a field the JSON leaves out takes its default. */
     static fromJSON(json: ColorBySpeedJSON): Behavior {
         return new ColorBySpeed(
-            ColorGeneratorFromJSON(json.color) as FunctionColorGenerator,
-            json.speedRange ? IntervalValue.fromJSON(json.speedRange) : new IntervalValue(0, 1)
+            readPart(json, 'color', ColorGeneratorFromJSON) as FunctionColorGenerator,
+            readSpeedRange(json)
         );
     }
 

@@ -247,6 +247,8 @@ export class FakeKernel {
     readonly instanceWords: number;
     /** Whether an update kernel holds a particle at the end of its life rather than ending it. */
     readonly ring: boolean;
+    /** The word of a step's parameters that says whether those that die in it stay for one more; -1 without. */
+    readonly heldWord: number;
 
     constructor(readonly source: string) {
         const bindings: Record<string, number> = {};
@@ -291,6 +293,8 @@ export class FakeKernel {
         this.stepWords = this.number(/\+ k \* (\d+)u/);
         this.instanceWords = this.number(/slot \* (\d+)u/);
         this.ring = this.kind === 'update' && !source.includes('p.life = 0.0;');
+        const held = /p\.age >= life \+ \(bitcast<f32>\(frame\[stepAt \+ (\d+)u\]\)\)/.exec(source);
+        this.heldWord = held === null ? -1 : Number(held[1]);
     }
 
     private number(pattern: RegExp): number {
@@ -778,7 +782,7 @@ export class FakeGpu {
     private runUpdate(dispatch: FakeDispatch): void {
         const {kernel, buffers} = dispatch;
         const {particles, frame, instances} = buffers;
-        const {fields, particleWords, instanceWords, stepWords, ring} = kernel;
+        const {fields, particleWords, instanceWords, stepWords, ring, heldWord} = kernel;
         const {f32, u32} = particles;
         const head = frame.u32;
         const steps = head[HEADER.steps];
@@ -812,7 +816,8 @@ export class FakeGpu {
                     }
                 }
                 f32[at + fields.age] = ring ? Math.min(f32[at + fields.age] + 1, life) : f32[at + fields.age] + 1;
-                if (!ring && f32[at + fields.age] >= life) {
+                const stays = heldWord < 0 ? 0 : frame.f32[head[HEADER.stepsAt] + k * stepWords + heldWord];
+                if (!ring && f32[at + fields.age] >= life + stays) {
                     f32[at + fields.life] = 0;
                     break;
                 }

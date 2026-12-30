@@ -1,7 +1,8 @@
 import type {Vector2Like, Vector3Like} from 'quarks.core';
-import {ConstantValue, FunctionValueGenerator, ValueGenerator} from 'quarks.core';
+import {ConstantValue, valueGeneratorFrom} from 'quarks.core';
 import type {MeshLighting, RenderAlignment, RenderFace, SortMode} from '../batchSettings';
 import type {
+    BurstOptions,
     BurstParameters,
     CullingMode,
     RingBufferMode,
@@ -143,12 +144,12 @@ export const DEFAULT_BURST_INTERVAL = 0.1;
 
 /**
  * A burst with every field present and in range: a `time` that is a finite number of seconds
- * (else 0), a `count` generator (a number becomes a constant, nothing becomes 0), `cycle` at least
- * 1, `interval` {@link DEFAULT_BURST_INTERVAL} when left out and never negative, `probability`
- * within 0..1 (1 when left out). The same rules apply to a burst given to the constructor and one
+ * (else 0), a `count` generator (a number becomes a constant, `[min, max]` a random range, nothing
+ * becomes 0), `cycle` at least 1, `interval` {@link DEFAULT_BURST_INTERVAL} when left out and never
+ * negative, `probability` within 0..1 (1 when left out). The same rules apply to a burst given to the constructor and one
  * read from a file, so both fire alike.
  */
-export function normalizeBurst(burst: Partial<BurstParameters> & {count?: unknown}): BurstParameters {
+export function normalizeBurst(burst: Partial<BurstOptions>): BurstParameters {
     const count = burst.count;
     const time = typeof burst.time === 'number' && Number.isFinite(burst.time) && burst.time > 0 ? burst.time : 0;
     const cycle = typeof burst.cycle === 'number' && Number.isFinite(burst.cycle) && burst.cycle >= 1 ? burst.cycle : 1;
@@ -163,11 +164,8 @@ export function normalizeBurst(burst: Partial<BurstParameters> & {count?: unknow
     return {
         time,
         count:
-            typeof count === 'number'
-                ? new ConstantValue(count)
-                : count !== undefined && count !== null
-                  ? (count as ValueGenerator | FunctionValueGenerator)
-                  : new ConstantValue(0),
+            // Any plain number, NaN included: a burst took them before the other settings did.
+            typeof count === 'number' ? new ConstantValue(count) : valueGeneratorFrom(count ?? 0, 'count'),
         cycle,
         interval,
         probability,
@@ -175,6 +173,6 @@ export function normalizeBurst(burst: Partial<BurstParameters> & {count?: unknow
 }
 
 /** The bursts normalised (see {@link normalizeBurst}) and in time order, which emission relies on. */
-export function normalizeBursts(bursts: ReadonlyArray<Partial<BurstParameters>> | undefined): BurstParameters[] {
+export function normalizeBursts(bursts: ReadonlyArray<Partial<BurstOptions>> | undefined): BurstParameters[] {
     return (bursts ?? []).map(normalizeBurst).sort((a, b) => a.time - b.time);
 }

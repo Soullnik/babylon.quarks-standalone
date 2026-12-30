@@ -1,7 +1,7 @@
 import type {Color4Like} from '../Like';
 import {Vector4} from '../math';
 import {vector4FromColor} from '../math/fromLike';
-import {ColorToJSON, JSONToColor} from '../util/JSONUtil';
+import {ColorToJSON, readColor} from '../util/JSONUtil';
 import {random} from '../util/random';
 import {ColorGenerator} from './ColorGenerator';
 import type {ColorRangeJSON} from './FunctionJSON';
@@ -86,7 +86,7 @@ export class ColorRange implements ColorGenerator {
 
     /** Reads {@link ColorRange.toJSON} output. */
     static fromJSON(json: ColorRangeJSON): ColorRange {
-        return new ColorRange(JSONToColor(json.a), JSONToColor(json.b));
+        return new ColorRange(readColor(json, 'a'), readColor(json, 'b'));
     }
 
     clone(): ColorGenerator {
