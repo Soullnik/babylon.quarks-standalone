@@ -340,7 +340,13 @@ export type {EffectPlay} from './SharedEffect';
 export {decodeSoftDepth, softDepthParams} from './softDepth';
 export type {DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 export type {ParticleMaterialSource} from './system/materialResolve';
-export type {RendererEmitterSettingsJSON, TrailSettingsJSON} from './system/types';
+export type {
+    ParticleTrails,
+    ParticleTrailsJSON,
+    ParticleTrailsParameters,
+    RendererEmitterSettingsJSON,
+    TrailSettingsJSON,
+} from './system/types';
 export {textureSourceUrl} from './textureSource';
 export {
     MAX_TRAIL_TESSELLATION,

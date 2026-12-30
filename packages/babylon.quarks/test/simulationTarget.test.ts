@@ -635,6 +635,7 @@ describe('what cannot run on the GPU', () => {
     it.each([
         ['sortMode', (ps: ParticleSystem) => (ps.sortMode = 'distance'), "sortMode 'distance'"],
         ['renderMode', (ps: ParticleSystem) => (ps.renderMode = RenderMode.Trail), 'trails'],
+        ['trails', (ps: ParticleSystem) => (ps.trails = {}), 'trails behind the particles'],
         ['behaviors', (ps: ParticleSystem) => ps.addBehavior(new Drag()), 'a behavior of its own kind (Drag)'],
         [
             'shape',
@@ -655,6 +656,21 @@ describe('what cannot run on the GPU', () => {
         frames(20);
         expect(ps.particles.length).toBeGreaterThan(10);
         expect(buffers()).toEqual([]);
+    });
+
+    it('goes back to the GPU once its trails are unset', () => {
+        const ps = play(onGpu({trails: {}}));
+        frames(20);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual([
+            'cpu',
+            ['trails behind the particles'],
+        ]);
+        expect(ps._ribbons!.particleNum).toBe(ps.particleNum);
+        ps.trails = undefined;
+        frames(2);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+        frames(10);
+        expect(particlesOf(ps)).toHaveLength(ps.particleNum);
     });
 
     it('is noticed when a changed render setting has the kernels written anew', () => {

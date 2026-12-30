@@ -621,30 +621,14 @@ export function recordTrailHistory(
             trail.resetHistory();
             continue;
         }
-        // The newest sample follows the particle until it is the minimum distance from the sample
-        // before it; then it is fixed where it is and this step's sample starts a new one.
-        let replaceHead = false;
-        if (minDistance > 0 && records && trail.historyCount > 1) {
-            const distances = trail.historyDistances;
-            const count = trail.historyCount;
-            replaceHead =
-                distances[trail.getHistoryIndex(count - 1)] - distances[trail.getHistoryIndex(count - 2)] < minDistance;
-        }
         if (records) {
-            trail.record(replaceHead, !recordWorldSpace);
+            trail.record(followsParticle(trail, minDistance), !recordWorldSpace);
         }
         if (died) {
             trail.dropOldest();
         }
         if (recordWorldSpace && records) {
-            const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
-            const positions = trail.historyPositions;
-            tempV.set(positions[offset], positions[offset + 1], positions[offset + 2]);
-            tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
-            positions[offset] = tempV.x;
-            positions[offset + 1] = tempV.y;
-            positions[offset + 2] = tempV.z;
-            trail.measureHeadDistance();
+            newestToWorld(trail, emitterMatrix);
         }
         if (lifetime !== Infinity) {
             const ages = trail.historyAges;
@@ -676,11 +660,36 @@ export function recordTrailHistory(
 }
 
 /**
+ * Whether the newest sample of `trail` still follows its particle: until it is `minDistance` from the
+ * sample before it. Then it is fixed where it is and this step's sample starts a new one.
+ */
+export function followsParticle(trail: TrailParticle, minDistance: number): boolean {
+    const count = trail.historyCount;
+    if (!(minDistance > 0) || count < 2) {
+        return false;
+    }
+    const distances = trail.historyDistances;
+    return distances[trail.getHistoryIndex(count - 1)] - distances[trail.getHistoryIndex(count - 2)] < minDistance;
+}
+
+/** Brings the sample just recorded into the world, by the frame its particle lives in, and measures it there. */
+export function newestToWorld(trail: TrailParticle, emitterMatrix: Matrix4): void {
+    const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
+    const positions = trail.historyPositions;
+    tempV.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+    tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
+    positions[offset] = tempV.x;
+    positions[offset + 1] = tempV.y;
+    positions[offset + 2] = tempV.z;
+    trail.measureHeadDistance();
+}
+
+/**
  * Whether the newest sample of `trail` is where its particle is now, but for a 32nd of the way from
  * the sample before: the surface a resolver ends a particle on is found to a 64th of a step, and a
  * piece as short as that may point anywhere, and turn the end of the ribbon.
  */
-function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
+export function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
     const count = trail.historyCount;
     if (count === 0) {
         return false;

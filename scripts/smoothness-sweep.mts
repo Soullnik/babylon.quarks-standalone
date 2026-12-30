@@ -164,6 +164,12 @@ function cases(): Case[] {
             settings: {startLength: new ConstantValue(12), followLocalOrigin: false},
             behaviors: () => [],
         },
+        {
+            name: 'billboard, trails',
+            renderMode: RenderMode.BillBoard,
+            behaviors: () => [],
+            parameters: {shape: new PointEmitter(), trails: {lifetime: new ConstantValue(0.05)}},
+        },
     ];
 }
 
@@ -197,21 +203,23 @@ function build(scene: Scene, testCase: Case) {
 function sample(renderer: BatchedRenderer, renderMode: RenderMode, particle?: Particle): Map<Attribute, number[]> {
     const batch = renderer.batches[0] as unknown as Record<string, Float32Array | undefined>;
     const out = new Map<Attribute, number[]>();
-    if (renderMode === RenderMode.Trail) {
+    // The trails behind a system's particles are a batch of their own.
+    const ribbons = renderer.batches.find(({settings}) => settings.renderMode === RenderMode.Trail);
+    if (ribbons !== undefined) {
         // The newest sample drawn this frame, not the oldest: the rest of a
         // ribbon is recorded history and is meant to stay where it was put.
         // Between steps that newest sample is the live tip past the recorded
         // head; on a step boundary it is the recorded head itself. The mesh
         // vertex count is the number of sides written (two per sample).
-        const positions = batch.positionBuffer;
+        const positions = (ribbons as unknown as {positionBuffer?: Float32Array}).positionBuffer;
         const meshVerts =
-            (renderer.batches[0] as unknown as {mesh?: {subMeshes?: Array<{verticesCount: number}>}}).mesh
-                ?.subMeshes?.[0]?.verticesCount ?? 0;
+            (ribbons as unknown as {mesh?: {subMeshes?: Array<{verticesCount: number}>}}).mesh?.subMeshes?.[0]
+                ?.verticesCount ?? 0;
         const history = (particle as unknown as {historyCount?: number})?.historyCount ?? 0;
         const tipSample = meshVerts > 0 ? Math.max(0, meshVerts / 2 - 1) : Math.max(0, history - 1);
         const head = tipSample * 2 * 3;
         out.set('ribbon', positions ? Array.from(positions.subarray(head, head + 3)) : []);
-        return out;
+        if (renderMode === RenderMode.Trail) return out;
     }
     const take = (name: string, count: number) => {
         const buffer = batch[name];

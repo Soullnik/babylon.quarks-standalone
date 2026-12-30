@@ -178,6 +178,7 @@ export class ParticleSpawner {
         for (const play of this.held.keys()) {
             this.dropHeld(play);
         }
+        this.system._ribbons?.clear();
     }
 
     /** Removes the particles emitted for `play`, held or live, with no death; the others keep their order. */
@@ -185,6 +186,7 @@ export class ParticleSpawner {
         this.dropHeld(play);
         this.startRing();
         this.dropAfter(this.putLast(new Set([play])));
+        this.system._ribbons?.dropPlay(play);
     }
 
     private dropHeld(play: ParticlePlay): void {
@@ -237,6 +239,7 @@ export class ParticleSpawner {
     letGo(play: ParticlePlay): void {
         this.dropHeld(play);
         this.held.delete(play);
+        this.system._ribbons?.dropPlay(play);
     }
 
     /**
@@ -275,6 +278,7 @@ export class ParticleSpawner {
             pool[row].setStoreIndex(row);
             startNextLife(pool[row]);
         }
+        system._ribbons?.hold(plays);
     }
 
     /** Puts back what {@link hold} took for `play`, behind the live particles, to go on by the behaviors of `plan`. */
@@ -288,6 +292,7 @@ export class ParticleSpawner {
         plan.seeTo(behaviors, store, particles, particles.length);
         this.startRing();
         this.takeIn(store, particles, particles.length);
+        this.system._ribbons?.resume(play);
     }
 
     /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
@@ -306,7 +311,12 @@ export class ParticleSpawner {
         system.liveCount = 0;
         this.memoryLayout = layoutApart;
         try {
-            during();
+            const ribbons = system._ribbons;
+            if (ribbons === undefined) {
+                during();
+            } else {
+                ribbons.runApart(during);
+            }
         } finally {
             const bornCount = system.liveCount;
             this.memoryLayout = memoryLayout;

@@ -820,15 +820,19 @@ export function buildSimulationProgram(
     const {worldSpace} = system;
     const {renderAlignment} = settings;
     const ring = system.ringBufferActive;
+    const trails = system.trails !== undefined;
     builder.guard(
         () =>
             system.worldSpace === worldSpace &&
             system.rendererSettings.renderMode === renderMode &&
             system.rendererSettings.renderAlignment === renderAlignment &&
-            system.ringBufferActive === ring
+            system.ringBufferActive === ring &&
+            (system.trails !== undefined) === trails
     );
     if (renderMode === RenderMode.Trail) {
         builder.reject('trails');
+    } else if (trails) {
+        builder.reject('trails behind the particles');
     }
     const followsParents = () => !system.worldSpace && system.onlyUsedByOther === true;
     const follows = followsParents();

@@ -72,7 +72,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {RenderMode, type SortMode} from '../packages/babylon.quarks/src/batchSettings';
-import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
+import {ParticleSystem, type ParticleSystemParameters} from '../packages/babylon.quarks/src/ParticleSystem';
 
 /** Bytes a frame may allocate per particle more, between a small and a large system. */
 const PER_PARTICLE = 0.25;
@@ -91,6 +91,8 @@ const FEW = 300;
 const MANY = 2000;
 const WARM_FRAMES = 1200;
 const WINDOW_FRAMES = 300;
+/** Seconds the particles of a steady system live, past any window. */
+const LONG = 1e6;
 
 Logger.LogLevels = Logger.NoneLogLevel;
 const gc = (globalThis as {gc?: () => void}).gc;
@@ -120,6 +122,8 @@ interface Case {
     bound?: boolean;
     /** Crossfades the cells of the sheet. */
     blended?: boolean;
+    /** Trails behind the particles. */
+    trails?: ParticleSystemParameters['trails'];
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -245,6 +249,15 @@ const crossfadedCases = (
     blended: true,
 }));
 
+/** Trails that keep `seconds` of the way of particles that live for `life`, with a curve and a gradient along them. */
+const trails = (seconds: number, life: number): Case['trails'] => ({
+    lifetime: new ConstantValue(seconds / life),
+    minVertexDistance: 0,
+    widthOverTrail: curve(),
+    colorOverTrail: fade(),
+    colorOverLifetime: fade(),
+});
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -298,6 +311,12 @@ function cases(): Case[] {
             })
         ),
         ...crossfadedCases,
+        ...[RenderMode.BillBoard, RenderMode.Mesh].map((renderMode) => ({
+            name: `${RenderMode[renderMode]}, trails`,
+            renderMode,
+            behaviors: () => [new SizeOverLife(curve())],
+            trails: trails(0.2, LONG),
+        })),
     ];
 }
 
@@ -314,7 +333,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
         worldSpace: true,
         renderMode: testCase.renderMode,
         maxParticles: count * 2,
-        startLife: emitting ? new IntervalValue(0.5, 1.5) : new ConstantValue(1e6),
+        startLife: emitting ? new IntervalValue(0.5, 1.5) : new ConstantValue(LONG),
         startSpeed: new ConstantValue(5),
         startSize: new ConstantValue(1),
         startColor: new ConstantColor(new Vector4(1, 1, 1, 1)),
@@ -334,6 +353,7 @@ function build(testCase: Case, count: number, emitting: boolean) {
         uTileCount: 4,
         vTileCount: 4,
         blendTiles: testCase.blended,
+        trails: testCase.trails,
     });
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);
@@ -421,8 +441,16 @@ async function emitting(testCase: Case, perSecond: number): Promise<number> {
     return bytes;
 }
 
-for (const renderMode of [RenderMode.BillBoard, RenderMode.Mesh, RenderMode.Trail]) {
-    const testCase: Case = {name: RenderMode[renderMode], renderMode, behaviors: () => []};
+const emitted: Case[] = [
+    ...[RenderMode.BillBoard, RenderMode.Mesh, RenderMode.Trail].map((renderMode) => ({
+        name: RenderMode[renderMode],
+        renderMode,
+        behaviors: () => [],
+    })),
+    // Two particles' worth: each trail has a generator memory of its own.
+    {name: 'BillBoard, trails', renderMode: RenderMode.BillBoard, behaviors: () => [], trails: trails(0.2, 1)},
+];
+for (const testCase of emitted) {
     // What emitting MANY a second allocates more than emitting FEW, per particle emitted.
     const few = await emitting(testCase, FEW);
     const many = await emitting(testCase, MANY);

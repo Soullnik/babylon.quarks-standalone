@@ -103,7 +103,9 @@ import {
     validTileCount,
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
+import {ParticleRibbons} from './system/ParticleRibbons';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
+import {cloneTrails, normalizeTrails} from './system/particleTrails';
 import {gatherParticles, isMotion, type HostedPlay, type PlayEmission} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
@@ -148,6 +150,8 @@ import type {
     EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
+    ParticleTrails,
+    ParticleTrailsParameters,
     RingBufferMode,
     RotationAxis,
     ScalingMode,
@@ -401,6 +405,8 @@ export class ParticleSystem implements IParticleSystem {
     private readonly behaviorPlan = new BehaviorPlan();
     /** @internal **/
     _renderer?: BatchedRenderer;
+    /** The {@link trails} and their ribbons, once the system was given any. @internal */
+    _ribbons?: ParticleRibbons;
     /** Whether the system runs on the CPU or the GPU, and its simulation there. @internal */
     readonly _simulation = new SimulationHost(this);
     /**
@@ -419,7 +425,7 @@ export class ParticleSystem implements IParticleSystem {
      * run on the GPU, on Babylon's WebGPU engine. What cannot run there is simulated on the CPU
      * whatever this says; {@link activeSimulationTarget} tells which it is and
      * {@link simulationFallbackReasons} why. Those are the engines without compute shaders, the
-     * Trail render mode, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
+     * Trail render mode, {@link trails} behind the particles, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
      * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
      * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
      * points (`ApplySequences`), a sub emitter simulated in local space, and the systems of an
@@ -506,10 +512,11 @@ export class ParticleSystem implements IParticleSystem {
     /**
      * No particles left and nothing left to emit: a non-looping system that
      * ran its course, or a looping one whose emission was ended with
-     * {@link endEmit} and whose last particle has died.
+     * {@link endEmit} and whose last particle has died. Not before the last of the {@link trails}
+     * that outlive their particles is gone.
      */
     isFinished(): boolean {
-        if (this.particleNum > 0 || this.plays !== null || this.hasPendingSubEmission()) {
+        if (this.hasAnyAlive || this.plays !== null || this.hasPendingSubEmission()) {
             return false;
         }
         // A sub emitter target emits nothing of its own: empty is finished,
@@ -859,6 +866,62 @@ export class ParticleSystem implements IParticleSystem {
     set rim(rim: Partial<MeshRim> | undefined) {
         this.rendererSettings.rim = normalizeMeshRim(rim);
         this.neededToUpdateRender = true;
+    }
+
+    /**
+     * Trails behind the particles, which are drawn as well (Unity's Trails module in Particles
+     * mode, Niagara's Ribbon Renderer next to a Sprite Renderer): sparks, embers or meshes that
+     * draw their way, with a material of the trails' own. Undefined (the default): none. Settings left
+     * out take their defaults, see {@link ParticleTrailsParameters}; what is given is copied, so
+     * assign a new object to change one, `system.trails = {...system.trails, ratio: 0.5}`. The trails
+     * there are go on with it. Saved in the effect JSON.
+     *
+     * Applies in every render mode but Trail, which draws nothing but trails and ignores this. The
+     * trails take from the system what is not theirs to set: {@link renderOrder},
+     * {@link renderingGroupId}, {@link layers}, {@link sortingFudge}, {@link cameraOffset},
+     * {@link tint}, fog, image processing, the soft particle settings, {@link cullingMode} and
+     * {@link rendererEnabled}. They are drawn just before the particles, so under them where both blend.
+     *
+     * {@link particles} and {@link particleNum} count particles only. Where the trails outlive those
+     * (`dieWithParticles: false`), the system finishes once the last has run out.
+     *
+     * A system with trails is simulated on the CPU, whatever its {@link simulationTarget}, which matters for one of
+     * tens of thousands of particles. The trails cost about what as many particles of the Trail render
+     * mode do: several milliseconds a frame for a thousand trails of 30 points each. Raise
+     * `minVertexDistance`, or lower `ratio` or `lifetime`, for fewer points. They are a draw of their
+     * own, and transparent systems that would share a draw no longer do, as each one's trails come
+     * between. In {@link BatchedRenderer.batches}, the `systems` of a trail batch hold a stand-in for
+     * them, which has the particles and the emitter of a system but not all of its members.
+     *
+     * @example
+     * ```ts
+     * sparks.trails = {
+     *     lifetime: new ConstantValue(0.3),
+     *     widthOverTrail: new PiecewiseBezier([[new Bezier(1, 0.66, 0.33, 0), 0]]),
+     *     texture: glow,
+     * };
+     * ```
+     */
+    get trails(): ParticleTrails | undefined {
+        return this._ribbons?.settings;
+    }
+
+    set trails(trails: ParticleTrailsParameters | undefined) {
+        const settings = normalizeTrails(trails);
+        if (settings !== undefined || this._ribbons !== undefined) {
+            (this._ribbons ??= new ParticleRibbons(this)).assign(settings);
+            this.neededToUpdateRender = true;
+        }
+    }
+
+    /** Whether trails go behind the particles: they are set, and it is not trails alone that are drawn. @internal */
+    get _hasTrails(): boolean {
+        return this.trails !== undefined && this.rendererSettings.renderMode !== RenderMode.Trail;
+    }
+
+    /** Whether there is a particle, or a trail of one that died. */
+    private get hasAnyAlive(): boolean {
+        return this.liveCount > 0 || (this._ribbons !== undefined && this._ribbons.particleNum > 0);
     }
 
     /**
@@ -1626,6 +1689,7 @@ export class ParticleSystem implements IParticleSystem {
         this.neededToUpdateRender = true;
 
         this.cameraOffset = parameters.cameraOffset ?? 0;
+        this.trails = parameters.trails;
         this.particles = [];
         this.startTileIndex = parameters.startTileIndex || new ConstantValue(0);
         this.emitter = new ParticleEmitter(this, parameters.scene);
@@ -1870,9 +1934,11 @@ export class ParticleSystem implements IParticleSystem {
      * Drops every trail's recorded samples and keeps the particles (Unity's `TrailRenderer.Clear`):
      * each ribbon starts over from where its particle is now. For a teleport: {@link pause}, move
      * the emitter, {@link play} (so the move is no motion, which would lay particles along it)
-     * and call this, and no ribbon is drawn across the jump. Does nothing on the other render modes.
+     * and call this, and no ribbon is drawn across the jump. On the other render modes it does so with
+     * the {@link trails}, and drops those whose particles have died.
      */
     clearTrails(): void {
+        this._ribbons?.startOver();
         if (this.rendererSettings.renderMode !== RenderMode.Trail) {
             return;
         }
@@ -2445,7 +2511,7 @@ export class ParticleSystem implements IParticleSystem {
         }
 
         const plays = this.plays;
-        if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.particleNum) {
+        if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.hasAnyAlive) {
             if (plays !== null) {
                 // Those with nothing to emit, or nothing to emit into any more: no step ends them.
                 this.forSubEmitters((behavior) => behavior._endEmissions());
@@ -2564,7 +2630,7 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Whether no play has a particle here, or one to come. */
     private playsRest(plays: readonly PlayEmission[]): boolean {
-        if (this.particleNum > 0) {
+        if (this.hasAnyAlive) {
             return false;
         }
         for (let i = 0; i < plays.length; i++) {
@@ -2802,7 +2868,15 @@ export class ParticleSystem implements IParticleSystem {
      * measurement is a few frames old when it arrives, and padded for those too.
      */
     getWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
-        return this.bounds.valid && this._lastWorldBounds(min, max);
+        const ribbons = this.drawnRibbons();
+        const measured = this.bounds.valid || (ribbons !== undefined && this.liveCount === 0);
+        return measured && (ribbons === undefined || ribbons.bounds.valid) && this._lastWorldBounds(min, max);
+    }
+
+    /** The {@link trails}' ribbons while there are any drawn, which the renderer measures. */
+    private drawnRibbons(): ParticleRibbons | undefined {
+        const ribbons = this._ribbons;
+        return ribbons?.batch !== undefined && ribbons.particleNum > 0 ? ribbons : undefined;
     }
 
     /**
@@ -2811,6 +2885,26 @@ export class ParticleSystem implements IParticleSystem {
      * @internal
      */
     _lastWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
+        const known = this.particleBounds(min, max);
+        const ribbons = this.drawnRibbons();
+        if (ribbons === undefined) {
+            return known;
+        }
+        const {ribbonsMin, ribbonsMax} = this;
+        if (!ribbons.getWorldBounds(ribbonsMin, ribbonsMax)) {
+            return known;
+        }
+        min.x = known ? Math.min(min.x, ribbonsMin.x) : ribbonsMin.x;
+        min.y = known ? Math.min(min.y, ribbonsMin.y) : ribbonsMin.y;
+        min.z = known ? Math.min(min.z, ribbonsMin.z) : ribbonsMin.z;
+        max.x = known ? Math.max(max.x, ribbonsMax.x) : ribbonsMax.x;
+        max.y = known ? Math.max(max.y, ribbonsMax.y) : ribbonsMax.y;
+        max.z = known ? Math.max(max.z, ribbonsMax.z) : ribbonsMax.z;
+        return true;
+    }
+
+    /** Where the particles are, without the {@link trails}: the last bounds measured. */
+    private particleBounds(min: Vector3Like, max: Vector3Like): boolean {
         if (!this.bounds.toWorld(min, max, this.emitter)) {
             return false;
         }
@@ -2887,6 +2981,8 @@ export class ParticleSystem implements IParticleSystem {
     private _tint?: Color4Like;
 
     private readonly beamEndScratch = new Vector3();
+    private readonly ribbonsMin = new Vector3();
+    private readonly ribbonsMax = new Vector3();
 
     /** The world position of {@link beamEnd} into `out`; false when it is unset. */
     getBeamEnd(out: Vector3Like): boolean {
@@ -3143,6 +3239,9 @@ export class ParticleSystem implements IParticleSystem {
             // A listener that throws must not leave every later emitParticles() waiting for a step's end.
             this._integrating = false;
         }
+        if (this._hasTrails && !this.destroyed) {
+            this._ribbons!.step(delta, emitterMatrix);
+        }
         this.deferredEmits.flush(this.spawnQueued);
         this.notifyFinished();
     }
@@ -3180,7 +3279,7 @@ export class ParticleSystem implements IParticleSystem {
                 continue;
             }
             seen.add(target);
-            if (target.particleNum > 0 || target.hasPendingSubEmission() || target.subEmittersAlive(seen)) {
+            if (target.hasAnyAlive || target.hasPendingSubEmission() || target.subEmittersAlive(seen)) {
                 return true;
             }
         }
@@ -3422,6 +3521,7 @@ export class ParticleSystem implements IParticleSystem {
             behaviors: newBehaviors,
             lighting: this.lighting,
             rim: this.rim,
+            trails: this.trails && cloneTrails(this.trails),
             ...surfaceLayersOf(this.rendererSettings),
             scene: this.emitter.getScene(),
         });

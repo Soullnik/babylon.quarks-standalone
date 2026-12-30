@@ -24,6 +24,7 @@ import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 import {SpriteBatch} from './SpriteBatch';
+import {ParticleRibbons} from './system/ParticleRibbons';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
 import {UpdateOrder, type UpdateSlot} from './updateOrder';
@@ -484,6 +485,7 @@ export class BatchedRenderer extends TransformNode {
             particleSystem.setQualityFactor(this.adaptivePerformanceState.currentQuality);
         }
         this.assignToBatch(particleSystem);
+        this.placeTrails(particleSystem);
     }
 
     /** Follows the emitter's enabled state, its parents' included, instead of asking for it each frame. */
@@ -520,6 +522,13 @@ export class BatchedRenderer extends TransformNode {
                 this.runningBatches.set(batch, true);
             }
         }
+        const ribbons = (slot.system as ParticleSystem)._ribbons;
+        if (ribbons?.batch !== undefined) {
+            ribbons.batch.setSystemEnabled(standIn(ribbons), awake);
+            if (awake) {
+                this.runningBatches.set(ribbons.batch, true);
+            }
+        }
     }
 
     /**
@@ -549,6 +558,50 @@ export class BatchedRenderer extends TransformNode {
         batch.addSystem(system);
         this.runningBatches.set(batch, true);
         this.batchIndexOf.set(system, index);
+    }
+
+    /**
+     * Has the {@link ParticleSystem.trails} of a system drawn by the trail batch their settings
+     * match, or by none when it draws none.
+     */
+    private placeTrails(system: ParticleSystem): void {
+        const ribbons = system._ribbons;
+        if (ribbons === undefined) {
+            return;
+        }
+        if (!system._hasTrails || !system.rendererEnabled) {
+            this.takeTrailsOut(ribbons);
+            return;
+        }
+        const settings = ribbons.batchSettings();
+        const stored = storedBatchSettings(settings);
+        const {batch} = ribbons;
+        if (batch !== undefined) {
+            if (batchSettingsEqual(batch.settings, stored)) {
+                return;
+            }
+            if (
+                batch.systems.size === 1 &&
+                shaderKeyEqual(batch.settings, stored) &&
+                this.findBatch(stored, false) === undefined
+            ) {
+                batch.applyLiveSettings(stored);
+                return;
+            }
+        }
+        this.takeTrailsOut(ribbons);
+        const next = this.batchList[this.batchIndexFor(settings, false)];
+        next.addSystem(standIn(ribbons));
+        this.runningBatches.set(next, true);
+        ribbons.batch = next;
+    }
+
+    private takeTrailsOut(ribbons: ParticleRibbons): void {
+        if (ribbons.batch !== undefined) {
+            ribbons.batch.removeSystem(standIn(ribbons));
+            this.runningBatches.set(ribbons.batch, true);
+            ribbons.batch = undefined;
+        }
     }
 
     /** The index of the batch that draws `settings`, created when none does. */
@@ -693,6 +746,13 @@ export class BatchedRenderer extends TransformNode {
                 batch.hide();
             }
             ask(batch).push(system.emitter.name);
+            if (system._hasTrails) {
+                const trails = this.batchList[this.batchIndexFor(system._ribbons!.batchSettings(), false)];
+                if (trails.systems.size === 0) {
+                    trails.hide();
+                }
+                ask(trails).push(system.emitter.name);
+            }
         };
         try {
             if (systems === undefined) {
@@ -700,6 +760,10 @@ export class BatchedRenderer extends TransformNode {
                     const names = ask(batch);
                     for (const system of batch.systems) {
                         names.push((system as ParticleSystem).emitter.name);
+                        if ((system as unknown) instanceof ParticleRibbons) {
+                            // The trails of a system, which is in a batch of its own.
+                            continue;
+                        }
                         given.push(system as ParticleSystem);
                         const simulation = (system as ParticleSystem)._simulation.current();
                         if (simulation !== undefined) {
@@ -823,9 +887,13 @@ export class BatchedRenderer extends TransformNode {
      */
     deleteSystem(system: IParticleSystem): boolean {
         const removed = this.removeFromBatch(system);
+        const ribbons = (system as ParticleSystem)._ribbons;
         const slot = this.slotOf.get(system);
         if (slot === undefined) {
             return removed;
+        }
+        if (ribbons !== undefined) {
+            this.takeTrailsOut(ribbons);
         }
         slot.unwatch();
         this.slotOf.delete(system);
@@ -880,6 +948,11 @@ export class BatchedRenderer extends TransformNode {
             // Removed (or never added): it stays out until addSystem brings it back.
             return;
         }
+        this.placeSystem(system);
+        this.placeTrails(system as ParticleSystem);
+    }
+
+    private placeSystem(system: IParticleSystem): void {
         if (!(system as ParticleSystem).rendererEnabled) {
             this.removeFromBatch(system);
             return;
@@ -1262,6 +1335,10 @@ export class BatchedRenderer extends TransformNode {
             if ((system as ParticleSystem)._renderer === this) {
                 (system as ParticleSystem)._renderer = undefined;
             }
+            const ribbons = (system as ParticleSystem)._ribbons;
+            if (ribbons !== undefined) {
+                ribbons.batch = undefined;
+            }
             slot.unwatch();
         }
         this.slotOf.clear();
@@ -1271,6 +1348,11 @@ export class BatchedRenderer extends TransformNode {
         this.programs.dispose();
         super.dispose();
     }
+}
+
+/** The ribbons as the batches take them, which read no more of a system than those have. */
+function standIn(ribbons: ParticleRibbons): IParticleSystem {
+    return ribbons as unknown as IParticleSystem;
 }
 
 const WARM_UP_POLL_MS = 16;

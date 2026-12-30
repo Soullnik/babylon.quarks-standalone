@@ -255,6 +255,9 @@ export class SharedEffect {
                     leavePlay(particles[i]);
                 }
             }
+            for (const play of this.playing) {
+                system._ribbons?.leave(play);
+            }
             for (const behavior of behaviors) {
                 if (behavior instanceof EmitSubParticleSystem) {
                     for (const play of this.playing) {

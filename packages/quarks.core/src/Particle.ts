@@ -918,6 +918,34 @@ export class TrailParticle implements Particle {
         this.historyCount = 0;
     }
 
+    /**
+     * Gives the history room for `capacity` samples, more than it has, and keeps the ones it holds,
+     * which {@link ensureHistoryCapacity} drops. The side vectors and base colors are not kept.
+     * @internal
+     */
+    _growHistory(capacity: number): void {
+        const count = this.historyCount;
+        const oldest = count > 0 ? this.getHistoryIndex(0) : 0;
+        const grow = (from: Float32Array, width: number): Float32Array => {
+            const grown = new Float32Array(capacity * width);
+            const end = Math.min(oldest + count, this.historyCapacity);
+            grown.set(from.subarray(oldest * width, end * width));
+            // What the ring wrapped to its start goes behind.
+            grown.set(from.subarray(0, (oldest + count - end) * width), (end - oldest) * width);
+            return grown;
+        };
+        this.historyPositions = grow(this.historyPositions, 3);
+        this.historySizes = grow(this.historySizes, 1);
+        this.historyBaseSizes = grow(this.historyBaseSizes, 1);
+        this.historyColors = grow(this.historyColors, 4);
+        this.historyAges = grow(this.historyAges, 1);
+        this.historyDistances = grow(this.historyDistances, 1);
+        this.historySides = EMPTY_HISTORY;
+        this.historyBaseColors = EMPTY_HISTORY;
+        this.historyCapacity = capacity;
+        this.historyHead = count;
+    }
+
     /** Allocates {@link historySides} for the current capacity, once a trail is swept. */
     ensureSideHistory(): void {
         if (this.historySides.length < this.historyCapacity * 3) {

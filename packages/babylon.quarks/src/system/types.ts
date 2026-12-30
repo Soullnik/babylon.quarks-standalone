@@ -15,6 +15,7 @@ import type {
     RotationGeneratorJSON,
     ShapeJSON,
     StretchedBillBoardSettings,
+    TrailTextureMode,
     ValueGenerator,
     ValueGeneratorJSON,
     Vector2Like,
@@ -36,6 +37,133 @@ import type {
 import type {GeometryEntry, QuarksMaterialJSON} from '../effectDocumentJSON';
 import type {TrailOptions} from '../trailSettings';
 import type {ParticleMaterialSource} from './materialResolve';
+
+/**
+ * Trails behind a system's particles (Unity's Trails module in Particles mode, Niagara's Ribbon
+ * Renderer next to a Sprite Renderer), see {@link ParticleSystem.trails}. Every setting is optional;
+ * the surface layers (`mapUV`, `uvDistortion`, `mask`, `gradientMap`, `erosion`) are the trails' own.
+ */
+export interface ParticleTrailsParameters extends SurfaceLayerParameters {
+    /** The share of the particles that have a trail, from 0 to 1, rolled for each at its birth. Default 1. */
+    ratio?: number;
+    /**
+     * How long each point of a trail lives, as a fraction of its particle's life, read at the
+     * particle's age: 0.25 behind a particle of 2 seconds is half a second of its way. Not in seconds,
+     * as `TrailSettings.lifetime` of the Trail render mode is. 0 or less draws no trail. Default 1: the
+     * whole way.
+     */
+    lifetime?: ValueGenerator | FunctionValueGenerator;
+    /**
+     * World units a particle goes before its trail gets another point; until then the last point goes
+     * with it. A trail costs by the number of its points, so raise it before anything else for speed. 0 adds
+     * a point each step. Default 0.2.
+     */
+    minVertexDistance?: number;
+    /** Whether the trails stay where they were laid when the emitter of a local-space system moves. Default false. */
+    worldSpace?: boolean;
+    /** Whether a trail is gone at once with its particle, rather than running out behind it. Default true. */
+    dieWithParticles?: boolean;
+    /**
+     * Whether the width is multiplied by the particle's size (on X, as it is now), rather than
+     * being in world units. Default true.
+     */
+    sizeAffectsWidth?: boolean;
+    /** Whether {@link lifetime} is multiplied by the particle's size too. Default false. */
+    sizeAffectsLifetime?: boolean;
+    /** Whether the trail's colour is multiplied by the particle's. Default true. */
+    inheritParticleColor?: boolean;
+    /** The colour of the whole trail, read at the particle's age. Default white. */
+    colorOverLifetime?: ColorGenerator | FunctionColorGenerator;
+    /** The colour along the trail, from the head (0) to the tail (1). Default white. */
+    colorOverTrail?: ColorGenerator | FunctionColorGenerator;
+    /** The width along the trail, from the head (0) to the tail (1). Default 1. */
+    widthOverTrail?: ValueGenerator | FunctionValueGenerator;
+    /** How the texture runs along the trail, see `TrailTextureMode`. Default `'stretch'`. */
+    textureMode?: TrailTextureMode;
+    /** Tiles of the texture along the trail, see `TrailSettings.textureScale`. Default 1. */
+    textureScale?: number;
+    /** Extra segments drawn as a curve between two points, see `TrailSettings.tessellation`. Default 0. */
+    tessellation?: number;
+    /** How straight those are, from 0 to 1, see `TrailSettings.curveTension`. Default 0. */
+    curveTension?: number;
+    /**
+     * A material the trails' own draw settings are taken from, as {@link ParticleSystemParameters.material};
+     * one given below wins. It is read when the trails are set and not kept. Default none.
+     */
+    material?: ParticleMaterialSource | null;
+    /** The trails' texture. Unset takes the material's; null draws the colour alone. */
+    texture?: Texture | null;
+    /** Babylon alpha mode the trails blend with. Default `Constants.ALPHA_ADD`. */
+    blendMode?: number;
+    /** Whether the trails draw in the transparent pass. Default true. */
+    transparent?: boolean;
+    /** Whether the trails are hidden behind nearer geometry. Default true. */
+    depthTest?: boolean;
+    /** Whether the trails write depth. Default `!transparent`. */
+    depthWrite?: boolean;
+    /** Alpha below which a fragment of the trails is discarded, 0 to 1. Default 0: nothing is. */
+    alphaTest?: number;
+    /** Whether the trails' texture is premultiplied, see {@link ParticleSystem.premultipliedMap}. Default false. */
+    premultipliedMap?: boolean;
+    /** The trails' material colour, see {@link ParticleSystem.materialColor}. Default white. */
+    materialColor?: Color4Like;
+    /** What that is multiplied by, see {@link ParticleSystem.materialColorScale}. Default 1. */
+    materialColorScale?: number;
+}
+
+/**
+ * The trails of a system as {@link ParticleSystem.trails} gives them back: every setting filled in and
+ * in range, what a `material` gave among them, the surface layers that are off undefined.
+ */
+export type ParticleTrails = Readonly<
+    Required<Omit<ParticleTrailsParameters, 'material' | keyof SurfaceLayerParameters>> &
+        Pick<ParticleTrailsParameters, keyof SurfaceLayerParameters>
+>;
+
+/**
+ * {@link ParticleTrailsParameters} in an effect file, each setting only when not its default. The
+ * texture, blend mode, depth flags, alpha test and surface layers are in the material entry.
+ */
+export interface ParticleTrailsJSON {
+    /** See {@link ParticleTrailsParameters.ratio}. */
+    ratio?: number;
+    /** See {@link ParticleTrailsParameters.lifetime}; a plain number is read as a constant. */
+    lifetime?: ValueGeneratorJSON | number;
+    /** See {@link ParticleTrailsParameters.minVertexDistance}. */
+    minVertexDistance?: number;
+    /** See {@link ParticleTrailsParameters.worldSpace}. */
+    worldSpace?: boolean;
+    /** See {@link ParticleTrailsParameters.dieWithParticles}. */
+    dieWithParticles?: boolean;
+    /** See {@link ParticleTrailsParameters.sizeAffectsWidth}. */
+    sizeAffectsWidth?: boolean;
+    /** See {@link ParticleTrailsParameters.sizeAffectsLifetime}. */
+    sizeAffectsLifetime?: boolean;
+    /** See {@link ParticleTrailsParameters.inheritParticleColor}. */
+    inheritParticleColor?: boolean;
+    /** See {@link ParticleTrailsParameters.colorOverLifetime}. */
+    colorOverLifetime?: ColorGeneratorJSON;
+    /** See {@link ParticleTrailsParameters.colorOverTrail}. */
+    colorOverTrail?: ColorGeneratorJSON;
+    /** See {@link ParticleTrailsParameters.widthOverTrail}; a plain number is read as a constant. */
+    widthOverTrail?: ValueGeneratorJSON | number;
+    /** See {@link ParticleTrailsParameters.textureMode}. */
+    textureMode?: TrailTextureMode;
+    /** See {@link ParticleTrailsParameters.textureScale}. */
+    textureScale?: number;
+    /** See {@link ParticleTrailsParameters.tessellation}. */
+    tessellation?: number;
+    /** See {@link ParticleTrailsParameters.curveTension}. */
+    curveTension?: number;
+    /** Uuid of the trails' material entry. */
+    material?: string;
+    /** See {@link ParticleTrailsParameters.premultipliedMap}. */
+    premultipliedMap?: boolean;
+    /** `[r, g, b, a]`, see {@link ParticleTrailsParameters.materialColor}. */
+    materialColor?: [number, number, number, number];
+    /** See {@link ParticleTrailsParameters.materialColorScale}. */
+    materialColorScale?: number;
+}
 
 /** A trail's settings in JSON, each only when not its default: the start length as a generator's JSON, the side axis as `[x, y, z]`. */
 export type TrailSettingsJSON = Partial<TrailOptions> & {
@@ -317,6 +445,8 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     renderMode?: RenderMode;
     /** See {@link ParticleSystem.rendererEmitterSettings}. Default the render mode's own. */
     rendererEmitterSettings?: RendererEmitterSettings;
+    /** Trails behind the particles, see {@link ParticleSystem.trails}. Default none. */
+    trails?: ParticleTrailsParameters;
     /** See {@link ParticleSystem.material}. Default none. */
     material?: ParticleMaterialSource | null;
     /** See {@link ParticleSystem.texture}. Unset takes the material's texture; null draws without one. */
@@ -491,6 +621,8 @@ export interface ParticleSystemJSONParameters {
      * the render mode has none.
      */
     rendererEmitterSettings?: RendererEmitterSettingsJSON;
+    /** Written only when set, see {@link ParticleTrailsJSON}. */
+    trails?: ParticleTrailsJSON;
     /** Uuid of the mesh particles' geometry entry; a document made in code may hold the entry itself. */
     instancingGeometry?: string | GeometryEntry;
     /** A {@link RenderMode} value. */
