@@ -301,6 +301,160 @@ describe('FrameOverLife', () => {
         });
     });
 
+    describe('a curve in a file that has the rounds one after another', () => {
+        /** `rounds` of the pieces `[p0, p1, p2, p3, start]` one after another, as the Unity exporter wrote Cycles. */
+        const repeated = (rounds: number, ...pieces: number[][]) =>
+            new PiecewiseBezier(
+                Array.from({length: rounds}, (_, i) =>
+                    pieces.map(([p0, p1, p2, p3, start]): [Bezier, number] => [
+                        new Bezier(p0, p1, p2, p3),
+                        Math.fround((i + start) / rounds),
+                    ])
+                ).flat()
+            );
+        const read = (frame: FunctionValueGenerator | ValueGenerator, options?: FrameOverLifeOptions) =>
+            FrameOverLife.fromJSON(
+                JSON.parse(JSON.stringify(new FrameOverLife(frame, options).toJSON()))
+            ) as FrameOverLife;
+        /** Numbers as close as the exporter wrote them. */
+        const written = (behavior: FrameOverLife) =>
+            JSON.parse(
+                JSON.stringify(behavior.toJSON(), (_, value: unknown) =>
+                    typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value
+                )
+            ) as unknown;
+
+        const sweep = [0, 5.333, 10.666, 15.999, 0];
+        const back = [15.999, 10.666, 5.333, 0, 0];
+        /** Held before its first key and after its last, with one in between. */
+        const held = [
+            [0, 0, 0, 0, 0],
+            [0, 0, 9.866, 11.999, 0.1],
+            [11.999, 14.132, 15.999, 15.999, 0.5],
+            [15.999, 15.999, 15.999, 15.999, 0.9],
+        ];
+        const half = [0, 2.6665, 5.333, 7.9995, 0];
+        const still = [0, 0, 0, 0, 0];
+        const thereAndBack = [
+            [0, 5, 10, 15, 0],
+            [15, 10, 5, 0, 0.5],
+        ];
+
+        it.each([
+            ['a sweep', [sweep]],
+            ['one backwards', [back]],
+            ['a curve held at both ends', held],
+        ])('is read as one round and its cycles: %s', (_, pieces) => {
+            for (const rounds of [2, 3, 7, 40]) {
+                const behavior = read(repeated(rounds, ...pieces));
+                expect(behavior.cycles).toBe(rounds);
+                expect(written(behavior)).toEqual(written(new FrameOverLife(repeated(1, ...pieces), {cycles: rounds})));
+                // Saved and read again it stays that.
+                expect(read(behavior.frame, {cycles: behavior.cycles}).toJSON()).toEqual(behavior.toJSON());
+            }
+        });
+
+        it('is read so for two curves, of which one may not jump', () => {
+            const pairs: Array<[lower: number[][], upper: number[][]]> = [
+                [[half], [sweep]],
+                [held, [sweep]],
+                [[still], [sweep]],
+                [[sweep], thereAndBack],
+            ];
+            for (const [lower, upper] of pairs) {
+                const behavior = read(new RandomBetweenCurves(repeated(3, ...lower), repeated(3, ...upper)));
+                expect(written(behavior)).toEqual(
+                    written(
+                        new FrameOverLife(new RandomBetweenCurves(repeated(1, ...lower), repeated(1, ...upper)), {
+                            cycles: 3,
+                        })
+                    )
+                );
+            }
+            // A curve of one key, which the exporter wrote once whatever the Cycles.
+            const behavior = read(new RandomBetweenCurves(repeated(1, still), repeated(3, sweep)));
+            expect(behavior.cycles).toBe(3);
+            expect((behavior.frame as RandomBetweenCurves).curve1.functions).toHaveLength(1);
+            expect((behavior.frame as RandomBetweenCurves).curve2.functions).toHaveLength(1);
+        });
+
+        it('multiplies the cycles it has, none being one', () => {
+            for (const [cycles, whole] of [
+                [2, 6],
+                [1.5, 4.5],
+                [0, 3],
+                [-1, 3],
+            ]) {
+                const behavior = read(repeated(3, sweep), {cycles});
+                expect(behavior.cycles).toBe(whole);
+                expect((behavior.frame as PiecewiseBezier).functions).toHaveLength(1);
+            }
+        });
+
+        it.each([
+            ['no jump between the rounds', repeated(3, ...thereAndBack)],
+            ['one frame throughout', repeated(3, still)],
+            ['one round', repeated(1, sweep)],
+            ['a round that differs in one point', repeated(1, sweep, [0, 5.333, 10.7, 15.999, 0.5])],
+            ['rounds of unequal length', through([0, 0], [0.4, 16], [0.4, 0], [1, 16])],
+            // The curve is held at the first frame until 0.1, once, and the second round starts at 0.6, not at 0.5.
+            [
+                'rounds after a wait',
+                new PiecewiseBezier([
+                    [new Bezier(0, 5, 10, 15), 0.1],
+                    [new Bezier(0, 5, 10, 15), 0.6],
+                ]),
+            ],
+            // As the Unity exporter wrote a first key at 0.1 up to 1.0.0-rc.1, without a piece before it.
+            ['three rounds without the wait before the first key', repeated(3, [0, 5.333, 10.666, 15.999, 0.1])],
+            ['no pieces', new PiecewiseBezier([])],
+            ['two curves of other counts', new RandomBetweenCurves(repeated(2, half), repeated(3, sweep))],
+            ['two curves that do not jump', new RandomBetweenCurves(repeated(2, still), repeated(2, ...thereAndBack))],
+            ['a random frame', new IntervalValue(0, 16)],
+        ])('stays as it is with %s', (_, frame) => {
+            const behavior = new FrameOverLife(frame);
+            const copy = read(frame);
+            expect(copy.cycles).toBe(1);
+            expect(copy.toJSON()).toEqual(behavior.toJSON());
+        });
+
+        it('stays as it is at a frame rate, and where code sets it', () => {
+            const rounds = repeated(3, sweep);
+            expect((read(rounds, {fps: 12, frameCount: 16}).frame as PiecewiseBezier).functions).toHaveLength(3);
+            const set = new FrameOverLife(rounds);
+            for (const behavior of [set, set.clone() as FrameOverLife]) {
+                expect((behavior.frame as PiecewiseBezier).functions).toHaveLength(3);
+                expect(behavior.cycles).toBe(1);
+            }
+        });
+
+        it('shows no frame from the middle of the sheet where a round ends and the next begins', () => {
+            const system = sheet(4, 4);
+            const life = 2;
+            /** The furthest a frame drawn 60 times a second is off the wanted one, round the sheet. */
+            const furthest = (behavior: FrameOverLife, wanted: (round: number) => number, rounds: number) => {
+                let most = 0;
+                for (let phase = 0; phase < 1; phase += 0.05) {
+                    const ages = Array.from({length: 60 * life}, (_, i) => (i + phase) / 60);
+                    framesOf(behavior, ages, life, {system}).forEach((frame, i) => {
+                        const off = Math.abs(frame - wanted(((ages[i] / life) * rounds) % 1));
+                        most = Math.max(most, Math.min(off, 16 - off));
+                    });
+                }
+                return most;
+            };
+            const sweeps = (round: number) => round * 15.999;
+            for (const rounds of [2, 3, 7]) {
+                // As it is, the curve passes through them.
+                expect(furthest(new FrameOverLife(repeated(rounds, sweep)), sweeps, rounds)).toBeGreaterThan(5);
+                expect(furthest(read(repeated(rounds, sweep)), sweeps, rounds)).toBeLessThan(1.01);
+                expect(furthest(read(repeated(rounds, back)), (t) => 15.999 - sweeps(t), rounds)).toBeLessThan(1.01);
+                const between = new RandomBetweenCurves(repeated(rounds, sweep), repeated(rounds, sweep));
+                expect(furthest(read(between), sweeps, rounds)).toBeLessThan(1.01);
+            }
+        });
+    });
+
     describe('the end of the animation over the life', () => {
         const flipbook = (frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) =>
             new FrameOverLife(frame, options);
@@ -308,7 +462,7 @@ describe('FrameOverLife', () => {
         /** The frames of a particle that lives 1 s, at `lives` of it, on a 4 x 4 sheet. */
         const at = (behavior: FrameOverLife, lives: number[], system = sheet(4, 4)) =>
             rounded(framesOf(behavior, lives, 1, {system}));
-        /** Rounds of the frames from 0 to `end` written into the curve, as the Unity exporter writes Cycles. */
+        /** Rounds of the frames from 0 to `end` written into the curve, as the Unity exporter wrote Cycles up to 1.5.0. */
         const teeth = (rounds: number, end: number, start = 0) =>
             new PiecewiseBezier(
                 Array.from({length: rounds}, (_, i): [Bezier, number] => [
