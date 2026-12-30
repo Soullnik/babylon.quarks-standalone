@@ -303,9 +303,11 @@ export class ParticleSystem implements IParticleSystem {
     /** Bursts of particles at set times in each cycle. Default none. */
     emissionBursts: Array<BurstParameters>;
     /**
-     * Most particles alive at once (Unity's Max Particles); emission past it is dropped. Undefined
-     * means no limit, as does a negative or NaN count given to the constructor; a fraction is
-     * rounded down. With a {@link ringBufferMode}, new particles replace the oldest instead.
+     * Most particles alive at once (Unity's Max Particles); emission past it is dropped. A particle
+     * that dies of age in a step leaves its place to one born in that step, except in Trail render
+     * mode, where it keeps it until its trail is gone. Undefined means no limit, as does a negative
+     * or NaN count given to the constructor; a fraction is rounded down. With a
+     * {@link ringBufferMode}, new particles replace the oldest instead.
      */
     maxParticles?: number;
     /**
@@ -1939,7 +1941,7 @@ export class ParticleSystem implements IParticleSystem {
      * emitter where it stands at the call, on the system's start settings and shape, with what
      * `params` sets in their place (see {@link EmitParams}). They are particles like any other:
      * behaviors run on them, their sub emitters fire, they count toward {@link maxParticles} (a full
-     * system emits only what it has room for) and keep the system alive until they die. Nothing of
+     * system emits only what it has room for beside those alive) and keep the system alive until they die. Nothing of
      * the system's own emission changes, and neither the quality factor nor
      * {@link emissionMultiplier} scales `count`, which is rounded down; one that is not a finite
      * number of at least 1 emits nothing. A paused system holds them
@@ -3171,6 +3173,7 @@ export class ParticleSystem implements IParticleSystem {
         } finally {
             // A listener that throws must not leave every later emitParticles() waiting for a step's end.
             this._integrating = false;
+            this.spawner.recount();
         }
         this.forgetBirths();
         this.deferredEmits.flush(this.spawnQueued);
@@ -3191,6 +3194,16 @@ export class ParticleSystem implements IParticleSystem {
         this._holdsEnded ||= stays;
         return stays;
     };
+
+    /**
+     * Whether the particles that die in the coming step leave their room under {@link maxParticles}
+     * to what `state` emits: not to {@link emitParticles}, whose particles may be drawn before that
+     * step, nor in a paused system, for which none comes.
+     * @internal
+     */
+    _endingMakeRoom(state: EmissionState): boolean {
+        return !this.paused && state !== this.manualEmissionState;
+    }
 
     private forgetBirths(): void {
         this._births = NO_BIRTH;
@@ -3219,6 +3232,7 @@ export class ParticleSystem implements IParticleSystem {
             removeEnded(this, tells, this._reportsDeaths ? this.fireParticleDied : undefined);
         } finally {
             this._integrating = false;
+            this.spawner.recount();
         }
     }
 

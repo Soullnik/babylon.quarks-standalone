@@ -6,6 +6,20 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A birth takes the place of a particle that dies in the same step, in a system at its
+  `maxParticles`.** The dying one counted against the limit until the end of the step, so the birth
+  was dropped: a single glow with `maxParticles: 1`, a rate of one a second and a life of a second
+  and a little was gone for the whole second after. Its place is free now, on the CPU and the GPU,
+  for sub emitters and for each play of a `SharedEffect`; after every step there are still no more
+  than `maxParticles`.
+  - **An effect that reaches its limit may play otherwise than in 1.5, with a `seed` too.** It drops
+    fewer births, so more are born, some a step earlier, and each takes its random numbers from then
+    on. A system without a limit, or one that never gets to it, plays the same.
+  - A trail keeps its place until its ribbon is gone, a ring buffer replaces its oldest as before, and
+    `emitParticles` still emits only what there is room for beside the particles alive at the call.
+
 ### Fixed
 
 - **A glow whose particles follow one another no longer blinks.** Where one particle takes over from

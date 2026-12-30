@@ -597,7 +597,9 @@ export class GpuSimulation {
             ledger.release();
         }
         if (maxParticles !== undefined) {
-            count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live);
+            // As `ParticleSpawner.roomFor` has it.
+            const ending = system._endingMakeRoom(emissionState) ? ledger.ending : 0;
+            count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live + ending);
         }
         // A fraction spawns one more, as the CPU's loop does.
         count = Math.ceil(count);

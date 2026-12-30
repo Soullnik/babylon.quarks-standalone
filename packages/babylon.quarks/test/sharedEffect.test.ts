@@ -1049,6 +1049,26 @@ describe('SharedEffect', () => {
         expect(places(stage).map(([x]) => x)).toEqual([0, 0, 10, 10]);
     });
 
+    it('has a birth take the place of a particle of its own play that dies in the same step', () => {
+        const system = spark({
+            maxParticles: 1,
+            looping: true,
+            startLife: new ConstantValue(0.31),
+            startSpeed: new ConstantValue(0),
+            emissionOverTime: new ConstantValue(1 / 0.31),
+            emissionBursts: [],
+        });
+        const shared = share(system);
+        shared.play(at(0));
+        stage.run(7);
+        shared.play(at(10));
+        stage.run(20);
+        for (let i = 0; i < 90; i++) {
+            stage.run(1);
+            expect(places(stage).map(([x]) => x)).toEqual([0, 10]);
+        }
+    });
+
     it('has a particle of every play in every frame, where they follow one another', () => {
         for (const settings of [
             {emissionOverTime: new ConstantValue(1 / 0.3), emissionBursts: []},

@@ -161,6 +161,37 @@ describe('LifeLedger', () => {
         expect(ledger.live).toBe(6);
     });
 
+    it('tells who dies in the step to come, but for those born in it', () => {
+        const ledger = new LifeLedger();
+        ledger.add(3, 0, 2);
+        ledger.add(5, 0, 1);
+        expect(ledger.ending).toBe(0);
+        ledger.pass(0);
+        expect([ledger.live, ledger.ending]).toEqual([3, 3]);
+        ledger.add(2, 1, 1);
+        ledger.add(-1, 1, 1);
+        ledger.add(1, 1, 2);
+        expect([ledger.live, ledger.ending]).toEqual([5, 3]);
+        ledger.pass(1);
+        expect([ledger.live, ledger.ending]).toEqual([1, 1]);
+        ledger.add(4, 2, 1);
+        ledger.clear(2);
+        expect([ledger.live, ledger.ending]).toEqual([0, 0]);
+    });
+
+    it('tells it of lives that ended hours after they were entered', () => {
+        const ledger = new LifeLedger();
+        const long = 70000;
+        ledger.add(3, 0, long);
+        for (let step = 0; step < long - 1; step++) {
+            expect(ledger.ending).toBe(0);
+            ledger.pass(step);
+        }
+        expect(ledger.ending).toBe(3);
+        ledger.pass(long - 1);
+        expect([ledger.live, ledger.ending]).toEqual([0, 0]);
+    });
+
     it('forgets everyone at once', () => {
         const ledger = new LifeLedger();
         ledger.add(3, 0, 2);

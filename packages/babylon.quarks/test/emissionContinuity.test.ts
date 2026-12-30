@@ -36,8 +36,10 @@ let engine: NullEngine;
 let scene: Scene;
 
 /** What these runs gave in 1.5.0, which held no particle. */
+const TRAIL = 'abd93b28';
+const CAPPED = 462;
 const DENSE = 167.302;
-const SEEDED = ['150 38dcd135', '750 ddf786d5', '1379 2c47c726', '462 665acac3', '59 7e5316c6'];
+const SEEDED = ['150 38dcd135', '750 ddf786d5', '1379 2c47c726', '59 7e5316c6'];
 const DEATHS = ['1474 81623f99', '2356 5320b3f9', '146 c36ecb0f'];
 const DROPS = [119, 179, 239, 299];
 const MANY = 44.388333333333335;
@@ -422,6 +424,16 @@ describe('a particle that follows the last', () => {
     });
 });
 
+/** An effect whose every start value is rolled. */
+const rolled = (parameters: Parameters): Parameters => ({
+    seed: 7,
+    startLife: new IntervalValue(0.3, 0.8),
+    startSize: new IntervalValue(0.5, 2),
+    startSpeed: new IntervalValue(0.5, 1),
+    shape: new SphereEmitter(),
+    ...parameters,
+});
+
 describe('what a held particle leaves as it was', () => {
     /** The digest of the births in `watched` while all of `systems` play for `frames` frames. */
     function births(systems: ParticleSystem[], watched: ParticleSystem, frames = 1800): string {
@@ -437,21 +449,11 @@ describe('what a held particle leaves as it was', () => {
         return `${log.log.length / 6} ${digest(log.log)}`;
     }
 
-    const rolled = (parameters: Parameters): Parameters => ({
-        seed: 7,
-        startLife: new IntervalValue(0.3, 0.8),
-        startSize: new IntervalValue(0.5, 2),
-        startSpeed: new IntervalValue(0.5, 1),
-        shape: new SphereEmitter(),
-        ...parameters,
-    });
-
     it('is the births of a seeded system, all the same as in 1.5.0', () => {
         const runs = [
             rolled({emissionOverTime: constant(5)}),
             rolled({emissionOverTime: constant(25)}),
             rolled({emissionOverTime: constant(40), emissionBursts: [burst(6, 0.3)]}),
-            rolled({emissionOverTime: constant(25), maxParticles: 9}),
             rolled({emissionOverTime: constant(2), startLife: constant(0.5), worldSpace: true}),
         ].map((parameters) => {
             const ps = system(parameters);
@@ -551,6 +553,120 @@ describe('what a held particle leaves as it was', () => {
             expect(ps.particleNum).toBe(act === 'clear' ? 3 : 2);
             renderer.dispose();
         }
+    });
+});
+
+describe('a system at its maxParticles', () => {
+    /** The live count after every frame, which is never over the limit. */
+    const capped = (parameters: Parameters, frames = 600, act?: (ps: ParticleSystem, frame: number) => void) => {
+        const ps = system(parameters);
+        const renderer = new BatchedRenderer('capped', scene);
+        renderer.addSystem(ps);
+        const alive: number[] = [];
+        for (let i = 0; i < frames; i++) {
+            act?.(ps, i);
+            renderer.update(STEP);
+            expect(ps.particleNum).toBeLessThanOrEqual(ps.maxParticles!);
+            alive.push(ps.particleNum);
+        }
+        renderer.dispose();
+        ps.dispose();
+        return alive;
+    };
+
+    it.each(Object.entries(following))('of one is never without it, from %s', (_, emission) => {
+        // Whole steps, lives that end within the step the next one is born in, and a step more than whole.
+        const lives = [0.1, 0.5, 0.51, 0.77, 1, 1.3, 2].map((life) => [life, life]);
+        for (const [life, longer] of [...lives, [1, 1 + STEP], [1.3, 1.3 + STEP]]) {
+            const alive = capped({...emission(life), startLife: constant(longer), maxParticles: 1}, 900);
+            const from = alive.indexOf(1);
+            expect(from).toBeLessThan(life * 60 + 2);
+            expect([life, longer, distinct(alive.slice(from))]).toEqual([life, longer, [1]]);
+        }
+    });
+
+    it('stays full while it emits more than there is room for', () => {
+        for (const startLife of [constant(0.3), new IntervalValue(0.05, 0.4)]) {
+            const alive = capped({seed: 3, emissionOverTime: constant(1000), startLife, maxParticles: 12});
+            expect(distinct(alive.slice(1))).toEqual([12]);
+        }
+    });
+
+    it('takes no more than it has room for, however soon they die', () => {
+        const born = new Births();
+        capped({startLife: constant(0.001), emissionOverTime: constant(6000), maxParticles: 3}, 20, (ps, frame) => {
+            if (frame === 0) ps.addBehavior(born);
+        });
+        // Each lasts one step, and has its place for all of it.
+        expect(born.log.length / 6).toBe(20 * 3);
+    });
+
+    it('leaves no room to emitParticles, which adds to what is drawn now', () => {
+        const ps = system({maxParticles: 1, startLife: constant(0.5), looping: false});
+        const renderer = new BatchedRenderer('code', scene);
+        renderer.addSystem(ps);
+        ps.emitParticles(1);
+        for (let i = 0; i < 40; i++) {
+            const before = ps.particleNum;
+            ps.emitParticles(1);
+            expect([before, ps.particleNum]).toEqual([before, 1]);
+            expect(ps.particles[0].age).toBeCloseTo((i % 31) * STEP, 5);
+            renderer.update(STEP);
+        }
+        renderer.dispose();
+        ps.dispose();
+    });
+
+    it('keeps the place of a trail until its ribbon is gone', () => {
+        const alive = capped(
+            {
+                ...following['a rate'](0.51),
+                maxParticles: 1,
+                worldSpace: true,
+                startSpeed: constant(2),
+                renderMode: RenderMode.Trail,
+                rendererEmitterSettings: {startLength: constant(5), followLocalOrigin: false},
+            },
+            300
+        );
+        // The births of 1.5.0.
+        expect(digest(alive)).toBe(TRAIL);
+    });
+
+    it('takes in what its dying leave when a parent emits, unless it is paused', () => {
+        const target = system({startLife: constant(0.51), emissionOverTime: constant(1 / 0.51), maxParticles: 1});
+        const parent = system({startLife: constant(1e4), looping: false, emissionBursts: [burst()]});
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, target.emitter, SubParticleEmitMode.Birth));
+        const renderer = new BatchedRenderer('sub', scene);
+        renderer.addSystem(parent);
+        renderer.addSystem(target);
+        const alive: number[] = [];
+        for (let i = 0; i < 300; i++) {
+            renderer.update(STEP);
+            alive.push(target.particleNum);
+        }
+        expect(distinct(alive.slice(alive.indexOf(1)))).toEqual([1]);
+        while (target.particles[0].age < 0.5) renderer.update(STEP);
+        target.pause();
+        for (let i = 0; i < 100; i++) {
+            renderer.update(STEP);
+            expect(target.particleNum).toBe(1);
+        }
+        renderer.dispose();
+    });
+
+    it('has a seeded effect play otherwise than in 1.5.0, with more births, and the same each time', () => {
+        const run = (maxParticles: number) => {
+            const born = new Births();
+            capped(rolled({emissionOverTime: constant(25), maxParticles}), 1800, (ps, frame) => {
+                if (frame === 0) ps.addBehavior(born);
+            });
+            return born.log;
+        };
+        expect(run(9).length / 6).toBeGreaterThan(CAPPED);
+        expect(run(9)).toEqual(run(9));
+        // Never full, it is as it was.
+        expect(run(40).length).toBe(run(1000).length);
     });
 });
 

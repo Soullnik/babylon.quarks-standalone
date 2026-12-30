@@ -785,6 +785,12 @@ for (const [from, emission] of Object.entries(following)) {
         () => ({looping: true, startLife: constant(0.3), behaviors: [new SizeOverLife(twoPieces())], ...emission}),
         {at: frames(24, 24)}
     );
+    // Each dies in the step the next one is born in, and leaves it its place.
+    each(
+        `one after another, from ${from}, maxParticles`,
+        () => ({looping: true, startLife: constant(0.31), ...emission, maxParticles: 1}),
+        {at: frames(24, 24)}
+    );
 }
 
 // By a rate, so that each spawn goes on where the one before it stopped, in the middle of a row.

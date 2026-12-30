@@ -28,6 +28,7 @@ import {BoundsTracker} from './BoundsTracker';
 import {standStill, stopTurning} from './integrate';
 import {MemoryLayout} from './MemoryLayout';
 import {leavePlay, PlayEmission} from './PlayEmission';
+import {SIMULATION_STEP} from './SimulationClock';
 
 /**
  * Start values that replace what the system's generators roll, for every particle of one
@@ -108,6 +109,8 @@ export class ParticleSpawner {
 
     /** Where the behaviors keep their rolls in the memory of the particles alive. */
     private memoryLayout: MemoryLayout;
+    /** How many of the live particles die in the coming step, as {@link countEnding} last counted; -1 before it has. */
+    private ending = -1;
     /** How many times {@link spawn} was called, for one to tell that another ran within it. */
     private spawns = 0;
 
@@ -170,6 +173,7 @@ export class ParticleSpawner {
             leavePlay(particles[i]);
         }
         this.system.liveCount = Math.min(count, liveCount);
+        this.recount();
     }
 
     /** Removes all particles, held ones too, with no death. */
@@ -271,6 +275,7 @@ export class ParticleSpawner {
         });
         pool.splice(others, liveCount - others);
         system.liveCount = others;
+        this.recount();
         // The dead ones move up to the rows left empty, which still hold values of the living.
         for (let row = others; row < pool.length; row++) {
             pool[row].setStoreIndex(row);
@@ -309,6 +314,7 @@ export class ParticleSpawner {
         pool.bounds = new BoundsTracker();
         system.liveCount = 0;
         system._holdsEnded = false;
+        this.recount();
         this.memoryLayout = layoutApart;
         try {
             during();
@@ -320,6 +326,7 @@ export class ParticleSpawner {
             pool.bounds = bounds;
             system.liveCount = liveCount;
             system._holdsEnded ||= holdsEnded;
+            this.recount();
             // The generators read the slots of the last birth, which may have been an edited list's.
             memoryLayout.follow(layoutApart);
             this.takeIn(apart, born, bornCount);
@@ -376,26 +383,64 @@ export class ParticleSpawner {
         );
     }
 
-    /** How many of `count` more particles a system of at most `max`, or `play` in it, has room for. */
-    private roomFor(count: number, max: number, play: ParticlePlay | undefined): number {
-        const {particles, liveCount} = this.system;
+    /**
+     * How many of `count` more particles a system of at most `max`, or the play of `state` in it, has
+     * room for. Those that die in the coming step leave theirs to the newborn, which are in the
+     * picture only once that step has run.
+     */
+    private roomFor(count: number, max: number, state: EmissionState): number {
+        const {system} = this;
+        const {particles, liveCount} = system;
+        const {play} = state;
+        if (liveCount + count <= max) {
+            return max - liveCount;
+        }
+        const makesRoom = system._endingMakeRoom(state) && system.rendererSettings.renderMode !== RenderMode.Trail;
         let taken = liveCount;
-        if (play !== undefined && taken + count > max) {
+        if (play !== undefined) {
             taken = 0;
             for (let i = 0; i < liveCount; i++) {
-                if (particles[i].play === play) {
+                if (particles[i].play === play && !(makesRoom && this.endsNext(i))) {
                     taken++;
                 }
             }
+        } else if (makesRoom) {
+            taken -= this.countEnding();
         }
         return Math.max(0, max - taken);
+    }
+
+    /** Whether the particle in row `row` dies of age in the coming step; not one born since the last, however short its life. */
+    private endsNext(row: number): boolean {
+        const {scalars} = this.system.store;
+        const at = row * ParticleStore.SCALAR_STRIDE;
+        const age = scalars[at + ParticleStore.AGE];
+        return age > 0 && age + SIMULATION_STEP >= scalars[at + ParticleStore.LIFE];
+    }
+
+    /** How many particles {@link endsNext} is true of: counted once a step, however many parents emit into a full system. */
+    private countEnding(): number {
+        if (this.ending < 0) {
+            this.ending = 0;
+            for (let i = 0; i < this.system.liveCount; i++) {
+                if (this.endsNext(i)) {
+                    this.ending++;
+                }
+            }
+        }
+        return this.ending;
+    }
+
+    /** Has the dying counted anew: a step has run, or particles were taken out. */
+    recount(): void {
+        this.ending = -1;
     }
 
     /**
      * Spawns `count` particles at `matrix` (the emitter's, or a parent particle's for a sub
      * emission), each rolled on the system's start generators at `emissionState`'s normalised
      * time, then given what `overrides` sets in their place. A full system (see `maxParticles`)
-     * spawns only what it has room for.
+     * spawns only what it has room for, see {@link roomFor}.
      */
     spawn(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
         const system = this.system;
@@ -467,7 +512,7 @@ export class ParticleSpawner {
         if (maxParticles !== undefined) {
             // Like Unity, a full system skips the particles it has no room for rather than
             // queueing them; a ring buffer replaces at most every particle once.
-            count = Math.min(count, ring ? maxParticles : this.roomFor(count, maxParticles, emissionState.play));
+            count = Math.min(count, ring ? maxParticles : this.roomFor(count, maxParticles, emissionState));
         }
 
         let spawns = ++this.spawns;
@@ -477,7 +522,7 @@ export class ParticleSpawner {
                 spawns = this.spawns;
                 const max = system.maxParticles;
                 if (max !== undefined && !ring) {
-                    count = i + Math.min(count - i, this.roomFor(count - i, max, emissionState.play));
+                    count = i + Math.min(count - i, this.roomFor(count - i, max, emissionState));
                 }
                 if (i === count) {
                     break;

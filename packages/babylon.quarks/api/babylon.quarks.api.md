@@ -2314,6 +2314,8 @@ export class ParticleSystem implements IParticleSystem {
     // @internal
     _emitUnseen(): void;
     endEmit(): void;
+    // @internal
+    _endingMakeRoom(state: EmissionState): boolean;
     get erosion(): ParticleErosion | undefined;
     set erosion(erosion: ParticleErosionOptions | undefined);
     // @internal

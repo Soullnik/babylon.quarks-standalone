@@ -55,6 +55,13 @@ export class LifeLedger {
     private step = 0;
     /** Of those {@link live}, how many are at the end of their life, held for a step; see {@link pass}. */
     held = 0;
+    /** How many of those born in the step to come die in it too. */
+    private early = 0;
+
+    /** Of those {@link live}, how many die in the step to come, but for those born in it. */
+    get ending(): number {
+        return this.deaths[this.step & (this.deaths.length - 1)] + (this.far.get(this.step) ?? 0) - this.early;
+    }
 
     /**
      * Enters `count` particles born at step `born` that live `steps` steps, those that have not died
@@ -67,6 +74,9 @@ export class LifeLedger {
             return;
         }
         this.live += count;
+        if (ahead === 0 && born === this.step) {
+            this.early += count;
+        }
         if (ahead >= MAX_HORIZON) {
             this.far.set(dies, (this.far.get(dies) ?? 0) + count);
             return;
@@ -87,6 +97,7 @@ export class LifeLedger {
         let dead = this.deaths[at];
         this.deaths[at] = 0;
         this.step = step + 1;
+        this.early = 0;
         if (this.far.size > 0) {
             dead += this.far.get(step) ?? 0;
             this.far.delete(step);
@@ -106,7 +117,7 @@ export class LifeLedger {
 
     /** Forgets every particle, at step `step`. */
     clear(step: number): void {
-        this.live = this.held = 0;
+        this.live = this.held = this.early = 0;
         this.deaths.fill(0);
         this.far.clear();
         this.step = step;
