@@ -527,6 +527,20 @@ describe('what a held particle leaves as it was', () => {
         }
     });
 
+    it('has a listener dispose a sub emitter as its parent emits into it, which bears no more', () => {
+        const target = system(following['a rate'](0.3));
+        const parent = system({startLife: constant(1e4), looping: false, emissionBursts: [burst()]});
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, target.emitter, SubParticleEmitMode.Birth));
+        const heard = jest.fn(() => target.dispose());
+        target.addEventListener('particleDied', heard);
+        const renderer = new BatchedRenderer('disposed', scene);
+        renderer.addSystem(parent);
+        renderer.addSystem(target);
+        for (let i = 0; i < 100; i++) renderer.update(STEP);
+        expect([heard.mock.calls.length, target.isDisposed, target.particleNum]).toEqual([1, true, 0]);
+        renderer.dispose();
+    });
+
     it('is a particle emitted from code, which takes its place at once', () => {
         const ps = system({...following['a rate'](1), maxParticles: 1});
         const renderer = new BatchedRenderer('code', scene);
@@ -633,26 +647,42 @@ describe('a system at its maxParticles', () => {
         expect(digest(alive)).toBe(TRAIL);
     });
 
-    it('takes in what its dying leave when a parent emits, unless it is paused', () => {
-        const target = system({startLife: constant(0.51), emissionOverTime: constant(1 / 0.51), maxParticles: 1});
-        const parent = system({startLife: constant(1e4), looping: false, emissionBursts: [burst()]});
-        parent.addBehavior(new EmitSubParticleSystem(parent, false, target.emitter, SubParticleEmitMode.Birth));
-        const renderer = new BatchedRenderer('sub', scene);
-        renderer.addSystem(parent);
-        renderer.addSystem(target);
-        const alive: number[] = [];
-        for (let i = 0; i < 300; i++) {
-            renderer.update(STEP);
-            alive.push(target.particleNum);
+    it('is at it in every frame when a parent emits into it, whichever of the two steps first', () => {
+        const run = (parameters: Parameters, startDelay: number, pace: number, playbackSpeed = 1) => {
+            const target = system({...parameters, playbackSpeed});
+            const parent = system({
+                startLife: constant(1e4),
+                startDelay: constant(startDelay),
+                looping: false,
+                emissionBursts: [burst()],
+            });
+            parent.addBehavior(new EmitSubParticleSystem(parent, false, target.emitter, SubParticleEmitMode.Birth));
+            const renderer = new BatchedRenderer('sub', scene);
+            renderer.addSystem(parent);
+            renderer.addSystem(target);
+            const alive: number[] = [];
+            for (let i = 0; i < 900; i++) {
+                renderer.update(pace);
+                alive.push(target.particleNum);
+            }
+            renderer.dispose();
+            [parent, target].forEach((ps) => ps.dispose());
+            return alive;
+        };
+        const dense = {startLife: constant(0.31), emissionOverTime: constant(1000), maxParticles: 100};
+        const single = {...following['a rate'](0.3), startLife: constant(0.31), maxParticles: 1};
+        for (const parameters of [dense, single]) {
+            for (const [delay, pace, speed] of [
+                [0, STEP],
+                [0.255, 1 / 144],
+                [0, STEP, 0.1],
+            ]) {
+                expect(Math.max(...run(parameters, delay, pace, speed))).toBe(parameters.maxParticles);
+            }
         }
+        // One that is held for the next makes room for it all the same.
+        const alive = run({...following['a rate'](1), maxParticles: 1}, 0, STEP);
         expect(distinct(alive.slice(alive.indexOf(1)))).toEqual([1]);
-        while (target.particles[0].age < 0.5) renderer.update(STEP);
-        target.pause();
-        for (let i = 0; i < 100; i++) {
-            renderer.update(STEP);
-            expect(target.particleNum).toBe(1);
-        }
-        renderer.dispose();
     });
 
     it('has a seeded effect play otherwise than in 1.5.0, with more births, and the same each time', () => {

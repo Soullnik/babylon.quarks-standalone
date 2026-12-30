@@ -1069,6 +1069,30 @@ describe('SharedEffect', () => {
         }
     });
 
+    it('leaves a ring buffer the particles that stand at the end of their life when a play wakes', () => {
+        const system = spark({
+            duration: 100,
+            maxParticles: 6,
+            ringBufferMode: 'pauseUntilReplaced',
+            startLife: new ConstantValue(0.1),
+            emissionBursts: [{time: 0, count: new ConstantValue(3), cycle: 1, interval: 1, probability: 1}],
+        });
+        const died = jest.fn();
+        system.addEventListener('particleDied', died);
+        const shared = share(system);
+        const room = new TransformNode('room', stage.scene);
+        shared.play(at(0));
+        shared.play({...at(10), parent: room});
+        const counted = [30, 3, 2].map((frames, i) => {
+            room.setEnabled(i !== 1);
+            stage.run(frames);
+            return system.particleNum;
+        });
+        expect(counted).toEqual([6, 3, 6]);
+        expect(places(stage).map(([x]) => x)).toEqual([0, 0, 0, 10, 10, 10]);
+        expect(died).not.toHaveBeenCalled();
+    });
+
     it('has a particle of every play in every frame, where they follow one another', () => {
         for (const settings of [
             {emissionOverTime: new ConstantValue(1 / 0.3), emissionBursts: []},

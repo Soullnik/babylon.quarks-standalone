@@ -295,8 +295,9 @@ export class ParticleSpawner {
         plan.seeTo(behaviors, store, particles, particles.length);
         this.startRing();
         this.takeIn(store, particles, particles.length);
-        // One held at the end of its life goes in the next step, as it would have then.
-        system._holdsEnded = true;
+        // One held at the end of its life goes in the next step, as it would have then; in a ring
+        // buffer it stands there until it is replaced.
+        system._holdsEnded ||= !system.ringBufferActive;
     }
 
     /** Runs `during` with no particle in the system, then puts what it leaves behind those there were. */
@@ -385,8 +386,8 @@ export class ParticleSpawner {
 
     /**
      * How many of `count` more particles a system of at most `max`, or the play of `state` in it, has
-     * room for. Those that die in the coming step leave theirs to the newborn, which are in the
-     * picture only once that step has run.
+     * room for. Those that die in the coming step leave theirs to the newborn that are in the
+     * picture only once that step has run, see `ParticleSystem._endingMakeRoom`.
      */
     private roomFor(count: number, max: number, state: EmissionState): number {
         const {system} = this;
@@ -418,7 +419,7 @@ export class ParticleSpawner {
         return age > 0 && age + SIMULATION_STEP >= scalars[at + ParticleStore.LIFE];
     }
 
-    /** How many particles {@link endsNext} is true of: counted once a step, however many parents emit into a full system. */
+    /** How many particles {@link endsNext} is true of: counted once a step, as particles born along the emitter's way are spawned one by one. */
     private countEnding(): number {
         if (this.ending < 0) {
             this.ending = 0;
@@ -451,6 +452,10 @@ export class ParticleSpawner {
         }
         if (count > 0) {
             system._removeEnded();
+        }
+        if (system.isDisposed) {
+            // By a listener told of one of them.
+            return;
         }
         const {memoryLayout} = this;
         memoryLayout.begin();

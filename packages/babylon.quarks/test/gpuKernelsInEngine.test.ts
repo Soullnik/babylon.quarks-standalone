@@ -9,6 +9,7 @@ import {
     Behavior,
     CircleEmitter,
     ColorOverLife,
+    EmitSubParticleSystem,
     EmitterMode,
     Gradient,
     GridEmitter,
@@ -16,6 +17,7 @@ import {
     Noise,
     PointEmitter,
     SizeOverLife,
+    SubParticleEmitMode,
     TurbulenceField,
     Vector3Function,
 } from 'quarks.core';
@@ -299,6 +301,42 @@ describe('the kernels, run on what the engine writes for them', () => {
                     expect(pair.drawn().map((rows) => rows.length)).toEqual([onCpu, onCpu]);
                 }
             }
+            pair.dispose();
+        }
+    });
+
+    it('count as the CPU does what a parent emits, in step with it or not, and never past the limit', () => {
+        for (const [startDelay, maxParticles, rate, startLife] of [
+            [0, 100, 1000, 0.31],
+            [0.255, 100, 1000, 0.31],
+            [0.255, 1, 1 / 0.3, 0.31],
+            [0.255, 1, 1 / 0.3, 0.3],
+        ]) {
+            const pair = new Pair(() => ({
+                looping: true,
+                worldSpace: true,
+                emissionBursts: [],
+                emissionOverTime: constant(rate),
+                startLife: constant(startLife),
+                maxParticles,
+            }));
+            pair.systems.forEach((target, i) => {
+                const parent = burstSystem(target.emitter.getScene(), {
+                    startDelay: constant(startDelay),
+                    startLife: constant(1e4),
+                    emissionBursts: [once],
+                });
+                parent.addBehavior(new EmitSubParticleSystem(parent, false, target.emitter, SubParticleEmitMode.Birth));
+                pair['renderers'][i].addSystem(parent);
+            });
+            let most = 0;
+            for (let frame = 0; frame < 400; frame++) {
+                pair.play({frames: 1, delta: 1 / 144});
+                const [onCpu, onGpu] = pair.systems.map((system) => system.particleNum);
+                expect([frame, onGpu]).toEqual([frame, onCpu]);
+                most = Math.max(most, onCpu);
+            }
+            expect(most).toBe(maxParticles);
             pair.dispose();
         }
     });

@@ -597,8 +597,11 @@ export class GpuSimulation {
             ledger.release();
         }
         if (maxParticles !== undefined) {
-            // As `ParticleSpawner.roomFor` has it.
-            const ending = system._endingMakeRoom(emissionState) ? ledger.ending : 0;
+            // As `ParticleSpawner.roomFor` has it. The dying keep their slots until the step has run, so
+            // the newborn need others beyond `maxParticles`, as far as the device has them.
+            const ending = system._endingMakeRoom(emissionState)
+                ? Math.max(0, Math.min(ledger.ending, this.deviceLimit - maxParticles))
+                : 0;
             count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live + ending);
         }
         // A fraction spawns one more, as the CPU's loop does.
@@ -710,8 +713,13 @@ export class GpuSimulation {
         return step + Math.max(1, Math.ceil(longest));
     }
 
+    /** The most particles the device holds; no limit is known before there are buffers. */
+    private get deviceLimit(): number {
+        return this.resources === undefined ? Infinity : this.mostSlots(this.resources.device);
+    }
+
     /** The most particles the ring can have: `maxParticles`, and no more than the device holds. */
-    private ringLimit(most = this.resources === undefined ? Infinity : this.mostSlots(this.resources.device)): number {
+    private ringLimit(most = this.deviceLimit): number {
         // Taken away, it still counts here until the kernels are written for a system without one.
         const {maxParticles = Infinity} = this.system;
         return Math.min(Math.max(0, Math.ceil(maxParticles)), most);
@@ -1084,9 +1092,17 @@ export class GpuSimulation {
         }
     }
 
-    /** Moves the particles into larger buffers, with room for `needed` of them if the device has it. */
+    /**
+     * Moves the particles into larger buffers, with room for `needed` of them if the device has it.
+     * Twice as large each time, but for a system at its `maxParticles`, which needs little more than
+     * that: the slots of those born in a step while the dying still have theirs.
+     */
     private grow(resources: Resources, needed: number): void {
-        const capacity = Math.min(Math.max(needed, this.slots.size * 2), this.mostSlots(resources.device));
+        const {maxParticles = Infinity} = this.system;
+        const enough = Math.ceil(maxParticles * 1.25);
+        const twice = this.slots.size * 2;
+        const wanted = Math.max(needed, needed > enough ? twice : Math.min(twice, enough));
+        const capacity = Math.min(wanted, this.mostSlots(resources.device));
         if (capacity > this.slots.size) {
             this.resize(resources, capacity, 0, this.slots.end);
             this.slots.grow(capacity);

@@ -110,9 +110,9 @@ import {
     gatherParticles,
     isMotion,
     NO_BIRTH,
+    PlayEmission,
     type Births,
     type HostedPlay,
-    type PlayEmission,
 } from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
@@ -304,9 +304,10 @@ export class ParticleSystem implements IParticleSystem {
     emissionBursts: Array<BurstParameters>;
     /**
      * Most particles alive at once (Unity's Max Particles); emission past it is dropped. A particle
-     * that dies of age in a step leaves its place to one born in that step, except in Trail render
-     * mode, where it keeps it until its trail is gone. Undefined means no limit, as does a negative
-     * or NaN count given to the constructor; a fraction is rounded down. With a
+     * that dies of age in a step leaves its place to one that the system itself emits in that step,
+     * except in Trail render mode, where it keeps it until its trail is gone. What a parent system
+     * or {@link emitParticles} emits has to find room beside it. Undefined means no limit, as does a
+     * negative or NaN count given to the constructor; a fraction is rounded down. With a
      * {@link ringBufferMode}, new particles replace the oldest instead.
      */
     maxParticles?: number;
@@ -3197,12 +3198,12 @@ export class ParticleSystem implements IParticleSystem {
 
     /**
      * Whether the particles that die in the coming step leave their room under {@link maxParticles}
-     * to what `state` emits: not to {@link emitParticles}, whose particles may be drawn before that
-     * step, nor in a paused system, for which none comes.
+     * to what `state` emits: only to the system's own emission, which is part of that step. What
+     * {@link emitParticles} or a parent system emits may be drawn before it, beside the dying.
      * @internal
      */
     _endingMakeRoom(state: EmissionState): boolean {
-        return !this.paused && state !== this.manualEmissionState;
+        return state === this.emissionState || state instanceof PlayEmission;
     }
 
     private forgetBirths(): void {

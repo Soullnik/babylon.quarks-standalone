@@ -11,14 +11,19 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A birth takes the place of a particle that dies in the same step, in a system at its
   `maxParticles`.** The dying one counted against the limit until the end of the step, so the birth
   was dropped: a single glow with `maxParticles: 1`, a rate of one a second and a life of a second
-  and a little was gone for the whole second after. Its place is free now, on the CPU and the GPU,
-  for sub emitters and for each play of a `SharedEffect`; after every step there are still no more
-  than `maxParticles`.
+  and a little was gone for the whole second after. Its place is free now, on the CPU and the GPU
+  and for each play of a `SharedEffect`; after every step there are still no more than
+  `maxParticles`.
   - **An effect that reaches its limit may play otherwise than in 1.5, with a `seed` too.** It drops
     fewer births, so more are born, some a step earlier, and each takes its random numbers from then
     on. A system without a limit, or one that never gets to it, plays the same.
-  - A trail keeps its place until its ribbon is gone, a ring buffer replaces its oldest as before, and
-    `emitParticles` still emits only what there is room for beside the particles alive at the call.
+  - A trail keeps its place until its ribbon is gone, and a ring buffer replaces its oldest as before.
+    What a parent emits into a sub emitter and what `emitParticles` emits still get only the room
+    beside the particles alive at the time: a frame may be drawn before the system's next step, with
+    the dying in it. A sub emitter meant to show one particle after another takes `maxParticles: 2`.
+  - On the GPU the newborn need slots while the dying still have theirs, so the buffers of a system
+    that stays at its limit may be a quarter larger than for `maxParticles`. Where the device has no
+    more, the births are dropped as before.
 
 ### Fixed
 
@@ -36,10 +41,14 @@ and the package's version moves in lockstep with `quarks.core`.
     before, when it goes; `Behavior.particleDied` and Death sub emitters hear of it in the same step
     as before. A sub emitter's target that held one particle at a time no longer fires `finished`
     between two of them.
+  - Any birth into the system lets go of such a particle, one from `emitParticles` too. A glow in a
+    system that code emits into in just that frame still blinks; give what code emits a system of its
+    own.
   - Emission over distance is not foreseen, since nobody knows how far the emitter will move. A sub
-    emitter of a parent that takes several steps in one frame can still show a gap, and so can a burst
-    in each loop, once, after a first loop whose `duration` the steps add up to exactly, such as 0.3 s:
-    that loop is a step longer than the others, as before.
+    emitter can still show a gap where its parent takes several steps in one frame, or takes its steps
+    in other frames than the sub emitter does, as after a start delay. So can a burst in each loop, once,
+    after a first loop whose `duration` the steps add up to exactly, such as 0.3 s: that loop is a
+    step longer than the others, as before.
   - A life made a step or 1% longer to bridge the gap needs no change: the Unity exporter still writes
     it, for older versions.
 

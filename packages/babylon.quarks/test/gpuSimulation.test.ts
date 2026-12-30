@@ -1223,6 +1223,48 @@ describe('with a device', () => {
             expect(particlesOf(simulation)).toHaveLength(20);
         });
 
+        describe('of a system at its maxParticles', () => {
+            /** Plays 200 frames; the slots the buffers have by then, and how many particles there are on average. */
+            const played = (maxParticles: number, rate: number, life: number) => {
+                const system = makeSystem({
+                    simulationTarget: 'gpu',
+                    emissionOverTime: new ConstantValue(rate),
+                    startLife: new ConstantValue(life),
+                    maxParticles,
+                });
+                const renderer = new BatchedRenderer('full', scene);
+                renderer.addSystem(system);
+                let sum = 0;
+                for (let i = 0; i < 200; i++) {
+                    renderer.update(STEP);
+                    engine.endFrame();
+                    sum += i < 100 ? 0 : system.particleNum;
+                }
+                const simulation = system._simulation.simulation!;
+                const most = simulation['deviceLimit'];
+                const slots = simulation['slots'].size;
+                renderer.dispose();
+                system.dispose();
+                return {slots, most, mean: sum / 100};
+            };
+
+            it('have room for a step of births more, not twice as many', () => {
+                expect(played(1000, 6000, 0.31)).toMatchObject({slots: 1250, mean: 1000});
+                expect(played(1000, 3000, 2)).toMatchObject({slots: 1250, mean: 1000});
+            });
+
+            it('are not short of places when the device has no more than that', async () => {
+                await reopen({maxStorageBufferBindingSize: 65536});
+                const {most} = played(10, 100, 0.3);
+                expect(most).toBeLessThan(1000);
+                expect(played(most, 6000, 0.31)).toMatchObject({slots: most, most});
+                expect(warnings()).toEqual([]);
+                // With some to spare, as many of the dying leave their place as there are.
+                expect(played(most - 20, 6000, 0.31)).toMatchObject({slots: most, most});
+                expect(warnings()).toEqual([]);
+            });
+        });
+
         const noise = () => new Noise(new ConstantValue(1), new ConstantValue(1), new ConstantValue(1));
 
         it.each([false, true])('move into what an edit leaves room for, a ring buffer: %s', async (ringed) => {
