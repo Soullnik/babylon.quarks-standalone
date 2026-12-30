@@ -195,6 +195,44 @@ describe('effect schema', () => {
             expect(errors(saved)).toEqual([]);
         });
 
+        it('with trails, bare and with every setting off its default', () => {
+            const bare = new ParticleSystem({scene, trails: {}});
+            const saved = save(bare.emitter) as {object: {ps: {trails: object}}};
+            expect(saved.object.ps.trails).toEqual({material: expect.any(String)});
+            expect(errors(saved)).toEqual([]);
+            const full = new ParticleSystem({
+                scene,
+                trails: {
+                    ratio: 0.5,
+                    lifetime: new PiecewiseBezier(),
+                    minVertexDistance: 0,
+                    worldSpace: true,
+                    dieWithParticles: false,
+                    sizeAffectsWidth: false,
+                    sizeAffectsLifetime: true,
+                    inheritParticleColor: false,
+                    colorOverLifetime: new Gradient(),
+                    colorOverTrail: new RandomColorBetweenGradient(new Gradient(), new Gradient()),
+                    widthOverTrail: new IntervalValue(1, 2),
+                    textureMode: 'tile',
+                    textureScale: 2,
+                    tessellation: 3,
+                    curveTension: 0.5,
+                    texture: texture(),
+                    alphaTest: 0.5,
+                    premultipliedMap: true,
+                    materialColor: {r: 1, g: 0.5, b: 0, a: 1},
+                    materialColorScale: 2,
+                    mask: {map: texture()},
+                },
+            });
+            const all = save(full.emitter) as {object: {ps: {trails: object}}};
+            expect(Object.keys(all.object.ps.trails).sort()).toEqual(
+                Object.keys(schema.$defs.trails.properties).sort()
+            );
+            expect(errors(all)).toEqual([]);
+        });
+
         it('in a prefab, with a particle track, a clip track and a mesh surface shape', () => {
             const prefab = new QuarksPrefab('fx', scene);
             const source = MeshBuilder.CreateBox('source', {}, scene);
@@ -215,6 +253,7 @@ describe('effect schema', () => {
             'shape',
             'instancingGeometry',
             'rendererEmitterSettings',
+            'trails',
             'material',
             'behaviors',
         ];
@@ -261,6 +300,8 @@ describe('effect schema', () => {
             ['an unknown curve type', (doc) => (doc.object!.ps!.startLife = {type: 'Spline', value: 1})],
             ['a curve missing a field', (doc) => (doc.object!.ps!.startLife = {type: 'IntervalValue', a: 1})],
             ['an unknown Scaling Mode', (doc) => (doc.object!.ps!.scalingMode = 'world')],
+            ['a misspelt setting of the trails', (doc) => (doc.object!.ps!.trails = {material: 'm', width: 1})],
+            ['trails without a material', (doc) => (doc.object!.ps!.trails = {ratio: 0.5})],
             ['a shape without a type', (doc) => (doc.object!.ps!.shape = {radius: 1})],
             [
                 'a three.js clip track name',

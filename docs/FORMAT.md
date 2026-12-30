@@ -5,7 +5,7 @@ three.js object layout the format grew from, with quarks' own entries inside it.
 
 ```jsonc
 {
-  "metadata": {"version": 4.5, "type": "Object3D", "generator": "babylon.quarks", "quarksFormat": 5},
+  "metadata": {"version": 4.5, "type": "Object3D", "generator": "babylon.quarks", "quarksFormat": 6},
   "geometries": [],   // QuarksGeometry (inline arrays), BufferGeometry, PlaneGeometry, SphereGeometry
   "materials": [],    // QuarksMaterial for particle systems, MeshBasicMaterial for mesh nodes
   "textures": [],     // a texture: its image and sampler state
@@ -39,6 +39,7 @@ changelog.
 | 3 | 1.0 | Nothing is written for three.quarks: no `ps.version`, and the start and emission curves and `behaviors` only when they differ from their defaults. A prefab's clip track is `'clip'`; an older file's `'three'` track reads as `'clip'`. babylon.quarks 0.30 reads these files as they are meant, after a newer-format warning; 0.29 also skips a prefab's clip tracks, and 0.28 reads Scaling Mode with its older meaning. |
 | 4 | 1.2 | Adds the `mask` surface layer to a material entry, `gradientMap.offset`, the `bind` of the surface layers and of a `TextureUV` (parameters read from a particle's custom data), and the `CustomData` behavior. Nothing a format-3 file says changes meaning, so there is no upgrade step. babylon.quarks 1.1 and 1.0 read these files after a newer-format warning, without the fields and the behavior they do not know. |
 | 5 | 1.5 | Adds a system's `cameraOffset`. There is no upgrade step: what an older file says means what it did, and is drawn otherwise only where a fix of 1.5.0 in the changelog says so, above all a flipbook that plays over the life, which now ends on its last frame. `loop: true` of its `FrameOverLife`, which over the life counts and is saved from 1.5 on, has that frame fade into the first as before. babylon.quarks 1.2 to 1.4 read these files after a newer-format warning, draw the particles where they are and always have it fade. |
+| 6 | 1.6 | Adds a system's `trails`. There is no upgrade step: what an older file says means what it did. babylon.quarks 1.2 to 1.5 read these files after a newer-format warning and draw the particles without their trails. |
 
 What older writers produced is checked against real files in `packages/babylon.quarks/test/fixtures`:
 effects written by three.quarks, by the Unity exporter, and by each published babylon.quarks from
@@ -50,7 +51,7 @@ snapshot holds, and each release's save must load as the file it was written fro
 `packages/babylon.quarks/schema/effect.schema.json` is a JSON Schema (draft 2020-12) of the
 files this release writes, shipped in the package as `babylon.quarks/schema/effect.schema.json`
 and published at its `$id`,
-<https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json>. A file can
+<https://soullnik.github.io/babylon.quarks-standalone/schema/effect-6.schema.json>. A file can
 name it in a top-level `$schema` for an editor's completion and checks; the loader ignores it.
 
 The schema describes what a current writer produces, not everything the loader accepts: a file of
@@ -97,6 +98,13 @@ written as a bare number reads as a constant; a flag written as a number reads a
 life, alpha included, and a mesh's vertex colours): the texture times the material colour alone, as
 Unity's mesh shaders (Legacy Diffuse and its family, Mobile, Unlit, Standard) draw a particle. A
 loader that does not know it draws the particle colour.
+
+`trails` draws trails behind a system's particles, in every render mode but `Trail` (3), which ignores
+it: an object with the settings of `ParticleTrailsParameters` that differ from their defaults, curves
+and colours as everywhere else. `material`, always written, names a material entry of the trails' own,
+which holds their texture, `alphaMode`, depth flags, `alphaTest` and surface layers; one that is
+missing reads as untextured and additive. `premultipliedMap`, `materialColor` and
+`materialColorScale` stand in `trails` itself, as a system's own stand in the system.
 
 A system's `instancingGeometry` names a geometry entry. A `QuarksGeometry` holds `positions`,
 `indices`, `uvs`, `uvs2` (the second UV set), `normals` and `colors`: the mesh's vertex colours,

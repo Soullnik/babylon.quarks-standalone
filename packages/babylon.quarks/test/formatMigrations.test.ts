@@ -20,9 +20,9 @@ describe('format migrations', () => {
         expect(versions).toEqual([...versions].sort((a, b) => a - b));
         expect(new Set(versions).size).toBe(versions.length);
         expect(versions[versions.length - 1]).toBeLessThanOrEqual(QUARKS_FORMAT_VERSION);
-        // Formats 1, 4 and 5 only added fields: a file of the version before them means the same.
+        // Formats 1, 4, 5 and 6 only added fields: a file of the version before them means the same.
         expect(versions).toEqual([2, 3]);
-        expect(QUARKS_FORMAT_VERSION).toBe(5);
+        expect(QUARKS_FORMAT_VERSION).toBe(6);
     });
 
     it('give a system from before format 2 the Scaling Mode that keeps its look', () => {

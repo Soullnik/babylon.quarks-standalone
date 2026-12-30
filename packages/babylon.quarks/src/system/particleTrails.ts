@@ -11,6 +11,7 @@ import {
     readFormatPart,
     type ValueGenerator,
     ValueGeneratorFromJSON,
+    warnFormat,
 } from 'quarks.core';
 import type {VFXBatchSettings} from '../BatchedRenderer';
 import {normalizeSurfaceLayers} from '../surface/layers';
@@ -185,31 +186,30 @@ export function trailsFromJSON(
     if (json === undefined || json === null) {
         return undefined;
     }
-    return (
-        readFormatPart('trails', () => {
-            if (typeof json !== 'object' || Array.isArray(json)) {
-                throw new Error('not an object');
+    return readFormatPart('trails', () => {
+        if (typeof json !== 'object' || Array.isArray(json)) {
+            warnFormat('The trails are not an object; the particles have none');
+            return undefined;
+        }
+        const given = json as Record<string, unknown>;
+        const out: Record<string, unknown> = {};
+        for (const name of Object.keys(PLAIN)) {
+            out[name] = given[name];
+        }
+        for (const name of TRAIL_GENERATORS) {
+            const value = given[name];
+            if (typeof value === 'number') {
+                out[name] = new ConstantValue(value);
+            } else if (value !== undefined && value !== null) {
+                out[name] = readFormatPart(name, () => GENERATORS[name][1](value as never));
             }
-            const given = json as Record<string, unknown>;
-            const out: Record<string, unknown> = {};
-            for (const name of Object.keys(PLAIN)) {
-                out[name] = given[name];
-            }
-            for (const name of TRAIL_GENERATORS) {
-                const value = given[name];
-                if (typeof value === 'number') {
-                    out[name] = new ConstantValue(value);
-                } else if (value !== undefined && value !== null) {
-                    out[name] = readFormatPart(`trails.${name}`, () => GENERATORS[name][1](value as never));
-                }
-            }
-            return {
-                ...out,
-                materialColor: given.materialColor as ParticleTrailsParameters['materialColor'],
-                ...material(given.material as string | undefined),
-            };
-        }) ?? undefined
-    );
+        }
+        return {
+            ...out,
+            materialColor: given.materialColor as ParticleTrailsParameters['materialColor'],
+            ...material(given.material as string | undefined),
+        };
+    });
 }
 
 /** `trails` for a copy of the system: generators of its own, the same material and textures. */

@@ -16,6 +16,7 @@ import {
     Vector3Like,
     warnFormat,
 } from 'quarks.core';
+import type {VFXBatchSettings} from '../BatchedRenderer';
 import type {MaterialTextureRef} from '../effectDocumentJSON';
 import type {ParticleSystem} from '../ParticleSystem';
 import {surfaceLayersFromJSON, surfaceLayersToJSON} from '../surface/layers';
@@ -31,11 +32,13 @@ import {
 import {RenderMode} from '../VFXBatch';
 import {resolveGeometryData} from './geometry';
 import type {ParticleMaterialSource} from './materialResolve';
+import {trailMaterialSettings, trailsFromJSON, trailsToJSON} from './particleTrails';
 import {settingsFromJSON, settingsToJSON} from './settingsSchema';
 import type {
     BabylonMetaData,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
+    ParticleTrailsParameters,
     RendererEmitterSettingsJSON,
     TrailSettingsJSON,
 } from './types';
@@ -153,7 +156,8 @@ export function particleSystemToJSON(
         : metaData;
 
     const geometryUUID = geometryMeta(system, meta);
-    const materialUUID = materialMeta(system, meta);
+    const materialUUID = materialMeta(system.rendererSettings, system.material, meta);
+    const {trails} = system;
     const rendererSettingsJSON = rendererEmitterSettingsJSON(system);
 
     // Only what differs from the defaults the constructor and fromJSON give a setting left out,
@@ -164,6 +168,7 @@ export function particleSystemToJSON(
         ...settingsToJSON(system),
         instancingGeometry: geometryUUID,
         ...(rendererSettingsJSON ? {rendererEmitterSettings: rendererSettingsJSON} : {}),
+        ...(trails ? {trails: trailsToJSON(trails, materialMeta(trailMaterialSettings(trails), null, meta))} : {}),
         material: materialUUID,
         ...(system.behaviors.length > 0 ? {behaviors: system.behaviors.map((b) => BehaviorToJSON(b, system))} : {}),
     };
@@ -208,16 +213,37 @@ export function particleSystemParametersFromJSON(
         rendererEmitterSettings = {};
     }
 
-    const materialMeta = json.material ? meta.materials?.[json.material] : undefined;
     // Texture slots reference textures by uuid in a serialised meta, or hold them once a loader resolved them.
     const resolveTexture = (ref: MaterialTextureRef | undefined): BaseTexture | null =>
         typeof ref === 'string' ? (meta.textures?.[ref] ?? null) : (ref ?? null);
-    const mainTexture = resolveTexture(materialMeta?.texture ?? json.texture);
-    // Particles sample a 2D texture.
-    const texture = mainTexture instanceof Texture ? mainTexture : null;
-    const material: ParticleMaterialSource | undefined =
-        materialMeta?.sourceMaterial ??
-        (materialMeta ? {...materialMeta, reflectionAtlas: resolveTexture(materialMeta.reflectionAtlas)} : undefined);
+    // What an entry says of the surface; `older` are the system's own fields, which older files wrote too.
+    const readMaterial = (
+        uuid: string | undefined,
+        older: Pick<
+            ParticleTrailsParameters,
+            'blendMode' | 'transparent' | 'depthTest' | 'depthWrite' | 'alphaTest'
+        > = {},
+        olderTexture?: string
+    ): ParticleTrailsParameters => {
+        const entry = uuid ? meta.materials?.[uuid] : undefined;
+        const mainTexture = resolveTexture(entry?.texture ?? olderTexture);
+        const material: ParticleMaterialSource | undefined =
+            entry?.sourceMaterial ??
+            (entry ? {...entry, reflectionAtlas: resolveTexture(entry.reflectionAtlas)} : undefined);
+        return {
+            // Particles sample a 2D texture.
+            texture: mainTexture instanceof Texture ? mainTexture : null,
+            material,
+            blendMode: entry?.alphaMode ?? older.blendMode ?? Constants.ALPHA_ADD,
+            transparent: entry?.transparent ?? older.transparent ?? true,
+            depthTest: entry?.depthTest ?? older.depthTest ?? true,
+            // Left out, it follows the surface (the system's default).
+            depthWrite: entry?.depthWrite ?? older.depthWrite,
+            alphaTest: entry?.alphaTest ?? older.alphaTest ?? 0,
+            ...surfaceLayersFromJSON(entry, (ref) => resolveTexture(ref as MaterialTextureRef | undefined)),
+        };
+    };
+    const materialMeta = json.material ? meta.materials?.[json.material] : undefined;
     const resolvedGeometryEntry =
         typeof json.instancingGeometry === 'string'
             ? meta.geometries?.[json.instancingGeometry]
@@ -236,19 +262,11 @@ export function particleSystemParametersFromJSON(
         instancingNormals: resolvedGeometry.normals,
         instancingColors: resolvedGeometry.colors,
         rendererEmitterSettings,
-        texture,
-        material,
-        // The material entry wins over the system's own fields, which older files wrote too.
-        blendMode: materialMeta?.alphaMode ?? settings.blendMode ?? Constants.ALPHA_ADD,
-        transparent: materialMeta?.transparent ?? settings.transparent ?? true,
-        depthTest: materialMeta?.depthTest ?? settings.depthTest ?? true,
-        // Left out, it follows the surface (the system's default).
-        depthWrite: materialMeta?.depthWrite ?? settings.depthWrite,
-        alphaTest: materialMeta?.alphaTest ?? settings.alphaTest ?? 0,
+        ...readMaterial(json.material, settings, json.texture),
+        trails: trailsFromJSON(json.trails, readMaterial),
         behaviors: [],
         lighting: materialMeta?.lighting,
         rim: materialMeta?.rim,
-        ...surfaceLayersFromJSON(materialMeta, (ref) => resolveTexture(ref as MaterialTextureRef | undefined)),
     };
 }
 
@@ -313,8 +331,12 @@ function geometryMeta(system: ParticleSystem, meta: BabylonMetaData): string {
     return geometryUUID;
 }
 
-/** Writes the system's material, and each texture it uses once per document, into `meta`; returns the material's uuid. */
-function materialMeta(system: ParticleSystem, meta: BabylonMetaData): string {
+/** Writes a material of `settings`, and each texture it uses once per document, into `meta`; returns its uuid. */
+function materialMeta(
+    settings: Partial<VFXBatchSettings>,
+    source: ParticleMaterialSource | null,
+    meta: BabylonMetaData
+): string {
     // One entry per texture in a document, however many systems and slots use it.
     let written = serializedTextures.get(meta);
     if (written === undefined) {
@@ -343,26 +365,26 @@ function materialMeta(system: ParticleSystem, meta: BabylonMetaData): string {
         }
         return uuid;
     };
-    const textureUUID = textureRef(system.rendererSettings.texture, true);
-    const reflectionAtlasUUID = textureRef(system.rendererSettings.reflectionAtlas);
+    const textureUUID = textureRef(settings.texture, true);
+    const reflectionAtlasUUID = textureRef(settings.reflectionAtlas);
 
     const materialUUID = nextSerializationId(meta, 'quarks_material');
     meta.materials[materialUUID] = {
         uuid: materialUUID,
         type: 'QuarksMaterial',
-        transparent: system.rendererSettings.materialTransparent,
-        alphaMode: system.rendererSettings.materialBlendMode,
-        depthTest: system.rendererSettings.materialDepthTest,
-        depthWrite: system.rendererSettings.materialDepthWrite,
-        alphaTest: system.rendererSettings.materialAlphaTest,
+        transparent: settings.materialTransparent,
+        alphaMode: settings.materialBlendMode,
+        depthTest: settings.materialDepthTest,
+        depthWrite: settings.materialDepthWrite,
+        alphaTest: settings.materialAlphaTest,
         texture: textureUUID,
         reflectionAtlas: reflectionAtlasUUID,
-        reflectionLevel: system.rendererSettings.reflectionLevel,
+        reflectionLevel: settings.reflectionLevel,
         // Written only when not the default, so existing effects serialise as before.
-        ...(system.lighting !== 'fixed' ? {lighting: system.lighting} : {}),
-        ...(system.rim ? {rim: {...system.rim, color: [...system.rim.color]}} : {}),
-        ...surfaceLayersToJSON(system.rendererSettings, (texture, slot) => textureRef(texture, false, slot)),
-        sourceMaterial: system.material ?? undefined,
+        ...((settings.lighting ?? 'fixed') !== 'fixed' ? {lighting: settings.lighting} : {}),
+        ...(settings.rim ? {rim: {...settings.rim, color: [...settings.rim.color]}} : {}),
+        ...surfaceLayersToJSON(settings, (texture, slot) => textureRef(texture, false, slot)),
+        sourceMaterial: source ?? undefined,
     };
     return materialUUID;
 }

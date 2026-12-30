@@ -22,7 +22,10 @@ import {
     Vector4,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
+import type {ParticleEmitter} from '../src/ParticleEmitter';
 import {ParticleSystem, type ParticleSystemParameters} from '../src/ParticleSystem';
+import {QuarksLoader} from '../src/QuarksLoader';
+import {QUARKS_FORMAT_VERSION, serializeEffect} from '../src/QuarksSerializer';
 import {SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
 import type {ParticleRibbons} from '../src/system/ParticleRibbons';
@@ -976,5 +979,96 @@ describe('in a SharedEffect', () => {
             expect([...xs].sort((a, b) => a - b)).toEqual(xs);
         });
         shared.dispose();
+    });
+});
+
+describe('in a file', () => {
+    const load = (trails: unknown, materials: object[] = []) => {
+        const warnings: string[] = [];
+        const root = new QuarksLoader(scene, {
+            onFormatWarning: (message, at) => warnings.push(`${message} @ ${at}`),
+        }).parse({
+            metadata: {quarksFormat: QUARKS_FORMAT_VERSION},
+            textures: [{uuid: 't', image: 'i'}],
+            images: [{uuid: 'i', url: 'data:trail'}],
+            materials,
+            object: {uuid: 'e', type: 'ParticleEmitter', ps: {shape: {type: 'point'}, trails}},
+        });
+        return {root, system: (root as ParticleEmitter).system as ParticleSystem, warnings};
+    };
+
+    test('a system without trails writes nothing of them', () => {
+        const saved = JSON.stringify(serializeEffect(make(undefined).emitter));
+        expect(saved).not.toContain('trails');
+        const once = make({});
+        once.trails = undefined;
+        expect(JSON.stringify(serializeEffect(once.emitter))).not.toContain('trails');
+    });
+
+    test('they have a material entry of their own, saved the same again', () => {
+        const texture = new Texture('https://example.com/trail.png', scene);
+        const settings = {
+            texture,
+            blendMode: Constants.ALPHA_COMBINE,
+            lifetime: new ConstantValue(0.25),
+            materialColor: {r: 2, g: 1, b: 1, a: 1},
+            uvDistortion: {map: texture, strength: 0.5},
+        };
+        const system = make(settings, {behaviors: []});
+        const saved = JSON.parse(JSON.stringify(serializeEffect(system.emitter)));
+        const {trails} = saved.object.ps;
+        expect(trails).toEqual({
+            lifetime: {type: 'ConstantValue', value: 0.25},
+            materialColor: [2, 1, 1, 1],
+            material: expect.any(String),
+        });
+        expect(trails.material).not.toBe(saved.object.ps.material);
+        const entry = saved.materials.find(({uuid}: {uuid: string}) => uuid === trails.material);
+        expect(entry).toMatchObject({
+            alphaMode: Constants.ALPHA_COMBINE,
+            texture: saved.textures[0].uuid,
+            uvDistortion: {map: saved.textures[0].uuid, strength: 0.5},
+        });
+        const root = new QuarksLoader(scene).parse(saved);
+        expect((root as ParticleEmitter).system).toMatchObject({trails: {blendMode: Constants.ALPHA_COMBINE}});
+        expect(JSON.parse(JSON.stringify(serializeEffect(root)))).toEqual(saved);
+    });
+
+    test('a texture only the trails use is freed with the effect', () => {
+        const {root, system} = load({material: 'm'}, [{uuid: 'm', type: 'QuarksMaterial', texture: 't'}]);
+        const {texture} = system.trails!;
+        expect(texture).toBeInstanceOf(Texture);
+        const freed = jest.spyOn(texture!, 'dispose');
+        QuarksLoader.disposeEffect(root);
+        expect(freed).toHaveBeenCalled();
+    });
+
+    test('a part that cannot be read warns and takes its default', () => {
+        expect(load(undefined)).toMatchObject({warnings: [], system: {trails: undefined}});
+        for (const bad of ['yes', 5, [1]]) {
+            const {system, warnings} = load(bad);
+            expect(system.trails).toBeUndefined();
+            expect(warnings).toEqual([expect.stringContaining('trails')]);
+        }
+        const {system, warnings} = load({
+            ratio: 'half',
+            lifetime: 0.5,
+            widthOverTrail: {type: 'Spline'},
+            colorOverTrail: null,
+            material: 'missing',
+        });
+        expect(warnings).toEqual([expect.stringContaining('Spline')]);
+        expect(system.trails).toMatchObject({ratio: 1, blendMode: Constants.ALPHA_ADD, texture: null});
+        expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
+    });
+
+    test('a clone has trails of its own, on the same texture', () => {
+        const system = make({widthOverTrail: new IntervalValue(1, 2), texture: new Texture('data:trail', scene)});
+        const copy = system.clone();
+        expect(copy.trails).not.toBe(system.trails);
+        expect(copy.trails!.widthOverTrail).not.toBe(system.trails!.widthOverTrail);
+        expect(copy.trails!.texture).toBe(system.trails!.texture);
+        expect(copy._ribbons).not.toBe(system._ribbons);
+        expect(make(undefined).clone()._ribbons).toBeUndefined();
     });
 });
