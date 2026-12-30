@@ -19,7 +19,8 @@ and the package's version moves in lockstep with `quarks.core`.
     and `curveTension` are those of the Trail render mode.
   - The trails have a texture, blending and surface layers of their own. Order, layers, tint and soft
     particles are the system's. They batch with the trails of other systems.
-  - `lifetime`, `widthOverTrail` and the two colours take plain values, as below.
+  - `lifetime`, `widthOverTrail` and the two colours take plain values, as below, and all but
+    `lifetime` no pair, which would read as going from the one to the other.
   - A system with trails is simulated on the CPU, and `simulationFallbackReasons` says so.
   - Unset, as it is, costs nothing.
 - **`BatchedRenderer.sortWithSceneMeshes`** sorts particle systems by distance among the scene's own
@@ -74,8 +75,8 @@ and the package's version moves in lockstep with `quarks.core`.
 - Files are written as **format 6** (`metadata.quarksFormat`), which adds a system's `trails`. An older
   file means what it did. babylon.quarks 1.2 to 1.5 read the new files after a warning that the format
   is newer, and draw the particles without their trails.
-- The size budget of the bundles is 184 kB gzipped, from 180: the trails take about 4 kB, and about
-  2.5 kB of the old budget were left.
+- The size budget of the bundles is 187 kB gzipped, from 180: this release adds about 9 kB, about
+  half of it the trails, and about 2.5 kB of the old budget were left.
 - **A birth takes the place of a particle that dies in the same step, in a system at its
   `maxParticles`.** The dying one counted against the limit until the end of the step, so the birth
   was dropped: a single glow with `maxParticles: 1`, a rate of one a second and a life of a second
@@ -116,7 +117,9 @@ and the package's version moves in lockstep with `quarks.core`.
   - What changes on screen: in those steps the dying particles are drawn once more, at the size and
     the colour their curves end on, so one that does not fade out is there for 1/60 s longer. Where
     several are alive, the count no longer dips by one now and then. The births, their random numbers
-    and the order they are drawn in stay as they were, for a `seed` too.
+    and the order they are drawn in stay as they were, for a `seed` too. Only where several plays of a
+    `SharedEffect` have particles that die in the same step, some held and some not, may the particles
+    be drawn in another order from then on, which shows where they overlap without a `sortMode`.
   - `particleNum` counts such a particle, and a `particleDied` listener hears of it a step later than
     before, when it goes; `Behavior.particleDied` and Death sub emitters hear of it in the same step
     as before. A sub emitter's target that held one particle at a time no longer fires `finished`

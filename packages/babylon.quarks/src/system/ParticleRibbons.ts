@@ -514,6 +514,11 @@ export class ParticleRibbons {
         const {trail} = ribbon;
         trail.age = source.age;
         trail.life = source.life;
+        if (this.owner._holdsEnded) {
+            // One held at its end for the next birth still goes on between the steps on screen, and so
+            // does its trail. Not in one expression with the above, which boxes the number.
+            trail.life = Infinity;
+        }
         trail.position.copy(source.position);
         trail.previousPosition.copy(source.previousPosition ?? source.position);
         const from = this.owner.store;

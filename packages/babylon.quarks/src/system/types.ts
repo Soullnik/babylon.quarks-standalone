@@ -77,12 +77,17 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
     sizeAffectsLifetime?: boolean;
     /** Whether the trail's colour is multiplied by the particle's. Default true. */
     inheritParticleColor?: boolean;
-    /** The colour of the whole trail, read at the particle's age. Default white. */
-    colorOverLifetime?: ColorInput;
+    /**
+     * The colour of the whole trail, read at the particle's age. `[a, b]` is refused here and in the two
+     * settings below, since it would give each trail one random value where it reads as going from the
+     * one to the other: give a gradient or a curve, or a `ColorRange` or an `IntervalValue` for a random
+     * one. Default white.
+     */
+    colorOverLifetime?: Color4Like | ColorGenerator | FunctionColorGenerator;
     /** The colour along the trail, from the head (0) to the tail (1). Default white. */
-    colorOverTrail?: ColorInput;
+    colorOverTrail?: Color4Like | ColorGenerator | FunctionColorGenerator;
     /** The width along the trail, from the head (0) to the tail (1). Default 1. */
-    widthOverTrail?: ValueInput;
+    widthOverTrail?: number | ValueGenerator | FunctionValueGenerator;
     /** How the texture runs along the trail, see `TrailTextureMode`. Default `'stretch'`. */
     textureMode?: TrailTextureMode;
     /** Tiles of the texture along the trail, see `TrailSettings.textureScale`. Default 1. */
@@ -125,14 +130,21 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
  * that are off undefined.
  */
 export type ParticleTrails = Readonly<
-    Required<Omit<ParticleTrailsParameters, 'material' | TrailGeneratorName | keyof SurfaceLayerParameters>> &
+    Required<
+        Omit<
+            ParticleTrailsParameters,
+            | 'material'
+            | 'lifetime'
+            | 'colorOverLifetime'
+            | 'colorOverTrail'
+            | 'widthOverTrail'
+            | keyof SurfaceLayerParameters
+        >
+    > &
         Pick<ParticleTrailsParameters, keyof SurfaceLayerParameters> &
         Record<'lifetime' | 'widthOverTrail', ValueGenerator | FunctionValueGenerator> &
         Record<'colorOverLifetime' | 'colorOverTrail', ColorGenerator | FunctionColorGenerator>
 >;
-
-/** The settings of {@link ParticleTrailsParameters} that hold a generator. */
-type TrailGeneratorName = 'lifetime' | 'colorOverLifetime' | 'colorOverTrail' | 'widthOverTrail';
 
 /**
  * {@link ParticleTrailsParameters} in an effect file, each setting only when not its default. The

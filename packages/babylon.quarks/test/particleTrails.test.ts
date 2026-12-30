@@ -223,22 +223,37 @@ describe('trails behind particles', () => {
         const blue = {r: 0, g: 0, b: 1, a: 1};
         const system = make({
             lifetime: 0.25,
-            widthOverTrail: [1, 2],
+            widthOverTrail: 2,
             colorOverTrail: red,
-            colorOverLifetime: [red, blue],
+            colorOverLifetime: blue,
         });
         const {lifetime, widthOverTrail, colorOverTrail, colorOverLifetime} = system.trails!;
         expect(lifetime).toEqual(new ConstantValue(0.25));
-        expect(widthOverTrail).toEqual(new IntervalValue(1, 2));
+        expect(widthOverTrail).toEqual(new ConstantValue(2));
         expect(colorOverTrail).toEqual(new ConstantColor(red));
-        expect(colorOverLifetime).toEqual(new ColorRange(red, blue));
+        expect(colorOverLifetime).toEqual(new ConstantColor(blue));
+        system.trails = {...system.trails, lifetime: [0.25, 0.5]};
+        expect(system.trails!.lifetime).toEqual(new IntervalValue(0.25, 0.5));
         system.trails = {...system.trails, lifetime: 0.5};
-        expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
         expect(system.trails!.widthOverTrail).toBe(widthOverTrail);
         expect(() => forceSet(system, 'trails', {lifetime: 'long'})).toThrow(/^trails\.lifetime: /);
         expect(() => forceSet(system, 'trails', {colorOverTrail: 2})).toThrow(/^trails\.colorOverTrail: /);
         // What was refused changes nothing.
         expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
+    });
+
+    test('take no pair for what plays along the trail or over the life', () => {
+        const red = {r: 1, g: 0, b: 0, a: 1};
+        // @ts-expect-error -- it would be one random width, not a taper
+        expect(() => make({widthOverTrail: [1, 0]})).toThrow(/^trails\.widthOverTrail: takes no pair/);
+        // @ts-expect-error -- as the width
+        expect(() => make({colorOverTrail: [red, red]})).toThrow(/^trails\.colorOverTrail: takes no pair/);
+        // @ts-expect-error -- as the width
+        expect(() => make({colorOverLifetime: [red, red]})).toThrow(/^trails\.colorOverLifetime: takes no pair/);
+        // Random ones are had by their generators.
+        const {trails} = make({widthOverTrail: new IntervalValue(1, 2), colorOverTrail: new ColorRange(red, red)});
+        expect(trails!.widthOverTrail).toBeInstanceOf(IntervalValue);
+        expect(trails!.colorOverTrail).toBeInstanceOf(ColorRange);
     });
 
     test('take their draw settings from a material, and those given win', () => {
@@ -1210,6 +1225,36 @@ describe('beside a particle held at the end of its life', () => {
     });
 });
 
+describe('beside a particle held at the end of its life, between steps', () => {
+    test.each([
+        ['90 Hz', 1 / 90],
+        ['144 Hz', 1 / 144],
+    ])('the head stays on the particle at %s', (_name, frame) => {
+        const system = make(
+            {minVertexDistance: 0, lifetime: 0.2},
+            {worldSpace: true, looping: true, emissionBursts: [], emissionOverTime: 1}
+        );
+        let held = 0;
+        for (let time = 0; time < 4; time += frame) {
+            run(1, frame);
+            const particle = system.particles[0];
+            // Within 0.0001 of a step nothing is drawn ahead.
+            if (
+                system.particleNum !== 1 ||
+                particle.age < particle.life ||
+                Math.abs(system.simulationResidual) < 1e-4
+            ) {
+                continue;
+            }
+            held++;
+            const from = particle.previousPosition!.x;
+            const shown = particle.position.x + ((particle.position.x - from) * system.simulationResidual) / STEP;
+            expect(Math.max(...drawn().map(([x]) => x))).toBeCloseTo(shown, 4);
+        }
+        expect(held).toBeGreaterThan(0);
+    });
+});
+
 describe('among the scene s glass', () => {
     test('the trails stay on the side of the glass their particles are on, just before them', () => {
         renderer.sortWithSceneMeshes = true;
@@ -1322,6 +1367,18 @@ describe('in a file', () => {
         expect(warnings).toEqual([expect.stringContaining('Spline')]);
         expect(system.trails).toMatchObject({ratio: 1, blendMode: Constants.ALPHA_ADD, texture: null});
         expect(system.trails!.lifetime).toEqual(new ConstantValue(0.5));
+    });
+
+    test('a number for a colour warns and is white, as for the start colour', () => {
+        const {system, warnings} = load({colorOverTrail: 1, colorOverLifetime: 0.5, widthOverTrail: 2});
+        expect(warnings).toEqual([
+            expect.stringMatching(/@ object\.ps\.trails\.colorOverLifetime$/),
+            expect.stringMatching(/@ object\.ps\.trails\.colorOverTrail$/),
+        ]);
+        const white = new ConstantColor({r: 1, g: 1, b: 1, a: 1}).toJSON();
+        expect(system.trails!.colorOverTrail.toJSON()).toEqual(white);
+        expect(system.trails!.colorOverLifetime.toJSON()).toEqual(white);
+        expect(system.trails!.widthOverTrail).toEqual(new ConstantValue(2));
     });
 
     test('a clone has trails of its own, on the same texture', () => {

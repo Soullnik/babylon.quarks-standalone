@@ -142,7 +142,7 @@ sparks.startSpeed = 8; // reads back as a ConstantValue
 ```
 
 - The start values, the start delay and the emission rates of a system take the short forms in the
-  constructor and when they are set later. Bursts, a trail's `startLength`, and the settings of
+  constructor and when they are set later, and so do the `trails`. Bursts, a trail's `startLength`, and the settings of
   behaviors, shapes and generators take them in the constructor only: put a generator there
   afterwards.
 - A random start value is rolled for each particle; a random rate, delay or burst count once each time
@@ -150,7 +150,9 @@ sparks.startSpeed = 8; // reads back as a ConstantValue
 - `startTileIndex: [0, 4]` starts each particle on one of the first four cells of its sheet.
 - What plays along a curve takes no pair, since `[1, 0]` would read as "from 1 to 0" and mean a random
   number: `SizeOverLife`, `SpeedOverLife`, `WidthOverLength`, `ColorOverLife` and `ColorOverLength`
-  take curves, and `FrameOverLife` a number, a curve or an `IntervalValue`.
+  take curves, and `FrameOverLife` a number, a curve or an `IntervalValue`. Of the `trails`, `lifetime`
+  takes a pair; `widthOverTrail`, `colorOverTrail` and `colorOverLifetime` take a number or a colour, or
+  any generator.
 - `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]` as the span of
   speeds the curve covers. Nothing is random there.
 - A colour needs its alpha: a `Color3` is refused.

@@ -104,6 +104,12 @@ function validGenerator(name: GeneratorName, value: unknown): Generator {
     if (value === undefined || value === null) {
         return fallback();
     }
+    if (name !== 'lifetime' && Array.isArray(value)) {
+        // It would read as going from the one to the other, along the trail or over the life.
+        throw new TypeError(
+            `trails.${name}: takes no pair; give a curve or a gradient, or a generator for a random one`
+        );
+    }
     const generator = from(value as never, `trails.${name}`);
     return generator instanceof RandomColor ? new ColorRange(generator.a, generator.b) : generator;
 }
@@ -207,7 +213,7 @@ export function trailsFromJSON(
         }
         for (const name of TRAIL_GENERATORS) {
             const value = given[name];
-            if (typeof value === 'number') {
+            if (typeof value === 'number' && GENERATORS[name][1] === ValueGeneratorFromJSON) {
                 out[name] = new ConstantValue(value);
             } else if (value !== undefined && value !== null) {
                 out[name] = readPart(given, name, (part) => GENERATORS[name][1](part as never));

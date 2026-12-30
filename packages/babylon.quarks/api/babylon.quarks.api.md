@@ -2715,10 +2715,8 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     worldSpace?: boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "TrailGeneratorName" needs to be exported by the entry point index.d.ts
-//
 // @public
-export type ParticleTrails = Readonly<Required<Omit<ParticleTrailsParameters, 'material' | TrailGeneratorName | keyof SurfaceLayerParameters>> & Pick<ParticleTrailsParameters, keyof SurfaceLayerParameters> & Record<'lifetime' | 'widthOverTrail', ValueGenerator | FunctionValueGenerator> & Record<'colorOverLifetime' | 'colorOverTrail', ColorGenerator | FunctionColorGenerator>>;
+export type ParticleTrails = Readonly<Required<Omit<ParticleTrailsParameters, 'material' | 'lifetime' | 'colorOverLifetime' | 'colorOverTrail' | 'widthOverTrail' | keyof SurfaceLayerParameters>> & Pick<ParticleTrailsParameters, keyof SurfaceLayerParameters> & Record<'lifetime' | 'widthOverTrail', ValueGenerator | FunctionValueGenerator> & Record<'colorOverLifetime' | 'colorOverTrail', ColorGenerator | FunctionColorGenerator>>;
 
 // @public
 export interface ParticleTrailsJSON {
@@ -2747,8 +2745,8 @@ export interface ParticleTrailsJSON {
 export interface ParticleTrailsParameters extends SurfaceLayerParameters {
     alphaTest?: number;
     blendMode?: number;
-    colorOverLifetime?: ColorInput;
-    colorOverTrail?: ColorInput;
+    colorOverLifetime?: Color4Like | ColorGenerator | FunctionColorGenerator;
+    colorOverTrail?: Color4Like | ColorGenerator | FunctionColorGenerator;
     curveTension?: number;
     depthTest?: boolean;
     depthWrite?: boolean;
@@ -2768,7 +2766,7 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
     textureMode?: TrailTextureMode;
     textureScale?: number;
     transparent?: boolean;
-    widthOverTrail?: ValueInput;
+    widthOverTrail?: number | ValueGenerator | FunctionValueGenerator;
     worldSpace?: boolean;
 }
 

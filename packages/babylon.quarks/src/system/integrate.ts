@@ -494,7 +494,8 @@ export function integrateSprites(
 /**
  * Removes the sprite particles of `system` that the last step held at the end of their life, the way
  * that step would have: before anything else happens to the system, so that all is from here on as if
- * they had gone then. With `tells`, one the behaviors were not told of was not held.
+ * they had gone then. Only the order of the particles may be another, where that step removed those of
+ * one play and held those of another. With `tells`, one the behaviors were not told of was not held.
  */
 export function removeEnded(
     system: {readonly particles: Particle[]; readonly store: ParticleStore; liveCount: number},
