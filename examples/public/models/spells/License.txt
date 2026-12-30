@@ -12,3 +12,6 @@ License: Creative Commons Zero, CC0    https://polyhaven.com/license
 
 mage.glb and ghoul.glb were generated for this demo with Tripo Studio (https://www.tripo3d.ai), their
 clips Tripo's motion presets. They are not part of the CC0 set above.
+
+License of mage.glb and ghoul.glb: MIT, Copyright (c) 2026 soullnik, the terms of the LICENSE file at
+the root of https://github.com/Soullnik/babylon.quarks-standalone
