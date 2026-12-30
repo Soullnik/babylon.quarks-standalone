@@ -873,8 +873,9 @@ export class ParticleSystem implements IParticleSystem {
      * mode, Niagara's Ribbon Renderer next to a Sprite Renderer): sparks, embers or meshes that
      * draw their way, with a material of the trails' own. Undefined (the default): none. Settings left
      * out take their defaults, see {@link ParticleTrailsParameters}; what is given is copied, so
-     * assign a new object to change one, `system.trails = {...system.trails, ratio: 0.5}`. The trails
-     * there are go on with it. Saved in the effect JSON.
+     * assign a new object to change one, `system.trails = {...system.trails, ratio: 0.5}`. The copy has
+     * every setting as it was, `depthWrite` too, which no longer follows `transparent` then: give both. The
+     * trails there are go on with it; one of another `worldSpace` starts them over. Saved in the effect JSON.
      *
      * Applies in every render mode but Trail, which draws nothing but trails and ignores this. The
      * trails take from the system what is not theirs to set: {@link renderOrder},
@@ -2876,7 +2877,7 @@ export class ParticleSystem implements IParticleSystem {
     /** The {@link trails}' ribbons while there are any drawn, which the renderer measures. */
     private drawnRibbons(): ParticleRibbons | undefined {
         const ribbons = this._ribbons;
-        return ribbons?.batch !== undefined && ribbons.particleNum > 0 ? ribbons : undefined;
+        return ribbons?.batch !== undefined && ribbons.drawn ? ribbons : undefined;
     }
 
     /**

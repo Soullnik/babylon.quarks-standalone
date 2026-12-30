@@ -205,9 +205,9 @@ sparks.trails = undefined; // none, at no cost
 ```
 
 Trails cost a point for each `minVertexDistance` a particle covers (0.2 units unless set, 0: one each step)
-within its trail's life, and a draw call for each batch of them. They are drawn right after their
-system's particles, are not in the Trail render mode, which is trails alone, and keep a system
-simulated on the CPU.
+within its trail's life, and a draw call for each batch of them. They are drawn just before their
+system's particles, so under them, are not in the Trail render mode, which is trails alone, and keep a
+system simulated on the CPU.
 
 ### Many systems, few draw calls
 

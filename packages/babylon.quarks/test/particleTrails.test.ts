@@ -494,6 +494,42 @@ describe('random generators', () => {
         expect(looks(system).map(({width}) => width)).toEqual(widths);
     });
 
+    test('two gradients are mixed as each trail rolled', () => {
+        const ramp = (from: number, to: number) =>
+            new Gradient(
+                [
+                    [{r: from, g: 1, b: 1}, 0],
+                    [{r: to, g: 1, b: 1}, 1],
+                ],
+                [
+                    [1, 0],
+                    [to, 1],
+                ]
+            );
+        const colorOverTrail = new RandomColorBetweenGradient(ramp(0, 1), ramp(4, 3));
+        const colorOverLifetime = new RandomColorBetweenGradient(ramp(1, 2), ramp(5, 6));
+        const system = make(
+            {minVertexDistance: 0, lifetime: new IntervalValue(0.9, 1), colorOverLifetime, colorOverTrail},
+            {emissionBursts: [burst(5)], startColor: new ConstantColor({r: 1, g: 0.5, b: 1, a: 1})}
+        );
+        run(30);
+        const heads = new Set<number>();
+        for (const trail of ribbonsOf(system).particles) {
+            const ribbon = points(trail);
+            const head = last(ribbon);
+            const whole = colorOverLifetime.genColor(trail.memory, new Vector4(), trail.age / trail.life);
+            whole.y *= 0.5;
+            ribbon.forEach(({x, color}) => {
+                const t = (head.x - x) / (head.x - ribbon[0].x);
+                const wanted = colorOverTrail.genColor(trail.memory, new Vector4(), t).multiply(whole).toArray([]);
+                color.forEach((channel, i) => expect(channel).toBeCloseTo(wanted[i], 4));
+            });
+            expect(trail.color.x).toBe(head.color[0]);
+            heads.add(head.color[0]);
+        }
+        expect(heads.size).toBe(5);
+    });
+
     test('play the same for a seed', () => {
         const play = () => {
             const system = make(random(), {seed: 3, emissionBursts: [burst(6)]});
@@ -537,6 +573,24 @@ describe('the spaces', () => {
         for (const {y} of points(ribbonsOf(system).particles[0])) {
             expect(y).toBeCloseTo(50, 4);
         }
+    });
+
+    test('a trail starts over at once when its space changes while the system is paused', () => {
+        const system = make({minVertexDistance: 0}, {startLife: new ConstantValue(5)});
+        system.emitter.position.y = 50;
+        run(10);
+        system.pause();
+        for (const worldSpace of [true, false]) {
+            expect(Math.min(...drawn().map(([, y]) => y))).toBeCloseTo(50, 4);
+            // The points there are would be drawn 50 units away in the other space.
+            system.trails = {...system.trails, worldSpace};
+            run(3);
+            expect(drawn()).toEqual([]);
+            system.play();
+            run(5);
+            system.pause();
+        }
+        expect(Math.min(...drawn().map(([, y]) => y))).toBeCloseTo(50, 4);
     });
 
     test.each([false, true])('sub emitted particles trail in their parent s frame (world %s)', (worldSpace) => {
@@ -884,6 +938,24 @@ describe('in the renderer', () => {
         expect(drawn()).toEqual([]);
     });
 
+    test('a system whose trails have no point is culled by its particles', () => {
+        const system = make({}, {cullingMode: 'pause', worldSpace: true, duration: 9, startLife: new ConstantValue(9)});
+        const min = {x: 0, y: 0, z: 0};
+        const max = {x: 0, y: 0, z: 0};
+        run(60);
+        expect(system.getWorldBounds(min, max)).toBe(true);
+        expect(min.x).toBeLessThan(0);
+        // Where the trail was is not where the system is any more.
+        system.trails = {...system.trails, lifetime: new ConstantValue(0)};
+        run(2);
+        expect(ribbonsOf(system).particleNum).toBe(1);
+        expect(system.getWorldBounds(min, max)).toBe(true);
+        expect(min.x).toBeGreaterThan(3);
+        (scene.activeCamera as FreeCamera).setTarget(new Vector3(0, 0, -100));
+        run(3);
+        expect(system.culled).toBe(true);
+    });
+
     test('follow a system to another renderer', () => {
         const system = make({});
         run(5);
@@ -983,6 +1055,41 @@ describe('in a SharedEffect', () => {
         expect(ribbonsOf(system).particleNum).toBe(3);
         shared.dispose();
         expect(ribbonsOf(system).particleNum).toBe(0);
+    });
+
+    test('a change reaches the trails of every play, though another prewarms in the same frame', () => {
+        const {system, shared} = effect(
+            {minVertexDistance: 0},
+            {looping: true, prewarm: true, emissionBursts: [], emissionOverTime: new ConstantValue(10)}
+        );
+        shared.play({position: new Vector3(0, 50, 0)});
+        run(5);
+        const old = new Set(ribbonsOf(system).particles);
+        system.trails = {...system.trails, worldSpace: true, widthOverTrail: new IntervalValue(1, 2)};
+        shared.play({position: new Vector3(0, 50, 0)});
+        run(3);
+        const kept = ribbonsOf(system).particles.filter((trail) => old.has(trail));
+        expect(kept.length).toBeGreaterThan(4);
+        expect(new Set(kept.map((trail) => points(trail)[0].size)).size).toBe(kept.length);
+        for (const trail of ribbonsOf(system).particles) {
+            points(trail).forEach(({y}) => expect(y).toBeCloseTo(50, 4));
+        }
+        shared.dispose();
+    });
+
+    test('trails taken away while a play prewarms leave none of the others', () => {
+        const {system, shared} = effect({});
+        shared.play({position: new Vector3()});
+        run(5);
+        const ribbons = ribbonsOf(system);
+        expect(ribbons.particleNum).toBe(3);
+        ribbons.runApart(() => {
+            expect(ribbons.particleNum).toBe(0);
+            system.trails = undefined;
+        });
+        expect(ribbons.particleNum).toBe(0);
+        expect(ribbons['held'].size).toBe(0);
+        shared.dispose();
     });
 
     test('a play that stands still keeps its trails for when it goes on', () => {

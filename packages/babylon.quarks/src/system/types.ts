@@ -54,8 +54,9 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
      */
     lifetime?: ValueGenerator | FunctionValueGenerator;
     /**
-     * World units a particle goes before its trail gets another point; until then the last point goes
-     * with it. A trail costs by the number of its points, so raise it before anything else for speed. 0 adds
+     * How far a particle goes before its trail gets another point; until then the last point goes
+     * with it. Measured in the space the trail is kept in: world units with {@link worldSpace} or in a
+     * world-space system, else units of the emitter, which its scale makes longer. A trail costs by the number of its points, so raise it before anything else for speed. 0 adds
      * a point each step. Default 0.2.
      */
     minVertexDistance?: number;
@@ -65,7 +66,8 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
     dieWithParticles?: boolean;
     /**
      * Whether the width is multiplied by the particle's size (on X, as it is now), rather than
-     * being in world units. Default true.
+     * being {@link widthOverTrail} as it is, in the units of the space the system simulates in: in a
+     * local-space system the emitter's scale widens the trail either way. Default true.
      */
     sizeAffectsWidth?: boolean;
     /** Whether {@link lifetime} is multiplied by the particle's size too. Default false. */
@@ -99,7 +101,10 @@ export interface ParticleTrailsParameters extends SurfaceLayerParameters {
     transparent?: boolean;
     /** Whether the trails are hidden behind nearer geometry. Default true. */
     depthTest?: boolean;
-    /** Whether the trails write depth. Default `!transparent`. */
+    /**
+     * Whether the trails write depth. Default `!transparent`, taken when the trails are set: a copy of
+     * {@link ParticleSystem.trails} gives it as it was, so change it with `transparent`.
+     */
     depthWrite?: boolean;
     /** Alpha below which a fragment of the trails is discarded, 0 to 1. Default 0: nothing is. */
     alphaTest?: number;

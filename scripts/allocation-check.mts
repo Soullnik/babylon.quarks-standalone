@@ -55,6 +55,7 @@ import {
     OrbitOverLife,
     PiecewiseBezier,
     RandomBetweenCurves,
+    RandomColorBetweenGradient,
     RandomizeDirection,
     RandomQuatGenerator,
     Rotation3DOverLife,
@@ -260,6 +261,17 @@ const trails =
         colorOverLifetime: fade(),
     });
 
+/** Trails as {@link trails}, each of whose curves and gradients is a mix of two that every trail rolls. */
+const randomTrails =
+    (seconds: number, life: number): Case['trails'] =>
+    () => ({
+        lifetime: new IntervalValue(seconds / life, (2 * seconds) / life),
+        minVertexDistance: 0,
+        widthOverTrail: new RandomBetweenCurves(curve(), curve()),
+        colorOverTrail: new RandomColorBetweenGradient(fade(), fade()),
+        colorOverLifetime: new RandomColorBetweenGradient(fade(), fade()),
+    });
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -319,6 +331,12 @@ function cases(): Case[] {
             behaviors: () => [new SizeOverLife(curve())],
             trails: trails(0.2, LONG),
         })),
+        {
+            name: 'BillBoard, random trails',
+            renderMode: RenderMode.BillBoard,
+            behaviors: () => [new SizeOverLife(curve())],
+            trails: randomTrails(0.1, LONG),
+        },
     ];
 }
 

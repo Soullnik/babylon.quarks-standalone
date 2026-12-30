@@ -74,7 +74,7 @@ Three tiers: ✅ shipped · 🟡 runtime supports it, editor UI missing · 🔴 
 - ✅ Trail *render mode* (whole system renders as trails) with length/follow-origin
 - ✅ Width over Trail
 - ✅ trail flags (`uvFromHead`, `colorFromParticle`, `dieWithParticle`, `recordWorldSpace`), swept trails (`sideAxis`), smoothing (`tessellation`, `curveTension`)
-- ✅ trails behind the particles of the other render modes (`trails`, the module's Particles mode): ratio, lifetime, minimum vertex distance, world space, die with particles, size affects width / lifetime, inherit particle color, color over lifetime, width and color over trail, texture mode, and a material of their own; exported from Unity, edited in the editor. What Unity does was read from its manual, not measured: whether trails are drawn before or after the particles (here after), whether the width follows the particle's size as it changes (here it does), and when the lifetime curve is read (here all along the particle's life)
+- ✅ trails behind the particles of the other render modes (`trails`, the module's Particles mode): ratio, lifetime, minimum vertex distance, world space, die with particles, size affects width / lifetime, inherit particle color, color over lifetime, width and color over trail, texture mode, and a material of their own; exported from Unity, edited in the editor. What Unity does was read from its manual, not measured: whether trails are drawn before or after the particles (here before, so under them), whether the width follows the particle's size as it changes (here it does), and when the lifetime curve is read (here all along the particle's life)
 - 🔴 Ribbon mode (one ribbon through the particles), Generate Lighting Data, Static texture mode
 
 ## Renderer

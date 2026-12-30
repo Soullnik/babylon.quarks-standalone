@@ -2,6 +2,7 @@ import {
     type Color4Like,
     type FunctionColorGenerator,
     type FunctionValueGenerator,
+    type GeneratorMemory,
     type IEmitter,
     type Matrix4,
     type Particle,
@@ -9,6 +10,7 @@ import {
     ParticleStore,
     type PiecewiseBezier,
     random,
+    RandomColorBetweenGradient,
     setRandomSource,
     TrailParticle,
     type TrailSettings,
@@ -47,6 +49,11 @@ interface Ribbon {
 
 const tempColor = new Vector4();
 
+/** The place in {@link ParticleRibbons.held} of the ribbons set aside by {@link ParticleRibbons.runApart}. */
+const APART = {} as ParticlePlay;
+
+const hasPoints = ({trail}: Ribbon): boolean => trail.historyCount > 0;
+
 /** Tells the lives of a particle object apart: a dead one is born again as another particle. */
 const lifeOf = (particle: Particle): number => particle.serial ?? 0;
 
@@ -56,6 +63,16 @@ const lifeOf = (particle: Particle): number => particle.serial ?? 0;
 // does or not by how large the function around the call is and by how many kinds of generators it saw.
 
 const tableOf = (over: object): Float32Array | null => (over as Partial<PiecewiseBezier>).sampledTable?.() ?? null;
+
+/** Has a generator that samples itself into a table do so again if it was edited. */
+function refresh(over: ParticleTrails[(typeof TRAIL_GENERATORS)[number]]): void {
+    if (over instanceof RandomColorBetweenGradient) {
+        over.gradient1.refreshTable();
+        over.gradient2.refreshTable();
+    } else {
+        (over as FunctionValueGenerator).refreshTable?.();
+    }
+}
 
 /** Whether the generator gives a ribbon one value, whatever it is read at. */
 const alikeAllOver = ({type}: {type: string}): boolean => type === 'value';
@@ -73,13 +90,33 @@ function timeAll(ribbons: readonly Ribbon[], over: FunctionValueGenerator, bySiz
     }
 }
 
+// Of a mix of two gradients each is read by itself, the second laid over what the first left (`mix`),
+// for the same reason: the mix is a function around two calls.
+
+/** How much of the second gradient of `mix` a ribbon rolled; all, where `over` is no part of a mix. */
+function shareOf(mix: RandomColorBetweenGradient | undefined, memory: GeneratorMemory): number {
+    const roll = mix === undefined ? 1 : memory[mix.indexCount];
+    return roll > -Infinity ? roll : 0.5;
+}
+
 /** Sets the colour of each ribbon as a whole, by the age of its particle. */
-function colorAll(ribbons: readonly Ribbon[], over: FunctionColorGenerator, inherit: boolean): void {
+function colorAll(
+    ribbons: readonly Ribbon[],
+    over: FunctionColorGenerator,
+    inherit: boolean,
+    mix?: RandomColorBetweenGradient
+): void {
     for (let i = 0; i < ribbons.length; i++) {
         const {source, trail, color} = ribbons[i];
         if (source !== undefined) {
             const {age, life} = source;
-            over.genColor(trail.memory, color, life > 0 ? Math.min(1, age / life) : 1);
+            const share = shareOf(mix, trail.memory);
+            const rest = 1 - share;
+            over.genColor(trail.memory, tempColor, life > 0 ? Math.min(1, age / life) : 1);
+            color.x = color.x * rest + tempColor.x * share;
+            color.y = color.y * rest + tempColor.y * share;
+            color.z = color.z * rest + tempColor.z * share;
+            color.w = color.w * rest + tempColor.w * share;
             if (inherit) {
                 color.multiply(source.color);
             }
@@ -120,7 +157,7 @@ function widenAll(ribbons: readonly Ribbon[], over: FunctionValueGenerator): voi
 }
 
 /** Gives each point its colour, as {@link widenAll} its width, and the head's to the tip that is drawn ahead of it. */
-function paintAll(ribbons: readonly Ribbon[], over: FunctionColorGenerator): void {
+function paintAll(ribbons: readonly Ribbon[], over: FunctionColorGenerator, mix?: RandomColorBetweenGradient): void {
     const table = tableOf(over);
     const same = alikeAllOver(over);
     for (let r = 0; r < ribbons.length; r++) {
@@ -136,6 +173,8 @@ function paintAll(ribbons: readonly Ribbon[], over: FunctionColorGenerator): voi
         if (same) {
             over.genColor(memory, tempColor, 0);
         }
+        const share = shareOf(mix, memory);
+        const rest = 1 - share;
         for (let i = 0; i < historyCount; i++) {
             const t = (head - distances[slot]) * scale;
             const o = slot * 4;
@@ -144,10 +183,13 @@ function paintAll(ribbons: readonly Ribbon[], over: FunctionColorGenerator): voi
                 const cell = Math.min(x | 0, table.length / 4 - 2);
                 const c = cell * 4;
                 const f = x - cell;
-                colors[o] = color.x * (table[c] + (table[c + 4] - table[c]) * f);
-                colors[o + 1] = color.y * (table[c + 1] + (table[c + 5] - table[c + 1]) * f);
-                colors[o + 2] = color.z * (table[c + 2] + (table[c + 6] - table[c + 2]) * f);
-                colors[o + 3] = color.w * (table[c + 3] + (table[c + 7] - table[c + 3]) * f);
+                colors[o] = colors[o] * rest + color.x * (table[c] + (table[c + 4] - table[c]) * f) * share;
+                colors[o + 1] =
+                    colors[o + 1] * rest + color.y * (table[c + 1] + (table[c + 5] - table[c + 1]) * f) * share;
+                colors[o + 2] =
+                    colors[o + 2] * rest + color.z * (table[c + 2] + (table[c + 6] - table[c + 2]) * f) * share;
+                colors[o + 3] =
+                    colors[o + 3] * rest + color.w * (table[c + 3] + (table[c + 7] - table[c + 3]) * f) * share;
             } else {
                 if (!same) {
                     over.genColor(memory, tempColor, t);
@@ -188,7 +230,7 @@ export class ParticleRibbons {
     /** Every ribbon ever made, by its row. */
     private readonly made: Ribbon[] = [];
     private readonly free: Ribbon[] = [];
-    /** Those of plays that stand still. */
+    /** Those out of the system for now: of plays that stand still, and under {@link APART}. */
     private readonly held = new Map<ParticlePlay, Ribbon[]>();
     /** The life of each particle that was last looked at, whether it was given a ribbon or not. */
     private seen = new WeakMap<Particle, number>();
@@ -201,6 +243,11 @@ export class ParticleRibbons {
 
     get particleNum(): number {
         return this.particles.length;
+    }
+
+    /** Whether there is anything to draw: no ribbon has a point with a `lifetime` of 0, say. */
+    get drawn(): boolean {
+        return this.live.some(hasPoints);
     }
 
     get emitter(): IEmitter {
@@ -309,7 +356,27 @@ export class ParticleRibbons {
             tessellation,
             curveTension,
         } as TrailSettings;
+        // At once, as the batch reads the points by the settings, and a paused system takes no step.
+        this.keepSpace(settings);
         this.rolls ||= before !== undefined && TRAIL_GENERATORS.some((name) => before[name] !== settings[name]);
+    }
+
+    /** Has the points start over when the space they are kept in changed: they are elsewhere in the other one. */
+    private keepSpace(settings: ParticleTrails): void {
+        const inWorld = settings.worldSpace || this.owner.worldSpace;
+        if (inWorld !== this.inWorld) {
+            this.inWorld = inWorld;
+            this.startOver();
+        }
+    }
+
+    /** Has the ribbons there are take up what changed since the last step. */
+    private catchUp(settings: ParticleTrails): void {
+        this.keepSpace(settings);
+        if (this.rolls) {
+            this.rolls = false;
+            this.every((ribbon) => this.roll(ribbon.trail));
+        }
     }
 
     /** Goes on by one step of `delta` seconds, which the system's particles have taken. */
@@ -317,18 +384,9 @@ export class ParticleRibbons {
         const {owner} = this;
         const settings = this.settings!;
         for (let i = 0; i < TRAIL_GENERATORS.length; i++) {
-            (settings[TRAIL_GENERATORS[i]] as FunctionValueGenerator).refreshTable?.();
+            refresh(settings[TRAIL_GENERATORS[i]]);
         }
-        const inWorld = settings.worldSpace || owner.worldSpace;
-        if (inWorld !== this.inWorld) {
-            // Points laid in the other space are elsewhere in this one.
-            this.inWorld = inWorld;
-            this.startOver();
-        }
-        if (this.rolls) {
-            this.rolls = false;
-            this.every((ribbon) => this.roll(ribbon.trail));
-        }
+        this.catchUp(settings);
         for (let i = 0; i < owner.particleNum; i++) {
             const source = owner.particles[i];
             if (this.seen.get(source) !== lifeOf(source)) {
@@ -340,7 +398,13 @@ export class ParticleRibbons {
             this.advance(live[i], settings, delta, emitterMatrix);
         }
         timeAll(live, settings.lifetime as FunctionValueGenerator, settings.sizeAffectsLifetime);
-        colorAll(live, settings.colorOverLifetime as FunctionColorGenerator, settings.inheritParticleColor);
+        const {colorOverLifetime, colorOverTrail, inheritParticleColor} = settings;
+        if (colorOverLifetime instanceof RandomColorBetweenGradient) {
+            colorAll(live, colorOverLifetime.gradient1, false);
+            colorAll(live, colorOverLifetime.gradient2, inheritParticleColor, colorOverLifetime);
+        } else {
+            colorAll(live, colorOverLifetime as FunctionColorGenerator, inheritParticleColor);
+        }
         let kept = 0;
         for (let i = 0; i < live.length; i++) {
             const ribbon = live[i];
@@ -356,7 +420,12 @@ export class ParticleRibbons {
         live.length = particles.length = kept;
         widenAll(live, settings.widthOverTrail as FunctionValueGenerator);
         if (!this.rendererEmitterSettings.colorFromParticle) {
-            paintAll(live, settings.colorOverTrail as FunctionColorGenerator);
+            if (colorOverTrail instanceof RandomColorBetweenGradient) {
+                paintAll(live, colorOverTrail.gradient1);
+                paintAll(live, colorOverTrail.gradient2, colorOverTrail);
+            } else {
+                paintAll(live, colorOverTrail as FunctionColorGenerator);
+            }
         }
         this.boundTheRest();
     }
@@ -538,8 +607,8 @@ export class ParticleRibbons {
     }
 
     private boundTheRest(): void {
-        if (this.live.length === 0) {
-            // The batch measures them, and has none to measure.
+        if (!this.drawn) {
+            // The batch measures what it draws, and has nothing to measure.
             this.bounds.forget();
         }
     }
@@ -561,6 +630,7 @@ export class ParticleRibbons {
     startOver(): void {
         this.takeOut(({source}) => source === undefined).forEach((ribbon) => this.release(ribbon));
         this.every(({trail}) => trail.resetHistory());
+        this.boundTheRest();
     }
 
     /** Drops the ribbons of `play`. */
@@ -595,12 +665,19 @@ export class ParticleRibbons {
 
     /** Runs `during` with no ribbon in the system, then puts those it leaves behind the ones there were. */
     runApart(during: () => void): void {
-        const others = this.takeOut(() => true);
+        if (this.settings !== undefined) {
+            // Before, so that the steps in there roll nothing for the others.
+            this.catchUp(this.settings);
+        }
+        this.held.set(
+            APART,
+            this.takeOut(() => true)
+        );
         try {
             during();
         } finally {
             const born = this.takeOut(() => true);
-            this.putBack(others);
+            this.resume(APART);
             this.putBack(born);
         }
     }
