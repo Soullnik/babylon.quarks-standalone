@@ -10,8 +10,8 @@ import {playQuarksJson} from './loadQuarksJson';
 import {demos} from './registry';
 import {openInEditor} from './shared/editorHandoff';
 import {createEngineFromQuery} from './shared/engineFactory';
-import {createDemoContext, MAX_FRAME, particleCount} from './shared/host';
-import type {DemoContext, DemoControls, DemoRun} from './types';
+import {createDemoContext, frameClock, MAX_FRAME, particleCount} from './shared/host';
+import type {DemoContext, DemoControls, DemoGame, DemoRun, GameOptions} from './types';
 
 const GITHUB_BASE = 'https://github.com/Soullnik/babylon.quarks-standalone/blob/main/';
 const DROPPED_KEY = '__dropped_json__';
@@ -30,6 +30,7 @@ const descriptionEl = byId('demo-description');
 const controlsEl = byId('demo-controls');
 const topicBarEl = byId('topic-bar');
 const topicToast = byId('topic-toast');
+const gameBarEl = byId('game-bar');
 const pauseBtn = byId<HTMLButtonElement>('pauseBtn');
 const speedSelect = byId<HTMLSelectElement>('speed-select');
 const sourceLink = byId<HTMLAnchorElement>('source-link');
@@ -72,6 +73,21 @@ interface TopicBar {
     pick(index: number, announce?: boolean): void;
 }
 
+/** A demo's game as the viewer shows it: the button that starts it, and the bar while it is played. */
+interface GameBar extends DemoGame {
+    startButton: HTMLElement;
+    bar: HTMLElement;
+    act(index: number): void;
+}
+
+/** What a demo asked the viewer to draw for it, before it is shown. */
+interface DemoBars {
+    topics: TopicBar | null;
+    game: GameBar | null;
+}
+
+/** The game of the demo shown, if it has one. */
+let gameBar: GameBar | null = null;
 /** The topics of the demo shown, if it has any. */
 let topicBar: TopicBar | null = null;
 /** A topic named in the address (`#Key/Topic`) to open the next demo on. */
@@ -79,9 +95,9 @@ let topicFromHash: string | null = null;
 
 /**
  * A new scene with the viewer's camera, light and batch renderer, and a set of panel controls,
- * which go into the panel once the demo is shown; `topics` receives the demo's topic bar.
+ * which go into the panel once the demo is shown; `bars` receives the demo's topics and its game.
  */
-function createScene(controls: HTMLElement, topics: {bar: TopicBar | null}): DemoContext {
+function createScene(controls: HTMLElement, bars: DemoBars): DemoContext {
     const scene = new Scene(engine);
     scene.useRightHandedSystem = true;
     scene.clearColor = CLEAR_COLOR.clone();
@@ -89,12 +105,7 @@ function createScene(controls: HTMLElement, topics: {bar: TopicBar | null}): Dem
     camera.attachControl(canvas, true);
     camera.minZ = 0.1;
     new HemisphericLight('light', new BVector3(0, 1, 0), scene);
-    return createDemoContext(
-        scene,
-        camera,
-        new BatchedRenderer('batchRenderer', scene),
-        panelControls(controls, topics)
-    );
+    return createDemoContext(scene, camera, new BatchedRenderer('batchRenderer', scene), panelControls(controls, bars));
 }
 
 /** Flashes `text` large in the middle of the screen for a moment. */
@@ -154,8 +165,80 @@ function buildTopicBar(names: readonly string[], value: string, onChange: (name:
     return bar;
 }
 
-/** Controls drawn into `container`, the panel's part under the description; topics into a bar. */
-function panelControls(container: HTMLElement, topics: {bar: TopicBar | null}): DemoControls {
+/** The start button of a demo's game, and its bar: a button for each action and one to leave. */
+function buildGameBar({start, hint, actions, onStart, onStop, onAction}: GameOptions): GameBar {
+    const button = (className: string, text: string, onPress: () => void) => {
+        const element = document.createElement('button');
+        element.type = 'button';
+        element.className = className;
+        element.textContent = text;
+        element.addEventListener('click', onPress);
+        return element;
+    };
+    const bar = document.createElement('div');
+    bar.className = 'game-bar-inner';
+    const help = document.createElement('p');
+    help.className = 'game-hint';
+    help.textContent = hint;
+    const row = document.createElement('div');
+    row.className = 'game-actions';
+    const buttons = actions.map((name, index) => {
+        const element = button('game-action', name, () => {});
+        const number = document.createElement('span');
+        number.className = 'topic-number';
+        number.textContent = String(index + 1);
+        element.prepend(number);
+        // On the way down, as a game answers, and by the finger that is not on the ground.
+        element.addEventListener('pointerdown', (event) => {
+            event.preventDefault();
+            onAction(index, true);
+        });
+        return element;
+    });
+    row.append(
+        ...buttons,
+        button('game-leave', 'Exit', () => game.stop())
+    );
+    bar.append(help, row);
+    const waits: string[] = [];
+    let playing = false;
+    const set = (value: boolean) => {
+        playing = value;
+        document.body.classList.toggle('is-playing', value);
+        // A button that is gone must not go on taking the keys.
+        (document.activeElement as HTMLElement | null)?.blur?.();
+    };
+    const game: GameBar = {
+        startButton: button('game-start', start, () => game.start()),
+        bar,
+        get playing() {
+            return playing;
+        },
+        start() {
+            if (playing || gameBar !== game) return;
+            set(true);
+            setPaused(false);
+            onStart();
+        },
+        stop() {
+            if (!playing) return;
+            set(false);
+            onStop();
+        },
+        act: (index) => onAction(index, false),
+        cooldown(index, left) {
+            const wait = Math.max(left, 0.001).toFixed(3);
+            // Styles are only touched when there is something to show.
+            if (waits[index] === wait) return;
+            waits[index] = wait;
+            buttons[index].style.setProperty('--wait', wait);
+        },
+    };
+    return game;
+}
+
+/** Controls drawn into `container`, the panel's part under the description; topics and a game into bars. */
+function panelControls(container: HTMLElement, bars: DemoBars): DemoControls {
     const row = (label: string, input: HTMLElement) => {
         const wrap = document.createElement('label');
         wrap.className = 'control';
@@ -182,7 +265,10 @@ function panelControls(container: HTMLElement, topics: {bar: TopicBar | null}): 
             row(label, select);
         },
         topics(names, value, onChange) {
-            topics.bar = buildTopicBar(names, value, onChange);
+            bars.topics = buildTopicBar(names, value, onChange);
+        },
+        game(options) {
+            return (bars.game = buildGameBar(options));
         },
         button(label, onClick) {
             const button = document.createElement('button');
@@ -203,6 +289,8 @@ function leave() {
     shown.run.dispose?.();
     shown.ctx.scene.dispose();
     shown = null;
+    gameBar = null;
+    document.body.classList.remove('is-playing');
 }
 
 function describe() {
@@ -236,10 +324,12 @@ function showError(error: unknown, failed = 'Error') {
 async function show(build: (ctx: DemoContext) => Promise<Omit<Shown, 'ctx' | 'run'> & {run: DemoRun}>) {
     const token = ++loadToken;
     const controls = document.createElement('div');
-    const topics: {bar: TopicBar | null} = {bar: null};
-    const ctx = createScene(controls, topics);
+    const bars: DemoBars = {topics: null, game: null};
+    const ctx = createScene(controls, bars);
+    let run: DemoRun | null = null;
     try {
         const built = await build(ctx);
+        run = built.run;
         if (token === loadToken) {
             await ctx.batchRenderer.warmUp();
         }
@@ -262,11 +352,16 @@ async function show(build: (ctx: DemoContext) => Promise<Omit<Shown, 'ctx' | 'ru
         });
         setPaused(false);
         describe();
-        topicBar = topics.bar;
+        topicBar = bars.topics;
+        gameBar = bars.game;
         if (topicBarEl) {
-            topicBarEl.replaceChildren(...(topicBar ? [topicBar.element] : []));
-            topicBarEl.hidden = !topicBar;
+            topicBarEl.replaceChildren(
+                ...(topicBar ? [topicBar.element] : []),
+                ...(gameBar ? [gameBar.startButton] : [])
+            );
+            topicBarEl.hidden = !topicBar && !gameBar;
         }
+        gameBarEl?.replaceChildren(...(gameBar ? [gameBar.bar] : []));
         const wanted = topicBar && topicFromHash ? topicBar.names.indexOf(topicFromHash) : -1;
         topicFromHash = null;
         if (topicBar && wanted > 0) {
@@ -275,6 +370,7 @@ async function show(build: (ctx: DemoContext) => Promise<Omit<Shown, 'ctx' | 'ru
             window.location.hash = '#' + shown.key;
         }
     } catch (error) {
+        run?.dispose?.();
         ctx.scene.dispose();
         if (token === loadToken) {
             showError(error);
@@ -530,8 +626,11 @@ byId('panelToggle')?.addEventListener('click', (event) => {
 });
 speedSelect?.addEventListener('change', () => {
     speed = Number(speedSelect.value) || 1;
+    speedSelect.blur();
 });
 demoSelect.addEventListener('change', () => {
+    // The keys are the demo's again, not the list's.
+    demoSelect.blur();
     const index = demos.findIndex((demo) => demo.key === demoSelect.value);
     if (index >= 0) {
         void loadDemo(index);
@@ -542,14 +641,27 @@ document.addEventListener('keydown', (event) => {
     if (target?.closest('input, select, textarea')) {
         return;
     }
-    if (event.key === 'ArrowRight') step(1);
-    if (event.key === 'ArrowLeft') step(-1);
     // Space on a button presses it.
     if (event.key === ' ' && !target?.closest('button')) {
         event.preventDefault();
         setPaused(!paused);
     }
-    if (event.key === 'r' || event.key === 'R') restart();
+    // While a demo is played its keys go by where they are, and R by its place is none of them.
+    if (gameBar?.playing ? event.code === 'KeyR' : event.key.toLowerCase() === 'r') restart();
+    if (gameBar?.playing) {
+        // The arrows are the demo's to steer by, the digits its actions.
+        const action = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+        if (action && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            const index = Number(action[1]) - 1;
+            if (index < gameBar.bar.querySelectorAll('.game-action').length) gameBar.act(index);
+        }
+        if (event.key === 'Escape') gameBar.stop();
+        return;
+    }
+    // An arrow still held from a game that was just left.
+    if (event.repeat && event.key.startsWith('Arrow')) return;
+    if (event.key === 'ArrowRight') step(1);
+    if (event.key === 'ArrowLeft') step(-1);
     if (topicBar) {
         const bar = topicBar;
         const digit = Number(event.key);
@@ -570,12 +682,14 @@ window.addEventListener('hashchange', () => {
 
 void loadDemo(Math.max(0, indexOfHash()));
 
+const sinceLastFrame = frameClock();
 engine.runRenderLoop(() => {
+    const passed = sinceLastFrame();
     if (!shown) {
         return;
     }
     try {
-        let delta = paused ? 0 : Math.min(engine.getDeltaTime() / 1000, MAX_FRAME) * speed;
+        let delta = paused ? 0 : Math.min(passed, MAX_FRAME) * speed;
         if (pauseAt > 0 && demoTime + delta >= pauseAt) {
             delta = Math.max(pauseAt - demoTime, 0);
             setPaused(true);

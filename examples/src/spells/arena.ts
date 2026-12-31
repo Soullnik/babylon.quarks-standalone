@@ -1,3 +1,4 @@
+import type {AssetContainer} from '@babylonjs/core/assetContainer';
 import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import type {ArcRotateCamera} from '@babylonjs/core/Cameras/arcRotateCamera';
 import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight';
@@ -12,6 +13,7 @@ import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import type {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3 as BVector3, Matrix, Quaternion} from '@babylonjs/core/Maths/math.vector';
+import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
@@ -25,6 +27,7 @@ import '../shared/loaders';
 import {Body, GHOUL, loadCharacter, MAGE} from './body';
 import {deadTree} from './deadTree';
 import {spellTexture} from './kit';
+import type {Puppet} from './puppet';
 
 /** Random numbers that come out the same every time, for the arena's stones. */
 function seeded(seed: number): () => number {
@@ -95,7 +98,11 @@ export function stone(scene: Scene, name: string, seed: number, rough = 0.32, su
 /** Someone standing in the arena, who flinches when hit. */
 export class Figure {
     readonly root: TransformNode;
-    private body: Body | null = null;
+    body: Body | null = null;
+    /** Plays its clips in place of the body's own while the figure is steered. */
+    puppet: Puppet | null = null;
+    /** Told of every hit; true for one that it has seen to, which the figure then does not lean from. */
+    onHit: ((from: BVector3, force: number) => boolean) | null = null;
     private readonly lean = new BVector3();
     private readonly leaning = new BVector3();
 
@@ -124,11 +131,16 @@ export class Figure {
 
     /** Knocked back from `from`, `force` about 1 for a heavy hit. */
     hit(from: BVector3, force = 1): void {
+        if (this.onHit?.(from, force)) {
+            this.lean.setAll(0);
+            this.leaning.setAll(0);
+            return;
+        }
         const away = this.root.position.subtract(from);
         away.y = 0;
         if (away.lengthSquared() > 1e-4) away.normalize();
         this.leaning.addInPlace(away.scale(force * 2.5));
-        if (force > 0.4 && !this.body?.acting) this.body?.perform(0.15);
+        if (force > 0.4 && !this.puppet && !this.body?.acting) this.body?.perform(0.15);
     }
 
     face(target: BVector3): void {
@@ -137,7 +149,8 @@ export class Figure {
     }
 
     update(delta: number): void {
-        this.body?.update(delta);
+        if (this.puppet) this.puppet.update(delta);
+        else this.body?.update(delta);
         this.leaning.addInPlace(this.lean.scale(-120 * delta)).scaleInPlace(Math.exp(-7 * delta));
         this.lean.addInPlace(this.leaning.scale(delta));
         const turn = this.root.rotation.y;
@@ -189,7 +202,8 @@ class Flare {
  */
 export class Arena {
     readonly hero: Figure;
-    readonly foes: Figure[];
+    /** Those that are there now. */
+    foes: Figure[];
     /** The hero's hand, where the spells that need one start. */
     hand: TransformNode;
     /** Two lights, so a spell in flight and one landing can both light the ground. */
@@ -197,12 +211,15 @@ export class Arena {
     readonly struck: Flare;
     private readonly shadows: ShadowGenerator;
     private readonly rim: PointLight;
+    /** Every foe made so far, and the file to make more from. */
+    private readonly crowd: Figure[];
+    private ghoul: AssetContainer | null = null;
     private shaking = 0;
     private time = 0;
 
     constructor(
         private readonly scene: Scene,
-        private readonly camera: ArcRotateCamera,
+        readonly camera: ArcRotateCamera,
         renderer: BatchedRenderer
     ) {
         scene.clearColor = new Color4(0.006, 0.007, 0.01, 1);
@@ -231,13 +248,24 @@ export class Arena {
 
         this.buildGround();
         this.foes = FOES.map(([, scale], i) => new Figure(scene, `foe${i}`, 1.95 * scale));
+        this.crowd = [...this.foes];
         this.hero = new Figure(scene, 'hero', 1.9);
         this.hand = this.hero.root;
 
         const depth = scene.enableDepthRenderer(camera);
         // The map is for what stands in the scene: its own shader does not know where the particles
         // of a mesh are, and would draw the opaque ones (the stones a meteor breaks) anywhere.
-        depth.getDepthMap().renderListPredicate = (mesh) => !(mesh.material instanceof ShaderMaterial);
+        // Not by `renderListPredicate`: that fills the map's list anew every frame, and every time
+        // Babylon takes the lights of all materials for changed and works their shaders out again.
+        const solid: AbstractMesh[] = [];
+        depth.getDepthMap().getCustomRenderList = () => {
+            solid.length = 0;
+            const {data, length} = scene.getActiveMeshes();
+            for (let i = 0; i < length; i++) {
+                if (!(data[i].material instanceof ShaderMaterial)) solid.push(data[i]);
+            }
+            return solid;
+        };
         renderer.setDepthTexture(depth);
         renderer.setMeshLighting({
             direction: new BVector3(0.5, -0.8, 0.2),
@@ -415,23 +443,43 @@ export class Arena {
             loadCharacter(this.scene, GHOUL),
             this.buildRuins(),
         ]);
-        const dress = (figure: Figure, body: Body) => {
-            figure.wear(body);
-            for (const mesh of body.meshes) this.shadows.addShadowCaster(mesh, false);
-        };
+        this.ghoul = ghoul;
         const hero = new Body(this.scene, MAGE, mage, 'mage');
-        dress(this.hero, hero);
+        this.dress(this.hero, hero);
         this.rim.parent = this.hero.root;
         this.rim.includedOnlyMeshes = hero.meshes;
         this.hand = hero.hand;
-        this.foes.forEach((foe, i) => {
-            const [skin, scale] = FOES[i];
-            const body = new Body(this.scene, GHOUL, ghoul, `ghoul${i}`, skin, i * 2.7);
-            body.root.scaling.setAll(scale);
-            dress(foe, body);
-        });
+        this.foes.forEach((foe, i) => this.dress(foe, this.ghoulBody(i)));
         // Everyone there from the first frame on.
         await this.scene.whenReadyAsync();
+    }
+
+    private dress(figure: Figure, body: Body): void {
+        figure.wear(body);
+        for (const mesh of body.meshes) this.shadows.addShadowCaster(mesh, false);
+    }
+
+    private ghoulBody(i: number): Body {
+        const [skin, scale] = FOES[i % FOES.length];
+        const body = new Body(this.scene, GHOUL, this.ghoul!, `ghoul${i}`, skin, i * 2.7);
+        body.root.scaling.setAll(scale);
+        return body;
+    }
+
+    /** Has `count` foes there: new ones come from the edge of the place, those too many go. */
+    gather(count: number = FOES.length): void {
+        for (let i = this.crowd.length; i < count; i++) {
+            const figure = new Figure(this.scene, `foe${i}`, 1.95 * FOES[i % FOES.length][1]);
+            this.dress(figure, this.ghoulBody(i));
+            this.crowd.push(figure);
+        }
+        for (const [i, {root}] of this.crowd.entries()) {
+            root.setEnabled(i < count);
+            if (i < this.foes.length || i >= count) continue;
+            const angle = 3.6 + i * 1.9;
+            root.position.set(Math.cos(angle) * 6.6, 0, Math.sin(angle) * 5 - 0.6);
+        }
+        this.foes = this.crowd.slice(0, count);
     }
 
     /** Sets the figures for a spell: the hero and the foes round where it lands. */

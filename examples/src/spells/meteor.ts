@@ -558,8 +558,7 @@ export function createMeteor(kit: SpellKit, arena: Arena) {
     });
 
     return {
-        cast(timeline: Timeline) {
-            const center = new BVector3(1.6, 0, -0.3);
+        cast(timeline: Timeline, center = new BVector3(1.6, 0, -0.3)) {
             const throws = [
                 {at: 0.25, x: -1.9, z: 1.7, scale: 0.62},
                 {at: 0.5, x: 2.6, z: -1.6, scale: 0.7},

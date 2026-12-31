@@ -636,9 +636,11 @@ export function createFrozenOrb(kit: SpellKit, arena: Arena) {
 
     const HEIGHT = 1.1;
     return {
-        cast(timeline: Timeline) {
-            const from = arena.hero.root.position.add(new BVector3(0.9, HEIGHT, 0));
-            const to = new BVector3(3.1, HEIGHT, -0.4);
+        cast(timeline: Timeline, aim?: BVector3) {
+            const hero = arena.hero.root.position;
+            const to = aim ? new BVector3(aim.x, HEIGHT, aim.z) : new BVector3(3.1, HEIGHT, -0.4);
+            const way = aim ? new BVector3(aim.x - hero.x, 0, aim.z - hero.z).normalize() : BVector3.Right();
+            const from = hero.add(way.scale(0.9)).addInPlaceFromFloats(0, HEIGHT, 0);
             timeline.at(0.3, () => {
                 const play = kit.play(orb, {position: from});
                 let spat = 0;
