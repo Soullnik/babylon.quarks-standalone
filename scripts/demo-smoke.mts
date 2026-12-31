@@ -68,6 +68,14 @@ if (!(shards >= 1 && shard >= 1 && shard <= shards)) {
 }
 /** The least share of the canvas a demo must draw over the clear colour. */
 const MIN_COVERAGE = 0.001;
+/**
+ * How long a demo may take to play up to a moment of its own, in milliseconds. Software GL draws the
+ * heaviest demo at about a frame a second, and slower still on a busy CI machine; a demo that stands
+ * still is a failure all the same, only a later one.
+ */
+const PLAY_TIMEOUT = 300000;
+/** Small, as software GL pays for every pixel; what is checked does not depend on the size. */
+const DEMO_VIEWPORT = {width: 400, height: 300};
 /** The demo handed over to the editor: tens of megabytes with its meshes, and ramps drawn in code. */
 const HANDED_OVER = 'BlackHoleDemo';
 
@@ -155,7 +163,7 @@ function report(label: string, problems: string[]): boolean {
 let failures = 0;
 for (const {engine, label, browser} of passes) {
     for (const demo of demos) {
-        const page = await browser.newPage({viewport: {width: 800, height: 600}});
+        const page = await browser.newPage({viewport: DEMO_VIEWPORT});
         const problems = listen(page);
         try {
             await page.goto(`${base}babylonDemo.html${engine}#${demo.key}`, {waitUntil: 'load', timeout: 60000});
@@ -166,7 +174,7 @@ for (const {engine, label, browser} of passes) {
             // is surely on screen; then the demo runs on to `seconds`.
             const waitFor = (t: number) =>
                 page.waitForFunction((at) => (window.__quarksViewer?.time ?? 0) >= at, t, {
-                    timeout: 120000,
+                    timeout: PLAY_TIMEOUT,
                     polling: 100,
                 });
             await waitFor(demo.captureAt);

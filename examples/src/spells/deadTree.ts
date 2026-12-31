@@ -3,11 +3,14 @@ import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
 import type {Scene} from '@babylonjs/core/scene';
 
-/** Sides of the trunk; a branch has fewer the thinner it is. */
-const SIDES = 14;
+/** Sides of a limb, by how many forks it is from the trunk. */
+const SIDES = [14, 10, 6, 4];
 
-/** Rings of the skin from one bend to the next. */
-const SMOOTH = 4;
+/**
+ * Rings of the skin from one bend to the next, by how many forks the limb is from the trunk. Most of
+ * a tree's limbs are its thinnest twigs, a pixel or two wide, whose bends nobody sees.
+ */
+const SMOOTH = [4, 3, 2, 1];
 
 /**
  * A dead tree about `height` tall, all crooked bare branches, grown from `random`: the trunk wanders
@@ -20,7 +23,7 @@ export function deadTree(scene: Scene, name: string, random: () => number, heigh
     const within = (from: number, to: number) => from + (to - from) * random();
 
     const limb = (from: BVector3, heading: BVector3, length: number, radius: number, depth: number): void => {
-        const sides = Math.max(5, SIDES - depth * 3);
+        const sides = SIDES[depth];
         const steps = depth === 0 ? 9 : 6;
         const at = from.clone();
         const way = heading.normalizeToNew();
@@ -56,14 +59,15 @@ export function deadTree(scene: Scene, name: string, random: () => number, heigh
 
         // The skin, round a curve through the bends.
         const first = positions.length / 3;
-        const rings = steps * SMOOTH;
+        const smooth = SMOOTH[depth];
+        const rings = steps * smooth;
         const start = bends[0].way;
         const side = BVector3.Cross(start, Math.abs(start.y) < 0.9 ? BVector3.Up() : BVector3.Right()).normalize();
         for (let i = 0; i <= rings; i++) {
             const t = i / rings;
-            const k = Math.min(steps - 1, Math.floor(i / SMOOTH));
+            const k = Math.min(steps - 1, Math.floor(i / smooth));
             const [a, b] = [bends[k], bends[k + 1]];
-            const s = i / SMOOTH - k;
+            const s = i / smooth - k;
             const reach = length / steps;
             const p0 = BVector3.Hermite(a.at, a.way.scale(reach), b.at, b.way.scale(reach), s);
             const along = BVector3.Lerp(a.way, b.way, s).normalize();
@@ -72,7 +76,7 @@ export function deadTree(scene: Scene, name: string, random: () => number, heigh
             const thick = thickness(t);
             for (let e = 0; e <= sides; e++) {
                 const angle = (e / sides) * Math.PI * 2;
-                const knot = e === sides ? 1 : 1 + 0.12 * Math.sin(angle * 3 + (i / SMOOTH) * 1.7);
+                const knot = e === sides ? 1 : 1 + 0.12 * Math.sin(angle * 3 + (i / smooth) * 1.7);
                 const p = p0
                     .add(side.scale(Math.cos(angle) * thick * knot))
                     .addInPlace(out.scale(Math.sin(angle) * thick * knot));
