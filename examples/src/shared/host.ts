@@ -10,10 +10,26 @@ export const NO_CONTROLS: DemoControls = {
     choice() {},
     topics() {},
     button() {},
+    game: () => ({playing: false, start() {}, stop() {}, cooldown() {}}),
 };
 
 /** The longest frame the hosts simulate: a stalled tab resumes without a jump. */
 export const MAX_FRAME = 0.05;
+
+/**
+ * Seconds from one frame to the next by the screen's clock. `engine.getDeltaTime()` goes by when the
+ * script got to run, a few milliseconds sooner or later each frame, and what moves by it judders
+ * though no frame is lost.
+ */
+export function frameClock(): () => number {
+    let last: number | null = null;
+    return () => {
+        const now = Number(document.timeline.currentTime ?? performance.now());
+        const delta = last === null ? 0 : Math.max(0, now - last) / 1000;
+        last = now;
+        return delta;
+    };
+}
 
 /** A demo's context in a scene the host has set up. */
 export function createDemoContext(

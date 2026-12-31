@@ -1,4 +1,4 @@
-import type {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
+import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {
     ConeEmitter,
@@ -11,7 +11,7 @@ import {
 } from 'babylon.quarks';
 import {kenneySheet} from '../shared/textures';
 import type {DemoContext} from '../types';
-import type {Arena} from './arena';
+import type {Arena, Figure} from './arena';
 import {type SpellKit, spellSheet, type Timeline} from './kit';
 
 const JUMP = 0.12;
@@ -23,6 +23,17 @@ interface Bolt {
     from: TransformNode;
     to: TransformNode;
     systems: ParticleSystem[];
+}
+
+/** `foes`, each the nearest left to the one before it, the first to `aim`. */
+function chainFrom(aim: BVector3, foes: readonly Figure[]): Figure[] {
+    const left = [...foes];
+    const chain: Figure[] = [];
+    for (let at = aim; left.length > 0; at = chain[chain.length - 1].root.position) {
+        const far = left.map((foe) => BVector3.Distance(foe.root.position, at));
+        chain.push(...left.splice(far.indexOf(Math.min(...far)), 1));
+    }
+    return chain;
 }
 
 /**
@@ -193,18 +204,18 @@ export function createChainLightning(kit: SpellKit, arena: Arena, ctx: DemoConte
     });
 
     return {
-        cast(timeline: Timeline) {
-            const {foes} = arena;
+        /** With `aim` it strikes the foe nearest to there first, and goes on to the next nearest. */
+        cast(timeline: Timeline, aim?: BVector3) {
+            const foes = aim ? chainFrom(aim, arena.foes).slice(0, 5) : arena.foes;
             let from: BVector3 | null = null;
             // Twice through the crowd and back.
             [0, 1, 2, 3, 4, 2, 0, 3, 1, 4].forEach((f, jump) => {
                 const foe = foes[f];
-                const before = from;
-                const end = foe.chest();
-                from = end;
                 timeline.at(0.35 + jump * JUMP, () => {
                     // The first jump leaves the hand, wherever the cast has it by then.
-                    const start = before ?? arena.hand.getAbsolutePosition().clone();
+                    const start = from ?? arena.hand.getAbsolutePosition().clone();
+                    const end = foe.chest();
+                    from = end;
                     const bolt = bolts[jump % BOLTS];
                     bolt.from.position.copyFrom(start);
                     bolt.to.position.copyFrom(end);

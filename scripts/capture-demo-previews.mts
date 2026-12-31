@@ -24,7 +24,7 @@ const OUTPUT_DIR = path.resolve('examples/public/previews');
 const LANDING_DIR = path.resolve('examples/public/landing');
 const landingOnly = process.argv.includes('--landing');
 // The viewer's toolbar, hint and drop overlay are UI, not the effect; previews show the effect only.
-const HIDE_VIEWER_UI = '.hud, .panel, .drop-overlay, .topic-bar, .topic-toast { display: none !important; }';
+const HIDE_VIEWER_UI = '.hud, .panel, .drop-overlay, .topic-bar, .topic-toast, .game-bar { display: none !important; }';
 // Software GL, so the capture works on a machine without a GPU, as `demo-smoke.mts` does.
 const SOFTWARE = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 /** The machine's own GPU, for the demos about WebGPU: its software adapter takes a minute a frame. */

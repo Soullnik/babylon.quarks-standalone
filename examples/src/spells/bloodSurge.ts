@@ -20,6 +20,8 @@ import {HOLD, IN_OUT, type LayerOptions, type SpellKit, spellSheet, type Timelin
 import {crown, drop, gout, wetReflection} from './liquid';
 
 const DRAW = 0.62;
+/** How far from the caster it draws blood. */
+const REACH = 7;
 
 /**
  * A blood surge: threads of blood torn out of everyone round the caster (one shared effect, three
@@ -384,14 +386,17 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
         cast(timeline: Timeline) {
             const hero = arena.hero.root.position.clone();
             const heart = hero.add(new BVector3(0, 1.25, 0));
-            arena.foes.forEach((foe, f) => {
+            const foes = arena.foes.filter((foe) => BVector3.Distance(foe.root.position, hero) < REACH);
+            foes.forEach((foe, f) => {
                 const start = 0.25 + f * 0.05;
-                const chest = foe.chest();
+                // Where it is by then: it may be on its way.
+                const chest = new BVector3();
                 timeline.at(start, () => {
+                    chest.copyFrom(foe.chest());
                     kit.play(wound, {position: chest});
                     foe.hit(hero, -0.5);
                 });
-                const way = heart.subtract(chest);
+                const way = heart.subtract(foe.chest());
                 const side = BVector3.Cross(way, BVector3.Up()).normalize();
                 for (let k = 0; k < 3; k++) {
                     const bow = side
@@ -416,7 +421,7 @@ export function createBloodSurge(kit: SpellKit, arena: Arena) {
                 arena.struck.flash(hero.add(new BVector3(0, 1.5, 0)), '#ff1c14', 4, 0.4);
                 arena.shake(0.15);
             });
-            for (const foe of arena.foes) {
+            for (const foe of foes) {
                 // The wave reaches each when it has run that far.
                 const far = BVector3.Distance(foe.root.position, hero);
                 timeline.at(1.15 + far * 0.055, () => {

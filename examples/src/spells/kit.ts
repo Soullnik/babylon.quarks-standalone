@@ -326,6 +326,11 @@ export class Timeline {
         this.cues = [];
     }
 
+    /** Whether nothing is left to come. */
+    get over(): boolean {
+        return this.cues.length === 0;
+    }
+
     at(seconds: number, run: () => void): void {
         this.cues.push({at: seconds, run});
     }
