@@ -11,11 +11,11 @@ import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import type {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
-import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
-import '@babylonjs/core/Meshes/instancedMesh';
+import {Vector3 as BVector3, Matrix, Quaternion} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import {DefaultRenderingPipeline} from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 import '@babylonjs/core/Rendering/depthRendererSceneComponent';
@@ -289,7 +289,7 @@ export class Arena {
         ground.receiveShadows = true;
     }
 
-    /** Stones, statues and dead trees round the place the spells land, all instances of one file's. */
+    /** Stones, statues and dead trees round the place the spells land, thin instances of one file's. */
     private async buildRuins(): Promise<void> {
         const file = await LoadAssetContainerAsync('models/spells/ruins.glb', this.scene);
         const models = new Map<string, Mesh>();
@@ -309,13 +309,22 @@ export class Arena {
             models.set(mesh.name, mesh);
         }
         file.addAllToScene();
-        let count = 0;
+        // Nothing here ever moves, so all of a kind is one mesh of thin instances. What is too small
+        // for the shadow map to show stands apart, casting nothing.
+        const groups = new Map<string, {model: Mesh; casts: boolean; places: Matrix[]}>();
         const stand = (model: Mesh, x: number, y: number, z: number, scale: number, turn: BVector3) => {
-            const piece = model.createInstance(`ruin${count++}`);
-            piece.position.set(x, y, z);
-            piece.rotation.copyFrom(turn);
-            piece.scaling.setAll(scale);
-            this.shadows.addShadowCaster(piece, false);
+            const casts = scale > 0.12;
+            const name = `${model.name}-${casts ? 'tall' : 'small'}`;
+            let group = groups.get(name);
+            if (!group) groups.set(name, (group = {model, casts, places: []}));
+            group.places.push(
+                Matrix.Compose(
+                    new BVector3(scale, scale, scale),
+                    // The scans keep the way they were made; what is grown here is turned.
+                    model.rotationQuaternion ?? Quaternion.FromEulerVector(turn),
+                    new BVector3(x, y, z)
+                )
+            );
         };
         const named = (start: string) => [...models].filter(([name]) => name.startsWith(start)).map(([, mesh]) => mesh);
         const random = seeded(9);
@@ -385,6 +394,18 @@ export class Arena {
             stand(trees[i % trees.length], x, 0, z, scale, new BVector3(0, i * 2.4, 0));
         }
         (statue.material as PBRMaterial).albedoColor = new Color3(0.4, 0.38, 0.38);
+        for (const [name, {model, casts, places}] of groups) {
+            const pieces = model.clone(name);
+            // The places are kept with the geometry: clones sharing one would all stand where the last does.
+            pieces.makeGeometryUnique();
+            const matrices = new Float32Array(places.length * 16);
+            places.forEach((place, i) => place.copyToArray(matrices, i * 16));
+            pieces.thinInstanceSetBuffer('matrix', matrices, 16, true);
+            pieces.isVisible = true;
+            pieces.isPickable = false;
+            pieces.freezeWorldMatrix();
+            if (casts) this.shadows.addShadowCaster(pieces, false);
+        }
     }
 
     /** Loads what stands in the arena: the ruins, the hero and the foes. */
