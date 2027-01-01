@@ -22,7 +22,9 @@
  */
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector3 as BabylonVector3} from '@babylonjs/core/Maths/math.vector';
+import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Logger} from '@babylonjs/core/Misc/logger';
 import {Scene} from '@babylonjs/core/scene';
 import {PerformanceObserver} from 'node:perf_hooks';
@@ -55,6 +57,7 @@ import {
     OrbitOverLife,
     PiecewiseBezier,
     RandomBetweenCurves,
+    RandomColorBetweenGradient,
     RandomizeDirection,
     RandomQuatGenerator,
     Rotation3DOverLife,
@@ -72,7 +75,7 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {RenderMode, type SortMode} from '../packages/babylon.quarks/src/batchSettings';
-import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
+import {ParticleSystem, type ParticleSystemParameters} from '../packages/babylon.quarks/src/ParticleSystem';
 
 /** Bytes a frame may allocate per particle more, between a small and a large system. */
 const PER_PARTICLE = 0.25;
@@ -91,6 +94,8 @@ const FEW = 300;
 const MANY = 2000;
 const WARM_FRAMES = 1200;
 const WINDOW_FRAMES = 300;
+/** Seconds the particles of a steady system live, past any window. */
+const LONG = 1e6;
 
 Logger.LogLevels = Logger.NoneLogLevel;
 const gc = (globalThis as {gc?: () => void}).gc;
@@ -120,6 +125,10 @@ interface Case {
     bound?: boolean;
     /** Crossfades the cells of the sheet. */
     blended?: boolean;
+    /** Trails behind the particles, made for each system as its behaviors are. */
+    trails?: () => ParticleSystemParameters['trails'];
+    /** Sorts the system and another of its batch among this many panes of glass between them. */
+    panes?: number;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -245,6 +254,28 @@ const crossfadedCases = (
     blended: true,
 }));
 
+/** Trails that keep `seconds` of the way of particles that live for `life`, with a curve and a gradient along them. */
+const trails =
+    (seconds: number, life: number): Case['trails'] =>
+    () => ({
+        lifetime: new ConstantValue(seconds / life),
+        minVertexDistance: 0,
+        widthOverTrail: curve(),
+        colorOverTrail: fade(),
+        colorOverLifetime: fade(),
+    });
+
+/** Trails as {@link trails}, each of whose curves and gradients is a mix of two that every trail rolls. */
+const randomTrails =
+    (seconds: number, life: number): Case['trails'] =>
+    () => ({
+        lifetime: new IntervalValue(seconds / life, (2 * seconds) / life),
+        minVertexDistance: 0,
+        widthOverTrail: new RandomBetweenCurves(curve(), curve()),
+        colorOverTrail: new RandomColorBetweenGradient(fade(), fade()),
+        colorOverLifetime: new RandomColorBetweenGradient(fade(), fade()),
+    });
+
 /** The behaviors that apply in `renderMode`, all at once, as an effect stacks them. */
 function everyBehavior(renderMode: RenderMode): Behavior[] {
     const only: Record<string, RenderMode> = {
@@ -290,6 +321,7 @@ function cases(): Case[] {
             behaviors: () => [],
             sortMode,
         })),
+        {name: 'BillBoard, among glass', renderMode: RenderMode.BillBoard, behaviors: () => [], panes: 50},
         ...[...behaviorCases, ...randomCases, ...flipbookCases].map(
             ([name, behavior, renderMode = RenderMode.BillBoard]) => ({
                 name: `${name}${renderMode === RenderMode.BillBoard ? '' : `, ${RenderMode[renderMode]}`}`,
@@ -298,6 +330,18 @@ function cases(): Case[] {
             })
         ),
         ...crossfadedCases,
+        ...[RenderMode.BillBoard, RenderMode.Mesh].map((renderMode) => ({
+            name: `${RenderMode[renderMode]}, trails`,
+            renderMode,
+            behaviors: () => [new SizeOverLife(curve())],
+            trails: trails(0.2, LONG),
+        })),
+        {
+            name: 'BillBoard, random trails',
+            renderMode: RenderMode.BillBoard,
+            behaviors: () => [new SizeOverLife(curve())],
+            trails: randomTrails(0.1, LONG),
+        },
     ];
 }
 
@@ -306,15 +350,17 @@ const engine = new NullEngine();
 function build(testCase: Case, count: number, emitting: boolean) {
     const scene = new Scene(engine);
     // Sorting by distance sorts from the camera.
-    if (testCase.sortMode !== undefined) new FreeCamera('camera', new BabylonVector3(0, 0, -10), scene);
-    const system = new ParticleSystem({
+    if (testCase.sortMode !== undefined || testCase.panes) {
+        new FreeCamera('camera', new BabylonVector3(0, 0, -10), scene);
+    }
+    const parameters = (): ParticleSystemParameters => ({
         scene,
         duration: 1,
         looping: true,
         worldSpace: true,
         renderMode: testCase.renderMode,
         maxParticles: count * 2,
-        startLife: emitting ? new IntervalValue(0.5, 1.5) : new ConstantValue(1e6),
+        startLife: emitting ? new IntervalValue(0.5, 1.5) : new ConstantValue(LONG),
         startSpeed: new ConstantValue(5),
         startSize: new ConstantValue(1),
         startColor: new ConstantColor(new Vector4(1, 1, 1, 1)),
@@ -334,13 +380,17 @@ function build(testCase: Case, count: number, emitting: boolean) {
         uTileCount: 4,
         vTileCount: 4,
         blendTiles: testCase.blended,
+        trails: testCase.trails?.(),
     });
+    const system = new ParticleSystem(parameters());
     const renderer = new BatchedRenderer('allocations', scene);
     renderer.addSystem(system);
     system.play();
     return {
         system,
-        renderer,
+        frame: testCase.panes
+            ? amongPanes(scene, renderer, parameters(), testCase.panes)
+            : () => renderer.update(1 / 60),
         dispose: () => {
             renderer.dispose();
             scene.dispose();
@@ -349,10 +399,47 @@ function build(testCase: Case, count: number, emitting: boolean) {
 }
 
 /**
+ * Has `renderer` sort its system, and another with `parameters` far behind it, among `count` panes of
+ * glass between the two, and returns a frame: what the library does as the scene has listed what it
+ * draws, and the update. What Babylon does to list and draw the panes is left out.
+ */
+function amongPanes(
+    scene: Scene,
+    renderer: BatchedRenderer,
+    parameters: ParticleSystemParameters,
+    count: number
+): () => void {
+    const glass = new ShaderMaterial(
+        'glass',
+        scene,
+        {vertexSource: ' ', fragmentSource: ' '},
+        {needAlphaBlending: true}
+    );
+    for (let i = 0; i < count; i++) {
+        const pane = MeshBuilder.CreatePlane('glass', {size: 1}, scene);
+        pane.position.z = 1e8 + i;
+        pane.alwaysSelectAsActiveMesh = true;
+        pane.material = glass;
+    }
+    const far = new ParticleSystem(parameters);
+    far.emitter.position.z = 1e9;
+    renderer.addSystem(far);
+    renderer.sortWithSceneMeshes = true;
+    renderer.update(1 / 60);
+    scene.render();
+    let frame = 0;
+    scene.getFrameId = () => ++frame;
+    return () => {
+        scene.onAfterActiveMeshesEvaluationObservable.notifyObservers(scene);
+        renderer.update(1 / 60);
+    };
+}
+
+/**
  * Bytes a frame allocates, on average over a window with no collection in it: the least of a few
  * windows, since code the engine has not finished optimising boxes numbers that it later will not.
  */
-async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
+async function bytesPerFrame(frame: () => void): Promise<number> {
     let least = Infinity;
     for (let attempt = 0; attempt < 3; attempt++) {
         gc!();
@@ -360,7 +447,7 @@ async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
         await settle();
         const seen = collections;
         const before = process.memoryUsage().heapUsed;
-        for (let i = 0; i < WINDOW_FRAMES; i++) renderer.update(1 / 60);
+        for (let i = 0; i < WINDOW_FRAMES; i++) frame();
         const after = process.memoryUsage().heapUsed;
         await settle();
         // A window a collection ran in, even one the observer has not reported yet and that so
@@ -375,9 +462,9 @@ async function bytesPerFrame(renderer: BatchedRenderer): Promise<number> {
 }
 
 async function steady(testCase: Case, count: number) {
-    const {system, renderer, dispose} = build(testCase, count, false);
-    for (let i = 0; i < WARM_FRAMES; i++) renderer.update(1 / 60);
-    const bytes = await bytesPerFrame(renderer);
+    const {system, frame, dispose} = build(testCase, count, false);
+    for (let i = 0; i < WARM_FRAMES; i++) frame();
+    const bytes = await bytesPerFrame(frame);
     const particles = system.particleNum;
     dispose();
     return {bytes, particles};
@@ -414,15 +501,22 @@ for (const testCase of cases()) {
 
 console.log('\nBytes emitting a particle allocates\n');
 async function emitting(testCase: Case, perSecond: number): Promise<number> {
-    const {renderer, dispose} = build(testCase, perSecond, true);
-    for (let i = 0; i < WARM_FRAMES; i++) renderer.update(1 / 60);
-    const bytes = await bytesPerFrame(renderer);
+    const {frame, dispose} = build(testCase, perSecond, true);
+    for (let i = 0; i < WARM_FRAMES; i++) frame();
+    const bytes = await bytesPerFrame(frame);
     dispose();
     return bytes;
 }
 
-for (const renderMode of [RenderMode.BillBoard, RenderMode.Mesh, RenderMode.Trail]) {
-    const testCase: Case = {name: RenderMode[renderMode], renderMode, behaviors: () => []};
+const emitted: Case[] = [
+    ...[RenderMode.BillBoard, RenderMode.Mesh, RenderMode.Trail].map((renderMode) => ({
+        name: RenderMode[renderMode],
+        renderMode,
+        behaviors: () => [],
+    })),
+    {name: 'BillBoard, trails', renderMode: RenderMode.BillBoard, behaviors: () => [], trails: trails(0.2, 1)},
+];
+for (const testCase of emitted) {
     // What emitting MANY a second allocates more than emitting FEW, per particle emitted.
     const few = await emitting(testCase, FEW);
     const many = await emitting(testCase, MANY);

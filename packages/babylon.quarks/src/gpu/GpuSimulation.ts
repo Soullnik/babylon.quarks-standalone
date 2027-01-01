@@ -6,6 +6,7 @@ import {PrefixViews} from '../prefixViews';
 import {instanceLayoutOf} from '../SpriteBatch';
 import {maxAxisScale} from '../system/BoundsTracker';
 import type {SpawnOverrides} from '../system/ParticleSpawner';
+import {BIRTH_DUE} from '../system/PlayEmission';
 import {SIMULATION_STEP} from '../system/SimulationClock';
 import {ScalarGenerator, writeEnds} from './codecs/generators';
 import {shapeReach} from './codecs/shapes';
@@ -140,6 +141,8 @@ export class GpuSimulation {
     private nextStep = 0;
     /** Steps the GPU has run, or been told to. */
     private committedSteps = 0;
+    /** The last step that held particles at the end of their life, see `ParticleSystem._births`. */
+    private heldOn = -1;
     private serial = 0;
     private seed = 0;
     private readonly ledger = new LifeLedger();
@@ -157,7 +160,7 @@ export class GpuSimulation {
     private recordWords = new WordWriter(1024);
     /** The values of `ProgramBuilder.emitBlock`, anew for each queued spawn that found them changed. */
     private readonly emitWords = new WordWriter(256);
-    private readonly stepWords = new WordWriter(256);
+    private stepWords = new WordWriter(256);
     private readonly upload = new WordWriter(1024);
     private readonly uploadViews = new PrefixViews<Uint32Array>();
     /** The words that hold for a frame, as last dispatched: with nothing else new, there is no need to. */
@@ -411,9 +414,10 @@ export class GpuSimulation {
             if (readsFrame) {
                 this.program.frame.refresh(system);
             }
-            this.stepWords.clear();
+            const {stepWords} = this;
+            this.stepWords = new WordWriter(256);
             for (let i = 0; i < this.queuedSteps; i++) {
-                stepBlock.appendTo(this.stepWords);
+                stepBlock.carryTo(this.stepWords, old.stepBlock, stepWords, i * old.stepBlock.size);
             }
         }
     }
@@ -432,7 +436,7 @@ export class GpuSimulation {
         if (kept !== undefined && !program.ring && this.slots.size > most) {
             // Each takes more now, and the device has room for fewer; fitRing() sees to a ring buffer.
             // Only free slots can go: which particles of a run still live is known on the GPU alone.
-            this.slots.expire(this.committedSteps - 1);
+            this.expireSlots();
             if (!this.slots.shrink(most)) {
                 if (this.live > 0) {
                     console.warn(
@@ -589,8 +593,21 @@ export class GpuSimulation {
             // once, and none of it older.
             return;
         }
+        if (count > 0) {
+            ledger.release();
+        }
         if (maxParticles !== undefined) {
-            count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live);
+            const wanted = count;
+            // As `ParticleSpawner.roomFor` has it. The dying keep their slots until the step has run, so
+            // the newborn need others beyond `maxParticles`, as far as the device has them.
+            const ending = system._endingMakeRoom(emissionState)
+                ? Math.max(0, Math.min(ledger.ending, this.deviceLimit - maxParticles))
+                : 0;
+            count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live + ending);
+            if (program.ring && from !== undefined) {
+                // Those left out are the ones the rest would have replaced: the first of the way.
+                pathStart += (wanted - count) * pathStep;
+            }
         }
         // A fraction spawns one more, as the CPU's loop does.
         count = Math.ceil(count);
@@ -701,8 +718,13 @@ export class GpuSimulation {
         return step + Math.max(1, Math.ceil(longest));
     }
 
+    /** The most particles the device holds; no limit is known before there are buffers. */
+    private get deviceLimit(): number {
+        return this.resources === undefined ? Infinity : this.mostSlots(this.resources.device);
+    }
+
     /** The most particles the ring can have: `maxParticles`, and no more than the device holds. */
-    private ringLimit(most = this.resources === undefined ? Infinity : this.mostSlots(this.resources.device)): number {
+    private ringLimit(most = this.deviceLimit): number {
         // Taken away, it still counts here until the kernels are written for a system without one.
         const {maxParticles = Infinity} = this.system;
         return Math.min(Math.max(0, Math.ceil(maxParticles)), most);
@@ -719,7 +741,10 @@ export class GpuSimulation {
             program.frame.refresh(system);
         }
         program.builder.stepBlock.appendTo(this.stepWords);
-        this.ledger.pass(this.nextStep);
+        this.ledger.pass(this.nextStep, system._births === BIRTH_DUE);
+        if (this.ledger.held > 0) {
+            this.heldOn = this.nextStep;
+        }
         if (program.ring) {
             this.ringLive = Math.min(this.ringLive, this.ringLimit());
         }
@@ -820,12 +845,21 @@ export class GpuSimulation {
             this.fitRing(resources);
             return;
         }
-        this.slots.expire(this.committedSteps - 1);
+        this.expireSlots();
         if (this.spawnCount === 0 && this.ledger.live === 0 && this.slots.end > 0) {
             // Dead by now, if not on the GPU: a system that has finished runs no more steps there.
             this.slots.clear();
             this.wipes = true;
         }
+    }
+
+    /**
+     * Frees the slots of the particles that died by the last step the GPU has run. Those which that
+     * step held are drawn until the GPU runs another, which removes them.
+     */
+    private expireSlots(): void {
+        const last = this.committedSteps - 1;
+        this.slots.expire(last === this.heldOn ? last - 1 : last);
     }
 
     /** Leaves in the buffers only particles of this play, as this program keeps them. */
@@ -912,6 +946,8 @@ export class GpuSimulation {
         const {slots} = this;
         const words = this.program.builder.recordBlock.size;
         const missing = this.waiting - slots.available;
+        // The step the first of those to be drawn dies on.
+        const drawnFrom = this.heldOn === this.nextStep - 1 ? this.heldOn : this.nextStep;
         if (missing > 0) {
             this.grow(resources, slots.size + missing);
         }
@@ -919,7 +955,7 @@ export class GpuSimulation {
         for (let s = 0; s < this.spawnCount; s++) {
             const spawn = this.spawns[s];
             const {count, until} = spawn;
-            if (until < this.nextStep) {
+            if (until < drawnFrom) {
                 // Dead before the frame is drawn.
                 continue;
             }
@@ -1061,9 +1097,17 @@ export class GpuSimulation {
         }
     }
 
-    /** Moves the particles into larger buffers, with room for `needed` of them if the device has it. */
+    /**
+     * Moves the particles into larger buffers, with room for `needed` of them if the device has it.
+     * Twice as large each time, but for a system at its `maxParticles`, which needs little more than
+     * that: the slots of those born in a step while the dying still have theirs.
+     */
     private grow(resources: Resources, needed: number): void {
-        const capacity = Math.min(Math.max(needed, this.slots.size * 2), this.mostSlots(resources.device));
+        const {maxParticles = Infinity} = this.system;
+        const enough = Math.ceil(maxParticles * 1.25);
+        const twice = this.slots.size * 2;
+        const wanted = Math.max(needed, needed > enough ? twice : Math.min(twice, enough));
+        const capacity = Math.min(wanted, this.mostSlots(resources.device));
         if (capacity > this.slots.size) {
             this.resize(resources, capacity, 0, this.slots.end);
             this.slots.grow(capacity);

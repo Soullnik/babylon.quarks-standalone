@@ -7,6 +7,7 @@ import {default as glsl} from '../src/shaders/stretched_bb_particle_vert.glsl';
 import {default as wgsl} from '../src/shaders/stretched_bb_particle_vert.wgsl';
 import type {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * A stretched billboard as Unity draws it, measured with BakeMesh in Unity 6: from the particle
@@ -66,8 +67,8 @@ describe('stretched billboard length', () => {
             renderer.addSystem(ps);
             renderer.update(1 / 60);
             const batch = renderer.batches[0] as SpriteBatch;
-            const v = batch['velocityBuffer'] as Float32Array;
-            const size = (batch['sizeBuffer'] as Float32Array)[0];
+            const v = instancesOf(batch).velocity!;
+            const size = instancesOf(batch).size[0];
             // The shader's streak along the way the particle moves, +z here (the camera's turn aside).
             const velocity = new Vector3(v[0], v[1], v[2]);
             const vdir = velocity.clone().normalize();

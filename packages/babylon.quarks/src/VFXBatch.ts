@@ -16,13 +16,14 @@ import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
 import {disposeDrawMesh, neverFreeze} from './frozenScene';
+import {distance} from './lineOfSight';
 import {OrderedSubset} from './orderedSubset';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
 import {imageProcessingParts, ShaderImageProcessing} from './shaderProgram';
 import {DepthBinding, softDepthParams} from './softDepth';
 import {bindSurfaceTextures, surfaceBindWriter, surfaceColorTextures, writeSurfaceUniforms} from './surface/shader';
 import {linearTexture} from './surface/textureUV';
-import {installTransparentSort, setSortingFudge} from './transparentSort';
+import {clearDrawOrder, installTransparentSort, setDrawOrder, setSortingFudge} from './transparentSort';
 
 export * from './batchSettings';
 
@@ -577,9 +578,11 @@ export abstract class VFXBatch {
      * For each run, the sort key of its first system (see {@link drawKey}); NaN when the renderer
      * did not order the batch. @internal
      */
-    protected readonly runKeys: number[] = [];
+    private readonly runKeys: number[] = [];
     /** For each run, its place in the renderer's order of draws this frame. @internal */
-    protected readonly runSequences: number[] = [];
+    private readonly runSequences: number[] = [];
+    /** For each run, the point its first system is sorted by. @internal */
+    private readonly runCentres: Vector3[] = [];
     /** Whether the renderer has set this frame's order, for the coming fill. */
     private ordered = false;
 
@@ -590,12 +593,23 @@ export abstract class VFXBatch {
         this.ordered = true;
     }
 
-    /** Starts a run that comes `sequence`th in the renderer's order, its first system at `key`. @internal */
-    startRun(key: number, sequence: number): void {
+    /** Starts a run that comes `sequence`th in the renderer's order, its first system `first` at `key`. @internal */
+    startRun(first: IParticleSystem, key: number, sequence: number): void {
         const run = this.runCount++;
         this.runKeys[run] = key;
         this.runSequences[run] = sequence;
+        this.sortCentre(first as ParticleSystem, (this.runCentres[run] ??= new Vector3()));
         this.runEnds[run] = this.visibleSystems.length;
+    }
+
+    /** Gives `subMesh`, which draws run `run`, its place in the renderer's order. @internal */
+    protected orderDraw(subMesh: SubMesh, run: number): void {
+        const key = this.runKeys[run];
+        if (Number.isNaN(key)) {
+            clearDrawOrder(subMesh);
+        } else {
+            setDrawOrder(subMesh, key, this.runSequences[run], this.runCentres[run]);
+        }
     }
 
     /** Adds `system` to the run last started. @internal */
@@ -639,10 +653,7 @@ export abstract class VFXBatch {
      */
     drawKey(system: IParticleSystem, eye: BVector3): number {
         const centre = this.sortCentre(system as ParticleSystem, this.sortCentre_);
-        const dx = centre.x - eye.x;
-        const dy = centre.y - eye.y;
-        const dz = centre.z - eye.z;
-        return Math.sqrt(dx * dx + dy * dy + dz * dz) + this.settings.sortingFudge;
+        return distance(centre, eye) + this.settings.sortingFudge;
     }
 
     private readonly sortCentre_ = new Vector3();

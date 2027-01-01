@@ -116,7 +116,8 @@ falls to near 0 at the end.
 
 - **Render mode**: *Billboard* faces the camera. *Stretched* stretches along the velocity, for
   sparks and rain. *Mesh* draws a 3D mesh per particle. *Trail* draws a ribbon behind each
-  particle, and *Beam* a quad from each particle to an end point your code sets.
+  particle, and *Beam* a quad from each particle to an end point your code sets. The **Trails**
+  module adds ribbons behind the particles of every mode but *Trail*.
 - **Blend mode**: *Additive* brightens what is behind and suits fire, magic and light. *Alpha* blend
   suits smoke and dust, which darken and hide what is behind them.
 - **Texture**: pick a preset, a URL or a file; the thumbnail shows it. A sprite sheet is animated
@@ -206,10 +207,11 @@ in Unity with a camera that has no depth texture.
 One `BatchedRenderer` per scene draws every effect you add to it, and systems that share a material
 together.
 
-If the scene has water, glass or another transparent mesh, set its `alphaIndex` to 0. Babylon draws
-such a mesh after the particles otherwise, and so over them, those in front of it too. The mesh is then
-sorted with the systems whose **Render order** is 0; a layer with a higher one is drawn over the glass
-even from behind it.
+If the scene has water, glass or another transparent mesh, set `batchRenderer.sortWithSceneMeshes = true`.
+Babylon draws such a mesh after the particles otherwise, and so over them, those in front of it too. The
+mesh is then sorted by distance with the systems whose **Render order** is 0; a layer with a higher one is
+drawn over the glass even from behind it. See
+[Water and glass](../packages/babylon.quarks/README.md#water-and-glass).
 
 ### Many effects at once
 

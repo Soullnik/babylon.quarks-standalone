@@ -23,6 +23,7 @@ import {
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * The simulation runs on a fixed 1/60 step, but frames do not arrive on that
@@ -67,7 +68,7 @@ function makeSystem(worldSpace = true): ParticleSystem {
 
 /** Position the batch uploaded for the first particle. */
 function drawnZ(renderer: BatchedRenderer): number {
-    return (renderer.batches[0] as unknown as {offsetBuffer: Float32Array}).offsetBuffer[2];
+    return instancesOf(renderer.batches[0]).offset[2];
 }
 
 /**
@@ -133,6 +134,20 @@ describe('render-time smoothness', () => {
         renderer.dispose();
     });
 
+    it('draws where wall-clock time says on uneven frames that run steps of other lengths', () => {
+        const {system, renderer} = setup();
+        renderer.maxSimulationStep = 0.05;
+        const startZ = drawnZ(renderer);
+        let elapsed = 0;
+        for (const delta of [0.04, 1 / 120, 0.033, 0.07, 1 / 144, 0.021, 0.09, 1 / 120]) {
+            renderer.update(delta);
+            elapsed += delta;
+            expect(drawnZ(renderer) - startZ).toBeCloseTo(elapsed * SPEED, 5);
+            expect(Math.abs(system.particles[0].position.z - drawnZ(renderer))).toBeLessThanOrEqual(SPEED / 60 + 1e-6);
+        }
+        renderer.dispose();
+    });
+
     it('applies the same correction to a local-space system', () => {
         const {renderer} = setup(false);
         const delta = 1 / 120;
@@ -184,9 +199,9 @@ describe('render-time smoothness', () => {
         renderer.update(1 / 60);
         renderer.refreshBatches();
 
-        const drawnX = () => (renderer.batches[0] as unknown as {offsetBuffer: Float32Array}).offsetBuffer[0];
+        const drawnX = () => instancesOf(renderer.batches[0]).offset[0];
         const drawn = () => {
-            const b = (renderer.batches[0] as unknown as {offsetBuffer: Float32Array}).offsetBuffer;
+            const b = instancesOf(renderer.batches[0]).offset;
             return [b[0], b[1], b[2]];
         };
         expect(particle.velocity.length()).toBe(0);
@@ -235,7 +250,7 @@ describe('render-time smoothness', () => {
         system.play();
         for (let i = 0; i < 30; i++) renderer.update(1 / 60);
 
-        const sizes = () => (renderer.batches[0] as unknown as {sizeBuffer: Float32Array}).sizeBuffer;
+        const sizes = () => instancesOf(renderer.batches[0]).size;
         let previous = {size: sizes()[0], who: system.particles[0]};
         const changes: number[] = [];
         for (let i = 0; i < 40; i++) {
@@ -280,14 +295,15 @@ describe('render-time smoothness', () => {
         const renderer = new BatchedRenderer('smoothness-below-zero', scene);
         renderer.addSystem(system);
         system.play();
-        const batch = renderer.batches[0] as unknown as {sizeBuffer: Float32Array; colorBuffer: Float32Array};
+
         for (const delta of [1 / 60, 1 / 73, 1 / 144]) {
             system.onlyUsedByOther = false;
             system.restart();
             const drawn: number[][] = [];
             for (let time = 0; time < 1; time += delta) {
                 renderer.update(delta);
-                drawn.push([...batch.sizeBuffer.subarray(0, 3), ...batch.colorBuffer.subarray(0, 4)]);
+                const {size, color} = instancesOf(renderer.batches[0]);
+                drawn.push([...size.subarray(0, 3), ...color.subarray(0, 4)]);
                 if (system.particleNum > 0) {
                     // Written particle by particle from the next frame on.
                     system.onlyUsedByOther = sub;
@@ -421,7 +437,7 @@ describe('render-time smoothness', () => {
         let worstYoungSize = 0;
         for (let i = 0; i < 360; i++) {
             renderer.update(i % 2 === 0 ? 1 / 60 : 1 / 90);
-            const sizes = (renderer.batches[0] as unknown as {sizeBuffer: Float32Array}).sizeBuffer;
+            const sizes = instancesOf(renderer.batches[0]).size;
             for (let p = 0; p < system.particleNum; p++) {
                 if (system.particles[p].age < 2 / 60) {
                     worstYoungSize = Math.max(worstYoungSize, sizes[p * 3]);
@@ -464,7 +480,7 @@ describe('render-time smoothness', () => {
         renderer.update(1 / 60);
 
         const streak = () => {
-            const v = (renderer.batches[0] as unknown as {velocityBuffer: Float32Array}).velocityBuffer;
+            const v = instancesOf(renderer.batches[0]).velocity!;
             return Math.hypot(v[0], v[1], v[2]);
         };
         let previous = streak();
@@ -516,8 +532,7 @@ describe('render-time smoothness', () => {
             return {system, renderer};
         }
 
-        const rotations = (renderer: BatchedRenderer) =>
-            (renderer.batches[0] as unknown as {rotationBuffer: Float32Array}).rotationBuffer;
+        const rotations = (renderer: BatchedRenderer) => instancesOf(renderer.batches[0]).rotation;
 
         it('keeps a spinning billboard turning on frames that run no simulation step', () => {
             const {renderer} = setupSpinning(RenderMode.BillBoard);

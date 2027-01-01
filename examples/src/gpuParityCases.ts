@@ -770,6 +770,41 @@ each(
     {at: [10, 40, 90]}
 );
 
+// Particles that follow one another: each is there, at the end of its life, until the next one is.
+// They stand still, as the box around a single one that moves is mostly the way the GPU allows it.
+const frames = (first: number, count: number) => Array.from({length: count}, (_, i) => first + i);
+const following: Record<string, () => Partial<ParticleSystemParameters>> = {
+    'a rate': () => ({
+        emissionOverTime: constant(1 / 0.3),
+        emissionBursts: [],
+        // A burst's place on the circle goes by its number, a rate's is rolled; this one goes by the time.
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+    }),
+    'a burst each loop': () => ({
+        duration: 0.3,
+        emissionBursts: [{time: 0, count: constant(1), cycle: 1, interval: 0.01, probability: 1}],
+    }),
+};
+for (const [from, emission] of Object.entries(following)) {
+    each(
+        `one after another, from ${from}`,
+        () => ({
+            looping: true,
+            startLife: constant(0.3),
+            startSpeed: constant(0),
+            behaviors: [new SizeOverLife(curve(0.7, 1, 0.8, 0.5))],
+            ...emission(),
+        }),
+        {at: frames(24, 24)}
+    );
+    // Each dies in the step the next one is born in, and leaves it its place.
+    each(
+        `one after another, from ${from}, maxParticles`,
+        () => ({looping: true, startLife: constant(0.31), startSpeed: constant(0), ...emission(), maxParticles: 1}),
+        {at: frames(24, 24)}
+    );
+}
+
 // By a rate, so that each spawn goes on where the one before it stopped, in the middle of a row.
 each('Grid, cell by cell', () => ({
     looping: true,

@@ -24,8 +24,11 @@ import {ParticleSystem} from './ParticleSystem';
 import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUpReport} from './programCache';
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 import {SpriteBatch} from './SpriteBatch';
+import {ParticleRibbons} from './system/ParticleRibbons';
+import {SIMULATION_STEP, validLongestStep} from './system/SimulationClock';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
+import {sceneMeshesOf, setSceneSorting} from './transparentSort';
 import {UpdateOrder, type UpdateSlot} from './updateOrder';
 import {
     defaultMeshLighting,
@@ -349,6 +352,75 @@ export class BatchedRenderer extends TransformNode {
      */
     simulationBudgetMs = Infinity;
 
+    private sortsWithScene = false;
+
+    /**
+     * Whether the systems are sorted by distance among the scene's own transparent meshes, such as
+     * water and glass, as Unity and Unreal sort them. Such a mesh then has order 0, the default
+     * {@link ParticleSystem.renderOrder}, until its `alphaIndex` is set, where Babylon draws it after
+     * every system, those in front of it too. Systems that share a batch and stand on either side of a
+     * mesh are drawn in two calls, one before it and one after it: up to one call more for each mesh
+     * that comes between them.
+     *
+     * An `alphaIndex` or a `renderOrder` that was set means what it did and comes before distance: a
+     * system with a higher one is drawn over the glass it stands behind. A mesh and a system are each
+     * sorted as a whole, by the centre of their bounds, so a wide sheet of water may want
+     * `alphaIndex = -1`, drawn before every system. A mesh that comes into view parts a batch from the
+     * next frame on.
+     *
+     * With several active cameras, each view sorts the meshes and the draws of the systems by the
+     * distance from its own camera. The batches are parted once for all of them, as the first active
+     * camera sees it: in the other views, a batch whose systems stand on either side of a mesh may be
+     * drawn whole, on one side of it.
+     *
+     * It holds for the whole scene, in the rendering groups where transparent systems are drawn, while
+     * any renderer of the scene has it on: for the systems of the other renderers, and for the scene's
+     * meshes among each other, where one without an `alphaIndex` is now drawn before one whose index
+     * is above 0; give it a large one of its own to keep it last. Mirrors and other render targets, and
+     * a scene drawn by a frame graph, sort in lists of their own and are left as they are.
+     *
+     * A setting of the application, which effect files do not carry. It can be changed at any time.
+     * Default false: Babylon's order.
+     */
+    get sortWithSceneMeshes(): boolean {
+        return this.sortsWithScene;
+    }
+
+    set sortWithSceneMeshes(sort: boolean) {
+        const on = Boolean(sort) && !this.isDisposed();
+        if (on !== this.sortsWithScene) {
+            this.sortsWithScene = on;
+            setSceneSorting(this.getScene(), on);
+        }
+    }
+
+    private longestStep = SIMULATION_STEP;
+
+    /**
+     * Longest step of the simulation, in seconds: 1/60 by default, at most 0.1. A frame that took
+     * longer than 1/60 s runs several steps of that, each of which costs as much as a whole frame
+     * at 60 fps: a frame that was late makes the next one late too, and a slow device pays most.
+     * With a longer step allowed such a frame runs fewer and longer ones, one where it fits, as
+     * Unity's particles do up to `Time.maximumParticleDeltaTime` (0.03 s). A frame that owes one
+     * step runs it as before: each at 60 fps and above, unless `playbackSpeed` is over 1.
+     *
+     * Curves over life are the same at any step, and so are the bursts, how many particles a
+     * steady rate emits and where along the way of a moving emitter. The rest is followed more
+     * coarsely the longer a step is: its particles are all of one age, one that lives no longer
+     * than it is never seen, and a rate that changes, a force, a noise field and a collision are
+     * taken once for the whole of it.
+     *
+     * Trail systems, whose length is counted in steps, and systems simulated on the GPU keep steps
+     * of 1/60 s, and so does the time a culled system catches up on.
+     */
+    get maxSimulationStep(): number {
+        return this.longestStep;
+    }
+
+    set maxSimulationStep(seconds: number) {
+        this.longestStep = validLongestStep(seconds);
+    }
+
     /** Frustum planes of each active camera, six per camera, reused across updates. */
     private readonly cameraPlanes: Plane[][] = [];
     /** Each active camera's `layerMask`, parallel to {@link cameraPlanes}. */
@@ -484,6 +556,7 @@ export class BatchedRenderer extends TransformNode {
             particleSystem.setQualityFactor(this.adaptivePerformanceState.currentQuality);
         }
         this.assignToBatch(particleSystem);
+        this.placeTrails(particleSystem);
     }
 
     /** Follows the emitter's enabled state, its parents' included, instead of asking for it each frame. */
@@ -520,6 +593,13 @@ export class BatchedRenderer extends TransformNode {
                 this.runningBatches.set(batch, true);
             }
         }
+        const ribbons = (slot.system as ParticleSystem)._ribbons;
+        if (ribbons?.batch !== undefined) {
+            ribbons.batch.setSystemEnabled(standIn(ribbons), awake);
+            if (awake) {
+                this.runningBatches.set(ribbons.batch, true);
+            }
+        }
     }
 
     /**
@@ -549,6 +629,50 @@ export class BatchedRenderer extends TransformNode {
         batch.addSystem(system);
         this.runningBatches.set(batch, true);
         this.batchIndexOf.set(system, index);
+    }
+
+    /**
+     * Has the {@link ParticleSystem.trails} of a system drawn by the trail batch their settings
+     * match, or by none when it draws none.
+     */
+    private placeTrails(system: ParticleSystem): void {
+        const ribbons = system._ribbons;
+        if (ribbons === undefined) {
+            return;
+        }
+        if (!system._hasTrails || !system.rendererEnabled) {
+            this.takeTrailsOut(ribbons);
+            return;
+        }
+        const settings = ribbons.batchSettings();
+        const stored = storedBatchSettings(settings);
+        const {batch} = ribbons;
+        if (batch !== undefined) {
+            if (batchSettingsEqual(batch.settings, stored)) {
+                return;
+            }
+            if (
+                batch.systems.size === 1 &&
+                shaderKeyEqual(batch.settings, stored) &&
+                this.findBatch(stored, false) === undefined
+            ) {
+                batch.applyLiveSettings(stored);
+                return;
+            }
+        }
+        this.takeTrailsOut(ribbons);
+        const next = this.batchList[this.batchIndexFor(settings, false)];
+        next.addSystem(standIn(ribbons));
+        this.runningBatches.set(next, true);
+        ribbons.batch = next;
+    }
+
+    private takeTrailsOut(ribbons: ParticleRibbons): void {
+        if (ribbons.batch !== undefined) {
+            ribbons.batch.removeSystem(standIn(ribbons));
+            this.runningBatches.set(ribbons.batch, true);
+            ribbons.batch = undefined;
+        }
     }
 
     /** The index of the batch that draws `settings`, created when none does. */
@@ -693,6 +817,13 @@ export class BatchedRenderer extends TransformNode {
                 batch.hide();
             }
             ask(batch).push(system.emitter.name);
+            if (system._hasTrails) {
+                const trails = this.batchList[this.batchIndexFor(system._ribbons!.batchSettings(), false)];
+                if (trails.systems.size === 0) {
+                    trails.hide();
+                }
+                ask(trails).push(system.emitter.name);
+            }
         };
         try {
             if (systems === undefined) {
@@ -700,6 +831,10 @@ export class BatchedRenderer extends TransformNode {
                     const names = ask(batch);
                     for (const system of batch.systems) {
                         names.push((system as ParticleSystem).emitter.name);
+                        if ((system as unknown) instanceof ParticleRibbons) {
+                            // The trails of a system, which is in a batch of its own.
+                            continue;
+                        }
                         given.push(system as ParticleSystem);
                         const simulation = (system as ParticleSystem)._simulation.current();
                         if (simulation !== undefined) {
@@ -823,9 +958,13 @@ export class BatchedRenderer extends TransformNode {
      */
     deleteSystem(system: IParticleSystem): boolean {
         const removed = this.removeFromBatch(system);
+        const ribbons = (system as ParticleSystem)._ribbons;
         const slot = this.slotOf.get(system);
         if (slot === undefined) {
             return removed;
+        }
+        if (ribbons !== undefined) {
+            this.takeTrailsOut(ribbons);
         }
         slot.unwatch();
         this.slotOf.delete(system);
@@ -880,6 +1019,11 @@ export class BatchedRenderer extends TransformNode {
             // Removed (or never added): it stays out until addSystem brings it back.
             return;
         }
+        this.placeSystem(system);
+        this.placeTrails(system as ParticleSystem);
+    }
+
+    private placeSystem(system: IParticleSystem): void {
         if (!(system as ParticleSystem).rendererEnabled) {
             this.removeFromBatch(system);
             return;
@@ -1102,7 +1246,7 @@ export class BatchedRenderer extends TransformNode {
                 !system._ownFrames &&
                 system.rendererEnabled &&
                 !this.isSystemInView(system);
-            system.update(delta, stepDeadline, catchUpDeadline);
+            system.update(delta, stepDeadline, catchUpDeadline, this.longestStep);
         }
         for (const part of this.frameParts) {
             part.afterSteps();
@@ -1152,7 +1296,12 @@ export class BatchedRenderer extends TransformNode {
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
         const camera = firstCamera(this.getScene());
         if (camera) {
-            this.drawOrder.order(running.items, camera.globalPosition);
+            const sceneMeshes = sceneMeshesOf(this.getScene());
+            if (sceneMeshes) {
+                // Their distance is measured as they are drawn, from where the camera is moved to by now.
+                camera.getViewMatrix();
+            }
+            this.drawOrder.order(running.items, camera.globalPosition, sceneMeshes);
         }
         // By `after`, as a fill may call out to the application, which may add and remove systems.
         for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
@@ -1262,15 +1411,25 @@ export class BatchedRenderer extends TransformNode {
             if ((system as ParticleSystem)._renderer === this) {
                 (system as ParticleSystem)._renderer = undefined;
             }
+            const ribbons = (system as ParticleSystem)._ribbons;
+            if (ribbons !== undefined) {
+                ribbons.batch = undefined;
+            }
             slot.unwatch();
         }
         this.slotOf.clear();
         this.updateOrder.clear();
         this.batchIndexOf.clear();
         this.contextRestored.remove();
+        this.sortWithSceneMeshes = false;
         this.programs.dispose();
         super.dispose();
     }
+}
+
+/** The ribbons as the batches take them, which read no more of a system than those have. */
+function standIn(ribbons: ParticleRibbons): IParticleSystem {
+    return ribbons as unknown as IParticleSystem;
 }
 
 const WARM_UP_POLL_MS = 16;

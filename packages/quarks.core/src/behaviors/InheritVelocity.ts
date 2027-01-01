@@ -1,5 +1,6 @@
 import {ConstantValue, FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import {Quaternion, Vector3} from '../math';
 import {Particle} from '../Particle';
@@ -28,18 +29,22 @@ export interface InheritVelocityJSON extends BehaviorJSON {
  */
 export class InheritVelocity implements Behavior {
     type = 'InheritVelocity';
+    /** How much of the emitter's velocity the particles take, over their life. */
+    multiplier: FunctionValueGenerator | ValueGenerator;
     /** The system this behavior is run by; undefined until its first step or particle there. */
     ps?: IParticleSystem;
 
     /**
-     * @param multiplier - How much of the emitter's velocity the particles take, over their life; 1
-     *   by default.
+     * @param multiplier - How much of the emitter's velocity the particles take, over their life:
+     *   a number, `[min, max]` or a generator; 1 by default.
      * @param mode - When it applies, see {@link InheritVelocityMode}; `'initial'` by default.
      */
     constructor(
-        public multiplier: FunctionValueGenerator | ValueGenerator = new ConstantValue(1),
+        multiplier: ValueInput = 1,
         public mode: InheritVelocityMode = 'initial'
-    ) {}
+    ) {
+        this.multiplier = valueGeneratorFrom(multiplier, 'multiplier');
+    }
 
     /**
      * Scratch value.

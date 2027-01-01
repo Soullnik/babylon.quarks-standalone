@@ -8,8 +8,8 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import stretchedGLSL from '../src/shaders/stretched_bb_particle_vert.glsl';
 import stretchedWGSL from '../src/shaders/stretched_bb_particle_vert.wgsl';
-import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {emptyMeta} from './internals';
 
 let engine: NullEngine;
@@ -43,7 +43,7 @@ function beam(worldSpace = true) {
     return system;
 }
 
-const velocities = (renderer: BatchedRenderer) => (renderer.batches[0] as SpriteBatch)['velocityBuffer']!;
+const velocities = (renderer: BatchedRenderer) => instancesOf(renderer.batches[0]).velocity!;
 
 describe('beam render mode', () => {
     it('draws through the stretched shader under BEAM, with a velocity attribute', () => {
@@ -165,7 +165,7 @@ describe('beam review fixes', () => {
         system.beamEnd = new Vector3(1, 0, 0);
         renderer.addSystem(system);
         renderer.update(1 / 60);
-        const size = (renderer.batches[0] as SpriteBatch)['sizeBuffer'];
+        const size = instancesOf(renderer.batches[0]).size;
         expect(size[0]).toBeGreaterThan(0);
     });
 });

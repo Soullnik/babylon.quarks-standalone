@@ -11,6 +11,17 @@ export function meanScale({elements: e}: Matrix4): number {
     return (x + y + z) / 3;
 }
 
+/** A point, of quarks or of Babylon. */
+export type Point = Readonly<{x: number; y: number; z: number}>;
+
+/** The distance between two points, as Babylon's `Vector3.Distance` rounds it. */
+export function distance(a: Point, b: Point): number {
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 /** The camera the scene draws first: what transparent systems and instances are sorted from. */
 export function firstCamera(scene: Scene): Camera | null {
     return scene.activeCameras?.[0] ?? scene.activeCamera;
@@ -62,10 +73,10 @@ export class LineOfSight {
         return scale;
     }
 
-    /** Moves the points in `points`, from the `first`th up to the `end`th, nearer to the camera by `distance`. */
-    pull(points: Float32Array, first: number, end: number, distance: number): void {
+    /** Moves the points in `points`, from the `first`th up to the `end`th, nearer to the camera by `distance`. They lie `stride` apart. */
+    pull(points: Float32Array, first: number, end: number, distance: number, stride = 3): void {
         const {eye, back, parallel} = this;
-        for (let o = first * 3; o < end * 3; o += 3) {
+        for (let o = first * stride; o < end * stride; o += stride) {
             let x = back.x;
             let y = back.y;
             let z = back.z;

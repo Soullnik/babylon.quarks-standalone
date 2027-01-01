@@ -9,6 +9,7 @@ import {
     type Behavior,
     Bezier,
     CircleEmitter,
+    ColorOverLife,
     ConeEmitter,
     ConstantValue,
     Vector3 as CoreVector3,
@@ -18,6 +19,7 @@ import {
     type EmitterShape,
     EulerGenerator,
     ForceOverLife,
+    Gradient,
     GridEmitter,
     GridSampling,
     InheritVelocity,
@@ -39,6 +41,7 @@ import {
     type TrailParticle,
     TurbulenceField,
     Vector3Function,
+    Vector4,
     VelocityOverLife,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -48,7 +51,9 @@ import {ParticleSystem} from '../src/ParticleSystem';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {type EffectPlay, SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
+import {ParticleSpawner} from '../src/system/ParticleSpawner';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 const FRAME = 1 / 60;
 
@@ -166,6 +171,7 @@ describe('SharedEffect', () => {
         for (const batch of renderer.batches) {
             const read = batch as unknown as Record<string, Float32Array | undefined>;
             const ribbon = batch.settings.renderMode === RenderMode.Trail;
+            const instances = ribbon ? undefined : instancesOf(batch);
             const sources: Array<[Float32Array | undefined, number]> = ribbon
                 ? [
                       [read.positionBuffer, 3],
@@ -173,12 +179,12 @@ describe('SharedEffect', () => {
                       [read.sideWidthBuffer, 2],
                   ]
                 : [
-                      [read.offsetBuffer, 3],
-                      [read.sizeBuffer, 3],
-                      [read.colorBuffer, 4],
-                      [read.velocityBuffer, 4],
-                      [read.stretchBuffer, 9],
-                      [read.rotationBuffer, batch.settings.renderMode === RenderMode.Mesh ? 4 : 1],
+                      [instances?.offset, 3],
+                      [instances?.size, 3],
+                      [instances?.color, 4],
+                      [instances?.velocity, 4],
+                      [instances?.stretch, 9],
+                      [instances?.rotation, batch.settings.renderMode === RenderMode.Mesh ? 4 : 1],
                   ];
             const count = ribbon
                 ? batch.mesh.subMeshes.reduce((n, s) => n + s.verticesCount, 0)
@@ -1049,6 +1055,204 @@ describe('SharedEffect', () => {
         expect(places(stage).map(([x]) => x)).toEqual([0, 0, 10, 10]);
     });
 
+    it('counts those born earlier in the same step against the maxParticles of their play', () => {
+        const system = spark({
+            maxParticles: 3,
+            looping: true,
+            startLife: new ConstantValue(5),
+            emissionOverTime: new ConstantValue(60),
+            emissionBursts: [{time: 0, count: new ConstantValue(5), cycle: 1, interval: 0, probability: 1}],
+        });
+        const shared = share(system);
+        shared.play(at(0));
+        shared.play(at(10));
+        stage.run(5);
+        expect(places(stage).map(([x]) => Math.round(x / 10))).toEqual([0, 0, 0, 1, 1, 1]);
+    });
+
+    it('has room again for a play whose particles a ring buffer took', () => {
+        const smoke = spark({
+            maxParticles: 3,
+            startLife: new ConstantValue(5),
+            emissionBursts: [],
+            onlyUsedByOther: true,
+        });
+        const rocket = spark({
+            looping: true,
+            duration: 10,
+            startLife: new ConstantValue(10),
+            behaviors: [],
+        });
+        const burst = {time: 0, count: new ConstantValue(3), cycle: 50, interval: 0.05, probability: 1};
+        smoke.emissionBursts = [burst];
+        rocket.addBehavior(new EmitSubParticleSystem(rocket, false, smoke.emitter, SubParticleEmitMode.Frame));
+        stage.renderer.addSystem(smoke);
+        const shared = share(rocket);
+        shared.play(at(0));
+        stage.run(2);
+        expect(smoke.particleNum).toBe(3);
+        smoke.pause();
+        stage.run(20);
+        smoke.ringBufferMode = 'pauseUntilReplaced';
+        stage.run(1, 0.0001);
+        smoke.ringBufferMode = 'disabled';
+        stage.run(20);
+        expect(smoke.particleNum).toBe(6);
+    });
+
+    it.each(['resumed', 'prewarmed'])('draws a play that is %s between the steps, size and colour included', (how) => {
+        const system = spark({
+            looping: true,
+            duration: 1,
+            prewarm: how === 'prewarmed',
+            worldSpace: true,
+            startLife: new ConstantValue(1),
+            startSpeed: new ConstantValue(0),
+            emissionBursts: [{time: 0.5, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+            behaviors: [
+                new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 2, 3, 4), 0]])),
+                new ColorOverLife(
+                    new Gradient([
+                        [new Vector4(0, 0, 0, 1), 0],
+                        [new Vector4(1, 1, 1, 1), 1],
+                    ])
+                ),
+            ],
+        });
+        const shared = share(system);
+        const play = shared.play(at(0));
+        if (how === 'resumed') {
+            stage.run(40);
+            play.root.setEnabled(false);
+            stage.run(2);
+            play.root.setEnabled(true);
+        }
+        const look = (): number[] => {
+            const {size, color} = instancesOf(stage.renderer.batches[0]);
+            return [size[0], color[0]];
+        };
+        stage.run(1, FRAME / 5);
+        const first = look();
+        stage.run(1, FRAME / 5);
+        const second = look();
+        stage.run(1, FRAME / 5);
+        const third = look();
+        for (const k of [0, 1]) {
+            expect(second[k]).toBeGreaterThan(first[k]);
+            expect(third[k] - second[k]).toBeCloseTo(second[k] - first[k], 3);
+        }
+    });
+
+    it('goes through the particles once a step to see what room the plays have, however many they are', () => {
+        const system = spark({
+            maxParticles: 2,
+            looping: true,
+            startLife: new ConstantValue(0.31),
+            startSpeed: new ConstantValue(0),
+            emissionOverTime: new ConstantValue(60),
+            emissionBursts: [],
+        });
+        const shared = share(system);
+        for (let i = 0; i < 20; i++) {
+            shared.play(at(i));
+        }
+        stage.run(10);
+        expect(system.particleNum).toBe(40);
+        const asked = jest.spyOn(ParticleSpawner.prototype as unknown as {endsNext(row: number): boolean}, 'endsNext');
+        stage.run(1);
+        const times = asked.mock.calls.length;
+        asked.mockRestore();
+        expect(times).toBeGreaterThan(0);
+        expect(times).toBeLessThanOrEqual(40);
+    });
+
+    it('has a birth take the place of a particle of its own play that dies in the same step', () => {
+        const system = spark({
+            maxParticles: 1,
+            looping: true,
+            startLife: new ConstantValue(0.31),
+            startSpeed: new ConstantValue(0),
+            emissionOverTime: new ConstantValue(1 / 0.31),
+            emissionBursts: [],
+        });
+        const shared = share(system);
+        shared.play(at(0));
+        stage.run(7);
+        shared.play(at(10));
+        stage.run(20);
+        for (let i = 0; i < 90; i++) {
+            stage.run(1);
+            expect(places(stage).map(([x]) => x)).toEqual([0, 10]);
+        }
+    });
+
+    it('leaves a ring buffer the particles that stand at the end of their life when a play wakes', () => {
+        const system = spark({
+            duration: 100,
+            maxParticles: 6,
+            ringBufferMode: 'pauseUntilReplaced',
+            startLife: new ConstantValue(0.1),
+            emissionBursts: [{time: 0, count: new ConstantValue(3), cycle: 1, interval: 1, probability: 1}],
+        });
+        const died = jest.fn();
+        system.addEventListener('particleDied', died);
+        const shared = share(system);
+        const room = new TransformNode('room', stage.scene);
+        shared.play(at(0));
+        shared.play({...at(10), parent: room});
+        const counted = [30, 3, 2].map((frames, i) => {
+            room.setEnabled(i !== 1);
+            stage.run(frames);
+            return system.particleNum;
+        });
+        expect(counted).toEqual([6, 3, 6]);
+        expect(places(stage).map(([x]) => x)).toEqual([0, 0, 0, 10, 10, 10]);
+        expect(died).not.toHaveBeenCalled();
+    });
+
+    it('has a particle of every play in every frame, where they follow one another', () => {
+        for (const settings of [
+            {emissionOverTime: new ConstantValue(1 / 0.3), emissionBursts: []},
+            {duration: 0.3},
+            {duration: 0.3, worldSpace: true},
+        ]) {
+            const stages = [makeStage(), makeStage()];
+            const [shared, alone] = stages.map((stage) => {
+                const system = makeSystem(stage.scene, {looping: true, startLife: new ConstantValue(0.3), ...settings});
+                return {stage, system, shared: new SharedEffect(makeEffect(stage, system))};
+            });
+            // Started a few frames apart, none is held for the birth of another.
+            const room = new TransformNode('room', shared.stage.scene);
+            const plays = [0, 10, 20].map((x) => {
+                const play = shared.shared.play({...at(x), parent: x === 10 ? room : null});
+                shared.stage.run(4);
+                return play;
+            });
+            alone.shared.play(at(0));
+            alone.stage.run(12);
+            stages.forEach((each) => each.run(20));
+            for (let i = 0; i < 60; i++) {
+                stages.forEach((each) => each.run(1));
+                expect([shared.system.particleNum, alone.system.particleNum]).toEqual([3, 1]);
+                const near = places(shared.stage).map(([x]) => Math.round(x / 10));
+                expect(near).toEqual([0, 1, 2]);
+            }
+            // Off after any step of its life, the one it is held in too, it goes on from there.
+            for (let i = 0; i < 40; i++) {
+                room.setEnabled(false);
+                shared.stage.run(3);
+                expect(places(shared.stage).map(([x]) => Math.round(x / 10))).toEqual([0, 2]);
+                room.setEnabled(true);
+                shared.stage.run(1);
+                expect(places(shared.stage).map(([x]) => Math.round(x / 10))).toEqual([0, 1, 2]);
+            }
+            plays[0].stop();
+            shared.stage.run(20);
+            expect(shared.system.particleNum).toBe(2);
+            stages.forEach((each) => each.renderer.dispose());
+        }
+    });
+
     /** A slow parent that emits a child for as long as it lives, and one more where it dies. */
     function family(space: Settings): [ParticleSystem, ParticleSystem, ParticleSystem] {
         const child = spark({
@@ -1269,6 +1473,156 @@ describe('SharedEffect', () => {
         }
         expect(Math.max(...films[0].map((particles) => particles.length))).toBeGreaterThan(8);
         expect(films[1]).toEqual(films[0].slice(0, 31));
+    });
+
+    describe('goes over its particles', () => {
+        /** Notes the scale it is told of for each particle, and how often a step asks where the emitter is. */
+        class ByScale implements Behavior {
+            type = 'ByScale';
+            asked = 0;
+            readonly seen = new Map<Particle, number>();
+            private system?: IParticleSystem;
+            initialize(_particle: Particle, system: IParticleSystem): void {
+                this.system = system;
+            }
+            frameUpdate(): void {
+                this.asked = 0;
+                this.seen.clear();
+            }
+            followEmitter(): boolean {
+                this.asked++;
+                return true;
+            }
+            followsScaleOnly(): boolean {
+                return true;
+            }
+            update(particle: Particle): void {
+                this.seen.set(particle, this.system!.motionScale ?? 1);
+            }
+            toJSON() {
+                return {type: this.type};
+            }
+            clone(): Behavior {
+                return new ByScale();
+            }
+            reset(): void {}
+        }
+
+        /** The scale each play was updated with, and the passes its particles were updated in. */
+        function passes(scales: number[], ...more: Behavior[]): {seen: number[]; asked: number} {
+            stage = makeStage();
+            const system = spark({
+                worldSpace: true,
+                scalingMode: 'hierarchy',
+                startLife: one,
+                emissionBursts: [{time: 0, count: new ConstantValue(3), cycle: 1, interval: 0, probability: 1}],
+            });
+            const byScale = new ByScale();
+            system.addBehavior(byScale);
+            more.forEach((behavior) => system.addBehavior(behavior));
+            const shared = share(system);
+            const plays = scales.map((scale, i) =>
+                shared.play({
+                    position: new Vector3(i * 4, 0, 0),
+                    rotation: new Vector3(0, i, 0),
+                    scaling: new Vector3(scale, scale, scale),
+                })
+            );
+            stage.run(3);
+            const seen = plays.map((play) => {
+                const told = new Set<number>();
+                play.forEachParticle((particle) => told.add(Math.round(byScale.seen.get(particle)! * 1e5) / 1e5));
+                expect(told.size).toBe(1);
+                return [...told][0];
+            });
+            expect(byScale.seen.size).toBe(3 * scales.length);
+            return {seen, asked: byScale.asked};
+        }
+
+        it('once for all the plays of one scale, when a behavior goes by nothing but that', () => {
+            const same = passes([1, 1, 1, 1]);
+            expect(same.seen).toEqual([1, 1, 1, 1]);
+            const two = passes([1, 2, 1, 2, 1]);
+            expect(two.seen).toEqual([1, 2, 1, 2, 1]);
+            const all = passes([1, 2, 3, 4, 5]);
+            expect(all.seen).toEqual([1, 2, 3, 4, 5]);
+            // Asked once whether it goes by it at all, and then for each pass.
+            expect([same, two, all].map(({asked}) => asked)).toEqual([2, 3, 6]);
+        });
+
+        it('once for each play beside one that goes by the place', () => {
+            // The two are of a kind and run in one step: each play is a pass for both.
+            const {seen, asked} = passes([1, 2, 1], new TowardsEmitter());
+            expect(seen).toEqual([1, 2, 1]);
+            expect(asked).toBeGreaterThan(2);
+        });
+
+        it('with a particle that is of no play beside those of the latest', () => {
+            const system = spark({worldSpace: true, scalingMode: 'hierarchy', startLife: one});
+            const byScale = new ByScale();
+            system.addBehavior(byScale);
+            const shared = share(system);
+            shared.play({position: new Vector3(0, 0, 0), scaling: new Vector3(2, 2, 2)});
+            shared.play(at(5));
+            system.emitParticles(1);
+            stage.run(1);
+            system.emitParticles(1);
+            stage.run(1);
+            // By hand, one of each play, by hand.
+            const live = system.particles.slice(0, system.particleNum);
+            expect(live.map((particle) => byScale.seen.get(particle))).toEqual([1, 2, 1, 1]);
+        });
+
+        it.each([
+            ['one scale', [1, 1, 1]],
+            ['two scales', [1, 2, 1]],
+        ])('and is at the latest play after, with plays of %s', (_name, scales) => {
+            const system = spark({worldSpace: true, scalingMode: 'hierarchy', startLife: one});
+            const seen: number[][] = [];
+            /** Goes by where it finds the emitter, as one that knows of no plays does. */
+            class Looks extends ByScale {
+                type = 'Looks';
+                followEmitter(): boolean {
+                    return false;
+                }
+                frameUpdate(): void {
+                    super.frameUpdate();
+                    seen.push([system.emitter.matrixWorld.elements[12], system.motionScale]);
+                }
+            }
+            system.addBehavior(new ByScale());
+            system.addBehavior(new Looks());
+            const shared = share(system);
+            scales.forEach((scale, i) =>
+                shared.play({position: new Vector3(i * 5, 0, 0), scaling: new Vector3(scale, scale, scale)})
+            );
+            stage.run(2);
+            expect(seen).toEqual([
+                [10, 1],
+                [10, 1],
+            ]);
+            system.emitParticles(1);
+            expect(system.particles[system.particleNum - 1].position.x).toBeCloseTo(10, 5);
+        });
+    });
+
+    it('puts one node into the scene for each play, whatever there is under the effect', () => {
+        const effect = makeEffect(stage, spark({startLife: one}), spark({startLife: one, seed: 2}));
+        const shared = new SharedEffect(effect);
+        const before = stage.scene.transformNodes.length;
+        const plays = [0, 1, 2].map((i) => shared.play(at(i * 5)));
+        stage.run(1);
+        expect(stage.scene.transformNodes.length).toBe(before + 3);
+        expect(plays.every(({root}) => root.getChildren().length === 0)).toBe(true);
+        // What is under it goes along all the same, a parent of the root's included.
+        const [first] = places(stage);
+        const carrier = new TransformNode('carrier', stage.scene);
+        plays[0].root.parent = carrier;
+        carrier.position.set(-20, 3, 0);
+        stage.run(1);
+        const [moved] = places(stage);
+        // Less than the way it flies in one frame.
+        expect(Math.abs(moved[0] - first[0] + 20)).toBeLessThan(0.1);
     });
 
     it('starts sub emissions where, and as fast as, their own play goes', () => {

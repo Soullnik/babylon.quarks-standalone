@@ -1,5 +1,6 @@
 import {ConstantValue} from '../functions/ConstantValue';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions/ValueGenerator';
 import {Vector4} from '../math';
 import {Particle} from '../Particle';
@@ -26,12 +27,15 @@ export interface CustomDataStream {
     w?: CustomDataGenerator;
 }
 
-/** The settings of a {@link CustomData}: the streams it fills. A stream left out is not written. */
+/**
+ * The settings of a {@link CustomData}: the streams it fills. A stream left out is not written. A
+ * component is a number, `[min, max]` or a generator.
+ */
 export interface CustomDataSettings {
     /** What fills `particle.customData1`, Unity's `Custom1`. */
-    custom1?: CustomDataStream;
+    custom1?: {[C in keyof CustomDataStream]?: ValueInput};
     /** What fills `particle.customData2`, Unity's `Custom2`. */
-    custom2?: CustomDataStream;
+    custom2?: {[C in keyof CustomDataStream]?: ValueInput};
 }
 
 /** A {@link CustomDataStream} in JSON: each component's generator, or a number for a constant. */
@@ -51,6 +55,22 @@ const COMPONENTS = ['x', 'y', 'z', 'w'] as const;
 interface StoredParticle {
     readonly store?: ParticleStore;
     readonly storeIndex?: number;
+}
+
+/** `stream` with a generator in every component it sets; itself when it has those already. */
+function streamFrom(stream: CustomDataSettings['custom1'], name: string): CustomDataStream | undefined {
+    let read = stream as CustomDataStream | undefined;
+    for (const c of COMPONENTS) {
+        const input = stream?.[c];
+        if (input === undefined || input === null) continue;
+        const generator = valueGeneratorFrom(input, `${name}.${c}`);
+        if (generator !== input) {
+            // A copy, so the caller's object keeps what they wrote.
+            if (read === stream) read = {...read};
+            read![c] = generator;
+        }
+    }
+    return read;
 }
 
 function streamToJSON(stream: CustomDataStream | undefined): CustomDataStreamJSON | undefined {
@@ -111,8 +131,8 @@ export class CustomData implements Behavior {
     custom2?: CustomDataStream;
 
     constructor(settings: CustomDataSettings = {}) {
-        this.custom1 = settings.custom1;
-        this.custom2 = settings.custom2;
+        this.custom1 = streamFrom(settings.custom1, 'custom1');
+        this.custom2 = streamFrom(settings.custom2, 'custom2');
     }
 
     // Each stream's generators in component order, read off the streams once per frame (and at a

@@ -7,11 +7,8 @@ import {
     ColorBySpeed,
     ColorOverLife,
     ConeEmitter,
-    ConstantColor,
-    ConstantValue,
     ForceOverLife,
     Gradient,
-    IntervalValue,
     ParticleSystem,
     type ParticleSystemParameters,
     RandomizeDirection,
@@ -87,7 +84,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                             [0.5, 1.6],
                             [1, -1.6],
                         ]),
-                        new ConstantValue(1.6)
+                        1.6
                     ),
                 },
                 {
@@ -95,46 +92,21 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     code: 'orbitalY: 2, linearY: 0.7',
                     color: new Color4(0.45, 0.85, 1, 1),
                     radius: 1,
-                    velocity: new VelocityOverLife(
-                        new ConstantValue(0),
-                        new ConstantValue(0.7),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(2)
-                    ),
+                    velocity: new VelocityOverLife(0, 0.7, 0, 0, 2),
                 },
                 {
                     title: 'Radial',
                     code: 'radial: 0.9, orbitalY: 2.5',
                     color: new Color4(0.7, 1, 0.45, 1),
                     radius: 0.2,
-                    velocity: new VelocityOverLife(
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(2.5),
-                        new ConstantValue(0),
-                        'local',
-                        new ConstantValue(0.9)
-                    ),
+                    velocity: new VelocityOverLife(0, 0, 0, 0, 2.5, 0, 'local', 0.9),
                 },
                 {
                     title: 'Round a point beside it',
                     code: 'orbitalZ: 2.5, orbitalOffset: (1, 0, 0)',
                     color: new Color4(1, 0.5, 0.8, 1),
                     radius: 0.15,
-                    velocity: new VelocityOverLife(
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(0),
-                        new ConstantValue(2.5),
-                        'local',
-                        new ConstantValue(0),
-                        {x: 1, y: 0, z: 0}
-                    ),
+                    velocity: new VelocityOverLife(0, 0, 0, 0, 0, 2.5, 'local', 0, {x: 1, y: 0, z: 0}),
                 },
             ];
             kinds.forEach((kind, index) => {
@@ -142,11 +114,11 @@ export function init({scene, camera, add, controls}: DemoContext) {
                     duration: 3,
                     looping: true,
                     prewarm: true,
-                    startLife: new ConstantValue(3),
-                    startSpeed: new ConstantValue(0),
-                    startSize: new IntervalValue(0.28, 0.4),
-                    startColor: new ConstantColor(kind.color),
-                    emissionOverTime: new ConstantValue(28),
+                    startLife: 3,
+                    startSpeed: 0,
+                    startSize: [0.28, 0.4],
+                    startColor: kind.color,
+                    emissionOverTime: 28,
                     shape: new SphereEmitter({radius: kind.radius, thickness: kind.radius > 0.5 ? 0 : 1}),
                     texture: spark,
                     transparent: true,
@@ -163,7 +135,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
     topics.push({
         name: 'By speed',
         build(group) {
-            const range = new IntervalValue(0, 7);
+            const range = [0, 7] as const;
             const kinds: {title: string; code: string; texture: typeof spark; add(ps: ParticleSystem): void}[] = [
                 {
                     title: 'Bigger when fast',
@@ -225,13 +197,11 @@ export function init({scene, camera, add, controls}: DemoContext) {
                         duration: 2,
                         looping: true,
                         prewarm: true,
-                        startLife: new IntervalValue(1.9, 2.1),
-                        startSpeed: new IntervalValue(6.4, 7),
-                        startSize: new ConstantValue(index === 1 ? 0.6 : 0.4),
-                        startColor: new ConstantColor(
-                            index === 1 ? new Color4(0.75, 0.9, 1, 1) : new Color4(1, 0.8, 0.45, 1)
-                        ),
-                        emissionOverTime: new ConstantValue(18),
+                        startLife: [1.9, 2.1],
+                        startSpeed: [6.4, 7],
+                        startSize: index === 1 ? 0.6 : 0.4,
+                        startColor: index === 1 ? new Color4(0.75, 0.9, 1, 1) : new Color4(1, 0.8, 0.45, 1),
+                        emissionOverTime: 18,
                         shape: new ConeEmitter({radius: 0.1, angle: 0.18}),
                         texture: kind.texture,
                         transparent: true,
@@ -240,7 +210,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                 );
                 ps.emitter.position.set(xs[index], FLOOR + 0.1, 0);
                 // Up to a stop at about 3.5 units, and back down.
-                ps.addBehavior(new ForceOverLife(new ConstantValue(0), new ConstantValue(-7), new ConstantValue(0)));
+                ps.addBehavior(new ForceOverLife(0, -7, 0));
                 kind.add(ps);
                 addCaption(scene, group, xs[index], kind.title, kind.code);
             });
@@ -260,7 +230,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                 {
                     title: 'Turned by an angle: a ring',
                     code: 'ChangeEmitDirection(0.45)',
-                    add: (ps) => ps.addBehavior(new ChangeEmitDirection(new ConstantValue(0.45))),
+                    add: (ps) => ps.addBehavior(new ChangeEmitDirection(0.45)),
                 },
             ];
             const xs = columns(3, 4.4);
@@ -273,14 +243,12 @@ export function init({scene, camera, add, controls}: DemoContext) {
                         duration: 0.45,
                         looping: true,
                         prewarm: true,
-                        startLife: new ConstantValue(0.8),
-                        startSpeed: new ConstantValue(5),
-                        startSize: new IntervalValue(0.14, 0.2),
-                        startColor: new ConstantColor(new Color4(0.55, 0.85, 1, 1)),
-                        emissionOverTime: new ConstantValue(0),
-                        emissionBursts: [
-                            {time: 0, count: new ConstantValue(36), cycle: 1, interval: 0, probability: 1},
-                        ],
+                        startLife: 0.8,
+                        startSpeed: 5,
+                        startSize: [0.14, 0.2],
+                        startColor: new Color4(0.55, 0.85, 1, 1),
+                        emissionOverTime: 0,
+                        emissionBursts: [{count: 36}],
                         shape: new ConeEmitter({radius: 0.01, angle: 0.02}),
                         texture: spark,
                         transparent: true,
@@ -306,11 +274,11 @@ export function init({scene, camera, add, controls}: DemoContext) {
                         duration: 2,
                         looping: true,
                         prewarm: true,
-                        startLife: new IntervalValue(1.6, 1.8),
-                        startSpeed: new IntervalValue(5.5, 6),
-                        startSize: new IntervalValue(0.26, 0.34),
-                        startColor: new ConstantColor(color),
-                        emissionOverTime: new ConstantValue(40),
+                        startLife: [1.6, 1.8],
+                        startSpeed: [5.5, 6],
+                        startSize: [0.26, 0.34],
+                        startColor: color,
+                        emissionOverTime: 40,
                         shape: new ConeEmitter({radius: 0.05, angle: 0.05}),
                         texture: spark,
                         transparent: true,
@@ -327,13 +295,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                 const ps = fountain(
                     group,
                     new Color4(1, 0.7, 0.35, 1),
-                    new ForceOverLife(
-                        new IntervalValue(-5, 5),
-                        new ConstantValue(-6),
-                        new ConstantValue(0),
-                        'world',
-                        randomized
-                    )
+                    new ForceOverLife([-5, 5], -6, 0, 'world', randomized)
                 );
                 ps.emitter.position.set(xs[index], FLOOR + 0.1, 0);
                 addCaption(
@@ -351,14 +313,7 @@ export function init({scene, camera, add, controls}: DemoContext) {
                 const ps = fountain(
                     group,
                     new Color4(0.45, 0.85, 1, 1),
-                    new ForceOverLife(
-                        new ConstantValue(0),
-                        new ConstantValue(-5),
-                        new ConstantValue(0),
-                        'world',
-                        false,
-                        scales
-                    )
+                    new ForceOverLife(0, -5, 0, 'world', false, scales)
                 );
                 ps.emitter.position.set(xs[index + 2], FLOOR + 0.1, 0);
                 ps.emitter.scaling.setAll(0.5);

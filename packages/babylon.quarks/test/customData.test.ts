@@ -36,7 +36,9 @@ import {layerLiveEqual, layerShaderKeyEqual} from '../src/surface/fields';
 import {surfaceLayer} from '../src/surface/layers';
 import {surfaceColor, surfaceFragmentDeclaration} from '../src/surface/shader';
 import {normalizeTextureUV, textureTransform, textureUVEqual} from '../src/surface/textureUV';
+import type {TrailBatch} from '../src/TrailBatch';
 import {normalizeSurfaceLayer, RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {emptyMeta, notifyBind} from './internals';
 
 let engine: NullEngine;
@@ -248,9 +250,10 @@ describe('surface layer bindings', () => {
             const {defines, attributes} = options(materialOf(renderer, s));
             expect(defines).not.toContain('CUSTOM_DATA');
             expect(attributes).not.toContain('customData1');
-            expect(batchOf(renderer, s).customDataBuffer ?? null).toBeNull();
             expect(s.store.customData.length).toBe(0);
         }
+        expect(instancesOf(batchOf(renderer, sprite)).customData).toBeUndefined();
+        expect((batchOf(renderer, trail) as unknown as TrailBatch)['customDataBuffer']).toBeNull();
     });
 
     it('read the shader source as the layers declare it', () => {
@@ -332,7 +335,7 @@ describe('custom data in the batches', () => {
         expect(renderer.systemToBatchIndex.get(filled)).toBe(renderer.systemToBatchIndex.get(empty));
         for (let i = 0; i < 6; i++) renderer.update(1 / 60);
         const batch = batchOf(renderer, filled);
-        const data = batch.customDataBuffer as Float32Array;
+        const data = instancesOf(batch).customData!;
         const starts = batch.systemStarts as number[];
         const filledIndex = [...renderer.batches[renderer.systemToBatchIndex.get(filled)!].systems].indexOf(filled);
         const range = (s: number) => data.subarray(starts[s] * STRIDE, starts[s + 1] * STRIDE);
@@ -361,7 +364,7 @@ describe('custom data in the batches', () => {
         const residual = s.simulationResidual ?? 0;
         const fraction = residual / (s.simulationStep ?? 1);
         const expected = store.customData[0] + (store.customData[0] - store.previousCustomData[0]) * fraction;
-        const data = batchOf(renderer, s).customDataBuffer as Float32Array;
+        const data = instancesOf(batchOf(renderer, s)).customData!;
         expect(data[0]).toBeCloseTo(expected, 5);
         expect(store.customData[0]).toBeGreaterThan(store.previousCustomData[0]);
     });
@@ -444,7 +447,7 @@ describe('custom data in the batches', () => {
         renderer.addSystem(s);
         for (let i = 0; i < 20; i++) renderer.update(1 / 60);
         const batch = batchOf(renderer, s);
-        const data = batch.customDataBuffer as Float32Array;
+        const data = (batch as unknown as TrailBatch)['customDataBuffer']!;
         const vertices = (batch.systemVertices as number[])[1];
         expect(vertices).toBeGreaterThan(4);
         for (let v = 0; v < vertices; v++) {

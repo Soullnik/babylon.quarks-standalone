@@ -19,6 +19,12 @@
  * in the first run but freezes on some frames of the second is not being carried
  * between steps.
  *
+ * A particle that goes a step before the one that follows it is there leaves the
+ * same kind of hole, a frame with nothing in it. So the sweep also drives
+ * systems that hold a single particle at a time, in every mode that draws
+ * sprites, and counts the frames that draw anything but one. Trails are left
+ * out: theirs is the ribbon, which outlives the particle by its own setting.
+ *
  * Discrete attributes are the honest exception — a flipbook's tile index is
  * meant to hold still between frames — so they are listed as accepted rather
  * than hidden, and the report says which is which.
@@ -60,7 +66,9 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
+import {SpriteBatch} from '../packages/babylon.quarks/src/SpriteBatch';
 import {RenderMode} from '../packages/babylon.quarks/src/VFXBatch';
+import {instancesOf} from '../packages/babylon.quarks/test/instancesOf';
 
 /** Attributes the sprite batch uploads, by the buffer they land in. */
 type Attribute = 'position' | 'size' | 'colour' | 'rotation' | 'uvTile' | 'velocity' | 'customData' | 'ribbon';
@@ -164,6 +172,12 @@ function cases(): Case[] {
             settings: {startLength: new ConstantValue(12), followLocalOrigin: false},
             behaviors: () => [],
         },
+        {
+            name: 'billboard, trails',
+            renderMode: RenderMode.BillBoard,
+            behaviors: () => [],
+            parameters: {shape: new PointEmitter(), trails: {lifetime: new ConstantValue(0.05)}},
+        },
     ];
 }
 
@@ -195,35 +209,40 @@ function build(scene: Scene, testCase: Case) {
 
 /** Everything the batch uploaded for the first particle, as flat numbers. */
 function sample(renderer: BatchedRenderer, renderMode: RenderMode, particle?: Particle): Map<Attribute, number[]> {
-    const batch = renderer.batches[0] as unknown as Record<string, Float32Array | undefined>;
     const out = new Map<Attribute, number[]>();
-    if (renderMode === RenderMode.Trail) {
+    // The trails behind a system's particles are a batch of their own.
+    const ribbons = renderer.batches.find(({settings}) => settings.renderMode === RenderMode.Trail);
+    if (ribbons !== undefined) {
         // The newest sample drawn this frame, not the oldest: the rest of a
         // ribbon is recorded history and is meant to stay where it was put.
         // Between steps that newest sample is the live tip past the recorded
         // head; on a step boundary it is the recorded head itself. The mesh
         // vertex count is the number of sides written (two per sample).
-        const positions = batch.positionBuffer;
+        const positions = (ribbons as unknown as {positionBuffer?: Float32Array}).positionBuffer;
         const meshVerts =
-            (renderer.batches[0] as unknown as {mesh?: {subMeshes?: Array<{verticesCount: number}>}}).mesh
-                ?.subMeshes?.[0]?.verticesCount ?? 0;
+            (ribbons as unknown as {mesh?: {subMeshes?: Array<{verticesCount: number}>}}).mesh?.subMeshes?.[0]
+                ?.verticesCount ?? 0;
         const history = (particle as unknown as {historyCount?: number})?.historyCount ?? 0;
         const tipSample = meshVerts > 0 ? Math.max(0, meshVerts / 2 - 1) : Math.max(0, history - 1);
         const head = tipSample * 2 * 3;
         out.set('ribbon', positions ? Array.from(positions.subarray(head, head + 3)) : []);
-        return out;
+        if (renderMode === RenderMode.Trail) return out;
     }
-    const take = (name: string, count: number) => {
-        const buffer = batch[name];
-        return buffer ? Array.from(buffer.subarray(0, count)) : [];
+    const drawn = instancesOf(renderer.batches.find((batch) => batch instanceof SpriteBatch));
+    const take = (values: Float32Array | undefined, count: number) => {
+        if (values === undefined || values.length < count) {
+            // Nothing to compare would pass for an attribute that never moves.
+            throw new Error('the batch does not hold an attribute the sweep compares');
+        }
+        return Array.from(values.subarray(0, count));
     };
-    out.set('position', take('offsetBuffer', 3));
-    out.set('size', take('sizeBuffer', 3));
-    out.set('colour', take('colorBuffer', 4));
-    out.set('rotation', take('rotationBuffer', renderMode === RenderMode.Mesh ? 4 : 1));
-    out.set('uvTile', take('uvTileBuffer', 1));
-    if (renderMode === RenderMode.StretchedBillBoard) out.set('velocity', take('velocityBuffer', 4));
-    if (batch.customDataBuffer) out.set('customData', take('customDataBuffer', 8));
+    out.set('position', take(drawn.offset, 3));
+    out.set('size', take(drawn.size, 3));
+    out.set('colour', take(drawn.color, 4));
+    out.set('rotation', take(drawn.rotation, renderMode === RenderMode.Mesh ? 4 : 1));
+    out.set('uvTile', take(drawn.uvTile, 1));
+    if (renderMode === RenderMode.StretchedBillBoard) out.set('velocity', take(drawn.velocity, 4));
+    if (drawn.customData) out.set('customData', take(drawn.customData, 8));
     return out;
 }
 
@@ -299,6 +318,61 @@ for (const testCase of cases()) {
     }
 }
 
+/** Frames that draw anything but one particle, once the first is there, while each follows the last. */
+function driveFollowing(renderMode: RenderMode, life: number, burst: boolean, frameSeconds: number): number {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const system = new ParticleSystem({
+        scene,
+        duration: burst ? life : 1,
+        looping: true,
+        startLife: new ConstantValue(life),
+        startSpeed: new ConstantValue(1),
+        startSize: new ConstantValue(1),
+        emissionOverTime: new ConstantValue(burst ? 0 : 1 / life),
+        emissionBursts: burst ? [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0.01, probability: 1}] : [],
+        shape: new PointEmitter(),
+        renderMode,
+    });
+    const renderer = new BatchedRenderer('handover', scene);
+    renderer.addSystem(system);
+    let others = 0;
+    let started = false;
+    for (let i = 0; i < FRAMES * 2; i++) {
+        renderer.update(frameSeconds);
+        const drawn = (renderer.batches[0] as SpriteBatch).drawnInstances();
+        started ||= drawn > 0;
+        others += started && drawn !== 1 ? 1 : 0;
+    }
+    renderer.dispose();
+    scene.dispose();
+    engine.dispose();
+    return started ? others : FRAMES * 2;
+}
+
+console.log('\nFrames without the one particle of a system whose particles follow one another\n');
+let blanks = 0;
+for (const [name, renderMode] of [
+    ['billboard', RenderMode.BillBoard],
+    ['stretched', RenderMode.StretchedBillBoard],
+    ['mesh', RenderMode.Mesh],
+    ['beam', RenderMode.Beam],
+] as const) {
+    let frames = 0;
+    // Not 0.3: with a duration the steps add up to exactly, the first loop is a step longer than the rest.
+    for (const life of [0.1, 0.5, 0.51, 1]) {
+        for (const burst of [false, true]) {
+            for (const frameSeconds of [1 / 60, 1 / 100, 1 / 144]) {
+                frames += driveFollowing(renderMode, life, burst, frameSeconds);
+            }
+        }
+    }
+    blanks += frames;
+    console.log(`  ${name.padEnd(29)} ${frames === 0 ? 'clean' : `${frames} frame(s)  <-- blinks`}`);
+}
+
 console.log('');
-console.log(`${gaps} attribute(s) not carried between steps, ${accepted} discrete by design.`);
-process.exit(gaps === 0 ? 0 : 1);
+console.log(
+    `${gaps} attribute(s) not carried between steps, ${accepted} discrete by design, ${blanks} blank frame(s).`
+);
+process.exit(gaps + blanks === 0 ? 0 : 1);

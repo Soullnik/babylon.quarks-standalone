@@ -54,6 +54,7 @@ const HANDLED_BY: Record<keyof ParticleSystemParameters, 'table' | 'elsewhere'> 
     instancingColors: 'elsewhere',
     renderMode: 'table',
     rendererEmitterSettings: 'elsewhere',
+    trails: 'elsewhere',
     material: 'elsewhere',
     texture: 'elsewhere',
     startTileIndex: 'table',

@@ -48,7 +48,7 @@ type SystemInside = {
         reasons: readonly string[];
     };
 };
-type BatchInside = {pack?: {array: Float32Array}; instanceLayout: Layout; drawnInstances(): number};
+type BatchInside = {instances: Float32Array; instanceLayout: Layout; drawnInstances(): number};
 
 const query = new URLSearchParams(location.search);
 const software = query.has('software');
@@ -92,7 +92,7 @@ function cpuInstances(system: ParticleSystem, renderer: BatchedRenderer): Instan
     const layout = batch.instanceLayout;
     const stride = strideOf(layout);
     const count = batch.drawnInstances();
-    return {layout, stride, count, words: (batch.pack?.array ?? new Float32Array(0)).slice(0, count * stride)};
+    return {layout, stride, count, words: batch.instances.slice(0, count * stride)};
 }
 
 async function gpuInstances(system: ParticleSystem, renderer: BatchedRenderer): Promise<Instances> {

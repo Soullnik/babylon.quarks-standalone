@@ -2,13 +2,13 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import {BaseTexture} from '@babylonjs/core/Materials/Textures/baseTexture';
 import {Texture} from '@babylonjs/core/Materials/Textures/texture';
 import {Scene} from '@babylonjs/core/scene';
-import type {Color4Like, Vector2Like, Vector3Like} from 'quarks.core';
+import type {Color4Like, ColorInput, ValueInput, Vector2Like, Vector3Like} from 'quarks.core';
 import {
     AxisAngleGenerator,
     Behavior,
     BehaviorFromJSON,
     ColorGenerator,
-    ConstantColor,
+    colorGeneratorFrom,
     ConstantValue,
     createSeededRandom,
     EmissionState,
@@ -38,6 +38,7 @@ import {
     TrailSettings,
     TurbulenceField,
     ValueGenerator,
+    valueGeneratorFrom,
     Vector3,
     Vector3Generator,
     Vector4,
@@ -70,6 +71,7 @@ import {
     moveTrails,
     recordTrailHistory,
     removeDeadTrails,
+    removeEnded,
     RingBufferStep,
     runBehaviorSteps,
     snapshotPreviousState,
@@ -103,8 +105,18 @@ import {
     validTileCount,
     WHITE_MATERIAL_COLOR,
 } from './system/normalize';
+import {ParticleRibbons} from './system/ParticleRibbons';
 import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
-import {gatherParticles, isMotion, type HostedPlay, type PlayEmission} from './system/PlayEmission';
+import {cloneTrails, normalizeTrails} from './system/particleTrails';
+import {
+    BIRTH_DUE,
+    isMotion,
+    NO_BIRTH,
+    PlayEmission,
+    PlaySorter,
+    type Births,
+    type HostedPlay,
+} from './system/PlayEmission';
 import {
     particleSystemParametersFromJSON,
     particleSystemToJSON,
@@ -113,7 +125,7 @@ import {
     trailSampling,
 } from './system/serialization';
 import {settingsForClone} from './system/settingsSchema';
-import {SIMULATION_STEP, SimulationClock} from './system/SimulationClock';
+import {mergedSteps, SIMULATION_STEP, SimulationClock} from './system/SimulationClock';
 import {
     MeshLighting,
     MeshRim,
@@ -148,6 +160,8 @@ import type {
     EmitParams,
     ParticleSystemJSONParameters,
     ParticleSystemParameters,
+    ParticleTrails,
+    ParticleTrailsParameters,
     RingBufferMode,
     RotationAxis,
     ScalingMode,
@@ -158,6 +172,7 @@ import type {
 export type {
     BabylonMetaData,
     BeamEnd,
+    BurstOptions,
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
@@ -171,6 +186,61 @@ export type {
     StopAction,
 } from './system/types';
 
+/** The settings of a system that hold a generator and take plain values too. */
+type GeneratorSettings = Pick<
+    ParticleSystem,
+    | 'startDelay'
+    | 'startLife'
+    | 'startSpeed'
+    | 'startRotation'
+    | 'startSize'
+    | 'startColor'
+    | 'startTileIndex'
+    | 'emissionOverTime'
+    | 'emissionOverDistance'
+>;
+
+// The settings that hold a generator and take plain values too: accessors, defined below the class.
+// Declared in an interface and not in the class, they let a subclass make one of them a field of its
+// own, as it could when they were fields; over an accessor of a class TypeScript refuses that.
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- every member is defined below the class
+export interface ParticleSystem {
+    /** Seconds before the system first emits, rolled on each restart. Default 0. */
+    get startDelay(): ValueGenerator | FunctionValueGenerator;
+    set startDelay(value: ValueInput);
+    /** Seconds each particle lives, rolled at birth. Default 5. */
+    get startLife(): ValueGenerator | FunctionValueGenerator;
+    set startLife(value: ValueInput);
+    /** Speed each particle starts with along the direction its shape gives it, in units per second. Default 0. */
+    get startSpeed(): ValueGenerator | FunctionValueGenerator;
+    set startSpeed(value: ValueInput);
+    /**
+     * Rotation each particle starts with. An angle in radians turns a billboard in its plane and a
+     * mesh about its {@link rotationAxis}. A rotation generator (`EulerGenerator`,
+     * `AxisAngleGenerator`, `RandomQuatGenerator`) is the mesh's full rotation; on a billboard,
+     * stretched, horizontal or vertical billboard or beam it contributes only the turn about Z
+     * (an Euler generator's Z angle, or the twist about Z of the others), and X and Y are ignored.
+     * Default 0.
+     */
+    get startRotation(): ValueGenerator | FunctionValueGenerator | RotationGenerator;
+    set startRotation(value: ValueInput<ValueGenerator | FunctionValueGenerator | RotationGenerator>);
+    /** Size each particle starts with in world units; a `Vector3Generator` sizes each axis (Unity's 3D Start Size). Default 1. */
+    get startSize(): ValueGenerator | FunctionValueGenerator | Vector3Generator;
+    set startSize(value: ValueInput<ValueGenerator | FunctionValueGenerator | Vector3Generator>);
+    /** Colour and alpha each particle starts with, multiplied with the texture. Default opaque white. */
+    get startColor(): ColorGenerator | FunctionColorGenerator;
+    set startColor(value: ColorInput);
+    /** Flipbook cell each particle starts on, counted across rows, see {@link uTileCount}; `[0, 4]` picks one of the first four. Default 0. */
+    get startTileIndex(): ValueGenerator;
+    set startTileIndex(value: ValueInput<ValueGenerator>);
+    /** Particles emitted per second, read over the system's time. Default 10. */
+    get emissionOverTime(): ValueGenerator | FunctionValueGenerator;
+    set emissionOverTime(value: ValueInput);
+    /** Particles emitted per world unit the emitter moves (Unity's Rate over Distance). Default 0. */
+    get emissionOverDistance(): ValueGenerator | FunctionValueGenerator;
+    set emissionOverDistance(value: ValueInput);
+}
+
 /**
  * A particle system, the counterpart of a Unity Shuriken system or a Niagara emitter: it spawns
  * particles from an {@link emitterShape}, gives them start values, runs its {@link behaviors} on
@@ -182,8 +252,13 @@ export type {
  *
  * Curves and random values are quarks.core generators (`ConstantValue`, `IntervalValue`,
  * `PiecewiseBezier`, `Gradient`, ...); a curve's x is the system's time over its duration for
- * start values and emission, and the particle's age over its life inside behaviors.
+ * start values and emission, and the particle's age over its life inside behaviors. Where one is
+ * taken, a plain number or colour is a constant and `[a, b]` is random between the two: rolled for
+ * each particle in the start values, and once a play in the start delay, the emission rates and the
+ * burst counts. A setting given one reads back as the generator, and throws a `TypeError` that names
+ * it when given something else.
  */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging -- see the interface above
 export class ParticleSystem implements IParticleSystem {
     /**
      * What the system does once it has finished (Unity's Stop Action): nothing, disable its
@@ -244,32 +319,14 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private durationValue = 1;
-    /** Seconds before the system first emits, rolled on each restart. Default 0. */
-    startDelay: ValueGenerator | FunctionValueGenerator;
-    /** Seconds each particle lives, rolled at birth. Default 5. */
-    startLife: ValueGenerator | FunctionValueGenerator;
-    /** Speed each particle starts with along the direction its shape gives it, in units per second. Default 0. */
-    startSpeed: ValueGenerator | FunctionValueGenerator;
-    /**
-     * Rotation each particle starts with. An angle in radians turns a billboard in its plane and a
-     * mesh about its {@link rotationAxis}. A rotation generator (`EulerGenerator`,
-     * `AxisAngleGenerator`, `RandomQuatGenerator`) is the mesh's full rotation; on a billboard,
-     * stretched, horizontal or vertical billboard or beam it contributes only the turn about Z
-     * (an Euler generator's Z angle, or the twist about Z of the others), and X and Y are ignored.
-     * Default 0.
-     */
-    startRotation: ValueGenerator | FunctionValueGenerator | RotationGenerator;
-    /** Size each particle starts with in world units; a `Vector3Generator` sizes each axis (Unity's 3D Start Size). Default 1. */
-    startSize: ValueGenerator | FunctionValueGenerator | Vector3Generator;
-    /** Colour and alpha each particle starts with, multiplied with the texture. Default opaque white. */
-    startColor: ColorGenerator | FunctionColorGenerator;
-    /** Flipbook cell each particle starts on, counted across rows, see {@link uTileCount}. Default 0. */
-    startTileIndex: ValueGenerator;
     /**
      * The render mode's own settings: `TrailSettings` for a trail (`startLength` and the trail
      * flags), `StretchedBillBoardSettings` for a stretched billboard (`speedFactor`,
      * `lengthFactor`), `MeshSettings` or nothing otherwise. Setting {@link renderMode} replaces it
      * with that mode's defaults.
+     *
+     * An object assigned here needs a generator for `startLength`, which TypeScript does not check;
+     * only the constructor takes a number or `[min, max]` there.
      */
     rendererEmitterSettings: RendererEmitterSettings;
     /**
@@ -287,16 +344,19 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     private _flip?: Vector2Like;
-    /** Particles emitted per second, read over the system's time. Default 10. */
-    emissionOverTime: ValueGenerator | FunctionValueGenerator;
-    /** Particles emitted per world unit the emitter moves (Unity's Rate over Distance). Default 0. */
-    emissionOverDistance: ValueGenerator | FunctionValueGenerator;
-    /** Bursts of particles at set times in each cycle. Default none. */
+    /**
+     * Bursts of particles at set times in each cycle. Default none. A burst added or changed here
+     * needs every field, and a generator for its `count`; the constructor also takes
+     * {@link BurstOptions}.
+     */
     emissionBursts: Array<BurstParameters>;
     /**
-     * Most particles alive at once (Unity's Max Particles); emission past it is dropped. Undefined
-     * means no limit, as does a negative or NaN count given to the constructor; a fraction is
-     * rounded down. With a {@link ringBufferMode}, new particles replace the oldest instead.
+     * Most particles alive at once (Unity's Max Particles); emission past it is dropped. A particle
+     * that dies of age in a step leaves its place to one that the system itself emits in that step,
+     * except in Trail render mode, where it keeps it until its trail is gone. What a parent system
+     * or {@link emitParticles} emits has to find room beside it. Undefined means no limit, as does a
+     * negative or NaN count given to the constructor; a fraction is rounded down. With a
+     * {@link ringBufferMode}, new particles replace the oldest instead.
      */
     maxParticles?: number;
     /**
@@ -340,6 +400,16 @@ export class ParticleSystem implements IParticleSystem {
     }
     /** The live particle count behind {@link particleNum}, which the spawner and the step keep. @internal */
     liveCount = 0;
+    /**
+     * What the emission into the system has come to since its last step. In a step in which nothing
+     * is born and something is due in the next, a particle that dies of age stays as it is at the end
+     * of its life until then, so that a glow whose particles follow one another is there in every
+     * frame. Of a `SharedEffect`'s play, its emission has it.
+     * @internal
+     */
+    _births: Births = NO_BIRTH;
+    /** Whether the last step held particles so; {@link _removeEnded} removes them. @internal */
+    _holdsEnded = false;
     /** Set by {@link pause}: the renderer skips the system's simulation while true. */
     paused: boolean;
     /** The particle pool; the first {@link particleNum} are alive. Empty while the system runs on the GPU, see {@link simulationTarget}. */
@@ -397,10 +467,14 @@ export class ParticleSystem implements IParticleSystem {
     private sceneRef: Scene | undefined;
     private qualityFactor = 1;
     private destroyed = false;
+    /** What the settings that take plain values hold, see {@link generatorSettings}. */
+    private readonly generators = {} as GeneratorSettings;
     /** How the behaviors run each step, rebuilt when the list changes. */
     private readonly behaviorPlan = new BehaviorPlan();
     /** @internal **/
     _renderer?: BatchedRenderer;
+    /** The {@link trails} and their ribbons, once the system was given any. @internal */
+    _ribbons?: ParticleRibbons;
     /** Whether the system runs on the CPU or the GPU, and its simulation there. @internal */
     readonly _simulation = new SimulationHost(this);
     /**
@@ -419,7 +493,7 @@ export class ParticleSystem implements IParticleSystem {
      * run on the GPU, on Babylon's WebGPU engine. What cannot run there is simulated on the CPU
      * whatever this says; {@link activeSimulationTarget} tells which it is and
      * {@link simulationFallbackReasons} why. Those are the engines without compute shaders, the
-     * Trail render mode, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
+     * Trail render mode, {@link trails} behind the particles, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
      * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
      * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
      * points (`ApplySequences`), a sub emitter simulated in local space, and the systems of an
@@ -506,10 +580,11 @@ export class ParticleSystem implements IParticleSystem {
     /**
      * No particles left and nothing left to emit: a non-looping system that
      * ran its course, or a looping one whose emission was ended with
-     * {@link endEmit} and whose last particle has died.
+     * {@link endEmit} and whose last particle has died. Not before the last of the {@link trails}
+     * that outlive their particles is gone.
      */
     isFinished(): boolean {
-        if (this.particleNum > 0 || this.plays !== null || this.hasPendingSubEmission()) {
+        if (this.hasAnyAlive || this.plays !== null || this.hasPendingSubEmission()) {
             return false;
         }
         // A sub emitter target emits nothing of its own: empty is finished,
@@ -671,8 +746,9 @@ export class ParticleSystem implements IParticleSystem {
      * from different batches. Default 0: by distance alone.
      *
      * It decides among systems of one {@link renderOrder}, and among transparent meshes of the scene
-     * only where their `alphaIndex` equals it: by default Babylon draws those after every system,
-     * see {@link renderOrder}. For a transparent compare of your own, see
+     * where their `alphaIndex` equals it. A mesh that was given none has 0 with
+     * {@link BatchedRenderer.sortWithSceneMeshes} on; without it Babylon draws such a mesh after
+     * every system, whatever the fudge. For a transparent compare of your own, see
      * {@link quarksTransparentSortCompare}.
      */
     get sortingFudge(): number {
@@ -859,6 +935,63 @@ export class ParticleSystem implements IParticleSystem {
     set rim(rim: Partial<MeshRim> | undefined) {
         this.rendererSettings.rim = normalizeMeshRim(rim);
         this.neededToUpdateRender = true;
+    }
+
+    /**
+     * Trails behind the particles, which are drawn as well (Unity's Trails module in Particles
+     * mode, Niagara's Ribbon Renderer next to a Sprite Renderer): sparks, embers or meshes that
+     * draw their way, with a material of the trails' own. Undefined (the default): none. Settings left
+     * out take their defaults, see {@link ParticleTrailsParameters}; what is given is copied, so
+     * assign a new object to change one, `system.trails = {...system.trails, ratio: 0.5}`. The copy has
+     * every setting as it was, `depthWrite` too, which no longer follows `transparent` then: give both. The
+     * trails there are go on with it; one of another `worldSpace` starts them over. Saved in the effect JSON.
+     *
+     * Applies in every render mode but Trail, which draws nothing but trails and ignores this. The
+     * trails take from the system what is not theirs to set: {@link renderOrder},
+     * {@link renderingGroupId}, {@link layers}, {@link sortingFudge}, {@link cameraOffset},
+     * {@link tint}, fog, image processing, the soft particle settings, {@link cullingMode} and
+     * {@link rendererEnabled}. They are drawn just before the particles, so under them where both blend.
+     *
+     * {@link particles} and {@link particleNum} count particles only. Where the trails outlive those
+     * (`dieWithParticles: false`), the system finishes once the last has run out.
+     *
+     * A system with trails is simulated on the CPU, whatever its {@link simulationTarget}, which matters for one of
+     * tens of thousands of particles. The trails cost about what as many particles of the Trail render
+     * mode do: several milliseconds a frame for a thousand trails of 30 points each. Raise
+     * `minVertexDistance`, or lower `ratio` or `lifetime`, for fewer points. They are a draw of their
+     * own, and transparent systems that would share a draw no longer do, as each one's trails come
+     * between. In {@link BatchedRenderer.batches}, the `systems` of a trail batch hold a stand-in for
+     * them, which has the particles and the emitter of a system but not all of its members.
+     *
+     * @example
+     * ```ts
+     * sparks.trails = {
+     *     lifetime: new ConstantValue(0.3),
+     *     widthOverTrail: new PiecewiseBezier([[new Bezier(1, 0.66, 0.33, 0), 0]]),
+     *     texture: glow,
+     * };
+     * ```
+     */
+    get trails(): ParticleTrails | undefined {
+        return this._ribbons?.settings;
+    }
+
+    set trails(trails: ParticleTrailsParameters | undefined) {
+        const settings = normalizeTrails(trails);
+        if (settings !== undefined || this._ribbons !== undefined) {
+            (this._ribbons ??= new ParticleRibbons(this)).assign(settings);
+            this.neededToUpdateRender = true;
+        }
+    }
+
+    /** Whether trails go behind the particles: they are set, and it is not trails alone that are drawn. @internal */
+    get _hasTrails(): boolean {
+        return this.trails !== undefined && this.rendererSettings.renderMode !== RenderMode.Trail;
+    }
+
+    /** Whether there is a particle, or a trail of one that died. */
+    private get hasAnyAlive(): boolean {
+        return this.liveCount > 0 || (this._ribbons !== undefined && this._ribbons.particleNum > 0);
     }
 
     /**
@@ -1244,7 +1377,10 @@ export class ParticleSystem implements IParticleSystem {
      *
      * A transparent mesh of the scene, such as water or glass, has the highest `alphaIndex` there is
      * until it is given one, so it is drawn after the particles and over them, those in front of it
-     * too. Give it the systems' order (`water.alphaIndex = 0`) and the two sort by distance.
+     * too. With {@link BatchedRenderer.sortWithSceneMeshes} on it has 0 instead and is sorted by
+     * distance with the systems of order 0, and those of a higher order are drawn over it. Without
+     * the option, giving the mesh the systems' order (`water.alphaIndex = 0`) sorts it with them too,
+     * but systems that share a batch stay in one draw, on one side of it.
      */
     get renderOrder(): number {
         return this.rendererSettings.renderOrder;
@@ -1510,17 +1646,17 @@ export class ParticleSystem implements IParticleSystem {
 
         this.stopAction = validStopAction(parameters.stopAction);
         this.duration = parameters.duration ?? 1;
-        this.startDelay = parameters.startDelay ?? new ConstantValue(0);
+        this.startDelay = parameters.startDelay ?? 0;
         this.looping = parameters.looping ?? true;
         this.prewarm = parameters.prewarm ?? false;
         this.prewarmTime = parameters.prewarmTime ?? 0;
-        this.startLife = parameters.startLife ?? new ConstantValue(5);
-        this.startSpeed = parameters.startSpeed ?? new ConstantValue(0);
-        this.startRotation = parameters.startRotation ?? new ConstantValue(0);
-        this.startSize = parameters.startSize ?? new ConstantValue(1);
-        this.startColor = parameters.startColor ?? new ConstantColor(new Vector4(1, 1, 1, 1));
-        this.emissionOverTime = parameters.emissionOverTime ?? new ConstantValue(10);
-        this.emissionOverDistance = parameters.emissionOverDistance ?? new ConstantValue(0);
+        this.startLife = parameters.startLife ?? 5;
+        this.startSpeed = parameters.startSpeed ?? 0;
+        this.startRotation = parameters.startRotation ?? 0;
+        this.startSize = parameters.startSize ?? 1;
+        this.startColor = parameters.startColor ?? {r: 1, g: 1, b: 1, a: 1};
+        this.emissionOverTime = parameters.emissionOverTime ?? 10;
+        this.emissionOverDistance = parameters.emissionOverDistance ?? 0;
         this.emissionBursts = normalizeBursts(parameters.emissionBursts);
         this.maxParticles = validMaxParticles(parameters.maxParticles);
         this.ringBufferMode = validRingBufferMode(parameters.ringBufferMode);
@@ -1544,7 +1680,7 @@ export class ParticleSystem implements IParticleSystem {
             // the caller's object is left as it was.
             const settings = {...this.rendererEmitterSettings} as TrailSettings;
             this.rendererEmitterSettings = settings;
-            settings.startLength = settings.startLength ?? new ConstantValue(30);
+            settings.startLength = valueGeneratorFrom(settings.startLength ?? 30, 'startLength');
             settings.followLocalOrigin = settings.followLocalOrigin ?? false;
         }
         if (parameters.renderMode === RenderMode.StretchedBillBoard) {
@@ -1626,8 +1762,9 @@ export class ParticleSystem implements IParticleSystem {
         this.neededToUpdateRender = true;
 
         this.cameraOffset = parameters.cameraOffset ?? 0;
+        this.trails = parameters.trails;
         this.particles = [];
-        this.startTileIndex = parameters.startTileIndex || new ConstantValue(0);
+        this.startTileIndex = parameters.startTileIndex ?? 0;
         this.emitter = new ParticleEmitter(this, parameters.scene);
 
         this.paused = false;
@@ -1870,9 +2007,11 @@ export class ParticleSystem implements IParticleSystem {
      * Drops every trail's recorded samples and keeps the particles (Unity's `TrailRenderer.Clear`):
      * each ribbon starts over from where its particle is now. For a teleport: {@link pause}, move
      * the emitter, {@link play} (so the move is no motion, which would lay particles along it)
-     * and call this, and no ribbon is drawn across the jump. Does nothing on the other render modes.
+     * and call this, and no ribbon is drawn across the jump. On the other render modes it does so with
+     * the {@link trails}, and drops those whose particles have died.
      */
     clearTrails(): void {
+        this._ribbons?.startOver();
         if (this.rendererSettings.renderMode !== RenderMode.Trail) {
             return;
         }
@@ -1920,7 +2059,7 @@ export class ParticleSystem implements IParticleSystem {
      * emitter where it stands at the call, on the system's start settings and shape, with what
      * `params` sets in their place (see {@link EmitParams}). They are particles like any other:
      * behaviors run on them, their sub emitters fire, they count toward {@link maxParticles} (a full
-     * system emits only what it has room for) and keep the system alive until they die. Nothing of
+     * system emits only what it has room for beside those alive) and keep the system alive until they die. Nothing of
      * the system's own emission changes, and neither the quality factor nor
      * {@link emissionMultiplier} scales `count`, which is rounded down; one that is not a finite
      * number of at least 1 emits nothing. A paused system holds them
@@ -2366,6 +2505,7 @@ export class ParticleSystem implements IParticleSystem {
         this.emissionState.travelDistance = 0;
         this.emissionState.burstParticleIndex = 0;
         this.emissionState.burstParticleCount = 0;
+        this._births = NO_BIRTH;
         // Bursts edited in place since the last play are put back in time order and in range.
         this.emissionBursts.forEach((burst) => Object.assign(burst, normalizeBurst(burst)));
         this.emissionBursts.sort((a, b) => a.time - b.time);
@@ -2400,9 +2540,10 @@ export class ParticleSystem implements IParticleSystem {
      * `catchUpDeadline` bounds the steps a `'pauseAndCatchUp'` system runs on
      * coming back into view; unset, the system allows itself
      * {@link catchUpBudgetMs}. The renderer supplies both from its budgets.
+     * `longestStep` is the renderer's `maxSimulationStep`.
      * @internal
      */
-    update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number) {
+    update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number, longestStep = SIMULATION_STEP) {
         if (this.destroyed) return;
         if (this.paused) {
             this._simulation.leaveFailed();
@@ -2445,7 +2586,7 @@ export class ParticleSystem implements IParticleSystem {
         }
 
         const plays = this.plays;
-        if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.particleNum) {
+        if (plays !== null ? this.playsRest(plays) : this.finishedEventFired && !this.looping && !this.hasAnyAlive) {
             if (plays !== null) {
                 // Those with nothing to emit, or nothing to emit into any more: no step ends them.
                 this.forSubEmitters((behavior) => behavior._endEmissions());
@@ -2479,8 +2620,12 @@ export class ParticleSystem implements IParticleSystem {
 
         this._applyRenderSettings();
 
+        // The GPU's kernels know no other step, and a trail's length is counted in them.
+        if (gpu !== undefined || this.rendererSettings.renderMode === RenderMode.Trail) {
+            longestStep = SIMULATION_STEP;
+        }
         if (plays !== null) {
-            this.stepPlays(plays, passed, this.clock.accrue(delta, speed), stepDeadline);
+            this.stepPlays(plays, passed, this.clock.accrue(delta, speed), stepDeadline, longestStep);
             return;
         }
 
@@ -2494,11 +2639,13 @@ export class ParticleSystem implements IParticleSystem {
             if (delta === 0) return;
         }
 
-        const stepsToRun = this.clock.accrue(delta, speed);
-        if (stepsToRun === 0) return;
+        const stepsOwed = this.clock.accrue(delta, speed);
+        if (stepsOwed === 0) return;
+        const stepsToRun = mergedSteps(stepsOwed, longestStep);
+        const step = (stepsOwed / stepsToRun) * SIMULATION_STEP;
         this.motion.beginFrame(this.emitter.matrixWorld, stepsToRun);
         for (let i = 0; i < stepsToRun; i++) {
-            this.simulateStep(SIMULATION_STEP, this.motion.atStep(i));
+            this.simulateStep(step, this.motion.atStep(i));
             if (this.stopsAfter(i, stepsToRun, stepDeadline)) break;
         }
         if (!this.destroyed) {
@@ -2564,7 +2711,7 @@ export class ParticleSystem implements IParticleSystem {
 
     /** Whether no play has a particle here, or one to come. */
     private playsRest(plays: readonly PlayEmission[]): boolean {
-        if (this.particleNum > 0) {
+        if (this.hasAnyAlive) {
             return false;
         }
         for (let i = 0; i < plays.length; i++) {
@@ -2575,8 +2722,19 @@ export class ParticleSystem implements IParticleSystem {
         return !this.hasPendingSubEmission();
     }
 
-    /** The `steps` of a frame `passed` seconds after the last, with each play where it is at each of them. */
-    private stepPlays(plays: readonly PlayEmission[], passed: number, steps: number, deadline: number): void {
+    /**
+     * The steps of a frame `passed` seconds after the last that owes `owed` of them, with each play
+     * where it is at each of them.
+     */
+    private stepPlays(
+        plays: readonly PlayEmission[],
+        passed: number,
+        owed: number,
+        deadline: number,
+        longestStep: number
+    ): void {
+        const steps = mergedSteps(owed, longestStep);
+        const step = (owed / steps) * SIMULATION_STEP;
         for (let p = 0; p < plays.length; p++) {
             plays[p].beginFrame(passed, steps);
         }
@@ -2584,7 +2742,7 @@ export class ParticleSystem implements IParticleSystem {
             for (let p = 0; p < plays.length; p++) {
                 plays[p].toStep(i);
             }
-            this.simulateStep(SIMULATION_STEP);
+            this.simulateStep(step);
             if (this.stopsAfter(i, steps, deadline)) break;
         }
         for (let p = 0; steps > 0 && p < plays.length; p++) {
@@ -2664,15 +2822,30 @@ export class ParticleSystem implements IParticleSystem {
         if (plays === null || plays.length < 2) {
             return undefined;
         }
-        return (this.playParts ??= {
-            sort: (count) => gatherParticles(this.plays!, this.particles, count),
+        return (this.playParts ??= this.partsOfPlays());
+    }
+
+    private partsOfPlays(): PlayParts {
+        const sorter = new PlaySorter();
+        const scaleOf = (emission: PlayEmission) => this.measureMotionScale(emission.placed.matrix);
+        const goTo = (emission: PlayEmission) => {
+            this.standIn(emission);
+            this.motionScale = scaleOf(emission);
+        };
+        return {
+            sort: (count, byScale) => sorter.sort(this.plays!, this.particles, count, byScale ? scaleOf : undefined),
             enter: (index) => {
-                const emission = this.plays![index];
-                this.standIn(emission);
-                this.motionScale = this.measureMotionScale(emission.placed.matrix);
-                return emission.particles;
+                goTo(this.plays![sorter.first(index)]);
+                return sorter.at(index);
             },
-        });
+            leave: () => {
+                const plays = this.plays!;
+                // A behavior may have ended them all.
+                if (plays.length > 0) {
+                    goTo(plays[plays.length - 1]);
+                }
+            },
+        };
     }
 
     /** Runs the steps a system missed while culled, as many as fit before `deadline`. */
@@ -2802,7 +2975,15 @@ export class ParticleSystem implements IParticleSystem {
      * measurement is a few frames old when it arrives, and padded for those too.
      */
     getWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
-        return this.bounds.valid && this._lastWorldBounds(min, max);
+        const ribbons = this.drawnRibbons();
+        const measured = this.bounds.valid || (ribbons !== undefined && this.liveCount === 0);
+        return measured && (ribbons === undefined || ribbons.bounds.valid) && this._lastWorldBounds(min, max);
+    }
+
+    /** The {@link trails}' ribbons while there are any drawn, which the renderer measures. */
+    private drawnRibbons(): ParticleRibbons | undefined {
+        const ribbons = this._ribbons;
+        return ribbons?.batch !== undefined && ribbons.drawn ? ribbons : undefined;
     }
 
     /**
@@ -2811,6 +2992,26 @@ export class ParticleSystem implements IParticleSystem {
      * @internal
      */
     _lastWorldBounds(min: Vector3Like, max: Vector3Like): boolean {
+        const known = this.particleBounds(min, max);
+        const ribbons = this.drawnRibbons();
+        if (ribbons === undefined) {
+            return known;
+        }
+        const {ribbonsMin, ribbonsMax} = this;
+        if (!ribbons.getWorldBounds(ribbonsMin, ribbonsMax)) {
+            return known;
+        }
+        min.x = known ? Math.min(min.x, ribbonsMin.x) : ribbonsMin.x;
+        min.y = known ? Math.min(min.y, ribbonsMin.y) : ribbonsMin.y;
+        min.z = known ? Math.min(min.z, ribbonsMin.z) : ribbonsMin.z;
+        max.x = known ? Math.max(max.x, ribbonsMax.x) : ribbonsMax.x;
+        max.y = known ? Math.max(max.y, ribbonsMax.y) : ribbonsMax.y;
+        max.z = known ? Math.max(max.z, ribbonsMax.z) : ribbonsMax.z;
+        return true;
+    }
+
+    /** Where the particles are, without the {@link trails}: the last bounds measured. */
+    private particleBounds(min: Vector3Like, max: Vector3Like): boolean {
         if (!this.bounds.toWorld(min, max, this.emitter)) {
             return false;
         }
@@ -2887,6 +3088,8 @@ export class ParticleSystem implements IParticleSystem {
     private _tint?: Color4Like;
 
     private readonly beamEndScratch = new Vector3();
+    private readonly ribbonsMin = new Vector3();
+    private readonly ribbonsMax = new Vector3();
 
     /** The world position of {@link beamEnd} into `out`; false when it is unset. */
     getBeamEnd(out: Vector3Like): boolean {
@@ -2971,17 +3174,19 @@ export class ParticleSystem implements IParticleSystem {
         this.bounds.setWorld(min.x, min.y, min.z, max.x, max.y, max.z, padding);
     }
 
-    /** Length of one simulation step, in seconds. See {@link simulationResidual}. */
+    /** Length of the last simulation step, in seconds. See {@link simulationResidual}. */
     get simulationStep(): number {
-        return SIMULATION_STEP;
+        return this.lastStep;
     }
+
+    private lastStep = SIMULATION_STEP;
 
     /**
      * Time the display is ahead of (positive) or still ahead of the simulation
      * (negative: the simulation ran a hair early), in seconds; 0 while paused.
      * Its magnitude never exceeds one step.
      *
-     * The simulation runs on a fixed 1/60 step so that emission and lifetimes
+     * The simulation runs on a fixed grid of 1/60 s so that emission and lifetimes
      * stay in phase; without it a slow emitter flickers when the frame rate
      * wobbles. But frames do not arrive on that grid: a display running at
      * anything other than exactly 60 Hz leaves some frames with no step at all
@@ -3035,11 +3240,19 @@ export class ParticleSystem implements IParticleSystem {
         if (this.destroyed) return;
         const simulation = this._simulation.current();
         if (simulation === undefined) {
+            if (this._holdsEnded) {
+                this._removeEnded();
+                // A listener told of one may have stopped the system, as after a step.
+                if (this.paused || this.destroyed) return;
+            }
+            // What such a listener emits, in here or in a parent's step since the last one.
+            this.deferredEmits.flush(this.spawnQueued);
             this.spawner.fitRing();
         } else if (simulation.standsStill || !simulation.makeRoom()) {
             // Time stops, in the middle of a frame too: what this step emits would be lost.
             return;
         }
+        this.lastStep = delta;
         this.motionScale = this.measureMotionScale(emitterMatrix);
         if (this.plays !== null) {
             this.emitForPlays(this.plays, delta);
@@ -3051,6 +3264,7 @@ export class ParticleSystem implements IParticleSystem {
         if (gpu !== undefined) {
             this.emitterShape.update(this, delta);
             gpu.step(delta);
+            this.forgetBirths();
             this.deferredEmits.flush(this.spawnQueued);
             this.notifyFinished();
             return;
@@ -3113,7 +3327,8 @@ export class ParticleSystem implements IParticleSystem {
                     this,
                     onDied,
                     tells,
-                    this._ringBufferStep()
+                    this._ringBufferStep(),
+                    this.awaitsBirth() ? this.staysOn : undefined
                 );
             } else {
                 // Trails: the newborn collapse, then motion, then the trail history,
@@ -3142,9 +3357,75 @@ export class ParticleSystem implements IParticleSystem {
         } finally {
             // A listener that throws must not leave every later emitParticles() waiting for a step's end.
             this._integrating = false;
+            this.spawner.recount();
+        }
+        this.forgetBirths();
+        if (this._hasTrails && !this.destroyed) {
+            this._ribbons!.step(delta, emitterMatrix);
         }
         this.deferredEmits.flush(this.spawnQueued);
         this.notifyFinished();
+    }
+
+    /** Whether a birth is due in the next step, and none was in this one, for the system or some play in it. */
+    private awaitsBirth(): boolean {
+        let due = this._births === BIRTH_DUE;
+        for (let p = 0; this.plays !== null && p < this.plays.length; p++) {
+            due ||= this.plays[p]._births === BIRTH_DUE;
+        }
+        return due;
+    }
+
+    private readonly staysOn = (particle: Particle): boolean => {
+        const stays = (this._partIn(particle.play) ?? this)._births === BIRTH_DUE;
+        this._holdsEnded ||= stays;
+        return stays;
+    };
+
+    /**
+     * Whether the particles that die in the coming step leave their room under {@link maxParticles}
+     * to what `state` emits: only to the system's own emission, which is part of that step. What
+     * {@link emitParticles} or a parent system emits may be drawn before it, beside the dying.
+     * @internal
+     */
+    _endingMakeRoom(state: EmissionState): boolean {
+        return state === this.emissionState || state instanceof PlayEmission;
+    }
+
+    private forgetBirths(): void {
+        this._births = NO_BIRTH;
+        for (let p = 0; this.plays !== null && p < this.plays.length; p++) {
+            this.plays[p]._births = NO_BIRTH;
+        }
+    }
+
+    /** Keeps the particles of `plays`, which no longer wait for them, as particles of none. @internal */
+    _leavePlays(plays: readonly ParticlePlay[]): void {
+        this.spawner.leavePlays(plays);
+    }
+
+    /**
+     * Removes the particles the last step held for the births of this one, before any of these: they
+     * find the rows, the room and the random numbers they would have found without.
+     * @internal
+     */
+    _removeEnded(): void {
+        if (!this._holdsEnded) {
+            return;
+        }
+        this._holdsEnded = false;
+        if (this.rendererSettings.renderMode === RenderMode.Trail) {
+            // Its particles are at their end for as long as their ribbons fade.
+            return;
+        }
+        this._integrating = true;
+        try {
+            const tells = this.behaviorPlan.toldOfDeaths.length > 0 && !this.ringBufferActive;
+            removeEnded(this, tells, this._reportsDeaths ? this.fireParticleDied : undefined);
+        } finally {
+            this._integrating = false;
+            this.spawner.recount();
+        }
     }
 
     /** Whether a sub emitter of this system still has an emission running into its target. */
@@ -3180,7 +3461,7 @@ export class ParticleSystem implements IParticleSystem {
                 continue;
             }
             seen.add(target);
-            if (target.particleNum > 0 || target.hasPendingSubEmission() || target.subEmittersAlive(seen)) {
+            if (target.hasAnyAlive || target.hasPendingSubEmission() || target.subEmittersAlive(seen)) {
                 return true;
             }
         }
@@ -3358,7 +3639,9 @@ export class ParticleSystem implements IParticleSystem {
      * A `'particleDied'` event and the particle on it are reused: read what you need inside the
      * callback and keep neither, since the particle's slot goes to the next one spawned. In trail
      * mode a particle dies when its trail is gone, so with a trail lifetime the event comes after
-     * the head stopped, once the last sample has faded.
+     * the head stopped, once the last sample has faded. A particle that dies of age while nothing is
+     * born and the next one is due a step later is drawn until then, at the end of its life, and the
+     * event comes in that step, before the birth.
      *
      * A callback added or removed while an event is firing takes effect from the next event; the
      * callbacks of the one firing are all called.
@@ -3423,6 +3706,7 @@ export class ParticleSystem implements IParticleSystem {
             behaviors: newBehaviors,
             lighting: this.lighting,
             rim: this.rim,
+            trails: this.trails && cloneTrails(this.trails),
             ...surfaceLayersOf(this.rendererSettings),
             scene: this.emitter.getScene(),
         });
@@ -3450,6 +3734,66 @@ export class ParticleSystem implements IParticleSystem {
         return copy;
     }
 }
+
+// Each accessor is written out: the spawner reads some of them for every particle, and one pair of
+// functions shared by all nine reads some thirty times slower.
+const generatorSettings: ThisType<ParticleSystem> = {
+    get startDelay() {
+        return this['generators'].startDelay;
+    },
+    set startDelay(value: ValueInput) {
+        this['generators'].startDelay = valueGeneratorFrom(value, 'startDelay');
+    },
+    get startLife() {
+        return this['generators'].startLife;
+    },
+    set startLife(value: ValueInput) {
+        this['generators'].startLife = valueGeneratorFrom(value, 'startLife');
+    },
+    get startSpeed() {
+        return this['generators'].startSpeed;
+    },
+    set startSpeed(value: ValueInput) {
+        this['generators'].startSpeed = valueGeneratorFrom(value, 'startSpeed');
+    },
+    get startRotation() {
+        return this['generators'].startRotation;
+    },
+    set startRotation(value: ValueInput<ValueGenerator | FunctionValueGenerator | RotationGenerator>) {
+        this['generators'].startRotation = valueGeneratorFrom(value, 'startRotation');
+    },
+    get startSize() {
+        return this['generators'].startSize;
+    },
+    set startSize(value: ValueInput<ValueGenerator | FunctionValueGenerator | Vector3Generator>) {
+        this['generators'].startSize = valueGeneratorFrom(value, 'startSize');
+    },
+    get startColor() {
+        return this['generators'].startColor;
+    },
+    set startColor(value: ColorInput) {
+        this['generators'].startColor = colorGeneratorFrom(value, 'startColor');
+    },
+    get startTileIndex() {
+        return this['generators'].startTileIndex;
+    },
+    set startTileIndex(value: ValueInput<ValueGenerator>) {
+        this['generators'].startTileIndex = valueGeneratorFrom(value, 'startTileIndex');
+    },
+    get emissionOverTime() {
+        return this['generators'].emissionOverTime;
+    },
+    set emissionOverTime(value: ValueInput) {
+        this['generators'].emissionOverTime = valueGeneratorFrom(value, 'emissionOverTime');
+    },
+    get emissionOverDistance() {
+        return this['generators'].emissionOverDistance;
+    },
+    set emissionOverDistance(value: ValueInput) {
+        this['generators'].emissionOverDistance = valueGeneratorFrom(value, 'emissionOverDistance');
+    },
+};
+Object.defineProperties(ParticleSystem.prototype, Object.getOwnPropertyDescriptors(generatorSettings));
 
 /** Whether every index points at one of `vertexCount` vertices. */
 function indicesFit(indices: Uint32Array | Uint16Array, vertexCount: number): boolean {

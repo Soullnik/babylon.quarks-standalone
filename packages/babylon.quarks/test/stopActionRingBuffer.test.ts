@@ -23,6 +23,7 @@ import {QuarksLoader} from '../src/QuarksLoader';
 import {serializeEffect} from '../src/QuarksSerializer';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * Unity's Stop Action (what a finished system does) and Ring Buffer Mode (what a full system does
@@ -589,8 +590,8 @@ describe('ringBufferMode at the edges', () => {
             const renderer = new BatchedRenderer('held', scene);
             renderer.addSystem(ps);
             const drawn = () => {
-                const {rotationBuffer} = renderer.batches[0] as unknown as {rotationBuffer: Float32Array};
-                return Array.from(rotationBuffer.subarray(0, 4));
+                const {rotation} = instancesOf(renderer.batches[0]);
+                return Array.from(rotation.subarray(0, 4));
             };
             for (let i = 0; i < 10; i++) renderer.update(STEP);
             const turning = drawn();

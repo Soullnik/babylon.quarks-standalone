@@ -9,6 +9,7 @@ import {gather, sortByKey, SortScratch} from '../src/instanceSort';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 describe('instance sorting', () => {
     it('radix sorts indices by key, ascending, for any key spread', () => {
@@ -86,15 +87,11 @@ describe('sort mode and screen-size limits', () => {
     }
 
     /** The batch's instance buffers, which are private to it. */
-    function buffers(batch: SpriteBatch): {offsetBuffer: Float32Array; colorBuffer: Float32Array} {
-        return batch as unknown as {offsetBuffer: Float32Array; colorBuffer: Float32Array};
-    }
-
     /** z of each drawn instance, in draw order. */
     function drawnZ(renderer: BatchedRenderer): number[] {
         const batch = renderer.batches[0] as SpriteBatch;
         const count = batch.mesh.forcedInstanceCount ?? 0;
-        const offsets = buffers(batch).offsetBuffer;
+        const offsets = instancesOf(batch).offset;
         const out: number[] = [];
         for (let i = 0; i < count; i++) {
             out.push(offsets[i * 3 + 2]);
@@ -118,7 +115,7 @@ describe('sort mode and screen-size limits', () => {
         expect(zs.slice(3, 6)).toEqual([0, 0, 0]);
         expect(zs.slice(6)).toEqual([-5, -5, -5]);
         // The colours travelled with their particles.
-        expect(buffers(renderer.batches[0] as SpriteBatch).colorBuffer[3]).toBe(1);
+        expect(instancesOf(renderer.batches[0]).color[3]).toBe(1);
         renderer.dispose();
     });
 

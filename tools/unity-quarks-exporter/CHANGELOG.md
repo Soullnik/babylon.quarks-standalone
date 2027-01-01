@@ -4,6 +4,19 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Trails of a system that draws its particles too** (the Trails module in Particles mode) are
+  exported as babylon.quarks 1.6's `ParticleSystem.trails`, with the trail material and every setting
+  of the module but Generate Lighting Data and the Static Texture Mode. They were
+  skipped with a warning. A system that draws only its trails is exported as before.
+- The Trails module's **Texture Scale** along the trail (X), in either case; Y is left out with a warning.
+
+### Changed
+
+- Files are written as format 6 (`metadata.quarksFormat`). An earlier babylon.quarks reads them after
+  a warning that the format is newer, and draws the particles without their trails.
+
 ## [1.5.1] — 2026-12-30
 
 ### Fixed

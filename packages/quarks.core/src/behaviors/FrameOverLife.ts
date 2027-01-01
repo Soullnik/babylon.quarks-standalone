@@ -9,6 +9,7 @@ import {
 } from '../functions';
 import type {ValueGeneratorJSON} from '../functions/FunctionJSON';
 import type {GeneratorMemory} from '../functions/GeneratorMemory';
+import {constantOrGenerator, refuseInput, valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import type {IParticleSystem} from '../IParticleSystem';
 import {IParticle, Particle} from '../Particle';
 import {readPart} from '../util/JSONUtil';
@@ -73,13 +74,13 @@ export interface FrameOverLifeOptions {
      */
     random?: boolean;
     /**
-     * Per-particle frame offset, sampled once at birth: an `IntervalValue(0, n)`
+     * Per-particle frame offset, sampled once at birth: `[0, n]`, an `IntervalValue(0, n)`,
      * starts each particle on a random frame (Unity's "Start Frame", which is a
      * fraction of the frames: this is that fraction times {@link frameCount}).
      * As in Unity it is added whole and fraction alike: 4.8 shows the frame 4
      * frames on, blended 0.8 into the next with `blendTiles`. Default none.
      */
-    startFrame?: ValueGenerator;
+    startFrame?: ValueInput<ValueGenerator>;
     /**
      * Play one row of a grid sheet instead of the whole sheet (Unity's Texture Sheet Animation
      * with Animation "Single Row"): the frames in a row, the sheet's columns. `frame`, the
@@ -279,15 +280,23 @@ export class FrameOverLife implements Behavior {
     /** What {@link _tileLoop} returns. */
     private readonly tileLoop: TileLoop = {frames: Infinity, held: false, reach: 0, low: 0};
 
-    constructor(frame: FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
-        this.frame = frame;
+    /**
+     * @param frame - See {@link FrameOverLife.frame}. A number is that one frame. `[min, max]` is
+     *   refused, since it would hold each particle on one random frame where it reads as playing from
+     *   the one to the other: give a curve to play frames, or an `IntervalValue` for a random one.
+     * @param options - How the sheet plays.
+     */
+    constructor(frame: number | FunctionValueGenerator | ValueGenerator, options: FrameOverLifeOptions = {}) {
+        this.frame =
+            constantOrGenerator(frame) ??
+            refuseInput('frame', 'a number, a curve that plays the frames or an IntervalValue for a random one', frame);
         this.fps = options.fps ?? 0;
         this.cycles = options.cycles ?? 1;
         this.frameCount = options.frameCount ?? 0;
         this._loop = options.loop ?? undefined;
         Object.defineProperty(this, 'loop', LOOP);
         this.random = options.random ?? false;
-        this.startFrame = options.startFrame;
+        this.startFrame = options.startFrame == null ? undefined : valueGeneratorFrom(options.startFrame, 'startFrame');
         this.rowLength = wholeAtLeast(options.rowLength, 0);
         this.rowCount = wholeAtLeast(options.rowCount, 1);
         this.row = wholeAtLeast(options.row, 0);
@@ -693,7 +702,7 @@ export class FrameOverLife implements Behavior {
      * Writes after each frame the step from its cell to the one it fades into, as VFX Graph's
      * `texIndexBlend`: 1 to the next, from the last frame of a row or of a part of the sheet back to
      * the first, and 0 where that one stays. The frames are those of the first `count` of
-     * `particles`, every other number of `tiles` from `at` on.
+     * `particles`, `stride` apart in `tiles` from `at` on.
      *
      * With `mayDiffer` other code may have set some since: a behavior after this one, or a `frameAt`
      * of a subclass. Which frames such a one belongs to is not known, so it fades into the next cell.
@@ -707,13 +716,14 @@ export class FrameOverLife implements Behavior {
         particles: ArrayLike<IParticle>,
         count: number,
         system = this._system,
-        mayDiffer = false
+        mayDiffer = false,
+        stride = 2
     ): void {
         const {held, frames} = this._tileLoop(system);
         const {rowLength, ends} = this;
         const atRate = this.fps > 0;
         const paused = system?.paused === true;
-        for (let i = 0, o = at; i < count; i++, o += 2) {
+        for (let i = 0, o = at; i < count; i++, o += stride) {
             if (mayDiffer && tiles[o] !== this.frameGiven(particles[i] as Particle, ends)) {
                 tiles[o + 1] = 1;
                 continue;

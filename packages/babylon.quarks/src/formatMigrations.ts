@@ -18,7 +18,7 @@ interface FormatMigration {
 }
 
 /**
- * The steps, in version order. A version that only added fields, as 1, 4 and 5 did, has none. Since 5 a
+ * The steps, in version order. A version that only added fields, as 1, 4, 5 and 6 did, has none. Since 5 a
  * flipbook over the life ends on its last frame, which mends the files of every version: none for that.
  */
 export const FORMAT_MIGRATIONS: ReadonlyArray<FormatMigration> = [

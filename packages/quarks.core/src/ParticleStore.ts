@@ -160,17 +160,26 @@ export class ParticleStore {
     /** Values per row in {@link customData}: two `vec4` streams. */
     static readonly CUSTOM_DATA_STRIDE = 8;
 
+    // A column and what it held a step before lie one after the other in a buffer, which these view
+    // whole: `copyWithin` then copies the one to the other at once, some ten times as fast as a loop,
+    // and without the view of a part of the column that `set` needs for every copy.
+    private positions: Float32Array;
+    private sizes: Float32Array | null = null;
+    private colors: Float32Array | null = null;
+    private velocities: Float32Array | null = null;
+    private animatedVelocities: Float32Array | null = null;
+    private customDatas: Float32Array | null = null;
+
     /** @param capacity - Rows to start with; 0 takes no memory until the first particle. */
     constructor(capacity = 64) {
         this.capacity = Math.max(0, capacity);
-        this.position = new Float32Array(this.capacity * 3);
-        this.previousPosition = new Float32Array(this.capacity * 3);
-        this.previousSize = new Float32Array(this.capacity * 3);
-        this.previousColor = new Float32Array(this.capacity * 4);
+        this.positions = new Float32Array(this.capacity * 6);
+        this.position = firstHalf(this.positions);
+        this.previousPosition = secondHalf(this.positions);
         this.velocity = new Float32Array(this.capacity * 3);
-        this.size = new Float32Array(this.capacity * 3);
+        this.size = this.previousSize = new Float32Array(this.capacity * 3);
         this.startSize = new Float32Array(this.capacity * 3);
-        this.color = new Float32Array(this.capacity * 4);
+        this.color = this.previousColor = new Float32Array(this.capacity * 4);
         this.startColor = new Float32Array(this.capacity * 4);
         this.scalars = new Float64Array(this.capacity * ParticleStore.SCALAR_STRIDE);
         this.rotation = new Float32Array(this.capacity);
@@ -195,19 +204,20 @@ export class ParticleStore {
         while (capacity < count) {
             capacity *= 2;
         }
-        this.position = ParticleStore.grow(this.position, capacity * 3);
-        this.previousPosition = ParticleStore.grow(this.previousPosition, capacity * 3);
-        const sizeAliased = this.previousSize === this.size;
-        const colorAliased = this.previousColor === this.color;
-        if (!sizeAliased) {
-            this.previousSize = ParticleStore.grow(this.previousSize, capacity * 3);
+        this.positions = pairOf(this.position, this.previousPosition, capacity * 3);
+        this.position = firstHalf(this.positions);
+        this.previousPosition = secondHalf(this.positions);
+        if (this.velocities !== null) {
+            this.velocities = pairOf(this.velocity, this.previousVelocity, capacity * 3);
+            this.velocity = firstHalf(this.velocities);
+            this.previousVelocity = secondHalf(this.velocities);
+        } else {
+            this.velocity = ParticleStore.grow(this.velocity, capacity * 3);
         }
-        if (this.previousVelocity !== ParticleStore.EMPTY) {
-            this.previousVelocity = ParticleStore.grow(this.previousVelocity, capacity * 3);
-        }
-        if (this.animatedVelocity !== ParticleStore.EMPTY) {
-            this.animatedVelocity = ParticleStore.grow(this.animatedVelocity, capacity * 3);
-            this.previousAnimatedVelocity = ParticleStore.grow(this.previousAnimatedVelocity, capacity * 3);
+        if (this.animatedVelocities !== null) {
+            this.animatedVelocities = pairOf(this.animatedVelocity, this.previousAnimatedVelocity, capacity * 3);
+            this.animatedVelocity = firstHalf(this.animatedVelocities);
+            this.previousAnimatedVelocity = secondHalf(this.animatedVelocities);
         }
         if (this.rotationQuaternion !== ParticleStore.EMPTY) {
             const previousLength = this.rotationQuaternion.length;
@@ -218,23 +228,28 @@ export class ParticleStore {
                 this.angularVelocityQuaternion[i] = 1;
             }
         }
-        if (!colorAliased) {
-            this.previousColor = ParticleStore.grow(this.previousColor, capacity * 4);
-        }
-        if (this.customData !== ParticleStore.EMPTY) {
+        if (this.customDatas !== null) {
             const length = capacity * ParticleStore.CUSTOM_DATA_STRIDE;
-            this.customData = ParticleStore.grow(this.customData, length);
-            this.previousCustomData = ParticleStore.grow(this.previousCustomData, length);
+            this.customDatas = pairOf(this.customData, this.previousCustomData, length);
+            this.customData = firstHalf(this.customDatas);
+            this.previousCustomData = secondHalf(this.customDatas);
         }
-        this.velocity = ParticleStore.grow(this.velocity, capacity * 3);
-        this.size = ParticleStore.grow(this.size, capacity * 3);
         this.startSize = ParticleStore.grow(this.startSize, capacity * 3);
-        this.color = ParticleStore.grow(this.color, capacity * 4);
-        if (sizeAliased) {
-            this.previousSize = this.size;
+        if (this.previousSize === this.size) {
+            this.sizes = null;
+            this.size = this.previousSize = ParticleStore.grow(this.size, capacity * 3);
+        } else {
+            this.sizes = pairOf(this.size, this.previousSize, capacity * 3);
+            this.size = firstHalf(this.sizes);
+            this.previousSize = secondHalf(this.sizes);
         }
-        if (colorAliased) {
-            this.previousColor = this.color;
+        if (this.previousColor === this.color) {
+            this.colors = null;
+            this.color = this.previousColor = ParticleStore.grow(this.color, capacity * 4);
+        } else {
+            this.colors = pairOf(this.color, this.previousColor, capacity * 4);
+            this.color = firstHalf(this.colors);
+            this.previousColor = secondHalf(this.colors);
         }
         this.startColor = ParticleStore.grow(this.startColor, capacity * 4);
         this.scalars = ParticleStore.growDouble(this.scalars, capacity * ParticleStore.SCALAR_STRIDE);
@@ -257,14 +272,16 @@ export class ParticleStore {
 
     /**
      * Starts keeping {@link previousVelocity}. Harmless to call every step;
-     * returns true on the call that allocated, which replaces the array and so
-     * leaves every particle's view of it pointing at the old one.
+     * returns true on the call that allocated, which replaces it and {@link velocity} and so
+     * leaves every particle's views of them pointing at the old ones.
      */
     keepPreviousVelocity(): boolean {
-        if (this.previousVelocity !== ParticleStore.EMPTY) {
+        if (this.velocities !== null) {
             return false;
         }
-        this.previousVelocity = new Float32Array(this.capacity * 3);
+        this.velocities = pairOf(this.velocity, ParticleStore.EMPTY, this.capacity * 3);
+        this.velocity = firstHalf(this.velocities);
+        this.previousVelocity = secondHalf(this.velocities);
         return true;
     }
 
@@ -274,11 +291,12 @@ export class ParticleStore {
      * its view of it until rebound.
      */
     keepAnimatedVelocity(): boolean {
-        if (this.animatedVelocity !== ParticleStore.EMPTY) {
+        if (this.animatedVelocities !== null) {
             return false;
         }
-        this.animatedVelocity = new Float32Array(this.capacity * 3);
-        this.previousAnimatedVelocity = new Float32Array(this.capacity * 3);
+        this.animatedVelocities = new Float32Array(this.capacity * 6);
+        this.animatedVelocity = firstHalf(this.animatedVelocities);
+        this.previousAnimatedVelocity = secondHalf(this.animatedVelocities);
         return true;
     }
 
@@ -288,12 +306,12 @@ export class ParticleStore {
      * its view of them until rebound.
      */
     keepCustomData(): boolean {
-        if (this.customData !== ParticleStore.EMPTY) {
+        if (this.customDatas !== null) {
             return false;
         }
-        const length = this.capacity * ParticleStore.CUSTOM_DATA_STRIDE;
-        this.customData = new Float32Array(length);
-        this.previousCustomData = new Float32Array(length);
+        this.customDatas = new Float32Array(this.capacity * ParticleStore.CUSTOM_DATA_STRIDE * 2);
+        this.customData = firstHalf(this.customDatas);
+        this.previousCustomData = secondHalf(this.customDatas);
         return true;
     }
 
@@ -335,25 +353,69 @@ export class ParticleStore {
      * after birth has nothing to carry between steps for it, and aliasing the
      * two saves the copy a step would otherwise make; readers that interpolate
      * from previous to current then get the current value unchanged.
+     *
+     * Returns true when it replaced {@link size}, which leaves every particle's view of it to be rebound.
      */
-    useSizeSnapshot(enabled: boolean): void {
-        if (enabled) {
-            if (this.previousSize === this.size) {
-                this.previousSize = new Float32Array(this.size);
-            }
-        } else {
+    useSizeSnapshot(enabled: boolean): boolean {
+        if (!enabled) {
             this.previousSize = this.size;
+            return false;
         }
+        if (this.previousSize !== this.size) {
+            return false;
+        }
+        const replaces = this.sizes === null;
+        const sizes = (this.sizes ??= pairOf(this.size, this.size, this.size.length));
+        if (replaces) {
+            this.size = firstHalf(sizes);
+        } else {
+            sizes.copyWithin(this.size.length, 0);
+        }
+        this.previousSize = secondHalf(sizes);
+        return replaces;
     }
 
-    /** The same for {@link previousColor}, see {@link useSizeSnapshot}. */
-    useColorSnapshot(enabled: boolean): void {
-        if (enabled) {
-            if (this.previousColor === this.color) {
-                this.previousColor = new Float32Array(this.color);
-            }
-        } else {
+    /** The same for {@link previousColor} and {@link color}, see {@link useSizeSnapshot}. */
+    useColorSnapshot(enabled: boolean): boolean {
+        if (!enabled) {
             this.previousColor = this.color;
+            return false;
+        }
+        if (this.previousColor !== this.color) {
+            return false;
+        }
+        const replaces = this.colors === null;
+        const colors = (this.colors ??= pairOf(this.color, this.color, this.color.length));
+        if (replaces) {
+            this.color = firstHalf(colors);
+        } else {
+            colors.copyWithin(this.color.length, 0);
+        }
+        this.previousColor = secondHalf(colors);
+        return replaces;
+    }
+
+    /**
+     * Copies what rows `[0, count)` hold now to the columns of the step before: the position always,
+     * the size and the colour where they have a snapshot of their own, and the rest while it is kept.
+     * @internal
+     */
+    snapshot(count: number): void {
+        keep(this.positions, count * 3);
+        if (this.previousSize !== this.size) {
+            keep(this.sizes!, count * 3);
+        }
+        if (this.previousColor !== this.color) {
+            keep(this.colors!, count * 4);
+        }
+        if (this.velocities !== null) {
+            keep(this.velocities, count * 3);
+        }
+        if (this.animatedVelocities !== null) {
+            keep(this.animatedVelocities, count * 3);
+        }
+        if (this.customDatas !== null) {
+            keep(this.customDatas, count * ParticleStore.CUSTOM_DATA_STRIDE);
         }
     }
 
@@ -385,6 +447,8 @@ export class ParticleStore {
             source.animatedVelocity !== ParticleStore.EMPTY && this.keepAnimatedVelocity(),
             source.rotationQuaternion !== ParticleStore.EMPTY && this.ensureQuaternionColumns(),
             source.customData !== ParticleStore.EMPTY && this.keepCustomData(),
+            source.previousSize !== source.size && this.useSizeSnapshot(true),
+            source.previousColor !== source.color && this.useColorSnapshot(true),
         ];
         return kept.includes(true);
     }
@@ -521,3 +585,36 @@ export class ParticleStore {
         return grown;
     }
 }
+
+/** The column of a pair, see `ParticleStore.positions`. */
+function firstHalf(pair: Float32Array): Float32Array {
+    return pair.subarray(0, pair.length / 2);
+}
+
+/** What the column of a pair held a step before. */
+function secondHalf(pair: Float32Array): Float32Array {
+    return pair.subarray(pair.length / 2);
+}
+
+/** A pair of `length` values each that starts with those of `current` and `previous`. */
+function pairOf(current: Float32Array, previous: Float32Array, length: number): Float32Array {
+    const pair = new Float32Array(length * 2);
+    pair.set(current);
+    pair.set(previous, length);
+    return pair;
+}
+
+/** Copies the first `length` values of a pair's column to what it held a step before. */
+function keep(pair: Float32Array, length: number): void {
+    const half = pair.length / 2;
+    if (length > SHORT_COPY) {
+        pair.copyWithin(half, 0, length);
+        return;
+    }
+    for (let o = 0; o < length; o++) {
+        pair[half + o] = pair[o];
+    }
+}
+
+/** Values a loop copies as fast as the call of `copyWithin` does: a small system has no more. */
+const SHORT_COPY = 32;

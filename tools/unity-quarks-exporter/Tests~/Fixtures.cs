@@ -495,7 +495,7 @@ namespace BabylonQuarks.UnityExporter.Tests
 
             // Trails carried on particles that never show, as some effects carry
             // their streaks: Unity draws only the trails, so the system is a trail system. The same set-up
-            // on particles that show keeps its particles.
+            // on particles that show is a system with trails.
             foreach (var (name, alpha) in new[] { ("Wisp", 0f), ("WispShown", 1f) })
             {
                 var (_, wisp, wispRenderer) = MakeSystem(name, go.transform);
@@ -505,11 +505,52 @@ namespace BabylonQuarks.UnityExporter.Tests
                 var wispTrails = wisp.trails;
                 wispTrails.enabled = true;
                 wispTrails.lifetime = 1f;
+                wispTrails.textureScale = new Vector2(3f, 1f);
                 // Their own colour, not the particle's.
                 wispTrails.inheritParticleColor = false;
                 wispRenderer.sharedMaterial = legacy;
                 wispRenderer.trailMaterial = legacy;
             }
+
+            // Trails with every setting off its default, and a material of their own.
+            var (_, comet, cometRenderer) = MakeSystem("Comet", go.transform);
+            var cometTrails = comet.trails;
+            cometTrails.enabled = true;
+            cometTrails.ratio = 0.5f;
+            cometTrails.lifetime = new ParticleSystem.MinMaxCurve(0.2f, 0.6f);
+            cometTrails.minVertexDistance = 0.05f;
+            cometTrails.worldSpace = true;
+            cometTrails.dieWithParticles = false;
+            cometTrails.sizeAffectsWidth = false;
+            cometTrails.sizeAffectsLifetime = true;
+            cometTrails.widthOverTrail = new ParticleSystem.MinMaxCurve(0.5f, AnimationCurve.Linear(0, 1, 1, 0));
+            cometTrails.textureMode = ParticleSystemTrailTextureMode.Tile;
+            cometTrails.textureScale = new Vector2(2.5f, 1f);
+            cometTrails.colorOverLifetime = new ParticleSystem.MinMaxGradient(Color.white, new Color(1f, 0.5f, 0f, 1f));
+            cometTrails.colorOverTrail = Ramp(Color.white, new Color(1f, 0f, 0f), 1f, 0f);
+            cometRenderer.sharedMaterial = Urp("CometAlpha", 1, 5, 10, Spark());
+            var cometTail = Urp("CometTailAdd", 1, 5, 1, Spark());
+            cometTail.SetColor("_BaseColor", new Color(1f, 0.8f, 0.6f, 1f));
+            cometRenderer.trailMaterial = cometTail;
+
+            // What a system's trails cannot say: a texture that stays put or is scaled across, lighting, a softness of their own.
+            var (_, ember, emberRenderer) = MakeSystem("Ember", go.transform);
+            var emberTrails = ember.trails;
+            emberTrails.enabled = true;
+            emberTrails.textureMode = ParticleSystemTrailTextureMode.Static;
+            emberTrails.generateLightingData = true;
+            emberTrails.textureScale = new Vector2(0f, 2f);
+            emberRenderer.sharedMaterial = Urp("EmberAdd", 1, 5, 1, Spark());
+            var emberSoft = Urp("EmberSoft", 1, 5, 1, Spark());
+            emberSoft.SetFloat("_SoftParticlesEnabled", 1);
+            emberRenderer.trailMaterial = emberSoft;
+
+            // Ribbon mode is skipped; the particles stay.
+            var (_, chain, chainRenderer) = MakeSystem("Chain", go.transform);
+            var chainTrails = chain.trails;
+            chainTrails.enabled = true;
+            chainTrails.mode = ParticleSystemTrailMode.Ribbon;
+            chainRenderer.sharedMaterial = legacy;
 
             var (_, sparks, sparksRenderer) = MakeSystem("TrailSparks", go.transform);
             var sparksMain = sparks.main;

@@ -61,10 +61,9 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
    on 0.x while it settles.
 4. **Shuriken leftovers** (1.x minors): collision triggers and sub emitters on collision,
    collider shapes beyond planes, Limit Velocity drag, noise quality, texture-based emission.
-5. **Particles among the scene's transparent meshes**: Babylon draws water and glass after every
-   system unless the application sets their `alphaIndex`, and systems of one batch on either side of
-   such a mesh are drawn together on one side of it. A system should be able to sort among them by
-   distance on its own, as in Unity.
+5. **Particles among the scene's transparent meshes**: `BatchedRenderer.sortWithSceneMeshes` sorts
+   systems by distance among water and glass, as Unity does. It changes the look and the draw calls
+   of a scene, so in 1.x it is off by default. Whether it should be on is a question for 2.0.
 6. **Perf, round two** (from the profiling report): a shared store per batch for scenes with
    hundreds of small systems, trail colour in RGBA8 and neighbours through the vertex id instead of
    `previous`/`next` attributes. Emitting still allocates about 250 bytes a particle, most of it
@@ -73,11 +72,11 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
 ## Later
 
 - **GPU simulation, what is left**: the systems that still fall back to the CPU. A sort on the GPU
-  for `sortMode`, the trail render mode (its history and its ribbon in buffers the kernels write),
-  and sub emitters whose parent runs on the GPU, which start on the CPU from the parent's
-  particles.
-- **Per-particle ribbon trails** on billboard systems (Unity's Trails module): a different
-  render architecture from the trail render mode.
+  for `sortMode`, the trail render mode and `trails` (the history and the ribbon in buffers the
+  kernels write), and sub emitters whose parent runs on the GPU, which start on the CPU from the
+  parent's particles.
+- **Ribbon mode of Unity's Trails module**: one ribbon through the particles in the order they were
+  born. The Particles mode is `ParticleSystem.trails`.
 - **Beams as ribbons** (Niagara's beam emitter): a beam is one quad from each particle to one
   end point per system. Tangents at both ends, subdivisions along the beam, noise and a per-particle
   end would make it a ribbon; the trail batch is the natural host.

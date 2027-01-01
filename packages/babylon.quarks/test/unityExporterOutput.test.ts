@@ -31,6 +31,7 @@ import {
     TrailParticle,
     Vector3,
     Vector3Function,
+    Vector4,
     VelocityOverLife,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -354,8 +355,49 @@ describe('Unity exporter output', () => {
         const wisp = system('Wisp');
         expect(wisp.renderMode).toBe(RenderMode.Trail);
         expect(wisp.startColor.toJSON()).toMatchObject({color: {a: 1}});
-        // The same particles shown keep their render mode; a quarks system draws one.
-        expect(system('WispShown').renderMode).toBe(RenderMode.BillBoard);
+        expect(wisp.rendererEmitterSettings).toMatchObject({textureScale: 3});
+    });
+
+    it('draws the trails of particles that show, behind them', () => {
+        const {system} = load('trails.json');
+        const shown = system('WispShown');
+        expect(shown.renderMode).toBe(RenderMode.BillBoard);
+        // The trail material's blending and tint; the rest is Unity's default, and so quarks'.
+        expect(shown.trails).toMatchObject({
+            ratio: 1,
+            minVertexDistance: 0.2,
+            dieWithParticles: true,
+            sizeAffectsWidth: true,
+            inheritParticleColor: false,
+            blendMode: Constants.ALPHA_PREMULTIPLIED,
+            premultipliedMap: true,
+            materialColorScale: 2,
+        });
+        const comet = system('Comet');
+        expect(comet.blending).toBe(Constants.ALPHA_COMBINE);
+        expect(comet.trails).toMatchObject({
+            ratio: 0.5,
+            minVertexDistance: 0.05,
+            worldSpace: true,
+            dieWithParticles: false,
+            sizeAffectsWidth: false,
+            sizeAffectsLifetime: true,
+            inheritParticleColor: true,
+            textureMode: 'tile',
+            textureScale: 2.5,
+            blendMode: Constants.ALPHA_ADD,
+            materialColor: {r: 1, g: 0.8, b: 0.6, a: 1},
+        });
+        const {widthOverTrail, colorOverTrail, texture} = comet.trails!;
+        expect(widthOverTrail.genValue([], 0)).toBeCloseTo(0.5, 5);
+        expect(widthOverTrail.genValue([], 1)).toBeCloseTo(0, 5);
+        const middle = colorOverTrail.genColor([], new Vector4(), 0.6);
+        expect(middle.y).toBeCloseTo(0.4, 5);
+        expect(middle.w).toBeCloseTo(0.5, 5);
+        expect(texture).toBeInstanceOf(Texture);
+        // Skipped, with a warning: ribbons from particle to particle.
+        expect(system('Chain').trails).toBeUndefined();
+        expect(system('Rocket').trails).toBeUndefined();
     });
 
     it('inherits the emitter velocity only where Unity does', () => {

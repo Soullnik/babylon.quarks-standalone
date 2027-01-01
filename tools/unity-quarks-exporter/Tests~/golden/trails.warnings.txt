@@ -1,4 +1,9 @@
 [Quarks Exporter] 'Rocket': Trail Renderer Alignment TransformZ is exported as View (facing the camera).
 [Quarks Exporter] 'Rocket': Collision sub-emitter 'TrailSparks' has no quarks counterpart and is skipped.
 [Quarks Exporter] Material 'SmokeSubtract': subtractive blending is exported as ALPHA_SUBTRACT, which darkens by the particle's color and ignores its alpha.
-[Quarks Exporter] 'WispShown': draws particles and trails; a quarks system has one render mode, so only the particles are exported.
+[Quarks Exporter] 'Ember': trail Texture Scale X of 0 is exported as 1; quarks takes one above 0.
+[Quarks Exporter] 'Ember': trail Texture Scale Y is skipped: quarks scales the texture along the trail, not across it.
+[Quarks Exporter] 'Ember': trail Texture Mode Static is exported as Stretch.
+[Quarks Exporter] 'Ember': trail Generate Lighting Data is skipped: quarks draws trails unlit.
+[Quarks Exporter] 'Ember': the trail material's Soft Particles differ from the particles'; quarks takes the particles' for both.
+[Quarks Exporter] 'Chain': Ribbon trails have no quarks counterpart and are skipped.

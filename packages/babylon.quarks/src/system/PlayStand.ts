@@ -1,10 +1,11 @@
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Node} from '@babylonjs/core/node';
-import {type EffectPlacement, placeEffect, type RestTransform, restTransformOf} from '../effectPlacement';
+import {type EffectPlacement, placeEffect, type RestTransform} from '../effectPlacement';
 import {ParticleEmitter} from '../ParticleEmitter';
 import type {ParticleSystem} from '../ParticleSystem';
 import {EmitterMatrix} from './emitterMatrix';
 import {PlayEmission} from './PlayEmission';
+import {StandNode} from './StandNode';
 import type {ScalingMode} from './types';
 
 interface Layer {
@@ -15,15 +16,15 @@ interface Layer {
 }
 
 /**
- * What one play of a `SharedEffect` stands on: nodes placed to each other as the effect's root and
- * its emitters are, and the part each system has in the play. Taken again for a later one.
+ * What one play of a `SharedEffect` stands on: a node in the scene for the effect's root, the places
+ * of its emitters under it, and the part each system has in the play. Taken again for a later one.
  * @internal
  */
 export class PlayStand {
     readonly root: TransformNode;
     readonly layers: Layer[] = [];
-    /** The nodes under {@link root}, parents first, each with the effect's `own` that it stands for. */
-    private readonly nodes: Array<{readonly node: TransformNode; readonly own: TransformNode}> = [];
+    /** What is under {@link root}, each with the effect's `own` that it stands for. */
+    private readonly nodes: Array<{readonly node: StandNode; readonly own: TransformNode}> = [];
     /** Of the world matrix of {@link root} the emissions were last brought to. */
     private flag = -1;
     /** Whether the root was enabled or disabled, a node above it included, since {@link heed}. */
@@ -47,8 +48,7 @@ export class PlayStand {
     place(place: EffectPlacement, rest: RestTransform): void {
         placeEffect(this.root, place, rest);
         for (const {node, own} of this.nodes) {
-            node.scalingDeterminant = own.scalingDeterminant;
-            placeEffect(node, {parent: node.parent}, restTransformOf(own));
+            node.standAs(own);
         }
         this.root.setEnabled(true);
         this.resting = false;
@@ -87,9 +87,6 @@ export class PlayStand {
     /** Brings the emissions to where the root, just placed, is. */
     start(): void {
         this.root.computeWorldMatrix(true);
-        for (const {node} of this.nodes) {
-            node.computeWorldMatrix(true);
-        }
         this.flag = -1;
         this.follow();
     }
@@ -133,13 +130,11 @@ export class PlayStand {
     }
 
     /** Copies `node` and what is under it, as far as there are `systems` there. */
-    private copyUnder(node: Node, parent: TransformNode, systems: ReadonlySet<ParticleSystem>): void {
+    private copyUnder(node: Node, parent: TransformNode | StandNode, systems: ReadonlySet<ParticleSystem>): void {
         if (!(node instanceof TransformNode)) {
             return;
         }
-        const copy = new TransformNode(node.name, node.getScene());
-        copy.doNotSerialize = true;
-        copy.parent = parent;
+        const copy = new StandNode(parent);
         const layers = this.layers.length;
         const index = this.nodes.push({node: copy, own: node}) - 1;
         this.copyLayer(node, copy, systems);
@@ -148,11 +143,14 @@ export class PlayStand {
         }
         if (this.layers.length === layers) {
             this.nodes.length = index;
-            copy.dispose();
         }
     }
 
-    private copyLayer(node: TransformNode, copy: TransformNode, systems: ReadonlySet<ParticleSystem>): void {
+    private copyLayer(
+        node: TransformNode,
+        copy: TransformNode | StandNode,
+        systems: ReadonlySet<ParticleSystem>
+    ): void {
         const system = node instanceof ParticleEmitter ? (node.system as unknown as ParticleSystem) : undefined;
         if (system !== undefined && systems.has(system)) {
             this.layers.push({system, emission: new PlayEmission(new EmitterMatrix(copy))});

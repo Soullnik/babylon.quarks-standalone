@@ -7,6 +7,7 @@ import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import type {SpriteBatch} from '../src/SpriteBatch';
 import type {TrailBatch} from '../src/TrailBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 const STEP = 1 / 60;
 const START_SIZE = 2;
@@ -68,7 +69,7 @@ function batchOf<T>(renderer: BatchedRenderer, ps: ParticleSystem): T {
 }
 
 function drawnSizes(renderer: BatchedRenderer, ps: ParticleSystem): number[] {
-    const sizes = batchOf<SpriteBatch>(renderer, ps)['sizeBuffer'] as Float32Array;
+    const sizes = instancesOf(batchOf<SpriteBatch>(renderer, ps)).size;
     const out: number[] = [];
     for (let i = 0; i < ps.particleNum; i++) out.push(sizes[i * 3]);
     return out.sort((a, b) => a - b);
@@ -117,9 +118,9 @@ describe("a local sub emission draws at its parent particle's frame's scale", ()
         const child = system({renderMode: RenderMode.Mesh});
         const renderer = play(parentOf(child, 0.5, turn), child);
         const batch = batchOf<SpriteBatch>(renderer, child);
-        const stretch = Array.from((batch['stretchBuffer'] as Float32Array).slice(0, 9));
+        const stretch = Array.from(instancesOf(batch).stretch!.slice(0, 9));
         [0.5, 0, 0, 0, 0.5, 0, 0, 0, 0.5].forEach((value, k) => expect(stretch[k]).toBeCloseTo(value, 5));
-        const r = batch['rotationBuffer'] as Float32Array;
+        const r = instancesOf(batch).rotation;
         const drawn = new Quaternion(r[0], r[1], r[2], r[3]);
         expect(Math.hypot(drawn.x, drawn.y, drawn.z, drawn.w)).toBeCloseTo(1, 5);
         expect(Math.abs(drawn.x * turn.x + drawn.y * turn.y + drawn.z * turn.z + drawn.w * turn.w)).toBeCloseTo(1, 5);
@@ -193,7 +194,7 @@ describe("a local sub emission draws at its parent particle's frame's scale", ()
             child.emitter.position.x = -3;
             const renderer = play(parent, child, spark);
             renderer.update(STEP);
-            const offsets = batchOf<SpriteBatch>(renderer, spark)['offsetBuffer'] as Float32Array;
+            const offsets = instancesOf(batchOf<SpriteBatch>(renderer, spark)).offset;
             const xs = Array.from({length: child.particleNum + spark.particleNum}, (_, i) => offsets[i * 3]);
             expect(xs).toEqual([10, 10]);
             renderer.dispose();

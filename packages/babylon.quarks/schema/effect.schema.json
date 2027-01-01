@@ -1,8 +1,8 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-5.schema.json",
-    "title": "babylon.quarks effect, format 5",
-    "description": "An effect file as babylon.quarks writes it with serializeEffect, format 5 (metadata.quarksFormat). Files of older formats, and three.quarks files, still load but need not validate. Behaviors and emitter shapes are extensible through plugins, so only their type is checked. See docs/FORMAT.md.",
+    "$id": "https://soullnik.github.io/babylon.quarks-standalone/schema/effect-6.schema.json",
+    "title": "babylon.quarks effect, format 6",
+    "description": "An effect file as babylon.quarks writes it with serializeEffect, format 6 (metadata.quarksFormat). Files of older formats, and three.quarks files, still load but need not validate. Behaviors and emitter shapes are extensible through plugins, so only their type is checked. See docs/FORMAT.md.",
     "type": "object",
     "required": ["metadata", "object"],
     "additionalProperties": false,
@@ -28,7 +28,7 @@
                     "description": "The tool that wrote the file."
                 },
                 "quarksFormat": {
-                    "const": 5
+                    "const": 6
                 }
             }
         },
@@ -664,6 +664,9 @@
                 "rendererEmitterSettings": {
                     "$ref": "#/$defs/rendererEmitterSettings"
                 },
+                "trails": {
+                    "$ref": "#/$defs/trails"
+                },
                 "instancingGeometry": {
                     "$ref": "#/$defs/uuid"
                 },
@@ -889,6 +892,82 @@
                     "type": "number"
                 }
             }
+        },
+        "trails": {
+            "type": "object",
+            "required": ["material"],
+            "additionalProperties": false,
+            "properties": {
+                "ratio": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                },
+                "lifetime": {
+                    "$ref": "#/$defs/valueGenerator",
+                    "description": "How long each point lives, as a fraction of the particle's life."
+                },
+                "minVertexDistance": {
+                    "type": "number",
+                    "minimum": 0
+                },
+                "worldSpace": {
+                    "type": "boolean"
+                },
+                "dieWithParticles": {
+                    "type": "boolean"
+                },
+                "sizeAffectsWidth": {
+                    "type": "boolean"
+                },
+                "sizeAffectsLifetime": {
+                    "type": "boolean"
+                },
+                "inheritParticleColor": {
+                    "type": "boolean"
+                },
+                "colorOverLifetime": {
+                    "$ref": "#/$defs/colorGenerator"
+                },
+                "colorOverTrail": {
+                    "$ref": "#/$defs/colorGenerator"
+                },
+                "widthOverTrail": {
+                    "$ref": "#/$defs/valueGenerator"
+                },
+                "textureMode": {
+                    "enum": ["stretch", "tile", "repeatPerSegment", "distributePerSegment"]
+                },
+                "textureScale": {
+                    "type": "number"
+                },
+                "tessellation": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "curveTension": {
+                    "type": "number"
+                },
+                "material": {
+                    "$ref": "#/$defs/uuid"
+                },
+                "premultipliedMap": {
+                    "type": "boolean"
+                },
+                "materialColor": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "minItems": 4,
+                    "maxItems": 4
+                },
+                "materialColorScale": {
+                    "type": "number",
+                    "minimum": 0
+                }
+            },
+            "description": "Trails behind the particles; their texture, blending and surface layers are in the material entry."
         },
         "shape": {
             "type": "object",

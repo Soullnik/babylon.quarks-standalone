@@ -53,6 +53,15 @@ export class LifeLedger {
     private readonly far = new Map<number, number>();
     /** Steps passed. */
     private step = 0;
+    /** Of those {@link live}, how many are at the end of their life, held for a step; see {@link pass}. */
+    held = 0;
+    /** How many of those born in the step to come die in it too. */
+    private early = 0;
+
+    /** Of those {@link live}, how many die in the step to come, but for those born in it. */
+    get ending(): number {
+        return this.deaths[this.step & (this.deaths.length - 1)] + (this.far.get(this.step) ?? 0) - this.early;
+    }
 
     /**
      * Enters `count` particles born at step `born` that live `steps` steps, those that have not died
@@ -65,6 +74,9 @@ export class LifeLedger {
             return;
         }
         this.live += count;
+        if (ahead === 0 && born === this.step) {
+            this.early += count;
+        }
         if (ahead >= MAX_HORIZON) {
             this.far.set(dies, (this.far.get(dies) ?? 0) + count);
             return;
@@ -75,24 +87,37 @@ export class LifeLedger {
         this.deaths[dies & (this.deaths.length - 1)] += count;
     }
 
-    /** Retires the particles that die on `step`, the step just run. */
-    pass(step: number): void {
+    /**
+     * Retires the particles that die on `step`, the step just run; or, with `holds`, keeps them as
+     * `ParticleSystem._births` says, until the next step or {@link release}.
+     */
+    pass(step: number, holds = false): void {
+        this.release();
         const at = step & (this.deaths.length - 1);
-        this.live -= this.deaths[at];
+        let dead = this.deaths[at];
         this.deaths[at] = 0;
         this.step = step + 1;
+        this.early = 0;
         if (this.far.size > 0) {
-            const dead = this.far.get(step);
-            if (dead !== undefined) {
-                this.live -= dead;
-                this.far.delete(step);
-            }
+            dead += this.far.get(step) ?? 0;
+            this.far.delete(step);
         }
+        if (holds) {
+            this.held = dead;
+        } else {
+            this.live -= dead;
+        }
+    }
+
+    /** Retires the particles the last step held. */
+    release(): void {
+        this.live -= this.held;
+        this.held = 0;
     }
 
     /** Forgets every particle, at step `step`. */
     clear(step: number): void {
-        this.live = 0;
+        this.live = this.held = this.early = 0;
         this.deaths.fill(0);
         this.far.clear();
         this.step = step;

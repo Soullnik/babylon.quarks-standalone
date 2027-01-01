@@ -9,6 +9,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {SharedEffect} from '../src/SharedEffect';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /** Unreal Niagara's Camera Offset: each particle is drawn nearer to the camera along its line of sight. */
 describe('camera offset', () => {
@@ -54,7 +55,7 @@ describe('camera offset', () => {
     function drawn(of = renderer): Vector3[] {
         const batch = of.batches[0] as unknown as Record<string, Float32Array> & (typeof of.batches)[0];
         const ribbon = batch.settings.renderMode === RenderMode.Trail;
-        const points = ribbon ? batch.positionBuffer : batch.offsetBuffer;
+        const points = ribbon ? batch.positionBuffer : instancesOf(batch).offset;
         const count = ribbon ? batch.mesh.subMeshes[0].verticesCount : batch.drawnInstances();
         return Array.from({length: count}, (_, i) => Vector3.FromArray(points, i * 3));
     }
@@ -106,8 +107,8 @@ describe('camera offset', () => {
         const aim = new Vector3(9, 0, 0);
         made.beamEnd = aim;
         const ends = (): Vector3[] => {
-            const {velocityBuffer} = renderer.batches[0] as unknown as {velocityBuffer: Float32Array};
-            return drawn().map((start, i) => start.add(Vector3.FromArray(velocityBuffer, i * 4)));
+            const velocity = instancesOf(renderer.batches[0]).velocity!;
+            return drawn().map((start, i) => start.add(Vector3.FromArray(velocity, i * 4)));
         };
         run(2);
         expectPoints(ends(), [aim, aim, aim]);

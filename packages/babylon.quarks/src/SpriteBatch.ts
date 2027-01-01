@@ -21,18 +21,26 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, blendsTiles, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {disposeDrawMesh, joinFrozenDraws} from './frozenScene';
-import {CUSTOM_DATA_ATTRIBUTE, InstanceAttribute, InstancePack, sameLayout, STRETCH_ATTRIBUTE} from './instancePack';
+import {
+    CUSTOM_DATA_ATTRIBUTE,
+    InstanceAttribute,
+    InstancePack,
+    sameLayout,
+    spread1,
+    spread3,
+    spread4,
+    STRETCH_ATTRIBUTE,
+} from './instancePack';
 import {gather, sortByKey, SortScratch} from './instanceSort';
 import {firstCamera, LineOfSight} from './lineOfSight';
 import type {ParticleEmitter} from './ParticleEmitter';
 import type {ParticleSystem} from './ParticleSystem';
-import {copyPrefix, copyRange} from './prefixViews';
+import {copyRange} from './prefixViews';
 import {drawsAlongVelocity, shaderProgram} from './shaderProgram';
 import {registerShaders, shaderLanguageFor} from './shaders/shaderLanguageSupport';
 import type {DepthBinding} from './softDepth';
 import {surfaceReadsCustomData} from './surface/shader';
 import {writeTileSteps} from './tileSteps';
-import {clearDrawOrder, setDrawOrder} from './transparentSort';
 import {defaultMeshLighting, MeshLightingSettings, RenderMode, VFXBatch} from './VFXBatch';
 
 /** What decides an instance's layout: a batch's settings, stored or as a system gives them. */
@@ -44,6 +52,11 @@ type InstanceSettings = Parameters<typeof alignsBillboards>[0] &
 function turnsByQuaternion(settings: InstanceSettings): boolean {
     return settings.renderMode === RenderMode.Mesh || alignsBillboards(settings);
 }
+
+/** Where in an instance its size, its colour and its frame lie, past its position; see {@link instanceLayoutOf}. */
+const SIZE_AT = 3;
+const COLOR_AT = 6;
+const TILE_AT = 10;
 
 /** What an instance of a batch with `settings` holds, in order: a mesh draws along no velocity. @internal */
 export function instanceLayoutOf(settings: InstanceSettings): readonly InstanceAttribute[] {
@@ -97,25 +110,31 @@ export class SpriteBatch extends VFXBatch {
         }
         return texture;
     }
-    private offsetBuffer!: Float32Array;
+    /**
+     * The batch's instances as the GPU reads them, interleaved by {@link instanceLayout}: each system's
+     * particles are written where they are drawn from, {@link stride} floats apart.
+     */
+    private instances!: Float32Array;
+    /** As long as {@link instances}: what the sort gathers into, before the two change places. */
+    private sorted?: Float32Array;
+    /** Floats from one instance to the next. */
+    private stride = 0;
+    /** Where in an instance its turn lies, an angle or a quaternion. */
+    private turnAt = 0;
+    /** Where the velocity it is drawn along lies; -1 in a batch without. */
+    private alongAt = -1;
+    /**
+     * Where a mesh's stretch lies, its three columns one after another (see {@link meshStretch}):
+     * what the vertex shader applies after the particle's turn. -1 for other render modes.
+     */
+    private stretchAt = -1;
+    /**
+     * Where the custom data lies, its two streams one after the other: -1 unless a surface layer of
+     * the batch is bound to it.
+     */
+    private customDataAt = -1;
     /** The centre of the mesh's bounds in its own space; zero for a mesh centred on its pivot. */
     private readonly meshCenter = new Vector3();
-    private rotationBuffer!: Float32Array;
-    private sizeBuffer!: Float32Array;
-    private colorBuffer!: Float32Array;
-    /** Each instance's frame, and after it, where the cells blend, the step to the cell it fades into. */
-    private uvTileBuffer!: Float32Array;
-    private velocityBuffer?: Float32Array;
-    /**
-     * Each mesh instance's stretch, its three columns one after another (see {@link meshStretch}):
-     * what the vertex shader applies after the particle's turn. Mesh batches only.
-     */
-    private stretchBuffer?: Float32Array;
-    /**
-     * Each instance's custom data, its two streams one after the other, `ParticleStore.CUSTOM_DATA_STRIDE`
-     * per instance: only while a surface layer of the batch is bound to custom data.
-     */
-    private customDataBuffer?: Float32Array;
 
     /** Concretely typed handle on the batch material, for the lighting and live-parameter writes. */
     private shaderMaterial: ShaderMaterial | null = null;
@@ -124,17 +143,15 @@ export class SpriteBatch extends VFXBatch {
     private readonly fixedLightColor = new BVector3();
     private readonly fixedAmbientColor = new BVector3();
 
-    /** The batch mesh's instances, packed from the arrays above for its draw; see {@link InstancePack}. */
+    /** The batch mesh's instances, on the GPU; see {@link InstancePack}. */
     private pack?: InstancePack;
     /** The batch's geometry, interleaved; see {@link setupBuffers}. */
     private geometryBuffer?: Buffer;
     /** The geometry's vertex buffers in {@link geometryBuffer}: kind, offset and size in floats. */
     private readonly geometryLayout: Array<[kind: string, offset: number, size: number]> = [];
     private vertexCount = 0;
-    /** The instance attributes, in the order of {@link instanceSources}. */
+    /** The instance attributes, in order. */
     protected instanceLayout: readonly InstanceAttribute[] = [];
-    /** The instance arrays in the order of {@link instanceLayout}, gathered each frame a batch draws. */
-    private readonly instanceSources: Array<Float32Array | undefined> = [];
     /** The meshes of the runs after the first (see `runCount`), kept while the geometry is. */
     private readonly runs: InstancePack[] = [];
     /** Where each filled system's instances start, and past the last one where they end. */
@@ -201,24 +218,21 @@ export class SpriteBatch extends VFXBatch {
      */
     private meanGeometryCenter(first: number, end: number, out: Vector3): Vector3 {
         const c = this.meshCenter;
-        const offsets = this.offsetBuffer;
-        const sizes = this.sizeBuffer;
-        const rotations = this.rotationBuffer;
-        const stretches = this.stretchBuffer!;
+        const {instances: data, stride, turnAt, stretchAt} = this;
         let sx = 0,
             sy = 0,
             sz = 0;
         for (let i = first; i < end; i++) {
-            const i3 = i * 3;
-            const i4 = i * 4;
-            const i9 = i * 9;
-            const vx = c.x * sizes[i3],
-                vy = c.y * sizes[i3 + 1],
-                vz = c.z * sizes[i3 + 2];
-            const qx = rotations[i4],
-                qy = rotations[i4 + 1],
-                qz = rotations[i4 + 2],
-                qw = rotations[i4 + 3];
+            const o = i * stride;
+            const q = o + turnAt;
+            const m = o + stretchAt;
+            const vx = c.x * data[o + SIZE_AT],
+                vy = c.y * data[o + SIZE_AT + 1],
+                vz = c.z * data[o + SIZE_AT + 2];
+            const qx = data[q],
+                qy = data[q + 1],
+                qz = data[q + 2],
+                qw = data[q + 3];
             // v + 2w(u × v) + 2u × (u × v), u the vector part.
             const tx = 2 * (qy * vz - qz * vy),
                 ty = 2 * (qz * vx - qx * vz),
@@ -226,9 +240,9 @@ export class SpriteBatch extends VFXBatch {
             const rx = vx + qw * tx + (qy * tz - qz * ty);
             const ry = vy + qw * ty + (qz * tx - qx * tz);
             const rz = vz + qw * tz + (qx * ty - qy * tx);
-            sx += offsets[i3] + stretches[i9] * rx + stretches[i9 + 3] * ry + stretches[i9 + 6] * rz;
-            sy += offsets[i3 + 1] + stretches[i9 + 1] * rx + stretches[i9 + 4] * ry + stretches[i9 + 7] * rz;
-            sz += offsets[i3 + 2] + stretches[i9 + 2] * rx + stretches[i9 + 5] * ry + stretches[i9 + 8] * rz;
+            sx += data[o] + data[m] * rx + data[m + 3] * ry + data[m + 6] * rz;
+            sy += data[o + 1] + data[m + 1] * rx + data[m + 4] * ry + data[m + 7] * rz;
+            sz += data[o + 2] + data[m + 2] * rx + data[m + 5] * ry + data[m + 8] * rz;
         }
         const count = end - first;
         return out.set(sx / count, sy / count, sz / count);
@@ -444,38 +458,33 @@ export class SpriteBatch extends VFXBatch {
         return true;
     }
 
-    private disposeExpandableBuffers(): void {
-        this.velocityBuffer = undefined;
-        this.stretchBuffer = undefined;
-        this.customDataBuffer = undefined;
+    /** Makes the array the batch fills, for {@link maxParticles} instances. @internal */
+    protected allocateInstances(): void {
+        this.instances = new Float32Array(this.maxParticles * this.stride);
     }
 
-    /** Makes the arrays the batch fills, for {@link maxParticles} instances. @internal */
-    protected allocateArrays(): void {
-        this.offsetBuffer = new Float32Array(this.maxParticles * 3);
-        this.colorBuffer = new Float32Array(this.maxParticles * 4);
-        this.sizeBuffer = new Float32Array(this.maxParticles * 3);
-        this.uvTileBuffer = new Float32Array(this.maxParticles * (this.settings.blendTiles ? 2 : 1));
-        this.rotationBuffer = new Float32Array(this.maxParticles * (this.turnsByQuaternion() ? 4 : 1));
-        if (drawsAlongVelocity(this.settings.renderMode)) {
-            this.velocityBuffer = new Float32Array(this.maxParticles * 4);
+    /** Takes `layout` as that of the batch's instances. */
+    private layOut(layout: readonly InstanceAttribute[]): void {
+        this.instanceLayout = layout;
+        this.turnAt = this.alongAt = this.stretchAt = this.customDataAt = -1;
+        let at = 0;
+        for (const [kind, size] of layout) {
+            if (kind === 'rotation') this.turnAt = at;
+            else if (kind === 'velocity') this.alongAt = at;
+            else if (kind === 'stretch') this.stretchAt = at;
+            else if (kind === 'customData') this.customDataAt = at;
+            at += size;
         }
-        if (this.settings.renderMode === RenderMode.Mesh) {
-            this.stretchBuffer = new Float32Array(this.maxParticles * 9);
-        }
-
-        if (surfaceReadsCustomData(this.settings)) {
-            this.customDataBuffer = new Float32Array(this.maxParticles * ParticleStore.CUSTOM_DATA_STRIDE);
-        }
+        this.stride = at;
     }
 
     private buildExpandableBuffers(): void {
-        this.allocateArrays();
         const layout = instanceLayoutOf(this.settings);
         // A layout that changed lays the packs out anew; one as before keeps them as they are.
         if (!sameLayout(layout, this.instanceLayout)) {
-            this.instanceLayout = layout;
+            this.layOut(layout);
         }
+        this.allocateInstances();
         this.pack!.fit(this.maxParticles, this.instanceLayout);
 
         this.mesh.forcedInstanceCount = 0;
@@ -495,10 +504,9 @@ export class SpriteBatch extends VFXBatch {
 
     /** @internal */
     protected resizeBuffers(): void {
-        this.disposeExpandableBuffers();
         this.buildExpandableBuffers();
         this.sortScratch = undefined;
-        this.gatherScratch.length = 0;
+        this.sorted = undefined;
     }
 
     /** The screen-size limits as a uniform value, or null when the batch has none that apply. */
@@ -512,22 +520,15 @@ export class SpriteBatch extends VFXBatch {
     }
 
     private sortScratch?: SortScratch;
-    /** One spare array per attribute buffer, gathered into and swapped in; indexed by buffer slot. */
-    private readonly gatherScratch: Float32Array[] = [];
 
     /**
      * Reorders each filled system's instances by the batch's sort mode, so that the later
      * (covering) draws are the nearer or the chosen-age particles. Unity sorts the particles of
      * each system among themselves; the systems are drawn in the renderer's order. Each order is
-     * computed as a permutation and every attribute buffer is gathered through it into a spare
-     * array, which then takes its place.
+     * computed as a permutation and the instances are gathered through it into a spare array, which
+     * then takes their place.
      */
-    private sortInstances(
-        systems: IParticleSystem[],
-        count: number,
-        turnsByQuaternion: boolean,
-        usesVelocity: boolean
-    ): void {
+    private sortInstances(systems: IParticleSystem[], count: number): void {
         if (count < 2) {
             return;
         }
@@ -548,28 +549,8 @@ export class SpriteBatch extends VFXBatch {
         const scratch = (this.sortScratch ??= new SortScratch(this.maxParticles));
         scratch.ensure(count);
         const keys = scratch.keys;
-        const offsets = this.offsetBuffer;
-        const spares = this.spares;
-        spares[0] = this.spareFor(0, this.offsetBuffer);
-        spares[1] = this.spareFor(1, this.sizeBuffer);
-        spares[2] = this.spareFor(2, this.colorBuffer);
-        spares[3] = this.spareFor(3, this.uvTileBuffer);
-        spares[4] = this.spareFor(4, this.rotationBuffer);
-        const sortsVelocity = usesVelocity && this.velocityBuffer !== undefined;
-        if (sortsVelocity) {
-            spares[5] = this.spareFor(5, this.velocityBuffer!);
-        }
-        const sortsStretch = this.stretchBuffer !== undefined;
-        if (sortsStretch) {
-            spares[6] = this.spareFor(6, this.stretchBuffer!);
-        }
-        const sortsCustomData = this.customDataBuffer !== undefined;
-        const customStride = ParticleStore.CUSTOM_DATA_STRIDE;
-        if (sortsCustomData) {
-            spares[7] = this.spareFor(7, this.customDataBuffer!);
-        }
-        const rotationStride = turnsByQuaternion ? 4 : 1;
-        const tileStride = this.settings.blendTiles ? 2 : 1;
+        const {instances, stride} = this;
+        const target = (this.sorted ??= new Float32Array(instances.length));
         const starts = this.systemStarts;
         for (let s = 0; s < systems.length; s++) {
             const first = starts[s];
@@ -580,84 +561,24 @@ export class SpriteBatch extends VFXBatch {
             let sorted = n > 1;
             if (sorted && mode === 'distance') {
                 // Farthest first: the nearer particle is drawn last and covers.
-                for (let i = 0, o = first * 3; i < n; i++, o += 3) {
-                    const dx = offsets[o] - ex;
-                    const dy = offsets[o + 1] - ey;
-                    const dz = offsets[o + 2] - ez;
+                for (let i = 0, o = first * stride; i < n; i++, o += stride) {
+                    const dx = instances[o] - ex;
+                    const dy = instances[o + 1] - ey;
+                    const dz = instances[o + 2] - ez;
                     keys[i] = scratch.floatKey(dx * dx + dy * dy + dz * dz, true);
                 }
             } else if (sorted) {
                 sorted = this.ageKeys(systems[s], n, scratch, mode === 'youngestInFront');
             }
             if (sorted) {
-                const order = sortByKey(scratch, n);
-                gather(this.offsetBuffer, spares[0], order, n, 3, first);
-                gather(this.sizeBuffer, spares[1], order, n, 3, first);
-                gather(this.colorBuffer, spares[2], order, n, 4, first);
-                gather(this.uvTileBuffer, spares[3], order, n, tileStride, first);
-                gather(this.rotationBuffer, spares[4], order, n, rotationStride, first);
-                if (sortsVelocity) {
-                    gather(this.velocityBuffer!, spares[5], order, n, 4, first);
-                }
-                if (sortsStretch) {
-                    gather(this.stretchBuffer!, spares[6], order, n, 9, first);
-                }
-                if (sortsCustomData) {
-                    gather(this.customDataBuffer!, spares[7], order, n, customStride, first);
-                }
+                gather(instances, target, sortByKey(scratch, n), n, stride, first);
             } else {
-                copyRange(spares[0], first * 3, this.offsetBuffer, first * 3, (first + n) * 3);
-                copyRange(spares[1], first * 3, this.sizeBuffer, first * 3, (first + n) * 3);
-                copyRange(spares[2], first * 4, this.colorBuffer, first * 4, (first + n) * 4);
-                copyRange(
-                    spares[3],
-                    first * tileStride,
-                    this.uvTileBuffer,
-                    first * tileStride,
-                    (first + n) * tileStride
-                );
-                copyRange(
-                    spares[4],
-                    first * rotationStride,
-                    this.rotationBuffer,
-                    first * rotationStride,
-                    (first + n) * rotationStride
-                );
-                if (sortsVelocity) {
-                    copyRange(spares[5], first * 4, this.velocityBuffer!, first * 4, (first + n) * 4);
-                }
-                if (sortsStretch) {
-                    copyRange(spares[6], first * 9, this.stretchBuffer!, first * 9, (first + n) * 9);
-                }
-                if (sortsCustomData) {
-                    copyRange(
-                        spares[7],
-                        first * customStride,
-                        this.customDataBuffer!,
-                        first * customStride,
-                        (first + n) * customStride
-                    );
-                }
+                copyRange(target, first * stride, instances, first * stride, (first + n) * stride);
             }
         }
-        this.offsetBuffer = this.swapSpare(0, this.offsetBuffer);
-        this.sizeBuffer = this.swapSpare(1, this.sizeBuffer);
-        this.colorBuffer = this.swapSpare(2, this.colorBuffer);
-        this.uvTileBuffer = this.swapSpare(3, this.uvTileBuffer);
-        this.rotationBuffer = this.swapSpare(4, this.rotationBuffer);
-        if (sortsVelocity) {
-            this.velocityBuffer = this.swapSpare(5, this.velocityBuffer!);
-        }
-        if (sortsStretch) {
-            this.stretchBuffer = this.swapSpare(6, this.stretchBuffer!);
-        }
-        if (sortsCustomData) {
-            this.customDataBuffer = this.swapSpare(7, this.customDataBuffer!);
-        }
+        this.instances = target;
+        this.sorted = instances;
     }
-
-    /** The spare arrays the sort gathers into this frame, by buffer slot. */
-    private readonly spares: Float32Array[] = [];
 
     /**
      * Writes the sort keys of `system`'s `n` particles by age, in the order the fill wrote them,
@@ -682,23 +603,6 @@ export class SpriteBatch extends VFXBatch {
             keys[j] = scratch.floatKey(scalars[a], youngestInFront);
         }
         return true;
-    }
-
-    /** The spare array of `slot`, as long as `source`. */
-    private spareFor(slot: number, source: Float32Array): Float32Array {
-        let spare = this.gatherScratch[slot];
-        if (spare === undefined || spare.length !== source.length) {
-            spare = new Float32Array(source.length);
-            this.gatherScratch[slot] = spare;
-        }
-        return spare;
-    }
-
-    /** Returns the spare of `slot`, now holding the sorted instances; `source` becomes the spare. */
-    private swapSpare(slot: number, source: Float32Array): Float32Array {
-        const sorted = this.gatherScratch[slot];
-        this.gatherScratch[slot] = source;
-        return sorted;
     }
 
     /** @internal */
@@ -947,12 +851,10 @@ export class SpriteBatch extends VFXBatch {
         const isMeshRender = renderMode === RenderMode.Mesh;
         const isStretchedRender = renderMode === RenderMode.StretchedBillBoard;
         const isBeamRender = renderMode === RenderMode.Beam;
-        const usesVelocity = isStretchedRender || isBeamRender;
         const flipsSprites = takesPivotAndSizeLimits(renderMode);
         const alignment = this.settings.renderAlignment;
         // Billboards laid along the world's or the emitter's axes turn by a quaternion, as meshes.
         const alignsQuads = alignsBillboards(this.settings);
-        const turnsByQuaternion = isMeshRender || alignsQuads;
 
         const visibleSystems = this.systemsToFill();
         for (let i = 0; i < visibleSystems.length; i++) {
@@ -960,6 +862,7 @@ export class SpriteBatch extends VFXBatch {
         }
         this.fitBuffers(particleCount);
         const starts = this.systemStarts;
+        const {instances, stride, turnAt, alongAt} = this;
 
         for (let s = 0; s < visibleSystems.length; s++) {
             const system = visibleSystems[s];
@@ -1056,6 +959,7 @@ export class SpriteBatch extends VFXBatch {
             // this loop writes them, so attributes that need no per-particle
             // transform can be copied as one range instead of gathered.
             const store = system.store;
+            const base = index * stride;
             const copiedColor = store !== undefined;
             // Without a frame of their own to be laid by, the whole range shares the
             // emitter's matrix and can be transformed in place after the copy.
@@ -1076,32 +980,30 @@ export class SpriteBatch extends VFXBatch {
                 // An aliased previous column means nothing changed since the
                 // step; the copy is then the carried value.
                 if (stepFraction !== 0 && particleNum > 0 && store!.previousColor !== store!.color) {
-                    SpriteBatch.continueColor(this.colorBuffer, index * 4, store!, particleNum, stepFraction);
+                    SpriteBatch.continueColor(instances, base + COLOR_AT, stride, store!, particleNum, stepFraction);
                 } else {
-                    copyPrefix(this.colorBuffer, index * 4, store!.color, particleNum * 4);
+                    spread4(instances, base + COLOR_AT, stride, store!.color, particleNum);
                 }
             }
             let copiedPositionAndSize = false;
             if (store !== undefined && systemWorldSpace) {
                 if (stepFraction !== 0 && particleNum > 0) {
-                    SpriteBatch.extrapolate(this.offsetBuffer, index * 3, store, particleNum, stepFraction);
+                    SpriteBatch.extrapolate(instances, base, stride, store, particleNum, stepFraction);
                 } else {
-                    copyPrefix(this.offsetBuffer, index * 3, store.position, particleNum * 3);
+                    spread3(instances, base, stride, store.position, particleNum);
                 }
                 if (stepFraction !== 0 && particleNum > 0 && store.previousSize !== store.size) {
-                    SpriteBatch.continueSize(this.sizeBuffer, index * 3, store, particleNum, stepFraction);
+                    SpriteBatch.continueSize(instances, base + SIZE_AT, stride, store, particleNum, stepFraction);
                 } else {
-                    copyPrefix(this.sizeBuffer, index * 3, store.size, particleNum * 3);
+                    spread3(instances, base + SIZE_AT, stride, store.size, particleNum);
                 }
                 copiedPositionAndSize = true;
             } else if (sharedTransform && particleNum > 0) {
-                const base = index * 3;
-                const end = base + particleNum * 3;
-                const offsets = this.offsetBuffer;
+                const end = base + particleNum * stride;
                 if (stepFraction !== 0) {
-                    SpriteBatch.extrapolate(offsets, base, store!, particleNum, stepFraction);
+                    SpriteBatch.extrapolate(instances, base, stride, store!, particleNum, stepFraction);
                 } else {
-                    copyPrefix(offsets, base, store!.position, particleNum * 3);
+                    spread3(instances, base, stride, store!.position, particleNum);
                 }
                 const me = emitterMatrix.elements;
                 const m00 = me[0],
@@ -1120,26 +1022,25 @@ export class SpriteBatch extends VFXBatch {
                     m31 = me[13],
                     m32 = me[14],
                     m33 = me[15];
-                for (let o = base; o < end; o += 3) {
-                    const px = offsets[o];
-                    const py = offsets[o + 1];
-                    const pz = offsets[o + 2];
+                for (let o = base; o < end; o += stride) {
+                    const px = instances[o];
+                    const py = instances[o + 1];
+                    const pz = instances[o + 2];
                     const w = 1 / (m03 * px + m13 * py + m23 * pz + m33);
-                    offsets[o] = (m00 * px + m10 * py + m20 * pz + m30) * w;
-                    offsets[o + 1] = (m01 * px + m11 * py + m21 * pz + m31) * w;
-                    offsets[o + 2] = (m02 * px + m12 * py + m22 * pz + m32) * w;
+                    instances[o] = (m00 * px + m10 * py + m20 * pz + m30) * w;
+                    instances[o + 1] = (m01 * px + m11 * py + m21 * pz + m31) * w;
+                    instances[o + 2] = (m02 * px + m12 * py + m22 * pz + m32) * w;
                 }
-                const sizes = this.sizeBuffer;
                 if (stepFraction !== 0 && store!.previousSize !== store!.size) {
-                    SpriteBatch.continueSize(sizes, base, store!, particleNum, stepFraction);
+                    SpriteBatch.continueSize(instances, base + SIZE_AT, stride, store!, particleNum, stepFraction);
                 } else {
-                    copyPrefix(sizes, base, store!.size, particleNum * 3);
+                    spread3(instances, base + SIZE_AT, stride, store!.size, particleNum);
                 }
                 if (!stretchesMesh) {
-                    for (let o = base; o < end; o += 3) {
-                        sizes[o] *= absScaleX;
-                        sizes[o + 1] *= absScaleY;
-                        sizes[o + 2] *= absScaleZ;
+                    for (let o = base + SIZE_AT; o < end; o += stride) {
+                        instances[o] *= absScaleX;
+                        instances[o + 1] *= absScaleY;
+                        instances[o + 2] *= absScaleZ;
                     }
                 }
                 copiedPositionAndSize = true;
@@ -1152,31 +1053,32 @@ export class SpriteBatch extends VFXBatch {
             // carry their own parent transform still need to be visited one by one.
             if (sharedTransform && !isMeshRender) {
                 const columns = store!;
-                const rotations = this.rotationBuffer;
                 if (alignsQuads) {
                     SpriteBatch.writeQuadTurns(
-                        rotations,
-                        firstIndex * 4,
+                        instances,
+                        base + turnAt,
+                        stride,
                         columns,
                         particleNum,
                         residual,
                         quadsTurnWithEmitter ? rotation : null
                     );
                 } else {
-                    copyPrefix(rotations, firstIndex, columns.rotation, particleNum);
+                    spread1(instances, base + turnAt, stride, columns.rotation, particleNum);
                 }
                 if (residual !== 0 && !alignsQuads) {
                     // Carry the spin on by the time since the last step, as the
                     // per-particle path does.
                     const rates = columns.angularVelocity;
-                    for (let j = 0; j < particleNum; j++) {
-                        rotations[firstIndex + j] += rates[j] * residual;
+                    for (let j = 0, o = base + turnAt; j < particleNum; j++, o += stride) {
+                        instances[o] += rates[j] * residual;
                     }
                 }
-                if (isStretchedRender && this.velocityBuffer) {
+                if (isStretchedRender) {
                     SpriteBatch.writeVelocities(
-                        this.velocityBuffer,
-                        firstIndex * 4,
+                        instances,
+                        base + alongAt,
+                        stride,
                         columns,
                         particleNum,
                         stepFraction,
@@ -1190,8 +1092,9 @@ export class SpriteBatch extends VFXBatch {
                 // Meshes rotate by quaternion, kept in the store too: turn them in
                 // bulk, by the emitter's rotation when they turn with it.
                 SpriteBatch.writeQuaternions(
-                    this.rotationBuffer,
-                    firstIndex * 4,
+                    instances,
+                    base + turnAt,
+                    stride,
                     store!,
                     particleNum,
                     stepFraction,
@@ -1202,6 +1105,7 @@ export class SpriteBatch extends VFXBatch {
             } else {
                 for (let j = 0; j < particleNum; j++, index++) {
                     const particle = particles[j] as SpriteParticle;
+                    const at = index * stride;
 
                     if (isMeshRender) {
                         // One born while the system drew no meshes turns by an angle, which
@@ -1233,11 +1137,11 @@ export class SpriteBatch extends VFXBatch {
                             q = this.quaternion_;
                             q.copy(parentQ).multiply(own);
                         }
-                        const ri = index * 4;
-                        this.rotationBuffer[ri] = q.x;
-                        this.rotationBuffer[ri + 1] = q.y;
-                        this.rotationBuffer[ri + 2] = q.z;
-                        this.rotationBuffer[ri + 3] = q.w;
+                        const ri = at + turnAt;
+                        instances[ri] = q.x;
+                        instances[ri + 1] = q.y;
+                        instances[ri + 2] = q.z;
+                        instances[ri + 3] = q.w;
                     } else {
                         const spin = particle.angularVelocity;
                         const turned = particle.rotation;
@@ -1250,9 +1154,9 @@ export class SpriteBatch extends VFXBatch {
                             if (quadsTurnWithEmitter) {
                                 frame = particle.parentMatrix ? this.frameTurn(particle.parentMatrix) : rotation;
                             }
-                            SpriteBatch.writeQuadTurn(this.rotationBuffer, index * 4, angle, frame);
+                            SpriteBatch.writeQuadTurn(instances, at + turnAt, angle, frame);
                         } else {
-                            this.rotationBuffer[index] = angle;
+                            instances[at + turnAt] = angle;
                         }
                     }
 
@@ -1274,42 +1178,41 @@ export class SpriteBatch extends VFXBatch {
                             py = ty;
                         }
 
-                        const oi = index * 3;
-                        this.offsetBuffer[oi] = px;
-                        this.offsetBuffer[oi + 1] = py;
-                        this.offsetBuffer[oi + 2] = pz;
+                        instances[at] = px;
+                        instances[at + 1] = py;
+                        instances[at + 2] = pz;
 
                         const size = particle.size;
-                        const si = index * 3;
+                        const si = at + SIZE_AT;
                         // A world-space particle took its scale into its size at birth, and a mesh
                         // takes it as its stretch. A local one born in a parent particle's frame
                         // takes that frame's, as the world-space one takes it at birth.
                         if (systemWorldSpace || isMeshRender) {
-                            this.sizeBuffer[si] = size.x;
-                            this.sizeBuffer[si + 1] = size.y;
-                            this.sizeBuffer[si + 2] = size.z;
+                            instances[si] = size.x;
+                            instances[si + 1] = size.y;
+                            instances[si + 2] = size.z;
                         } else if (particle.parentMatrix) {
                             const frameScale = this.frameScale(particle.parentMatrix);
-                            this.sizeBuffer[si] = size.x * frameScale.x;
-                            this.sizeBuffer[si + 1] = size.y * frameScale.y;
-                            this.sizeBuffer[si + 2] = size.z * frameScale.z;
+                            instances[si] = size.x * frameScale.x;
+                            instances[si + 1] = size.y * frameScale.y;
+                            instances[si + 2] = size.z * frameScale.z;
                         } else {
-                            this.sizeBuffer[si] = size.x * absScaleX;
-                            this.sizeBuffer[si + 1] = size.y * absScaleY;
-                            this.sizeBuffer[si + 2] = size.z * absScaleZ;
+                            instances[si] = size.x * absScaleX;
+                            instances[si + 1] = size.y * absScaleY;
+                            instances[si + 2] = size.z * absScaleZ;
                         }
                     }
 
                     if (!copiedColor) {
                         const color = particle.color;
-                        const ci = index * 4;
-                        this.colorBuffer[ci] = color.x;
-                        this.colorBuffer[ci + 1] = color.y;
-                        this.colorBuffer[ci + 2] = color.z;
-                        this.colorBuffer[ci + 3] = color.w;
+                        const ci = at + COLOR_AT;
+                        instances[ci] = color.x;
+                        instances[ci + 1] = color.y;
+                        instances[ci + 2] = color.z;
+                        instances[ci + 3] = color.w;
                     }
 
-                    if (isStretchedRender && this.velocityBuffer) {
+                    if (isStretchedRender) {
                         // The streak points along the velocity and is as long as it,
                         // so a velocity frozen between steps makes the sprite's
                         // outline pop at the step rate while its position glides.
@@ -1338,11 +1241,11 @@ export class SpriteBatch extends VFXBatch {
                                 vel.applyMatrix3(this.rotationMat_);
                             }
                         }
-                        const vi = index * 4;
-                        this.velocityBuffer[vi] = vel.x * speedFactor;
-                        this.velocityBuffer[vi + 1] = vel.y * speedFactor;
-                        this.velocityBuffer[vi + 2] = vel.z * speedFactor;
-                        this.velocityBuffer[vi + 3] = lengthFactor;
+                        const vi = at + alongAt;
+                        instances[vi] = vel.x * speedFactor;
+                        instances[vi + 1] = vel.y * speedFactor;
+                        instances[vi + 2] = vel.z * speedFactor;
+                        instances[vi + 3] = lengthFactor;
                     }
                 }
                 if (ownFrames && !systemWorldSpace) {
@@ -1361,12 +1264,13 @@ export class SpriteBatch extends VFXBatch {
             }
             const tint = (system as ParticleSystem).tint;
             if (tint !== undefined && index > firstIndex) {
-                SpriteBatch.applyTint(this.colorBuffer, firstIndex * 4, index - firstIndex, tint);
+                SpriteBatch.applyTint(instances, base + COLOR_AT, stride, index - firstIndex, tint);
             }
-            if (this.customDataBuffer !== undefined && index > firstIndex) {
+            if (this.customDataAt >= 0 && index > firstIndex) {
                 SpriteBatch.writeCustomData(
-                    this.customDataBuffer,
-                    firstIndex,
+                    instances,
+                    base + this.customDataAt,
+                    stride,
                     index - firstIndex,
                     index - firstIndex === particleNum ? store : undefined,
                     stepFraction
@@ -1374,19 +1278,18 @@ export class SpriteBatch extends VFXBatch {
             }
             if (flipsSprites && system.flip !== undefined) {
                 if (store !== undefined) {
-                    SpriteBatch.applyFlip(this.sizeBuffer, firstIndex * 3, store.flip, particleNum);
+                    SpriteBatch.applyFlip(instances, base + SIZE_AT, stride, store.flip, particleNum);
                 } else {
-                    SpriteBatch.applyFlipFromParticles(this.sizeBuffer, firstIndex * 3, particles, particleNum);
+                    SpriteBatch.applyFlipFromParticles(instances, base + SIZE_AT, stride, particles, particleNum);
                 }
             }
             if (mirrorsMeshes || mirroredFrames !== null) {
-                const sizes = this.sizeBuffer;
-                for (let i = firstIndex; i < index; i++) {
+                for (let i = firstIndex, o = base + SIZE_AT; i < index; i++, o += stride) {
                     if (
                         mirrorsMeshes ||
                         mirroredFrames!.includes((particles[i - firstIndex] as SpriteParticle).parentMatrix)
                     ) {
-                        sizes[i * 3] = -sizes[i * 3];
+                        instances[o] = -instances[o];
                     }
                 }
             }
@@ -1395,7 +1298,7 @@ export class SpriteBatch extends VFXBatch {
             if (pulls) {
                 this.pullToCamera(system, firstIndex, index, cameraOffset, ownFrames);
             }
-            if (isBeamRender && this.velocityBuffer) {
+            if (isBeamRender) {
                 this.writeBeams(system as ParticleSystem, firstIndex, index, pulls ? cameraOffset : 0);
             }
         }
@@ -1422,7 +1325,7 @@ export class SpriteBatch extends VFXBatch {
         this.clearedInstanceUploaded = false;
 
         if (this.settings.sortMode !== 'none') {
-            this.sortInstances(visibleSystems, index, turnsByQuaternion, usesVelocity);
+            this.sortInstances(visibleSystems, index);
         }
         this.drawRuns();
     }
@@ -1434,7 +1337,6 @@ export class SpriteBatch extends VFXBatch {
      */
     private drawRuns(): void {
         const starts = this.systemStarts;
-        const sources = this.gatherSources();
         let draws = 0;
         let fromSystem = 0;
         for (let r = 0; r < this.runCount; r++) {
@@ -1451,12 +1353,12 @@ export class SpriteBatch extends VFXBatch {
                 // Every run before this one is empty, so this one starts at instance 0.
                 mesh = this.mesh;
                 mesh.forcedInstanceCount = end;
-                this.pack!.write(sources, this.instanceLayout, 0, end);
+                this.pack!.upload(this.instances, this.instanceLayout, end);
             } else {
                 const run = this.runAt(draws - 1);
                 mesh = run.mesh;
                 mesh.forcedInstanceCount = end - first;
-                run.write(sources, this.instanceLayout, first, end - first);
+                run.uploadFrom(this.instances, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
                 mesh.isVisible = true;
             }
@@ -1474,12 +1376,7 @@ export class SpriteBatch extends VFXBatch {
     protected placeDraw(mesh: Mesh, run: number, from: number, to: number): void {
         this.refreshBoundingInfo(mesh, from, to);
         const subMesh = mesh.subMeshes[0];
-        const key = this.runKeys[run];
-        if (Number.isNaN(key)) {
-            clearDrawOrder(subMesh);
-        } else {
-            setDrawOrder(subMesh, key, this.runSequences[run]);
-        }
+        this.orderDraw(subMesh, run);
         joinFrozenDraws(mesh, subMesh);
     }
 
@@ -1488,23 +1385,6 @@ export class SpriteBatch extends VFXBatch {
         for (let i = index; i < this.runs.length; i++) {
             this.runs[i].mesh.isVisible = false;
         }
-    }
-
-    /** The batch's instance arrays, in the order of {@link instanceLayout}. */
-    private gatherSources(): Array<Float32Array | undefined> {
-        const sources = this.instanceSources;
-        sources[0] = this.offsetBuffer;
-        sources[1] = this.sizeBuffer;
-        sources[2] = this.colorBuffer;
-        sources[3] = this.uvTileBuffer;
-        sources[4] = this.rotationBuffer;
-        // The layout's next slots: the velocity or the stretch, as no batch has both, then the
-        // custom data.
-        let slot = 5;
-        const alongOrStretch = this.velocityBuffer ?? this.stretchBuffer;
-        if (alongOrStretch !== undefined) sources[slot++] = alongOrStretch;
-        if (this.customDataBuffer !== undefined) sources[slot] = this.customDataBuffer;
-        return sources;
     }
 
     /** @internal */
@@ -1523,14 +1403,13 @@ export class SpriteBatch extends VFXBatch {
      * the camera as it does the start, so the beam keeps its line on screen.
      */
     private writeBeams(system: ParticleSystem, first: number, end: number, cameraOffset: number): void {
-        const velocities = this.velocityBuffer!;
-        const offsets = this.offsetBuffer;
+        const {instances, stride, alongAt} = this;
         const beamEnd = this.beamEnd_;
         const drawnEnd = this.drawnBeamEnd_;
         const hasEnd = typeof system.getBeamEnd === 'function' && system.getBeamEnd(beamEnd);
         for (let i = first; i < end; i++) {
-            const o = i * 3;
-            const v = i * 4;
+            const o = i * stride;
+            const v = o + alongAt;
             drawnEnd[0] = beamEnd.x;
             drawnEnd[1] = beamEnd.y;
             drawnEnd[2] = beamEnd.z;
@@ -1538,10 +1417,10 @@ export class SpriteBatch extends VFXBatch {
                 const scale = this.lineOfSight_.scaleOf(this.frameOf(system, i - first));
                 this.lineOfSight_.pull(drawnEnd, 0, 1, cameraOffset * scale);
             }
-            velocities[v] = hasEnd ? drawnEnd[0] - offsets[o] : 0;
-            velocities[v + 1] = hasEnd ? drawnEnd[1] - offsets[o + 1] : 0;
-            velocities[v + 2] = hasEnd ? drawnEnd[2] - offsets[o + 2] : 0;
-            velocities[v + 3] = 0;
+            instances[v] = hasEnd ? drawnEnd[0] - instances[o] : 0;
+            instances[v + 1] = hasEnd ? drawnEnd[1] - instances[o + 1] : 0;
+            instances[v + 2] = hasEnd ? drawnEnd[2] - instances[o + 2] : 0;
+            instances[v + 3] = 0;
         }
     }
 
@@ -1559,12 +1438,13 @@ export class SpriteBatch extends VFXBatch {
         ownFrames: boolean
     ): void {
         const sight = this.lineOfSight_;
+        const {instances, stride} = this;
         if (!ownFrames) {
-            sight.pull(this.offsetBuffer, first, end, offset * sight.scaleOf(system.emitter.matrixWorld));
+            sight.pull(instances, first, end, offset * sight.scaleOf(system.emitter.matrixWorld), stride);
             return;
         }
         for (let i = first; i < end; i++) {
-            sight.pull(this.offsetBuffer, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)));
+            sight.pull(instances, i, i + 1, offset * sight.scaleOf(this.frameOf(system, i - first)), stride);
         }
     }
 
@@ -1574,27 +1454,34 @@ export class SpriteBatch extends VFXBatch {
      * flipbook that plays a row or a part of it.
      */
     private writeTiles(system: IParticleSystem, first: number, count: number): void {
-        const tiles = this.uvTileBuffer;
+        const {instances: tiles, stride} = this;
+        const at = first * stride + TILE_AT;
         const {particles, store} = system;
         if (this.settings.blendTiles) {
             const frames = store?.uvTile;
-            for (let i = 0, o = first * 2; i < count; i++, o += 2) {
+            for (let i = 0, o = at; i < count; i++, o += stride) {
                 tiles[o] = frames !== undefined ? frames[i] : (particles[i] as SpriteParticle).uvTile;
                 tiles[o + 1] = 1;
             }
-            writeTileSteps(system, tiles, first * 2, count);
+            writeTileSteps(system, tiles, at, count, stride);
         } else if (store !== undefined) {
-            copyPrefix(tiles, first, store.uvTile, count);
+            spread1(tiles, at, stride, store.uvTile, count);
         } else {
-            for (let i = 0; i < count; i++) {
-                tiles[first + i] = (particles[i] as SpriteParticle).uvTile;
+            for (let i = 0, o = at; i < count; i++, o += stride) {
+                tiles[o] = (particles[i] as SpriteParticle).uvTile;
             }
         }
     }
 
     /** Multiplies `count` RGBA colours starting at `base` by a system's {@link ParticleSystem.tint}. */
-    private static applyTint(colors: Float32Array, base: number, count: number, tint: Color4Like): void {
-        for (let j = 0, o = base; j < count; j++, o += 4) {
+    private static applyTint(
+        colors: Float32Array,
+        base: number,
+        stride: number,
+        count: number,
+        tint: Color4Like
+    ): void {
+        for (let j = 0, o = base; j < count; j++, o += stride) {
             colors[o] *= tint.r;
             colors[o + 1] *= tint.g;
             colors[o + 2] *= tint.b;
@@ -1604,13 +1491,19 @@ export class SpriteBatch extends VFXBatch {
 
     /**
      * Negates the size of each flipped particle along the axes it flips on,
-     * starting at `base` in `sizes`. The billboard shader scales the quad by
+     * starting at `base` in `sizes`, `stride` apart. The billboard shader scales the quad by
      * the size, so a negative one mirrors it — and with it the texture, the
      * quad being centred — the way Unity's renderer Flip mirrors U and V. The
      * stretched shader reads the sign and mirrors the texture coordinates.
      */
-    private static applyFlip(sizes: Float32Array, base: number, flips: Uint8Array, count: number): void {
-        for (let j = 0, o = base; j < count; j++, o += 3) {
+    private static applyFlip(
+        sizes: Float32Array,
+        base: number,
+        stride: number,
+        flips: Uint8Array,
+        count: number
+    ): void {
+        for (let j = 0, o = base; j < count; j++, o += stride) {
             const flip = flips[j];
             if (flip !== 0) {
                 if (flip & 1) sizes[o] = -sizes[o];
@@ -1623,10 +1516,11 @@ export class SpriteBatch extends VFXBatch {
     private static applyFlipFromParticles(
         sizes: Float32Array,
         base: number,
+        stride: number,
         particles: IParticle[],
         count: number
     ): void {
-        for (let j = 0, o = base; j < count; j++, o += 3) {
+        for (let j = 0, o = base; j < count; j++, o += stride) {
             const flip = (particles[j] as SpriteParticle).flip;
             if (flip !== 0) {
                 if (flip & 1) sizes[o] = -sizes[o];
@@ -1643,6 +1537,7 @@ export class SpriteBatch extends VFXBatch {
     private static writeQuadTurns(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         residual: number,
@@ -1650,7 +1545,7 @@ export class SpriteBatch extends VFXBatch {
     ): void {
         const angles = store.rotation;
         const rates = store.angularVelocity;
-        for (let i = 0, t = base; i < count; i++, t += 4) {
+        for (let i = 0, t = base; i < count; i++, t += stride) {
             SpriteBatch.writeQuadTurn(target, t, residual === 0 ? angles[i] : angles[i] + rates[i] * residual, frame);
         }
     }
@@ -1790,12 +1685,12 @@ export class SpriteBatch extends VFXBatch {
         particles: ReadonlyArray<IParticle> | null,
         turnsWithEmitter: boolean
     ): void {
-        const target = this.stretchBuffer!;
-        for (let i = first, o = first * 9; i < end; i++, o += 9) {
+        const {instances, stride} = this;
+        for (let i = first, o = first * stride + this.stretchAt; i < end; i++, o += stride) {
             const frame = particles !== null ? (particles[i - first] as SpriteParticle).parentMatrix : undefined;
             const m = frame !== undefined ? this.frameStretch(frame, turnsWithEmitter) : this.stretch_;
             for (let k = 0; k < 9; k++) {
-                target[o + k] = m[k];
+                instances[o + k] = m[k];
             }
         }
     }
@@ -1807,18 +1702,18 @@ export class SpriteBatch extends VFXBatch {
      */
     private measureOwnFrames(system: ParticleSystem, first: number, end: number): void {
         const {particles} = system;
-        const offsets = this.offsetBuffer;
+        const {instances, stride} = this;
         const min = this.boundsMin_.set(Infinity, Infinity, Infinity);
         const max = this.boundsMax_.set(-Infinity, -Infinity, -Infinity);
         let scale = 0;
         let last: Matrix4 | null = null;
-        for (let i = first, o = first * 3; i < end; i++, o += 3) {
-            min.x = Math.min(min.x, offsets[o]);
-            min.y = Math.min(min.y, offsets[o + 1]);
-            min.z = Math.min(min.z, offsets[o + 2]);
-            max.x = Math.max(max.x, offsets[o]);
-            max.y = Math.max(max.y, offsets[o + 1]);
-            max.z = Math.max(max.z, offsets[o + 2]);
+        for (let i = first, o = first * stride; i < end; i++, o += stride) {
+            min.x = Math.min(min.x, instances[o]);
+            min.y = Math.min(min.y, instances[o + 1]);
+            min.z = Math.min(min.z, instances[o + 2]);
+            max.x = Math.max(max.x, instances[o]);
+            max.y = Math.max(max.y, instances[o + 1]);
+            max.z = Math.max(max.z, instances[o + 2]);
             const frame = particles[i - first].parentMatrix ?? system.emitter.matrixWorld;
             if (frame !== last) {
                 last = frame;
@@ -1865,6 +1760,7 @@ export class SpriteBatch extends VFXBatch {
     private static writeQuaternions(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         fraction: number,
@@ -1878,7 +1774,7 @@ export class SpriteBatch extends VFXBatch {
         const py = hasParent ? parent.y : 0;
         const pz = hasParent ? parent.z : 0;
         const pw = hasParent ? parent.w : 1;
-        for (let i = 0, o = 0, t = base; i < count; i++, o += 4, t += 4) {
+        for (let i = 0, o = 0, t = base; i < count; i++, o += 4, t += stride) {
             let x = rotations[o];
             let y = rotations[o + 1];
             let z = rotations[o + 2];
@@ -1934,6 +1830,7 @@ export class SpriteBatch extends VFXBatch {
     private static writeVelocities(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         fraction: number,
@@ -1948,7 +1845,7 @@ export class SpriteBatch extends VFXBatch {
         const animated = store.animatedVelocity.length >= count * 3 ? store.animatedVelocity : null;
         const previousAnimated = store.previousAnimatedVelocity;
         const e = rotation !== null ? rotation.elements : null;
-        for (let i = 0, o = 0, t = base; i < count; i++, o += 3, t += 4) {
+        for (let i = 0, o = 0, t = base; i < count; i++, o += 3, t += stride) {
             let vx = velocities[o];
             let vy = velocities[o + 1];
             let vz = velocities[o + 2];
@@ -2008,52 +1905,48 @@ export class SpriteBatch extends VFXBatch {
     private static continueSize(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         fraction: number
     ): void {
         const {size: current, previousSize: previous} = store;
         const between = fraction < 0;
-        for (let i = 0, o = 0; i < count; i++, o += 3) {
+        for (let i = 0, o = 0, t = base; i < count; i++, o += 3, t += stride) {
             const x = current[o];
             const y = current[o + 1];
             const z = current[o + 2];
             const nextX = x + (x - previous[o]) * fraction;
             const nextY = y + (y - previous[o + 1]) * fraction;
             const nextZ = z + (z - previous[o + 2]) * fraction;
-            target[base + o] = between || nextX * x > 0 ? nextX : 0;
-            target[base + o + 1] = between || nextY * y > 0 ? nextY : 0;
-            target[base + o + 2] = between || nextZ * z > 0 ? nextZ : 0;
+            target[t] = between || nextX * x > 0 ? nextX : 0;
+            target[t + 1] = between || nextY * y > 0 ? nextY : 0;
+            target[t + 2] = between || nextZ * z > 0 ? nextZ : 0;
         }
     }
 
     /**
-     * Writes `count` instances' custom data at instance `first`: the store's rows `[0, count)`,
+     * Writes `count` instances' custom data from `base` on, `stride` apart: the store's rows `[0, count)`,
      * carried on by `fraction` of the step as the colour is, or zero when the system keeps none
      * (`store` undefined or without the column), as a stream nothing fills reads in Unity.
      */
     private static writeCustomData(
         target: Float32Array,
-        first: number,
+        base: number,
+        stride: number,
         count: number,
         store: ParticleStore | undefined,
         fraction: number
     ): void {
-        const stride = ParticleStore.CUSTOM_DATA_STRIDE;
-        const base = first * stride;
-        const length = count * stride;
+        const width = ParticleStore.CUSTOM_DATA_STRIDE;
         const current = store?.customData;
-        if (current === undefined || current.length === 0) {
-            target.fill(0, base, base + length);
-            return;
-        }
-        if (fraction === 0) {
-            copyPrefix(target, base, current, length);
-            return;
-        }
-        const previous = store!.previousCustomData;
-        for (let o = 0; o < length; o++) {
-            target[base + o] = current[o] + (current[o] - previous[o]) * fraction;
+        const filled = current !== undefined && current.length > 0;
+        const previous = store?.previousCustomData;
+        for (let i = 0, o = 0, t = base; i < count; i++, o += width, t += stride) {
+            for (let c = 0; c < width; c++) {
+                const value = filled ? current[o + c] : 0;
+                target[t + c] = filled && fraction !== 0 ? value + (value - previous![o + c]) * fraction : value;
+            }
         }
     }
 
@@ -2061,6 +1954,7 @@ export class SpriteBatch extends VFXBatch {
     private static continueColor(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         fraction: number
@@ -2068,7 +1962,7 @@ export class SpriteBatch extends VFXBatch {
         const current = store.color;
         const previous = store.previousColor;
         const between = fraction < 0;
-        for (let i = 0, o = 0; i < count; i++, o += 4) {
+        for (let i = 0, o = 0, t = base; i < count; i++, o += 4, t += stride) {
             const r = current[o];
             const g = current[o + 1];
             const b = current[o + 2];
@@ -2077,10 +1971,10 @@ export class SpriteBatch extends VFXBatch {
             const nextG = g + (g - previous[o + 1]) * fraction;
             const nextB = b + (b - previous[o + 2]) * fraction;
             const nextA = a + (a - previous[o + 3]) * fraction;
-            target[base + o] = between || nextR * r > 0 ? nextR : 0;
-            target[base + o + 1] = between || nextG * g > 0 ? nextG : 0;
-            target[base + o + 2] = between || nextB * b > 0 ? nextB : 0;
-            target[base + o + 3] = between || nextA * a > 0 ? nextA : 0;
+            target[t] = between || nextR * r > 0 ? nextR : 0;
+            target[t + 1] = between || nextG * g > 0 ? nextG : 0;
+            target[t + 2] = between || nextB * b > 0 ? nextB : 0;
+            target[t + 3] = between || nextA * a > 0 ? nextA : 0;
         }
     }
 
@@ -2101,29 +1995,27 @@ export class SpriteBatch extends VFXBatch {
     private static extrapolate(
         target: Float32Array,
         base: number,
+        stride: number,
         store: ParticleStore,
         count: number,
         fraction: number
     ): void {
         const positions = store.position;
         const previous = store.previousPosition;
-        for (let i = 0, o = 0; i < count; i++, o += 3) {
+        for (let i = 0, o = 0, t = base; i < count; i++, o += 3, t += stride) {
             const x = positions[o];
             const y = positions[o + 1];
             const z = positions[o + 2];
-            target[base + o] = x + (x - previous[o]) * fraction;
-            target[base + o + 1] = y + (y - previous[o + 1]) * fraction;
-            target[base + o + 2] = z + (z - previous[o + 2]) * fraction;
+            target[t] = x + (x - previous[o]) * fraction;
+            target[t + 1] = y + (y - previous[o + 1]) * fraction;
+            target[t + 2] = z + (z - previous[o + 2]) * fraction;
         }
     }
 
     /** Pushes a zero-alpha instance so stale instancing data cannot linger on screen. */
     private uploadClearedInstance(): void {
-        this.colorBuffer[3] = 0;
-        this.sizeBuffer[0] = 0;
-        this.sizeBuffer[1] = 0;
-        this.sizeBuffer[2] = 0;
-        this.pack!.write(this.gatherSources(), this.instanceLayout, 0, 1);
+        this.instances.fill(0, SIZE_AT, TILE_AT);
+        this.pack!.upload(this.instances, this.instanceLayout, 1);
     }
 
     /** @internal */

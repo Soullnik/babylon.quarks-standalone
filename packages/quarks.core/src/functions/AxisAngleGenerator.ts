@@ -4,6 +4,7 @@ import {vector3From} from '../math/fromLike';
 import {readPart, readXYZ} from '../util/JSONUtil';
 import type {AxisAngleJSON} from './FunctionJSON';
 import {GeneratorMemory} from './GeneratorMemory';
+import {valueGeneratorFrom, type ValueInput} from './inputs';
 import {RotationGenerator} from './RotationGenerator';
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from './ValueGenerator';
 
@@ -16,6 +17,8 @@ const unitAxis = new Vector3();
 export class AxisAngleGenerator implements RotationGenerator {
     /** Always `'rotation'`. */
     type: 'rotation';
+    /** The angle in radians, scaled by `delta` in {@link AxisAngleGenerator.genValue}. */
+    angle: FunctionValueGenerator | ValueGenerator;
     private _axisValue: Vector3;
 
     /**
@@ -33,12 +36,10 @@ export class AxisAngleGenerator implements RotationGenerator {
     /**
      * @param axis - The axis. Any length: it is normalised when used, and a zero axis is read as +z.
      * @param angle - The angle in radians, scaled by `delta` in {@link
-     *   AxisAngleGenerator.genValue}.
+     *   AxisAngleGenerator.genValue}: a number, `[min, max]` or a generator.
      */
-    constructor(
-        axis: Vector3Like,
-        public angle: FunctionValueGenerator | ValueGenerator
-    ) {
+    constructor(axis: Vector3Like, angle: ValueInput) {
+        this.angle = valueGeneratorFrom(angle, 'angle');
         this._axisValue = vector3From(axis);
         this.type = 'rotation';
     }

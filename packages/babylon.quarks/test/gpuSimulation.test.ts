@@ -241,6 +241,23 @@ describe('with a device', () => {
             ]);
         });
 
+        it('are of 1/60 s each, however long a step the renderer allows', () => {
+            const system = makeSystem({
+                simulationTarget: 'gpu',
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+            });
+            const renderer = new BatchedRenderer('renderer', scene);
+            renderer.maxSimulationStep = 0.1;
+            renderer.addSystem(system);
+            renderer.update(STEP);
+            renderer.update(5 * STEP);
+            engine.endFrame();
+            expect(ages(system)).toEqual([[0, 6]]);
+            expect(system.simulationStep).toBe(STEP);
+            renderer.dispose();
+            system.dispose();
+        });
+
         it('wait for the kernels to compile', () => {
             gpu.holdsCompiles = true;
             const simulation = simulate();
@@ -1221,6 +1238,48 @@ describe('with a device', () => {
             step(simulation);
             draw(simulation);
             expect(particlesOf(simulation)).toHaveLength(20);
+        });
+
+        describe('of a system at its maxParticles', () => {
+            /** Plays 200 frames; the slots the buffers have by then, and how many particles there are on average. */
+            const played = (maxParticles: number, rate: number, life: number) => {
+                const system = makeSystem({
+                    simulationTarget: 'gpu',
+                    emissionOverTime: new ConstantValue(rate),
+                    startLife: new ConstantValue(life),
+                    maxParticles,
+                });
+                const renderer = new BatchedRenderer('full', scene);
+                renderer.addSystem(system);
+                let sum = 0;
+                for (let i = 0; i < 200; i++) {
+                    renderer.update(STEP);
+                    engine.endFrame();
+                    sum += i < 100 ? 0 : system.particleNum;
+                }
+                const simulation = system._simulation.simulation!;
+                const most = simulation['deviceLimit'];
+                const slots = simulation['slots'].size;
+                renderer.dispose();
+                system.dispose();
+                return {slots, most, mean: sum / 100};
+            };
+
+            it('have room for a step of births more, not twice as many', () => {
+                expect(played(1000, 6000, 0.31)).toMatchObject({slots: 1250, mean: 1000});
+                expect(played(1000, 3000, 2)).toMatchObject({slots: 1250, mean: 1000});
+            });
+
+            it('are not short of places when the device has no more than that', async () => {
+                await reopen({maxStorageBufferBindingSize: 65536});
+                const {most} = played(10, 100, 0.3);
+                expect(most).toBeLessThan(1000);
+                expect(played(most, 6000, 0.31)).toMatchObject({slots: most, most});
+                expect(warnings()).toEqual([]);
+                // With some to spare, as many of the dying leave their place as there are.
+                expect(played(most - 20, 6000, 0.31)).toMatchObject({slots: most, most});
+                expect(warnings()).toEqual([]);
+            });
         });
 
         const noise = () => new Noise(new ConstantValue(1), new ConstantValue(1), new ConstantValue(1));

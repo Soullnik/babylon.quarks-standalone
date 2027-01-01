@@ -8,6 +8,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * Unity applies an emitter's scale to a mesh particle outside the particle's rotation, along the
@@ -95,9 +96,9 @@ function render(ps: ParticleSystem): SpriteBatch {
  */
 function drawnAxes(batch: SpriteBatch): Vector3[] {
     expect(batch.mesh.forcedInstanceCount).toBe(1);
-    const size = batch['sizeBuffer'] as Float32Array;
-    const turn = batch['rotationBuffer'] as Float32Array;
-    const stretch = batch['stretchBuffer'] as Float32Array;
+    const size = instancesOf(batch).size;
+    const turn = instancesOf(batch).rotation;
+    const stretch = instancesOf(batch).stretch!;
     const q = new Quaternion(turn[0], turn[1], turn[2], turn[3]);
     return [0, 1, 2].map((axis) => {
         const v = new Vector3(axis === 0 ? size[0] : 0, axis === 1 ? size[1] : 0, axis === 2 ? size[2] : 0);
@@ -154,7 +155,7 @@ describe('the stretch of mesh particles', () => {
         const batch = render(system({renderAlignment: 'view'}));
         // The shader turns the stretched mesh into the camera's axes; the stretch is Unity's
         // lossy scale, the world matrix along the axes of the node's rotation, as for World.
-        const stretch = Array.from((batch['stretchBuffer'] as Float32Array).slice(0, 9));
+        const stretch = Array.from(instancesOf(batch).stretch!.slice(0, 9));
         const world = (batch['visibleSystems'][0] as ParticleSystem).emitter.getWorldMatrix().m;
         const turn = new Matrix();
         unityEuler(10, 20, 30).toRotationMatrix(turn);
@@ -166,12 +167,12 @@ describe('the stretch of mesh particles', () => {
         for (let k = 0; k < 9; k++) {
             expect(stretch[k]).toBeCloseTo(expected[k], 5);
         }
-        expect((batch['sizeBuffer'] as Float32Array)[0]).toBeCloseTo(1, 6);
+        expect(instancesOf(batch).size[0]).toBeCloseTo(1, 6);
     });
 
     it('keeps the size and leaves a world-space mesh unstretched: it took the scale at birth', () => {
         const batch = render(system({worldSpace: true}));
-        const stretch = Array.from((batch['stretchBuffer'] as Float32Array).slice(0, 9));
+        const stretch = Array.from(instancesOf(batch).stretch!.slice(0, 9));
         expect(stretch).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
     });
 
@@ -179,7 +180,7 @@ describe('the stretch of mesh particles', () => {
         const ps = system();
         ps.emitter.scaling.set(-1, 2, 1);
         ps.emitter.computeWorldMatrix(true);
-        const stretch = (render(ps)['stretchBuffer'] as Float32Array).slice(0, 9);
+        const stretch = instancesOf(render(ps)).stretch!.slice(0, 9);
         const [a, b, c, d, e, f, g, h, i] = Array.from(stretch);
         const det = a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
         expect(det).toBeGreaterThan(0);

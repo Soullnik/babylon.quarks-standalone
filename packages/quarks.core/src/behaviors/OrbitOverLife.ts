@@ -1,5 +1,6 @@
 import {FunctionValueGenerator, ValueGenerator, ValueGeneratorFromJSON} from '../functions';
 import type {ValueGeneratorJSON, Vector3ArrayJSON} from '../functions/FunctionJSON';
+import {valueGeneratorFrom, type ValueInput} from '../functions/inputs';
 import {IParticleSystem} from '../IParticleSystem';
 import type {Vector3Like} from '../Like';
 import {Quaternion, Vector3} from '../math';
@@ -42,6 +43,8 @@ export interface OrbitOverLifeJSON extends BehaviorJSON {
  */
 export class OrbitOverLife implements Behavior {
     type = 'OrbitOverLife';
+    /** Angular speed around the axis over the particle's life, in radians per second. */
+    orbitSpeed: FunctionValueGenerator | ValueGenerator;
     /**
      * Scratch value.
      * @internal
@@ -76,13 +79,14 @@ export class OrbitOverLife implements Behavior {
     }
 
     constructor(
-        /** Angular speed around the axis over the particle's life, in radians per second. */
-        public orbitSpeed: FunctionValueGenerator | ValueGenerator,
+        /** See {@link OrbitOverLife.orbitSpeed}; a number, `[min, max]` or a generator. */
+        orbitSpeed: ValueInput,
         /** The axis orbited, in {@link OrbitOverLife.space | space}; its length is ignored. */
         axis: Vector3Like = new Vector3(0, 1, 0),
         /** The space the axis and the pivot are authored in; `'local'` (the emitter's) by default. */
         public space: BehaviorSpace = 'local'
     ) {
+        this.orbitSpeed = valueGeneratorFrom(orbitSpeed, 'orbitSpeed');
         this._axisValue = vector3From(axis);
         this.rotation = new Quaternion();
         this.refreshAxis();

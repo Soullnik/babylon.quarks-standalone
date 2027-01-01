@@ -19,35 +19,22 @@ import {
     AxisAngleGenerator,
     BoxEmitFrom,
     ColorOverLife,
-    ColorRange,
     ConeEmitFrom,
-    ConstantColor,
     ConstantValue,
     EulerGenerator,
     Gradient,
     GridSampling,
     IntervalValue,
-    RandomColor,
-    RandomColorBetweenGradient,
     RandomQuatGenerator,
     RenderMode,
     STRETCHED_LENGTH_FACTOR,
     SizeOverLife,
     Vector3Function,
     normalizeTextureUV,
-    type Color4Like,
     type Vector3Like,
 } from 'babylon.quarks';
 import React, {useMemo} from 'react';
-import {
-    DEFAULT_GRADIENT_STOPS,
-    GradientStop,
-    buildGradient,
-    findBehavior,
-    hexToRgb,
-    readGradientStops,
-    rgbToHex,
-} from '../core/colors.js';
+import {DEFAULT_GRADIENT_STOPS, GradientStop, buildGradient, findBehavior, readGradientStops} from '../core/colors.js';
 import {applyRendererMaterial, getMaterialLabel} from '../core/material.js';
 import type {ShapeType} from '../core/shapes.js';
 import {
@@ -60,6 +47,7 @@ import {
 } from '../core/shapes.js';
 import {buildCurve, buildScalar, readScalar} from '../core/values.js';
 import {AxesCurveField} from './AxesCurveField.js';
+import {ColorGeneratorField} from './ColorGeneratorField.js';
 import {GradientEditor} from './GradientEditor.js';
 import {InspectorInfoIcon} from './InspectorInfoIcon.js';
 import {ModuleSection, type ModuleProps} from './ModuleSection.js';
@@ -167,54 +155,9 @@ function AxisField(props: {value: Vector3Like; onChange: (next: Vector3Like) => 
     );
 }
 
-function ColorInput(props: {value: Color4Like; onChange: (next: Color4Like) => void}) {
-    const {value, onChange} = props;
-    return (
-        <div style={{display: 'flex', gap: 6, alignItems: 'center'}}>
-            <input
-                type="color"
-                className="qe-hover"
-                value={rgbToHex(value.r, value.g, value.b)}
-                onChange={(e) => {
-                    const rgb = hexToRgb(e.target.value);
-                    onChange({r: rgb.r, g: rgb.g, b: rgb.b, a: value.a});
-                }}
-                style={{
-                    width: 42,
-                    height: 24,
-                    border: 'none',
-                    background: 'transparent',
-                    padding: 0,
-                    cursor: 'pointer',
-                }}
-            />
-            <NumberField
-                value={value.a}
-                min={0}
-                step={0.05}
-                onChange={(a) => onChange({r: value.r, g: value.g, b: value.b, a: Math.min(1, a)})}
-            />
-        </div>
-    );
-}
-
 /** The Main module (Unity's main module): duration, looping, start delay, life, speed, size, rotation and colour. */
 export function MainModule({binding}: ModuleProps) {
     const system = binding.system;
-    const startColor = system.startColor;
-    const colorMode =
-        startColor instanceof RandomColor ? 'random' : startColor instanceof ColorRange ? 'range' : 'constant';
-    const twoColor = startColor instanceof RandomColor || startColor instanceof ColorRange ? startColor : null;
-    const colorA = twoColor
-        ? twoColor.a
-        : startColor instanceof ConstantColor
-          ? startColor.color
-          : {r: 1, g: 1, b: 1, a: 1};
-    const colorB: Color4Like = twoColor ? twoColor.b : {r: 1, g: 0.5, b: 0.2, a: 1};
-    const twoColors = twoColor !== null;
-    /** The two-colour generator of the current mode. */
-    const makeTwoColors = (a: Color4Like, b: Color4Like) =>
-        colorMode === 'range' ? new ColorRange(a, b) : new RandomColor(a, b);
     const rotation = system.startRotation;
     const isEuler = rotation instanceof EulerGenerator;
     const isAxisAngle = rotation instanceof AxisAngleGenerator;
@@ -247,12 +190,6 @@ export function MainModule({binding}: ModuleProps) {
             );
         });
     const startSize3D = system.startSize instanceof Vector3Function ? system.startSize : null;
-    const colorGenMode =
-        startColor instanceof RandomColorBetweenGradient
-            ? 'gradient2'
-            : startColor instanceof Gradient
-              ? 'gradient'
-              : colorMode;
     return (
         <ModuleSection title="Main">
             <Row label="Duration">
@@ -418,86 +355,11 @@ export function MainModule({binding}: ModuleProps) {
                     ))}
                 </>
             )}
-            <Row label="Start color">
-                <SelectField
-                    value={colorGenMode}
-                    options={[
-                        {value: 'constant', label: 'Constant'},
-                        {value: 'random', label: 'Random between two'},
-                        {value: 'range', label: 'Blend between two'},
-                        {value: 'gradient', label: 'Gradient'},
-                        {value: 'gradient2', label: 'Random between gradients'},
-                    ]}
-                    onChange={(mode) =>
-                        binding.apply((s) => {
-                            if (mode === 'random') {
-                                s.startColor = new RandomColor(colorA, colorB);
-                            } else if (mode === 'range') {
-                                s.startColor = new ColorRange(colorA, colorB);
-                            } else if (mode === 'gradient') {
-                                s.startColor = buildGradient(DEFAULT_GRADIENT_STOPS);
-                            } else if (mode === 'gradient2') {
-                                s.startColor = new RandomColorBetweenGradient(
-                                    buildGradient(DEFAULT_GRADIENT_STOPS),
-                                    buildGradient(DEFAULT_GRADIENT_STOPS)
-                                );
-                            } else {
-                                s.startColor = new ConstantColor(colorA);
-                            }
-                        })
-                    }
-                />
-            </Row>
-            {(colorGenMode === 'constant' || twoColors) && (
-                <Row label="">
-                    <ColorInput
-                        value={colorA}
-                        onChange={(next) =>
-                            binding.apply((s) => {
-                                s.startColor = twoColors ? makeTwoColors(next, colorB) : new ConstantColor(next);
-                            })
-                        }
-                    />
-                </Row>
-            )}
-            {twoColors && (
-                <Row label="">
-                    <ColorInput
-                        value={colorB}
-                        onChange={(next) => binding.apply((s) => (s.startColor = makeTwoColors(colorA, next)))}
-                    />
-                </Row>
-            )}
-            {colorGenMode === 'gradient' && (
-                <div style={{marginTop: 6}}>
-                    <GradientEditor
-                        stops={readGradientStops(startColor as Gradient)}
-                        onChange={(stops) => binding.apply((s) => (s.startColor = buildGradient(stops)))}
-                    />
-                </div>
-            )}
-            {colorGenMode === 'gradient2' && (
-                <div style={{marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6}}>
-                    <GradientEditor
-                        stops={readGradientStops((startColor as RandomColorBetweenGradient).gradient1)}
-                        onChange={(stops) =>
-                            binding.apply((s) => {
-                                const g = s.startColor as RandomColorBetweenGradient;
-                                s.startColor = new RandomColorBetweenGradient(buildGradient(stops), g.gradient2);
-                            })
-                        }
-                    />
-                    <GradientEditor
-                        stops={readGradientStops((startColor as RandomColorBetweenGradient).gradient2)}
-                        onChange={(stops) =>
-                            binding.apply((s) => {
-                                const g = s.startColor as RandomColorBetweenGradient;
-                                s.startColor = new RandomColorBetweenGradient(g.gradient1, buildGradient(stops));
-                            })
-                        }
-                    />
-                </div>
-            )}
+            <ColorGeneratorField
+                label="Start color"
+                generator={system.startColor}
+                onChange={(g) => binding.apply((s) => (s.startColor = g))}
+            />
             <Row label="Start rotation">
                 <SelectField
                     value={rotationMode}

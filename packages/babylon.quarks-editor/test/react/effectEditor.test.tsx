@@ -31,6 +31,7 @@ const MODULES = [
     'Turbulence',
     'Collision',
     'Width over Trail',
+    'Trails',
     'Sub Emitters',
     'Texture Sheet Animation',
     'Sequences',
@@ -60,7 +61,10 @@ describe('EffectEditor', () => {
             );
             const {container} = mounted;
             const titles = moduleTitles(container);
-            for (const title of MODULES) {
+            // A system in the Trail render mode is its trails already.
+            const shown = MODULES.filter((title) => title !== 'Trails' || renderMode !== RenderMode.Trail);
+            expect(titles.includes('Trails')).toBe(renderMode !== RenderMode.Trail);
+            for (const title of shown) {
                 expect(titles).toContain(title);
                 openModule(container, title);
             }

@@ -1,9 +1,10 @@
 import {
-    ConstantValue,
     FunctionValueGenerator,
     GeneratorMemory,
     ValueGenerator,
+    valueGeneratorFrom,
     ValueGeneratorFromJSON,
+    ValueInput,
 } from '../functions';
 import {EmissionState} from '../IParticleSystem';
 import {Particle} from '../Particle';
@@ -30,9 +31,9 @@ export interface EdgeEmitterParameters {
     spread?: number;
     /**
      * The speed of the emitter start point when mode is EmitterMode.Loop or EmitterMode.PingPong.
-     * {@link EmitterMode}
+     * {@link EmitterMode}. A number, `[min, max]` or a generator; 1 by default.
      */
-    speed?: ValueGenerator | FunctionValueGenerator;
+    speed?: ValueInput;
     /**
      * Offset, rotation and scale of the shape within the particle system.
      * {@link ShapeTransform}
@@ -73,7 +74,7 @@ export class EdgeEmitter extends ArcShape implements EmitterShape {
         this.radius = parameters.radius ?? 1;
         this.mode = parameters.mode ?? EmitterMode.Random;
         this.spread = parameters.spread ?? 0;
-        this.speed = parameters.speed ?? new ConstantValue(1);
+        this.speed = valueGeneratorFrom(parameters.speed ?? 1, 'speed');
         this.memory = [];
         this.transform = parameters.transform;
     }

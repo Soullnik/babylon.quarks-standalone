@@ -16,6 +16,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {emptyMeta} from './internals';
 
 describe('billboard pivot and flip', () => {
@@ -159,7 +160,7 @@ describe('billboard pivot and flip', () => {
         const renderer = new BatchedRenderer('flip', scene);
         renderer.addSystem(ps);
         for (let i = 0; i < 10; i++) renderer.update(1 / 60);
-        const sizes = Array.from((renderer.batches[0] as SpriteBatch)['sizeBuffer']).slice(0, ps.particleNum * 3);
+        const sizes = Array.from(instancesOf(renderer.batches[0]).size).slice(0, ps.particleNum * 3);
         renderer.dispose();
         return sizes;
     };

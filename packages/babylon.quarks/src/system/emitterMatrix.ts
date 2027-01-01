@@ -2,6 +2,7 @@ import {Matrix, Quaternion} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Node} from '@babylonjs/core/node';
 import {Matrix4, Vector3} from 'quarks.core';
+import {StandNode} from './StandNode';
 import type {ScalingMode} from './types';
 
 const axisLengths = [0, 0, 0];
@@ -9,6 +10,9 @@ const crossA = new Vector3();
 const crossB = new Vector3();
 const leafSigns = new Vector3();
 const chainSigns = new Vector3();
+
+/** What an emitter stands at: its own node, or where a play of a `SharedEffect` has it. */
+type PlacedNode = TransformNode | StandNode;
 
 /** Below this an axis of the world matrix counts as scaled to 0. */
 const ZERO_AXIS = 1e-12;
@@ -48,16 +52,17 @@ function isSkewed(m: ArrayLike<number>): boolean {
  * Whether `node` is placed by its position, rotation and scale alone, so that its own rotation is
  * its turn from its parent: a transform node without a pivot or a billboard mode.
  */
-function turnsByOwnRotation(node: Node): node is TransformNode {
+function turnsByOwnRotation(node: Node | StandNode): node is PlacedNode {
     return (
-        node instanceof TransformNode &&
-        node.billboardMode === TransformNode.BILLBOARDMODE_NONE &&
-        !node.isUsingPivotMatrix()
+        node instanceof StandNode ||
+        (node instanceof TransformNode &&
+            node.billboardMode === TransformNode.BILLBOARDMODE_NONE &&
+            !node.isUsingPivotMatrix())
     );
 }
 
 /** The rotation of `node` relative to its parent, into `out`. */
-function ownTurn(node: TransformNode, out: Quaternion): Quaternion {
+function ownTurn(node: PlacedNode, out: Quaternion): Quaternion {
     if (node.rotationQuaternion) {
         return out.copyFrom(node.rotationQuaternion);
     }
@@ -81,10 +86,10 @@ function hasZeroAxis(m: ArrayLike<number>): boolean {
  * the signs of Unity's `transform.lossyScale` are, whatever the nodes' turns (measured in Unity 6).
  * A scale of 0 counts as positive. `null` gives no mirror.
  */
-function scaleSigns(node: Node | null, out: Vector3): Vector3 {
+function scaleSigns(node: Node | StandNode | null, out: Vector3): Vector3 {
     out.set(1, 1, 1);
     for (let n = node; n; n = n.parent) {
-        if (n instanceof TransformNode) {
+        if (n instanceof StandNode || n instanceof TransformNode) {
             const d = n.scalingDeterminant < 0 ? -1 : 1;
             const s = n.scaling;
             if (s.x * d < 0) out.x = -out.x;
@@ -130,9 +135,9 @@ function turnOfMatrix(m: ArrayLike<number>, signs: Vector3, out: Quaternion): Qu
  * world matrix is neither skewed nor scaled to 0 on an axis, or that is not placed by its rotation
  * alone, gives the turn of its world matrix for itself and everything above it.
  */
-function worldTurnOf(node: TransformNode, out: Quaternion): Quaternion {
+function worldTurnOf(node: PlacedNode, out: Quaternion): Quaternion {
     mirrorTurn(ownTurn(node, out), scaleSigns(node.parent, chainSigns));
-    let parent = node.parent;
+    let parent: Node | StandNode | null = node.parent;
     while (parent) {
         const world = parent.getWorldMatrix();
         if ((!isSkewed(world.m) && !hasZeroAxis(world.m)) || !turnsByOwnRotation(parent)) {
@@ -199,7 +204,7 @@ export class EmitterMatrix {
     private flag = -1;
     private mode: ScalingMode | undefined;
 
-    constructor(private readonly node: TransformNode) {}
+    constructor(private readonly node: PlacedNode) {}
 
     /** {@link matrix} for the node where it is now, see `ParticleEmitter.matrixWorld`. */
     refresh(mode: ScalingMode): Matrix4 {

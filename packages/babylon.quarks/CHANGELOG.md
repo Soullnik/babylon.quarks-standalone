@@ -6,6 +6,113 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Trails behind the particles: `ParticleSystem.trails`**, Unity's Trails module in Particles mode.
+  Each particle, or the share of them that `ratio` gives, draws its way as a ribbon, next to what the
+  render mode draws of it: any but Trail, which is trails alone.
+  - `lifetime` is how long each point lasts, as a share of the particle's life, so a trail that
+    outlives its particle (`dieWithParticles: false`) runs out at the pace it was laid, and the system
+    finishes after the last of them. `minVertexDistance`, `worldSpace`, `sizeAffectsWidth`,
+    `sizeAffectsLifetime`, `inheritParticleColor`, `colorOverLifetime`, `widthOverTrail`,
+    `colorOverTrail` and `textureMode` are Unity's, with its defaults; `textureScale`, `tessellation`
+    and `curveTension` are those of the Trail render mode.
+  - The trails have a texture, blending and surface layers of their own. Order, layers, tint and soft
+    particles are the system's. They batch with the trails of other systems.
+  - `lifetime`, `widthOverTrail` and the two colours take plain values, as below, and all but
+    `lifetime` no pair, which would read as going from the one to the other.
+  - A system with trails is simulated on the CPU, and `simulationFallbackReasons` says so.
+  - Unset, as it is, costs nothing.
+- **`BatchedRenderer.sortWithSceneMeshes`** sorts particle systems by distance among the scene's own
+  transparent meshes, water and glass, as Unity and Unreal do. Babylon draws a transparent mesh whose
+  `alphaIndex` was never set after every system, so smoke in front of a window looked as if it were
+  behind it.
+  - With it on, such a mesh has order 0, the default `renderOrder`, and is sorted with the systems by
+    distance. Systems of one batch on either side of it are drawn in separate calls, before it and after
+    it, in every render mode, simulated on the CPU or on the GPU. An `alphaIndex` that was set keeps its
+    meaning, and order comes before distance.
+  - It holds for the whole scene while any of its renderers has it on, the scene's own meshes among each
+    other included. Where a mesh is now drawn after others for want of an `alphaIndex`, give it a large
+    one.
+  - With several active cameras each view is sorted from its own camera, and the batches are parted as the
+    first one sees it.
+  - It costs up to one draw call more for each mesh that comes between two systems of a batch.
+  - Off by default, and then nothing changes. It is a setting of the application, which effect files do
+    not carry. The package README's Water and glass section has the details.
+- **A Water and Glass demo** turns a pane of glass between two columns of smoke and has smoke under and
+  over water, with a switch to compare.
+- **Plain values where a generator is taken**, as Unity's MinMaxCurve and MinMaxGradient are made of a
+  float or a colour. A number is a constant and `[min, max]` a random range; a colour with its alpha is
+  a constant and `[a, b]` a random blend of the two: `startLife: [0.8, 1.4]`,
+  `startColor: new Color4(1, 0.6, 0.2, 1)`, `system.startSpeed = 3`, `new ForceOverLife(0, -9.8, 0)`.
+  Generators work as before, a setting still reads back as its generator, and effect files are the
+  same.
+  - `startDelay`, `startLife`, `startSpeed`, `startRotation`, `startSize`, `startColor`,
+    `startTileIndex`, `emissionOverTime` and `emissionOverDistance` take them in the constructor and
+    when set later.
+  - In the constructor only: burst counts, a trail's `startLength`, the `speed` of the arc and edge
+    shapes, `Vector3Function`, `EulerGenerator` and `AxisAngleGenerator`, and the behaviors
+    `ApplyForce`, `ForceOverLife`, `VelocityOverLife`, `LimitSpeedOverLife`, `Noise` (but its remap),
+    `OrbitOverLife`, `RotationOverLife`, `RotationBySpeed`, `InheritVelocity`, `ChangeEmitDirection`
+    and `CustomData`, with the `startFrame` of `FrameOverLife`. What is put there afterwards is a
+    generator, as before.
+  - A burst given to the constructor needs only its `count`: `emissionBursts: [{count: 30}]`. New type
+    `BurstOptions`.
+  - `speedRange` of `ColorBySpeed`, `SizeBySpeed` and `RotationBySpeed` takes `[min, max]`, a span of
+    speeds with nothing random in it. `FrameOverLife` takes a number for its `frame` but no pair, which
+    would read as playing from one frame to the other; settings that need a curve, such as
+    `SizeOverLife`, take neither.
+  - Where these forms are taken, anything that is neither one of them nor a generator throws a
+    `TypeError` at once that names the setting, where it used to fail at the first particle with
+    `startGen is not a function`. So do a `NaN`, a colour generator given for a number and a number
+    generator given for a colour. A vector or rotation generator in the wrong place is left to
+    TypeScript, and in plain JavaScript still fails at the first particle.
+  - `valueGeneratorFrom` and `colorGeneratorFrom`, with the types `ValueInput` and `ColorInput`, let a
+    custom behavior or shape take the same forms.
+
+- **`BatchedRenderer.maxSimulationStep`**: the longest step of the simulation, in seconds. By default
+  it is 1/60, as before. A frame that took longer than that runs several steps, each of which costs as
+  much as a whole frame at 60 fps, so one late frame made the next one late too. With a longer step
+  allowed, up to 0.1, such a frame runs fewer and longer ones, as Unity's particles do up to
+  `Time.maximumParticleDeltaTime`. A frame that owes one step, as each does at 60 fps and above, is as
+  before. Trail systems and systems simulated on the GPU keep steps of 1/60 s.
+- **`Behavior.followsScaleOnly`**, optional, beside `followEmitter`: the behavior reads nothing of the
+  emitter but its system's `motionScale`, so the plays of a `SharedEffect` that are of one size are
+  updated in one pass. `ApplyForce` and `ForceOverLife` with a force in the world's space have it.
+
+### Changed
+
+- **Systems simulated on the CPU take about a third less time**, in every render mode but Trail.
+  Particles are written once, straight into the buffer the GPU gets, where each attribute had an array
+  of its own that was then packed into that; what they were a step before is copied in bulk; and those
+  that only move and age have a loop of their own. 60,000 billboards took 2.9 ms a frame on a desktop,
+  after 4.3. Nothing moves or looks different. Many systems of a few particles each gain next to
+  nothing, as their time goes into the systems: play them with a `SharedEffect`.
+- **A `SharedEffect` with a `maxParticles` takes no more time than its particles do.** Once the plays
+  together had more particles than that, each one that emitted went through the particles of all, so
+  many plays took time by their square: 500 of 100 particles each took over 130 ms a frame, and now 8.
+- **An effect of a `SharedEffect` played in many places is cheaper to hold and to run.** A play puts
+  one node in the scene, its `EffectPlay.root`, where it had one for every node of the effect: fifty
+  plays of an effect of twenty nodes were a thousand `TransformNode`s. What was under the root is not
+  in the scene any more. Move, scale, disable or attach the root, as before; code that looked for the
+  children of `EffectPlay.root` finds none.
+- **Particles emitted along the way of a moving emitter are born together**, a whole step at a time,
+  rather than one by one. They are where and when they were.
+- **Random values are drawn in another order** by a `ForceOverLife` with `randomized` in a
+  `SharedEffect` with a `seed`: particle by particle over all plays of one size, where it was play by
+  play. Such an effect plays differently from 1.5, with the same distribution.
+
+### Fixed
+
+- **A burst in the last 1/60 s of a looping system goes off.** One at 0.99 s of a loop of 1 s never did:
+  the loop started over before its time came. Where an effect has such a burst, it is seen now. One at
+  the very end of the duration is as before.
+- **A ring buffer on a fast emitter simulated on the GPU keeps the newest end of the way.** When one
+  step emitted more than `maxParticles`, the marks were left at the start of it.
+- **A particle whose birth starts another emission leaves the rest of its burst in place.** When a
+  behavior emitted into some system as a particle was born, those born after it in the same burst took
+  the turn and scale of the other emission's emitter.
+
 ## [1.5.1] — 2026-12-30
 
 ### Changed

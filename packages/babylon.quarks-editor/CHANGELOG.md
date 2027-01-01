@@ -7,6 +7,13 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+### Added
+
+- **Trails module** (Unity's Trails in Particles mode), babylon.quarks' `ParticleSystem.trails`: a
+  ribbon behind each particle of a system that draws something else, with its lifetime, width and
+  colours, and a texture and blending of its own. It is not shown in the Trail render mode, where the
+  system is its trails already.
+
 ## [0.38.0] — 2026-12-29
 
 Released with babylon.quarks 1.5.0.

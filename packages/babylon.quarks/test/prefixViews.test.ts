@@ -1,4 +1,4 @@
-import {copyPrefix, copyRange, PrefixViews, UPLOAD_CHUNK} from '../src/prefixViews';
+import {copyRange, PrefixViews, UPLOAD_CHUNK} from '../src/prefixViews';
 
 describe('PrefixViews', () => {
     it('gives a view at least as long as asked, in whole chunks, from the start of the buffer', () => {
@@ -59,14 +59,14 @@ describe('PrefixViews', () => {
     });
 });
 
-describe('copyPrefix and copyRange', () => {
-    it('throw past the end of the target, as set does', () => {
+describe('copyRange', () => {
+    it('throws past the end of the target, as set does', () => {
         expect(() => copyRange(new Float32Array(4), 2, new Float32Array(8), 1, 5)).toThrow(RangeError);
     });
 
     const source = Float32Array.from({length: 12}, (_, i) => i + 0.5);
 
-    it('copy what set with a subarray copies', () => {
+    it('copies what set with a subarray copies', () => {
         for (const [begin, end, offset] of [
             [0, 5, 0],
             [0, 12, 3],
@@ -79,10 +79,24 @@ describe('copyPrefix and copyRange', () => {
             copyRange(actual, offset, source, begin, end);
             expect(actual).toEqual(expected);
         }
-        const expected = new Float32Array(20).fill(-1);
-        expected.set(source.subarray(0, 7), 5);
-        const actual = new Float32Array(20).fill(-1);
-        copyPrefix(actual, 5, source, 7);
-        expect(actual).toEqual(expected);
+    });
+
+    it('copies a long range as well, and makes the views for it once', () => {
+        const long = Float32Array.from({length: 10_000}, (_, i) => i + 0.5);
+        const views = jest.spyOn(long, 'subarray');
+        for (const [begin, end, offset] of [
+            [0, 9_000, 0],
+            [1_500, 9_999, 7],
+            [1_024, 3_072, 0],
+            [5, 2_053, 3],
+        ]) {
+            const actual = new Float32Array(10_020).fill(-1);
+            copyRange(actual, offset, long, begin, end);
+            expect(actual.slice(offset, offset + end - begin)).toEqual(long.slice(begin, end));
+            expect(actual.subarray(offset + end - begin).every((value) => value === -1)).toBe(true);
+            expect(actual.subarray(0, offset).every((value) => value === -1)).toBe(true);
+        }
+        // One per 1024 values that were copied whole, however many copies took them.
+        expect(views).toHaveBeenCalledTimes(9);
     });
 });

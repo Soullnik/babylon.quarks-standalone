@@ -137,8 +137,13 @@ function remove<T>(list: SmartArray<T> | undefined, isGone: (value: T) => boolea
     }
 }
 
-/** Whether `scene` draws lists it filled in an earlier frame. */
-function keepsLists(scene: Scene): boolean {
+/** Whether `mesh` is one that a batch draws with, of any renderer. @internal */
+export function isDrawMesh(mesh: object): boolean {
+    return drawMeshes.has(mesh);
+}
+
+/** Whether `scene` draws lists it filled in an earlier frame. @internal */
+export function keepsLists(scene: Scene): boolean {
     return scene._activeMeshesFrozen || scene.renderingManager.maintainStateBetweenFrames;
 }
 

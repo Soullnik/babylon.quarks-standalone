@@ -12,11 +12,9 @@ import {
     Vector3,
 } from 'quarks.core';
 import type {VFXBatchSettings} from '../BatchedRenderer';
-import {copyPrefix} from '../prefixViews';
 import {trailLifetime, trailMinVertexDistance} from '../trailSettings';
 import type {BoundsTracker} from './BoundsTracker';
 import {leavePlay} from './PlayEmission';
-import {SIMULATION_STEP} from './SimulationClock';
 
 // The passes of one simulation step after emission: the snapshot the renderer extrapolates
 // from, the behaviors, then the motion, ageing and removal of the sprite path (one pass over
@@ -28,6 +26,9 @@ type StoreBackedParticle = Particle & {storeIndex: number; setStoreIndex(index: 
 
 /** Called with each particle that died this step, when the system has `particleDied` listeners. */
 export type DeathListener = (particle: Particle) => void;
+
+/** Whether a particle that dies of age in this step stays until the next, see `ParticleSystem._births`. */
+export type StaysOn = (particle: Particle) => boolean;
 
 /** Settings the bounds measurement reads, see {@link BoundsTracker.store}. */
 export interface BoundsSettings {
@@ -47,10 +48,10 @@ const tempV = new Vector3();
  * Remembers where everything starts this step, so the renderer can carry the motion the step
  * produces on into the part of the frame that comes after it. Size and colour are only
  * snapshotted when some behavior can change them; otherwise the columns stay what spawn wrote
- * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it. Only stretched billboards draw from velocity, and only
- * they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
+ * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it.
+ * Only stretched billboards draw from velocity, and only they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
  * move a position directly add to (`keepAnimatedVelocity`), which starts each step at zero;
- * `rebind` is called when keeping either first allocates its column, since every particle then
+ * `rebind` is called when keeping one of these first allocates its column, since every particle then
  * has to be re-pointed at the store.
  */
 export function snapshotPreviousState(
@@ -62,43 +63,33 @@ export function snapshotPreviousState(
     keepAnimatedVelocity: boolean,
     rebind: () => void
 ): void {
-    const vector3Rows = particleCount * 3;
-    store.useSizeSnapshot(snapshotSize);
-    store.useColorSnapshot(snapshotColor);
-    copyPrefix(store.previousPosition, 0, store.position, vector3Rows);
-    if (snapshotSize) {
-        copyPrefix(store.previousSize, 0, store.size, vector3Rows);
-    }
-    if (keepVelocity) {
-        if (store.keepPreviousVelocity()) {
-            rebind();
-        }
-        copyPrefix(store.previousVelocity, 0, store.velocity, vector3Rows);
-    }
-    if (keepAnimatedVelocity && store.keepAnimatedVelocity()) {
+    let moved = store.useSizeSnapshot(snapshotSize);
+    moved = store.useColorSnapshot(snapshotColor) || moved;
+    moved = (keepVelocity && store.keepPreviousVelocity()) || moved;
+    moved = (keepAnimatedVelocity && store.keepAnimatedVelocity()) || moved;
+    if (moved) {
         rebind();
     }
-    // The last step's goes to previousAnimatedVelocity for the renderer's smoothing; this step's
+    store.snapshot(particleCount);
+    // The last step's went to previousAnimatedVelocity for the renderer's smoothing; this step's
     // starts at zero for the behaviors to add to. Zeroed once more when it stops being read, so no
     // stale motion is drawn.
     if (store.animatedVelocity.length > 0) {
-        copyPrefix(store.previousAnimatedVelocity, 0, store.animatedVelocity, vector3Rows);
-        store.animatedVelocity.fill(0, 0, vector3Rows);
-    }
-    if (snapshotColor) {
-        copyPrefix(store.previousColor, 0, store.color, particleCount * 4);
-    }
-    if (store.customData.length > 0) {
-        copyPrefix(store.previousCustomData, 0, store.customData, particleCount * ParticleStore.CUSTOM_DATA_STRIDE);
+        store.animatedVelocity.fill(0, 0, particleCount * 3);
     }
 }
 
 /** The live particles of a system that emits in many places at once, by place. */
 export interface PlayParts {
-    /** Sorts the first `count` out, for {@link enter}, and returns how many places there are. */
-    sort(count: number): number;
-    /** Puts the emitter at place `index` and returns the particles emitted there. */
+    /**
+     * Sorts the first `count` out, for {@link enter}, and returns how many places there are. With
+     * `byScale`, those where the system's `motionScale` is the same are one.
+     */
+    sort(count: number, byScale: boolean): number;
+    /** Puts the emitter at place `index`, or one of those that are one with it, and returns the particles emitted there. */
     enter(index: number): Particle[];
+    /** Puts the emitter back where the latest play is, which what does not go place by place goes by. */
+    leave(): void;
 }
 
 /**
@@ -115,6 +106,7 @@ export function runBehaviorSteps(
     store: ParticleStore,
     parts?: PlayParts
 ): void {
+    let sorted: true | 'motionScale' | undefined;
     let places = 0;
     for (let s = 0; s < steps.length; s++) {
         const step = steps[s];
@@ -128,27 +120,37 @@ export function runBehaviorSteps(
         if (particleCount === 0) {
             continue;
         }
-        if (parts === undefined || !followEmitter(stepBehaviors)) {
+        const follows = parts !== undefined && followEmitter(stepBehaviors);
+        if (!follows) {
             runStep(step, behaviors, particles, particleCount, delta, store);
             continue;
         }
-        places ||= parts.sort(particleCount);
+        if (sorted !== follows) {
+            sorted = follows;
+            places = parts.sort(particleCount, follows === 'motionScale');
+        }
         for (let i = 0; i < places; i++) {
             const there = parts.enter(i);
-            if (there.length > 0) {
+            if (places === 1) {
+                // All of them at one go, which reads the store row by row.
+                followEmitter(stepBehaviors);
+                runStep(step, behaviors, particles, particleCount, delta, store);
+            } else if (there.length > 0) {
                 followEmitter(stepBehaviors);
                 runStep(step, behaviors, there, there.length, delta, store);
             }
         }
+        parts.leave();
     }
 }
 
-/** Has the behaviors take in where the emitter is; whether any goes by it. */
-function followEmitter(behaviors: readonly Behavior[]): boolean {
-    let follows = false;
+/** Has the behaviors take in where the emitter is; whether any goes by it, and by more than its `motionScale`. */
+function followEmitter(behaviors: readonly Behavior[]): boolean | 'motionScale' {
+    let follows: boolean | 'motionScale' = false;
     for (let i = 0; i < behaviors.length; i++) {
-        if (behaviors[i].followEmitter?.() === true) {
-            follows = true;
+        const behavior = behaviors[i];
+        if (behavior.followEmitter?.() === true && follows !== true) {
+            follows = behavior.followsScaleOnly?.() === true ? 'motionScale' : true;
         }
     }
     return follows;
@@ -310,7 +312,8 @@ export function stopTurning(store: ParticleStore, i: number): void {
  * A particle whose age reached its life is swapped with the last live one, rows included. The
  * survivor moved into the slot has not been visited yet, so the slot is processed again. With
  * `tells`, for a system whose behaviors {@link tellDeaths} tells, one that they were not told of
- * stays. With a `ring` buffer no particle dies: it is frozen at the end of its life, or sent back
+ * stays, as does one that `staysOn` holds for a step, see {@link removeEnded}. With a `ring` buffer no
+ * particle dies: it is frozen at the end of its life, or sent back
  * into it.
  *
  * The bounds fall out of the same pass. Measuring every particle on every step costs about as
@@ -329,7 +332,8 @@ export function integrateSprites(
     settings: BoundsSettings,
     onDied: DeathListener | undefined,
     tells: boolean,
-    ring?: RingBufferStep
+    ring?: RingBufferStep,
+    staysOn?: StaysOn
 ): number {
     const scalars = store.scalars;
     const pause = ring !== undefined && ring.pause;
@@ -357,7 +361,64 @@ export function integrateSprites(
     const curCustom = store.customData;
     const prevCustom = store.previousCustomData;
     const hasCustom = curCustom.length > 0;
+    // Most particles are neither born nor end in a step and do nothing but move and age: the loops
+    // at the top take every run of those, at a third of what the rest asks of each.
+    const runs = ring === undefined && !hasAnimated;
     for (let i = 0; i < liveParticleCount; i++) {
+        if (runs) {
+            if (measure) {
+                for (; i < liveParticleCount; i++) {
+                    const o = i * 3;
+                    const s = i * stride;
+                    const age = scalars[s + ParticleStore.AGE];
+                    const aged = age + delta;
+                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+                        break;
+                    }
+                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+                    const vx = velocities[o];
+                    const vy = velocities[o + 1];
+                    const vz = velocities[o + 2];
+                    const x = positions[o] + vx * step;
+                    const y = positions[o + 1] + vy * step;
+                    const z = positions[o + 2] + vz * step;
+                    positions[o] = x;
+                    positions[o + 1] = y;
+                    positions[o + 2] = z;
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                    minZ = Math.min(minZ, z);
+                    maxZ = Math.max(maxZ, z);
+                    maxSize = Math.max(maxSize, curSize[o], curSize[o + 1], curSize[o + 2]);
+                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+                    scalars[s + ParticleStore.AGE] = aged;
+                }
+            } else {
+                for (; i < liveParticleCount; i++) {
+                    const o = i * 3;
+                    const s = i * stride;
+                    const age = scalars[s + ParticleStore.AGE];
+                    const aged = age + delta;
+                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+                        break;
+                    }
+                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+                    const vx = velocities[o];
+                    const vy = velocities[o + 1];
+                    const vz = velocities[o + 2];
+                    positions[o] += vx * step;
+                    positions[o + 1] += vy * step;
+                    positions[o + 2] += vz * step;
+                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+                    scalars[s + ParticleStore.AGE] = aged;
+                }
+            }
+            if (i >= liveParticleCount) {
+                break;
+            }
+        }
         const scalar = i * stride;
         let age = scalars[scalar + ParticleStore.AGE];
         const offset = i * 3;
@@ -454,6 +515,10 @@ export function integrateSprites(
                 }
             }
         } else if (age >= life && (!tells || (particles[i] as SpriteParticle)._told)) {
+            // One that was ended before its time goes at once.
+            if (staysOn !== undefined && !still && staysOn(particles[i])) {
+                continue;
+            }
             const particle = retire(particles, store, i, liveParticleCount - 1);
             liveParticleCount--;
             i--;
@@ -476,10 +541,33 @@ export function integrateSprites(
         settings.rendererSettings,
         settings.rendererEmitterSettings,
         settings.worldSpace,
-        SIMULATION_STEP,
+        delta,
         settings._ownFrames && !settings.worldSpace
     );
     return liveParticleCount;
+}
+
+/**
+ * Removes the sprite particles of `system` that the last step held at the end of their life, the way
+ * that step would have: before anything else happens to the system, so that all is from here on as if
+ * they had gone then. Only the order of the particles may be another, where that step removed those of
+ * one play and held those of another. With `tells`, one the behaviors were not told of was not held.
+ */
+export function removeEnded(
+    system: {readonly particles: Particle[]; readonly store: ParticleStore; liveCount: number},
+    tells: boolean,
+    onDied: DeathListener | undefined
+): void {
+    const {particles, store} = system;
+    // Counted down one by one: a listener may clear the system.
+    for (let i = 0; i < system.liveCount; i++) {
+        const particle = particles[i] as SpriteParticle;
+        if (particle.age >= particle.life && (!tells || particle._told)) {
+            retire(particles, store, i, --system.liveCount);
+            i--;
+            onDied?.(particle);
+        }
+    }
 }
 
 /** Copies `length` numbers from `start` on of what a particle is now over what it was. */
@@ -621,30 +709,14 @@ export function recordTrailHistory(
             trail.resetHistory();
             continue;
         }
-        // The newest sample follows the particle until it is the minimum distance from the sample
-        // before it; then it is fixed where it is and this step's sample starts a new one.
-        let replaceHead = false;
-        if (minDistance > 0 && records && trail.historyCount > 1) {
-            const distances = trail.historyDistances;
-            const count = trail.historyCount;
-            replaceHead =
-                distances[trail.getHistoryIndex(count - 1)] - distances[trail.getHistoryIndex(count - 2)] < minDistance;
-        }
         if (records) {
-            trail.record(replaceHead, !recordWorldSpace);
+            trail.record(followsParticle(trail, minDistance), !recordWorldSpace);
         }
         if (died) {
             trail.dropOldest();
         }
         if (recordWorldSpace && records) {
-            const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
-            const positions = trail.historyPositions;
-            tempV.set(positions[offset], positions[offset + 1], positions[offset + 2]);
-            tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
-            positions[offset] = tempV.x;
-            positions[offset + 1] = tempV.y;
-            positions[offset + 2] = tempV.z;
-            trail.measureHeadDistance();
+            newestToWorld(trail, emitterMatrix);
         }
         if (lifetime !== Infinity) {
             const ages = trail.historyAges;
@@ -676,11 +748,36 @@ export function recordTrailHistory(
 }
 
 /**
+ * Whether the newest sample of `trail` still follows its particle: until it is `minDistance` from the
+ * sample before it. Then it is fixed where it is and this step's sample starts a new one.
+ */
+export function followsParticle(trail: TrailParticle, minDistance: number): boolean {
+    const count = trail.historyCount;
+    if (!(minDistance > 0) || count < 2) {
+        return false;
+    }
+    const distances = trail.historyDistances;
+    return distances[trail.getHistoryIndex(count - 1)] - distances[trail.getHistoryIndex(count - 2)] < minDistance;
+}
+
+/** Brings the sample just recorded into the world, by the frame its particle lives in, and measures it there. */
+export function newestToWorld(trail: TrailParticle, emitterMatrix: Matrix4): void {
+    const offset = ((trail.historyHead + trail.historyCapacity - 1) % trail.historyCapacity) * 3;
+    const positions = trail.historyPositions;
+    tempV.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+    tempV.applyMatrix4(trail.parentMatrix ?? emitterMatrix);
+    positions[offset] = tempV.x;
+    positions[offset + 1] = tempV.y;
+    positions[offset + 2] = tempV.z;
+    trail.measureHeadDistance();
+}
+
+/**
  * Whether the newest sample of `trail` is where its particle is now, but for a 32nd of the way from
  * the sample before: the surface a resolver ends a particle on is found to a 64th of a step, and a
  * piece as short as that may point anywhere, and turn the end of the ribbon.
  */
-function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
+export function endsAtHead(trail: TrailParticle, recordWorldSpace: boolean, emitterMatrix: Matrix4): boolean {
     const count = trail.historyCount;
     if (count === 0) {
         return false;

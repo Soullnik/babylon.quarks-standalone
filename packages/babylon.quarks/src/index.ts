@@ -21,6 +21,7 @@ export {
     ChangeEmitDirection,
     CircleEmitter,
     ColorBySpeed,
+    colorGeneratorFrom,
     ColorGeneratorFromJSON,
     ColorOverLength,
     ColorOverLife,
@@ -99,6 +100,7 @@ export {
     TrailParticle,
     TurbulenceField,
     unloadPlugin,
+    valueGeneratorFrom,
     ValueGeneratorFromJSON,
     Vector3Function,
     Vector3GeneratorFromJSON,
@@ -127,6 +129,7 @@ export type {
     ColorBySpeedJSON,
     ColorGenerator,
     ColorGeneratorJSON,
+    ColorInput,
     ColorJSON,
     ColorOverLengthJSON,
     ColorOverLifeJSON,
@@ -229,6 +232,7 @@ export type {
     TurbulenceFieldJSON,
     ValueGenerator,
     ValueGeneratorJSON,
+    ValueInput,
     Vector2JSON,
     Vector2Like,
     Vector3ArrayJSON,
@@ -286,6 +290,7 @@ export {ParticleSystem} from './ParticleSystem';
 export type {
     BabylonMetaData,
     BeamEnd,
+    BurstOptions,
     BurstParameters,
     BurstParametersJSON,
     CullingMode,
@@ -340,7 +345,13 @@ export type {EffectPlay} from './SharedEffect';
 export {decodeSoftDepth, softDepthParams} from './softDepth';
 export type {DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 export type {ParticleMaterialSource} from './system/materialResolve';
-export type {RendererEmitterSettingsJSON, TrailSettingsJSON} from './system/types';
+export type {
+    ParticleTrails,
+    ParticleTrailsJSON,
+    ParticleTrailsParameters,
+    RendererEmitterSettingsJSON,
+    TrailSettingsJSON,
+} from './system/types';
 export {textureSourceUrl} from './textureSource';
 export {
     MAX_TRAIL_TESSELLATION,

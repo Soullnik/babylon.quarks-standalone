@@ -9,7 +9,7 @@ import { BatchedRenderer } from 'babylon.quarks';
 import type { CSSProperties } from 'react';
 import type { FunctionValueGenerator } from 'babylon.quarks';
 import { JSX } from 'react';
-import type { ParticleSystem } from 'babylon.quarks';
+import { ParticleSystem } from 'babylon.quarks';
 import { default as React_2 } from 'react';
 import type { RotationGenerator } from 'babylon.quarks';
 import { Scene } from '@babylonjs/core/scene.js';
@@ -681,6 +681,12 @@ export interface TimelineTrackRowProps {
     row: TimelineRow;
     selected: boolean;
 }
+
+// @public
+export function TrailsModule(input: ModuleProps & {
+    textureOptions?: TextureOption[];
+    resolveTexture?: (url: string) => Texture | null | undefined;
+}): JSX.Element;
 
 // @public
 export function TransportBar(props: TransportBarProps): React_2.ReactElement;

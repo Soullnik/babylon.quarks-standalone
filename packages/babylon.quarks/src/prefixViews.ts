@@ -52,15 +52,6 @@ export class PrefixViews<T extends Float32Array | Uint32Array = Float32Array> {
 }
 
 /**
- * Copies the first `count` values of `source` into `target` from `offset`: what
- * `target.set(source.subarray(0, count), offset)` does, without making the view.
- * @internal
- */
-export function copyPrefix(target: Float32Array, offset: number, source: Float32Array, count: number): void {
-    copyRange(target, offset, source, 0, count);
-}
-
-/**
  * Copies the values of `source` from `begin` up to `end` into `target` from `offset`: what
  * `target.set(source.subarray(begin, end), offset)` does, without making the view.
  * @internal
@@ -79,7 +70,33 @@ export function copyRange(
     if (offset + end - begin > target.length) {
         throw new RangeError('offset is out of bounds');
     }
-    for (let i = begin; i < end; i++) {
+    let i = begin;
+    if (end - begin >= 2 * BLOCK) {
+        // Whole blocks go over at once, some ten times as fast as value by value.
+        const blocks = blocksOf(source);
+        for (const aligned = Math.ceil(begin / BLOCK) * BLOCK; i < aligned; i++) {
+            target[offset + i - begin] = source[i];
+        }
+        for (; i + BLOCK <= end; i += BLOCK) {
+            target.set((blocks[i / BLOCK] ??= source.subarray(i, i + BLOCK)), offset + i - begin);
+        }
+    }
+    for (; i < end; i++) {
         target[offset + i - begin] = source[i];
     }
+}
+
+/** Values in a block that {@link copyRange} copies at once. */
+const BLOCK = 1024;
+
+/** The views of each array's blocks, made once: one of every range copied would be made each frame. */
+const blockViews = new WeakMap<Float32Array, Float32Array[]>();
+
+function blocksOf(source: Float32Array): Float32Array[] {
+    let blocks = blockViews.get(source);
+    if (blocks === undefined) {
+        blocks = [];
+        blockViews.set(source, blocks);
+    }
+    return blocks;
 }

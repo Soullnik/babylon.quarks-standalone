@@ -60,6 +60,7 @@ export {TimelinePanel} from './TimelinePanel.js';
 export type {PlaybackState, TimelinePanelProps} from './TimelinePanel.js';
 export {TimelineTrackRow} from './TimelineTrackRow.js';
 export type {TimelineTrackRowProps} from './TimelineTrackRow.js';
+export {TrailsModule} from './TrailsModule.js';
 export {TransportBar} from './TransportBar.js';
 export type {TransportBarProps} from './TransportBar.js';
 export {ValueField} from './ValueField.js';
