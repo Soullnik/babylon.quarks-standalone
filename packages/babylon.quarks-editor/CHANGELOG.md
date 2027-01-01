@@ -7,12 +7,21 @@ needs in its peer dependency.
 
 ## [Unreleased]
 
+## [0.39.0] — 2027-01-01
+
+Released with babylon.quarks 1.6.0.
+
 ### Added
 
 - **Trails module** (Unity's Trails in Particles mode), babylon.quarks' `ParticleSystem.trails`: a
   ribbon behind each particle of a system that draws something else, with its lifetime, width and
   colours, and a texture and blending of its own. It is not shown in the Trail render mode, where the
   system is its trails already.
+
+### Changed
+
+- The peer dependency on babylon.quarks is `~1.6.0`. A narrower peer is a minor, so a project that
+  depends on the editor with `^0.38.0` stays on 0.38 with babylon.quarks 1.5.
 
 ## [0.38.0] — 2026-12-29
 
