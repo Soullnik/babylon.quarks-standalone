@@ -399,7 +399,8 @@ function emitBody(
         placing.push(`p.position *= ${shapeScale};\nway = scaleDirection(way, ${shapeScale});`);
     }
     const speed = `var speed = ${startValue(builder, spawn, 'startSpeed', () => system.startSpeed)};`;
-    code.push(...(isCustomShape(system.emitterShape) ? [speed, ...placing] : [...placing, speed]));
+    placing[isCustomShape(system.emitterShape) ? 'unshift' : 'push'](speed);
+    code.push(...placing);
 
     const given = builder.record('given', 'u32', (_, at, integers) => {
         const {overrides} = spawn;

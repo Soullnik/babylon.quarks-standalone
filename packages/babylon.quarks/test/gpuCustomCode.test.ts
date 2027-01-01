@@ -3,21 +3,29 @@ import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyCollision,
     ApplyForce,
+    AxisAngleGenerator,
     Behavior,
+    ColorBySpeed,
     ColorGenerator,
     ColorOverLife,
     ColorRange,
+    ConstantColor,
     EmitterShape,
     ForceOverLife,
     FunctionColorGenerator,
     FunctionValueGenerator,
+    GeneratorMemory,
     Gradient,
+    InheritVelocity,
     IntervalValue,
     LimitSpeedOverLife,
     Particle,
     PiecewiseBezier,
     Quaternion,
+    RandomBetweenCurves,
     RandomColor,
+    Rotation3DOverLife,
+    RotationOverLife,
     ShapeTransform,
     SizeBySpeed,
     SizeOverLife,
@@ -26,9 +34,10 @@ import {
     ValueGenerator,
     Vector2,
     Vector3,
+    Vector3Function,
     Vector4,
 } from 'quarks.core';
-import type {BehaviorWGSL, EmitterShapeWGSL} from '../src';
+import type {BehaviorWGSL, EmitterShapeWGSL, GeneratorWGSL} from '../src';
 import type {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
 import {
@@ -41,6 +50,7 @@ import {
     Play,
     programOf,
     spread,
+    tilt,
     v,
 } from './gpuTestUtils';
 
@@ -537,7 +547,7 @@ class Nozzle implements EmitterShape {
             particle.velocity = sent(input.way, particle.startSpeed * input.push(0.5));`,
     };
     type = 'nozzle';
-    push = curve(1, 1, 1, 1);
+    push: ValueGenerator | FunctionValueGenerator = curve(1, 1, 1, 1);
     constructor(
         public place = v(0.5, 1, -2),
         public way = v(0.6, 0, 0.8),
@@ -821,6 +831,257 @@ describe('the inputs of custom code', () => {
         ).not.toThrow();
         expect(words[0]).toBe(0);
         expect(next.current()).toBe(false);
+    });
+});
+
+type AnyValue = ValueGenerator | FunctionValueGenerator;
+type AnyColor = ColorGenerator | FunctionColorGenerator;
+
+/** Swings between a number and a generator. */
+class Pulse implements FunctionValueGenerator {
+    static readonly wgsl: GeneratorWGSL<Pulse> = {
+        inputs: {
+            low: {type: 'f32', value: (pulse) => pulse.low},
+            high: {type: 'value', value: (pulse) => pulse.high},
+        },
+        functions: 'fn squared(x: f32) -> f32 { return x * x; }',
+        value: 'let high = input.high(t); return mix(input.low, high, squared(sin(t * 3.0)));',
+    };
+    type = 'function' as const;
+    constructor(
+        public low: number,
+        public high: AnyValue
+    ) {}
+    startGen(memory: GeneratorMemory): void {
+        this.high.startGen(memory);
+    }
+    genValue(memory: GeneratorMemory, t = 0): number {
+        const high = this.high.genValue(memory, t);
+        return this.low + (high - this.low) * Math.sin(t * 3) ** 2;
+    }
+    toJSON(): never {
+        throw new Error('not saved');
+    }
+    clone(): FunctionValueGenerator {
+        return new Pulse(this.low, this.high);
+    }
+}
+
+/** Another colour's, fading by a number over time. */
+class Dim implements FunctionColorGenerator {
+    static readonly wgsl: GeneratorWGSL<Dim> = {
+        inputs: {
+            color: {type: 'color', value: (dim) => dim.color},
+            by: {type: 'value', value: (dim) => dim.by},
+        },
+        value: 'let color = input.color(t); let t = 1.0 - input.by(t); return vec4f(color.rgb * t, color.a);',
+    };
+    type = 'function' as const;
+    constructor(
+        public color: AnyColor,
+        public by: AnyValue
+    ) {}
+    startGen(memory: GeneratorMemory): void {
+        this.color.startGen(memory);
+        this.by.startGen(memory);
+    }
+    genColor(memory: GeneratorMemory, color: Vector4, t: number): Vector4 {
+        this.color.genColor(memory, color, t);
+        const left = 1 - this.by.genValue(memory, t);
+        return color.set(color.x * left, color.y * left, color.z * left, color.w);
+    }
+    toJSON(): never {
+        throw new Error('not saved');
+    }
+    clone(): FunctionColorGenerator {
+        return new Dim(this.color, this.by);
+    }
+}
+
+describe('a custom generator in the kernels', () => {
+    const pulse = () => new Pulse(0.3, curve(2, 1, 3, 0.5));
+    const ramp = () =>
+        new Gradient([
+            [{r: 0, g: 0, b: 1}, 0],
+            [{r: 1, g: 0.5, b: 1}, 1],
+        ]);
+    const mesh = {renderMode: RenderMode.Mesh};
+    const one = () => constant(1);
+    const drive = (ps: ParticleSystem, frame: number) => {
+        tilt(ps);
+        ps.emitter.position.x += frame * 0.1;
+    };
+
+    it.each<[string, () => Behavior[], Parameters?]>([
+        ['a size', () => [new SizeOverLife(pulse())]],
+        ['one axis of a size', () => [new SizeOverLife(new Vector3Function(one(), pulse(), curve(0, 1, 2, 3)))]],
+        ['a size by speed', () => [new SizeBySpeed(pulse(), new IntervalValue(0, 4)), new Drag(3)]],
+        ['a colour', () => [new ColorOverLife(new Dim(ramp(), pulse()))]],
+        ['a colour by speed', () => [new ColorBySpeed(new Dim(ramp(), constant(0.2)), new IntervalValue(0, 4))]],
+        ['a force', () => [new ForceOverLife(pulse(), one(), pulse())]],
+        ['a randomized force', () => [new ForceOverLife(pulse(), one(), pulse(), 'world', true)]],
+        ['a speed', () => [new SpeedOverLife(pulse())]],
+        ['a turn', () => [new RotationOverLife(pulse())]],
+        ['a turn about an axis', () => [new Rotation3DOverLife(new AxisAngleGenerator(v(1, 1, 0), pulse()))], mesh],
+        ['what a newborn inherits', () => [new InheritVelocity(pulse(), 'initial')]],
+        ['what is inherited each step', () => [new InheritVelocity(pulse(), 'current')]],
+        ['another', () => [new SizeOverLife(new Pulse(1, pulse()))]],
+        ['two in another', () => [new ColorOverLife(new Dim(new Dim(ramp(), pulse()), new Pulse(0, pulse())))]],
+        ['a custom behavior', () => [new Updraft(pulse())]],
+        ['a custom behavior, in another', () => [new Updraft(new Pulse(-3, new Pulse(8, constant(2))))]],
+        [
+            'two behaviors',
+            () => [new Updraft(pulse()), new SizeOverLife(pulse()), new Drag(1), new SpeedOverLife(pulse())],
+        ],
+        ['a kept size', () => [new SizeOverLife(pulse()), new Swell(), new ColorOverLife(new Dim(ramp(), pulse()))]],
+    ])('gives what it does on the CPU to %s', (...[, behaviors, parameters]) => {
+        for (const worldSpace of [false, true]) {
+            expectSameAsCpu({behaviors: behaviors(), worldSpace, ...parameters}, {frames: 9, drive});
+        }
+    });
+
+    it('gives what it does on the CPU to a custom shape', () => {
+        const shape = new Nozzle();
+        shape.push = new Pulse(1, new Pulse(1, constant(1)));
+        expectSameAsCpu({shape, behaviors: [new Drag(1)]});
+    });
+
+    /** The sizes of some particles after each of some steps, drawn by `generator`. */
+    function sizes(behaviors: Behavior[], count = 50): number[][] {
+        const kernels = new KernelRun(system({behaviors, startSize: constant(1)}), count).newborns(count);
+        return [1, 2, 3].map(() => {
+            kernels.step().dispatch();
+            return Array.from({length: count}, (_, i) => kernels.instance(i).size[0]);
+        });
+    }
+
+    it('keeps what its inputs choose at random for the life of the particle', () => {
+        class Choice extends Pulse {
+            static override readonly wgsl: GeneratorWGSL<Choice> = {
+                inputs: {high: {type: 'value', value: (choice) => choice.high}},
+                value: 'return input.high(t);',
+            };
+        }
+        const choice = () => new Choice(0, new IntervalValue(2, 4));
+        const [first, ...later] = sizes([new SizeOverLife(choice())]);
+        expect(new Set(first).size).toBeGreaterThan(45);
+        expect(Math.min(...first)).toBeGreaterThanOrEqual(2);
+        expect(Math.max(...first)).toBeLessThanOrEqual(4);
+        later.forEach((step) => expect(step).toEqual(first));
+        // Within another, and where a force has stock generators choose anew each step.
+        const [nested, ...after] = sizes([new SizeOverLife(new Choice(0, choice()))]);
+        expect(new Set(nested).size).toBeGreaterThan(45);
+        after.forEach((step) => expect(step).toEqual(nested));
+        const force = new ForceOverLife(choice(), new IntervalValue(2, 4), constant(0), 'world', true);
+        const kernels = new KernelRun(system({behaviors: [force], startSpeed: constant(0), worldSpace: true}), 1);
+        kernels.newborns(1);
+        const pushed = [1, 2, 3].map(() => kernels.step().dispatch().particle(0).velocity);
+        const gained = (axis: number) => [
+            pushed[0][axis],
+            pushed[1][axis] - pushed[0][axis],
+            pushed[2][axis] - pushed[1][axis],
+        ];
+        expectNear(gained(0).slice(1), [gained(0)[0], gained(0)[0]], 1e-6);
+        expect(Math.abs(gained(1)[1] - gained(1)[0])).toBeGreaterThan(1e-4);
+    });
+
+    it('reads a random colour, which is another each step, through another', () => {
+        const random = () => new RandomColor(new Vector4(0, 0, 0, 1), new Vector4(1, 1, 1, 1));
+        const ps = system({behaviors: [new ColorOverLife(new Dim(new Dim(random(), constant(0.5)), constant(0.5)))]});
+        const kernels = new KernelRun(ps, 30).newborns(30);
+        const [one, two] = [1, 2].map(() => {
+            kernels.step().dispatch();
+            return Array.from({length: 30}, (_, i) => kernels.instance(i).color[0]);
+        });
+        expect(Math.max(...one, ...two)).toBeLessThanOrEqual(0.25);
+        expect(one.filter((red, i) => Math.abs(red - two[i]) < 1e-4).length).toBeLessThan(3);
+    });
+
+    it('is not in a kernel for a look that a later one replaces, nor are the tables it reads', () => {
+        for (const behaviors of [
+            [new SizeOverLife(pulse()), new SizeOverLife(constant(2) as never)],
+            [
+                new ColorOverLife(new Dim(ramp(), pulse())),
+                new ColorOverLife(new ConstantColor(new Vector4(1, 1, 1, 1)) as never),
+            ],
+        ]) {
+            const {builder, updateSource, updateReadsTables} = programOf(system({behaviors}));
+            expect(builder.unsupported).toEqual([]);
+            expect(builder.customs.size).toBeGreaterThan(0);
+            expect(updateSource).not.toMatch(/\btables\b|\bc\d/);
+            expect(updateReadsTables).toBe(false);
+            new KernelRun(system({behaviors}), 1).newborns(1).step().dispatch();
+        }
+        // Where the other one is kept in between, it is called.
+        const {updateSource} = programOf(
+            system({behaviors: [new SizeOverLife(pulse()), new Swell(), new SizeOverLife(constant(2) as never)]})
+        );
+        expect(updateSource).toMatch(/\bc\dValue\(/);
+    });
+
+    it('is written once for all with its text, and takes an edit without another kernel', () => {
+        const own = new Pulse(1, constant(2));
+        const other = new Pulse(3, constant(4));
+        const ps = system({behaviors: [new SpeedOverLife(own), new SizeOverLife(other)]});
+        const {builder, updateSource} = programOf(ps);
+        expect(updateSource.match(/\bfn c\dValue\b/g)).toEqual(['fn c0Value']);
+        own.low = 5;
+        expect(builder.current()).toBe(true);
+        own.high = curve(0, 1, 2, 3);
+        expect(builder.current()).toBe(false);
+    });
+
+    it('counts on no less than the start size for the bounds', () => {
+        const growth = (size: FunctionValueGenerator | Vector3Function) =>
+            programOf(system({behaviors: [new SizeOverLife(size)]})).builder.growth();
+        expect(growth(pulse())).toBe(1);
+        expect(growth(new Vector3Function(pulse(), constant(0.5), constant(3)))).toBe(3);
+    });
+
+    it('keeps the system on the CPU where its WGSL does not do', () => {
+        const withText = (wgsl: GeneratorWGSL<never>) =>
+            new (class Own extends Pulse {
+                static override readonly wgsl = wgsl;
+            })(1, constant(1));
+        const size = (generator: FunctionValueGenerator) => reasons(new SizeOverLife(generator));
+        const random = 'its WGSL calls random(), which a generator cannot yet';
+        expect(size(withText({value: 'return random();'}))).toEqual([`Own: ${random}`]);
+        const functions = 'fn roll() -> f32 { return random (); }';
+        expect(size(withText({functions, value: 'return roll();'}))).toEqual([`Own: ${random}`]);
+        expect(size(withText({value: 'return particle.age;'}))).toEqual([
+            'Own: its WGSL reads particle.age, which is none of its names',
+        ]);
+        expect(size(new Pulse(undefined as never, constant(1)))).toEqual([
+            'Pulse: its input low is not of its type, f32',
+        ]);
+        class Heir extends Pulse {}
+        expect(size(new Heir(1, constant(1)))).toEqual(['Heir: inherits the WGSL of Pulse, which may not hold for it']);
+        // Told of the one that is within another, whatever that one is in.
+        expect(reasons(new Updraft(new Pulse(1, new Heir(1, constant(1)))))).toEqual([
+            'Heir: inherits the WGSL of Pulse, which may not hold for it',
+        ]);
+        // One between two curves is a stock one's, which has only stock ones.
+        expect(size(new RandomBetweenCurves(curve(0, 0, 0, 0), pulse() as never))).toEqual([
+            'a value generator of its own kind (RandomBetweenCurves)',
+        ]);
+        // A start value is read on the CPU.
+        expect(programOf(system({startSize: pulse()})).builder.unsupported).toEqual([
+            'startSize: a generator of its own kind',
+        ]);
+    });
+
+    it('with a choice of its own each step is refused only where that is made', () => {
+        class Rolling extends Pulse {
+            static override readonly wgsl = Pulse.wgsl;
+            reroll(): void {}
+        }
+        const force = (randomized: boolean) =>
+            new ForceOverLife(new Rolling(1, constant(1)), constant(1), constant(1), 'world', randomized);
+        expect(reasons(force(true))).toEqual(['Rolling: its WGSL has nothing for its reroll']);
+        expect(reasons(force(false))).toEqual([]);
+        expect(reasons(new SizeOverLife(Object.assign(pulse(), {reroll: () => {}})))).toEqual([
+            "Pulse: its reroll is set on the instance, and its WGSL is the class's",
+        ]);
     });
 });
 

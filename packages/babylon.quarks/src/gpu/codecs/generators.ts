@@ -19,6 +19,7 @@ import {
     Vector3Function,
     Vector3Generator,
 } from 'quarks.core';
+import {customGenerator, CustomSite} from '../customCode';
 import type {KernelBuilder, ProgramBuilder, ValueScope} from '../ProgramBuilder';
 
 /** Any generator of one number. @internal */
@@ -51,9 +52,7 @@ const GRADIENT_WORDS = Gradient.TABLE_SIZE * 4;
 
 /** The roll `generator` makes its choice by. */
 function rollCode(scope: ValueScope, generator: object, mode: RollMode): string {
-    return mode === 'step'
-        ? scope.local('f32', `rand(stepSeed, ${scope.rollNumber(generator)})`)
-        : scope.choice(generator);
+    return mode === 'step' ? scope.local(`rand(stepSeed, ${scope.rollNumber(generator)})`) : scope.choice(generator);
 }
 
 /**
@@ -97,9 +96,16 @@ export function scalarCode(
             return (t) => `mix(curve(${first}u, ${t}), curve(${second}u, ${t}), ${roll})`;
         }
     }
-    program.reject(`a value generator of its own kind (${describe(generator)})`);
-    return () => '0.0';
+    return customGenerator(customSite(program, scope, generator), 'value', mode === 'step' && !!generator?.reroll);
 }
+
+/** Where the custom code of `owner` is written, which goes by `name`. @internal */
+export const customSite = (
+    program: ProgramBuilder,
+    scope: ValueScope,
+    owner: object,
+    name = describe(owner)
+): CustomSite => ({program, scope, owner, name, generators: GENERATORS});
 
 /** The code of a colour generator, a `vec4f`; as {@link scalarCode}. @internal */
 export function colorCode(program: ProgramBuilder, scope: ValueScope, read: () => AnyColorGenerator): GeneratorCode {
@@ -114,7 +120,7 @@ export function colorCode(program: ProgramBuilder, scope: ValueScope, read: () =
         const b = scope.frame('vec4f', (out, at) => writeColor(out, at, generator.b));
         // A random colour is drawn anew each time it is read, once a step.
         const roll = isExactly(generator, RandomColor)
-            ? scope.local('f32', `rand(hashPair(p.seed, u32(p.age)), ${scope.rollNumber(generator)})`)
+            ? scope.local(`rand(hashPair(p.seed, u32(p.age)), ${scope.rollNumber(generator)})`)
             : scope.keptRoll(generator);
         return () => `mix(${a}, ${b}, ${roll})`;
     }
@@ -132,12 +138,11 @@ export function colorCode(program: ProgramBuilder, scope: ValueScope, read: () =
             return (t) => `mix(gradient(${first}u, ${t}), gradient(${second}u, ${t}), ${roll})`;
         }
     }
-    program.reject(`a colour generator of its own kind (${describe(generator)})`);
-    return () => 'vec4f(1.0)';
+    return customGenerator(customSite(program, scope, generator), 'color', false);
 }
 
-/** What writes the inputs of custom code that are generators. @internal */
-export const GENERATORS = {value: scalarCode, color: colorCode};
+/** What writes the inputs of custom code that are generators. */
+const GENERATORS = {value: scalarCode, color: colorCode};
 
 /**
  * The code of a generator of one number or of one per axis, as a `vec3f` factor.
@@ -275,7 +280,8 @@ export function writeEnds(
 
 /**
  * The largest value a generator of a program gives over a life, without its sign; over its axes
- * too, if it has several. A curve is read from the table sampled for the kernels.
+ * too, if it has several. A curve is read from the table sampled for the kernels; 1 stands for a custom
+ * one, as what that makes of a size is known once it has been measured.
  * @internal
  */
 export function largestOverLife(generator: ScalarGenerator | Vector3Generator): number {
@@ -292,12 +298,13 @@ export function largestOverLife(generator: ScalarGenerator | Vector3Generator): 
     if (isExactly(generator, ConstantValue)) {
         return Math.abs(generator.value);
     }
+    if (!isExactly(generator, PiecewiseBezier)) {
+        return 1;
+    }
     let most = 0;
-    if (isExactly(generator, PiecewiseBezier)) {
-        const table = generator.sampledTable();
-        for (let i = 0; table !== null && i < table.length; i++) {
-            most = Math.max(most, Math.abs(table[i]));
-        }
+    const table = generator.sampledTable();
+    for (let i = 0; table !== null && i < table.length; i++) {
+        most = Math.max(most, Math.abs(table[i]));
     }
     return most;
 }

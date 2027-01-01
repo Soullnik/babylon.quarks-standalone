@@ -19,9 +19,9 @@ import {
     getValueFromEmitterMode,
 } from 'quarks.core';
 import {MeshSurfaceEmitter} from '../../MeshSurfaceEmitter';
-import {EmitterShapeWGSL, birthSeed, customHook, withCustomCode} from '../customCode';
+import {EmitterShapeWGSL, customHook, withCustomCode} from '../customCode';
 import type {ProgramBuilder} from '../ProgramBuilder';
-import {GENERATORS, isExactly, writeVector} from './generators';
+import {customSite, isExactly, writeVector} from './generators';
 
 /** What the writer of a spawn's parameters reads about it. @internal */
 export interface ShapeSpawn {
@@ -297,22 +297,16 @@ const vector = new Vector3();
  * of 1, as `ParticleSpawner` has it.
  */
 function customShape(shape: EmitterShape, {program}: ShapeContext): string {
-    const {type} = shape;
     const atFullSpeed = !program.hasState('axis');
+    const site = customSite(program, program.emit, shape, shape.type);
     return (
-        withCustomCode(program, shape, type, 'an emitter shape', (wgsl: EmitterShapeWGSL) => {
-            const site = {program, kernel: program.emit, owner: shape, name: type, generators: GENERATORS};
-            const hook = customHook(site, wgsl, {
-                name: 'Initialize',
-                code: wgsl.initialize,
-                writable: {
-                    position: {type: 'vec3f', value: 'p.position'},
-                    velocity: {type: 'vec3f', value: 'way'},
-                },
-                readable: {startSpeed: {type: 'f32', value: atFullSpeed ? 'speed' : '1.0'}},
-                steps: false,
-                seed: () => birthSeed(program),
-            });
+        withCustomCode(site, 'an emitter shape', (wgsl: EmitterShapeWGSL) => {
+            const sets = {
+                position: {type: 'vec3f', value: 'p.position'},
+                velocity: {type: 'vec3f', value: 'way'},
+            } as const;
+            const reads = {startSpeed: {type: 'f32', value: atFullSpeed ? 'speed' : '1.0'}} as const;
+            const hook = customHook(site, wgsl, false, sets, reads);
             // How far that reaches is known once it has been measured.
             program.opensBounds = true;
             return `${hook?.code ?? ''}${atFullSpeed ? '\nspeed = 1.0;' : ''}`;

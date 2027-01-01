@@ -11,7 +11,7 @@ import type {
 } from 'quarks.core';
 import type {AnyColorGenerator, GeneratorCode, ScalarGenerator} from './codecs/generators';
 import type {CompileError} from './ComputeDevice';
-import type {CustomText, KernelBuilder, ProgramBuilder, ValueScope, WgslType, WriteParameter} from './ProgramBuilder';
+import type {CustomText, ProgramBuilder, ValueScope, WgslType, WriteParameter} from './ProgramBuilder';
 import {kernelNames} from './wgslLibrary';
 
 // The WGSL an author gives a class of his own, and how it gets into the kernels: its text is checked
@@ -100,16 +100,16 @@ function ownWgsl(type: unknown): object | undefined {
 }
 
 /** The methods whose work the WGSL does, which an instance may have been given though its class has none. */
-const HOOKS = ['initialize', 'update', 'updateAll', 'genValue', 'genColor'];
+const HOOKS = ['initialize', 'update', 'updateAll', 'genValue', 'genColor', 'reroll'];
 
 /**
  * The WGSL description of `owner`, which is its very class's: a subclass may have changed any of the
  * JavaScript, and so may an instance with a method of its own. Why there is none that holds for it,
  * as a whole reason, or undefined where nobody meant to give one.
  */
-function wgslOf(owner: object, name: string): object | string | undefined {
-    const prototype = Object.getPrototypeOf(owner) as object | null;
-    if (prototype === null || !hasOwn(prototype, 'constructor')) {
+function wgslOf(owner: object | undefined, name: string): object | string | undefined {
+    const prototype = owner && (Object.getPrototypeOf(owner) as object | null);
+    if (!prototype || !hasOwn(prototype, 'constructor')) {
         return undefined;
     }
     const type = prototype.constructor;
@@ -143,15 +143,13 @@ export function namesField(behavior: object, field: string): boolean {
 const failures = new WeakMap<object, string>();
 
 /**
- * Has `write` put the WGSL of `owner` into the program, and returns what that does. Without WGSL that
- * could run, the program is rejected instead: `owner` goes by `name` in the reason, and by `kind`, as
- * in `a behavior`, where its class says nothing of WGSL.
+ * Has `write` put the WGSL of the site's `owner` into the program, and returns what that does. Without
+ * WGSL that could run, the program is rejected instead: `owner` goes by `name` in the reason, and by
+ * `kind`, as in `a behavior`, where its class says nothing of WGSL.
  * @internal
  */
 export function withCustomCode<W extends object, R>(
-    program: ProgramBuilder,
-    owner: object,
-    name: string,
+    {program, owner, name}: CustomSite,
     kind: string,
     write: (wgsl: W) => R
 ): R | undefined {
@@ -321,8 +319,32 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
     return {code: code.replace(NAMES, replace).replace(/\brandom\s+\(/g, 'random('), used};
 }
 
-/** The method that reads each type of input which is a generator. */
-const GENERATES: {readonly [type: string]: string} = {value: 'genValue', color: 'genColor'};
+/** The text of a hook or a generator as it stands in the kernel, with the `functions` it uses. */
+function readText(
+    wgsl: Description,
+    text: string | undefined,
+    writable: readonly string[] = [],
+    readable: readonly string[] = [],
+    memory: readonly string[] = []
+): Rewritten & {readonly helpers: string; readonly rolls: boolean} {
+    const functions = cleanCode(wgsl.functions);
+    const names = {
+        writable,
+        readable,
+        memory,
+        inputs: new Map(Object.entries(wgsl.inputs ?? {}).map(([key, {type}]) => [key, isGenerator(type)])),
+        own: declaredNames(functions),
+    };
+    const {code, used} = rewrite(cleanCode(text), names);
+    const helpers = /\bc@_/.test(code) ? rewrite(functions, names, true).code : '';
+    return {code, used, helpers, rolls: /\brandom\(/.test(code + helpers)};
+}
+
+/** The method that reads each type of input which is a generator, and what it gives. */
+const GENERATES: {readonly [type: string]: readonly [method: string, type: string]} = {
+    value: ['genValue', 'f32'],
+    color: ['genColor', 'vec4f'],
+};
 /** How many numbers each of the others is. */
 const SIZES: {readonly [type: string]: number} = {f32: 1, vec2f: 2, vec3f: 3, vec4f: 4};
 
@@ -340,7 +362,7 @@ function fits(type: string, value: unknown): boolean {
     if (isGenerator(type)) {
         const generator = value as Record<string, unknown> | null | undefined;
         return (
-            typeof generator?.[GENERATES[type]] === 'function' && /^(?:value|function)$/.test(String(generator.type))
+            typeof generator?.[GENERATES[type][0]] === 'function' && /^(?:value|function)$/.test(String(generator.type))
         );
     }
     const size = SIZES[type];
@@ -387,31 +409,51 @@ function inputWriter(owner: object, input: WGSLInput<never>): WriteParameter {
     };
 }
 
-/** The input a custom function is passed, while it is put together: a struct of what its code and its generators read. */
-class InputScope implements ValueScope {
-    readonly members: string[] = [];
+/** What is handed on to custom code, while it is put together: the members of a struct, or the parameters of a function. */
+class Handed {
+    /** Their declarations, a line each. */
+    declared = '';
     readonly values: string[] = [];
 
-    /** @param kernel - Where the function is called from. */
-    constructor(private readonly kernel: KernelBuilder) {}
-
-    add(name: string, type: WgslType, value: string): void {
-        this.members.push(`${name}: ${type},`);
+    add(name: string, type: string, value: string): void {
+        this.declared += `${name}: ${type},\n`;
         this.values.push(value);
     }
 
-    local(type: WgslType, expression: string): string {
+    /** The code that makes struct `c@<name>` of them, or calls the function. */
+    given(name: string): string {
+        return `c@${name}(${this.values.join(', ')})`;
+    }
+
+    struct(name: string): string {
+        return `struct c@${name} {\n${this.declared}}`;
+    }
+}
+
+/** The input of a custom function, a struct of what its code and its generators read. */
+class InputScope extends Handed implements ValueScope {
+    /** @param outer - Where the function is called from: a kernel, or the custom code it is an input of. */
+    constructor(private readonly outer: ValueScope) {
+        super();
+    }
+
+    /** Passes on what `value`, an expression, is outside; returns the one for it within the function. */
+    private pass(type: WgslType, value: string): string {
         // The author's names end in a `_`.
-        let at = this.values.indexOf(expression);
+        let at = this.values.indexOf(value);
         if (at < 0) {
             at = this.values.length;
-            this.add(`g${at}`, type, expression);
+            this.add(`g${at}`, type, value);
         }
         return `input.g${at}`;
     }
 
+    local(expression: string): string {
+        return this.pass('f32', this.outer.local(expression));
+    }
+
     frame(type: WgslType, write: WriteParameter): string {
-        return this.local(type, this.kernel.frame(type, write));
+        return this.pass(type, this.outer.frame(type, write));
     }
 
     /** The kept one at a birth too: what is chosen there holds for the particle's life. */
@@ -420,11 +462,11 @@ class InputScope implements ValueScope {
     }
 
     keptRoll(owner: object, name?: string): string {
-        return this.local('f32', this.kernel.keptRoll(owner, name));
+        return this.pass('f32', this.outer.keptRoll(owner, name));
     }
 
     rollNumber(owner: object, name?: string): string {
-        return this.kernel.rollNumber(owner, name);
+        return this.outer.rollNumber(owner, name);
     }
 }
 
@@ -437,19 +479,26 @@ export interface GeneratorCodecs {
 /** Whose code is written, and where it is called. @internal */
 export interface CustomSite {
     readonly program: ProgramBuilder;
-    readonly kernel: KernelBuilder;
+    readonly scope: ValueScope;
     readonly owner: object;
     /** What the owner goes by in a reason. */
     readonly name: string;
-    /** Declares a parameter the kernel reads an input from, which is one of the step; else `kernel.frame` does. */
-    readonly parameter?: (type: WgslType, write: WriteParameter) => string;
     readonly generators: GeneratorCodecs;
 }
 
-/** The inputs of `wgsl` a text names, in WGSL: the struct with what reads its generators, and the value passed. */
-function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<string>): {source: string; value: string} {
-    const {program, owner, kernel, parameter = kernel.frame.bind(kernel)} = site;
-    const scope = new InputScope(kernel);
+/**
+ * The struct of the inputs of `wgsl` a text names, with what reads its generators; the function with
+ * that text gets it among its `parameters`. They are read once a step if it `steps`.
+ */
+function writeInputs(
+    site: CustomSite,
+    wgsl: Description,
+    used: ReadonlySet<string>,
+    parameters: Handed,
+    steps = false
+): string {
+    const {program, owner, scope: outer} = site;
+    const scope = new InputScope(outer);
     const reads: string[] = [];
     for (const [name, input] of Object.entries(wgsl.inputs ?? {})) {
         if (!used.has(`input.${name}`)) {
@@ -460,32 +509,28 @@ function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<stri
         if (fault) {
             program.reject(`${site.name}: its input ${name} ${faultOf(owner, input, true)}`);
         } else if (isGenerator(input.type)) {
-            const write = site.generators[input.type as 'value'];
-            const code = write(program, scope, () => readInput(owner, input) as ScalarGenerator);
-            const type = input.type === 'value' ? 'f32' : 'vec4f';
-            reads.push(`fn c@Read_${name}(input: c@Input, t: f32) -> ${type} {\nreturn ${code('t')};\n}`);
+            const type = input.type as 'value';
+            const code = site.generators[type](program, scope, () => readInput(owner, input) as ScalarGenerator);
+            reads.push(`fn c@Read_${name}(input: c@Input, t: f32) -> ${GENERATES[type][1]} {\nreturn ${code('t')};\n}`);
         } else {
             const type = input.type as WgslType;
-            scope.add(`${name}_`, type, parameter(type, inputWriter(owner, input)));
+            const write = inputWriter(owner, input);
+            scope.add(`${name}_`, type, steps ? program.step(type, write) : outer.frame(type, write));
         }
     }
-    if (reads.length > 0 && scope.members.length === 0) {
+    if (!scope.declared) {
+        if (reads.length === 0) {
+            return '';
+        }
         // A curve is in the tables and passes nothing, and WGSL has no struct without a member.
-        scope.local('u32', '0u');
+        scope.add('g0', 'u32', '0u');
     }
-    return scope.members.length === 0
-        ? {source: '', value: ''}
-        : {
-              source: [`struct c@Input {\n${scope.members.join('\n')}\n}`, ...reads].join('\n'),
-              value: `c@Input(${scope.values.join(', ')})`,
-          };
+    parameters.add('input', 'c@Input', scope.given('Input'));
+    return [scope.struct('Input'), ...reads].join('\n');
 }
 
 /** A roll number no step has for the count of steps its seed goes by: no particle lives so many. */
 const BIRTH_SEED = 0x80000000;
-
-/** The seed of `random()` in a hook that runs at a birth. @internal */
-export const birthSeed = (program: ProgramBuilder): string => `hashPair(p.seed, ${BIRTH_SEED + program.claimRoll()}u)`;
 
 /** A field of `particle` as a hook has it. @internal */
 export interface CustomField {
@@ -496,56 +541,41 @@ export interface CustomField {
     readonly store?: (next: string) => string;
 }
 
-/** Statements that work on a particle, and what they have of it. @internal */
-export interface CustomHook {
-    /** Names its function: a word with a capital. */
-    readonly name: string;
-    readonly code: string | undefined;
-    /** Fields it may set, and those it may only read. */
-    readonly writable: {readonly [name: string]: CustomField};
-    readonly readable: {readonly [name: string]: CustomField};
-    readonly memory?: BehaviorWGSL['memory'];
-    /** Whether it has `delta`. */
-    readonly steps: boolean;
-    /** The seed its `random()` goes by, an expression; asked for only if it rolls. */
-    readonly seed: () => string;
+/** Fields of `particle` by name. @internal */
+export interface CustomFields {
+    readonly [name: string]: CustomField;
 }
 
 /**
- * Writes the function of a hook and returns the statements that call it, with what its code names, as
- * `particle.position`. Undefined where it has no code. Throws what is
- * wrong with its text, to be said after `its WGSL`.
+ * Writes the function of a hook, `update` if it `steps` and else `initialize`, and returns the statements
+ * that call it, with what its code names, as `particle.position`. Undefined where it has no code. Throws
+ * what is wrong with its text, to be said after `its WGSL`.
+ * @param writable - What it may set of the particle, and `readable`, what it may only read.
  * @internal
  */
 export function customHook(
     site: CustomSite,
-    wgsl: Description,
-    hook: CustomHook
+    wgsl: BehaviorWGSL<never>,
+    steps: boolean,
+    writable: CustomFields,
+    readable: CustomFields
 ): {code: string; used: ReadonlySet<string>} | undefined {
     const {program, owner} = site;
-    const {name, writable, readable, memory = {}} = hook;
-    const functions = cleanCode(wgsl.functions);
-    const names: Names = {
-        writable: Object.keys(writable),
-        readable: Object.keys(readable),
-        inputs: new Map(Object.entries(wgsl.inputs ?? {}).map(([key, {type}]) => [key, isGenerator(type)])),
-        memory: Object.keys(memory),
-        own: declaredNames(functions),
-    };
-    const {code, used} = rewrite(cleanCode(hook.code), names);
-    const members: string[] = [];
-    const values: string[] = [];
+    const {memory = {}} = wgsl;
+    const name = steps ? 'Update' : 'Initialize';
+    const [sets, reads, keeps] = [writable, readable, memory].map(Object.keys);
+    const {code, used, helpers, rolls} = readText(wgsl, steps ? wgsl.update : wgsl.initialize, sets, reads, keeps);
+    const particle = new Handed();
     const stores: string[] = [];
     const carry = (member: string, {type, value, store}: CustomField) => {
         const next = `next.${member}`;
-        members.push(`${member}: ${type},`);
-        values.push(value);
+        particle.add(member, type, value);
         stores.push(store?.(next) ?? `${value} = ${next};`);
     };
-    for (const field of names.writable.filter((one) => used.has(`particle.${one}`))) {
+    for (const field of sets.filter((one) => used.has(`particle.${one}`))) {
         carry(field, writable[field]);
     }
-    for (const field of names.memory.filter((one) => used.has(`memory.${one}`))) {
+    for (const field of keeps.filter((one) => used.has(`memory.${one}`))) {
         const type = memory[field];
         if (!['f32', 'vec3f', 'vec4f'].includes(type)) {
             throw new Error(`has memory.${field} of type ${type}, and not f32, vec3f or vec4f`);
@@ -557,29 +587,21 @@ export function customHook(
             return undefined;
         }
         // Left out, one that sets a field it may only read would do so unheard.
-        throw new Error(`sets none of ${[...names.writable, ...names.memory].join(', ')}`);
+        throw new Error(`sets none of ${[...sets, ...keeps].join(', ')}`);
     }
 
-    const helpers = /\bc@_/.test(code) ? rewrite(functions, names, true).code : '';
-    const inputs = writeInputs(site, wgsl, used);
-    const parameters = ['c@Given: c@Particle'];
-    const given = [`c@Particle(${values.join(', ')})`];
-    const pass = (parameter: string, value: string) => {
-        parameters.push(parameter);
-        given.push(value);
-    };
-    if (inputs.value) {
-        pass('input: c@Input', inputs.value);
+    const parameters = new Handed();
+    parameters.add('c@Given', 'c@Particle', particle.given('Particle'));
+    const inputs = writeInputs(site, wgsl, used, parameters, steps);
+    if (steps && /\bdelta\b/.test(code)) {
+        parameters.add('delta', 'f32', 'DT');
     }
-    if (hook.steps && /\bdelta\b/.test(code)) {
-        pass('delta: f32', 'DT');
+    for (const field of reads.filter((one) => used.has(`particle.${one}`))) {
+        parameters.add(`particle_${field}`, readable[field].type, readable[field].value);
     }
-    for (const field of names.readable.filter((one) => used.has(`particle.${one}`))) {
-        pass(`particle_${field}: ${readable[field].type}`, readable[field].value);
-    }
-    const rolls = /\brandom\(/.test(code + helpers);
     if (rolls) {
-        pass('c@Seed: u32', hook.seed());
+        const seed = steps ? program.stepSeed() : `hashPair(p.seed, ${BIRTH_SEED + program.claimRoll()}u)`;
+        parameters.add('c@Seed', 'u32', seed);
     }
     // The author's statements are in a block of their own, where a local of theirs can hide a parameter.
     const body = [
@@ -590,15 +612,40 @@ export function customHook(
     ];
     const call = program.custom(
         [
-            `struct c@Particle {\n${members.join('\n')}\n}`,
-            inputs.source,
+            particle.struct('Particle'),
+            inputs,
             helpers,
-            `fn c@${name}(${parameters.join(', ')}) -> c@Particle {\n${body.filter(Boolean).join('\n')}\n}`,
+            `fn c@${name}(${parameters.declared}) -> c@Particle {\n${body.filter(Boolean).join('\n')}\n}`,
         ],
         `c@${name}`,
         {wgsl, name: site.name}
     );
-    return {code: [`let next = ${call(`c@${name}(${given.join(', ')})`)};`, ...stores].join('\n'), used};
+    return {code: [`let next = ${call(parameters.given(name))};`, ...stores].join('\n'), used};
+}
+
+/**
+ * The code of a value or colour generator of the author's own, the site's `owner`, as that of the stock
+ * ones; none where the program is rejected for it. What its inputs choose at random they keep for the
+ * particle's life, as they do on the CPU unless it `rerolls` them.
+ * @internal
+ */
+export function customGenerator(site: CustomSite, type: 'value' | 'color', rerolls: boolean): GeneratorCode {
+    const kind = `a ${type === 'value' ? type : 'colour'} generator`;
+    const written = withCustomCode(site, kind, (wgsl: GeneratorWGSL) => {
+        const {code, used, helpers, rolls} = readText(wgsl, wgsl.value);
+        if (rolls || rerolls) {
+            throw new Error(rolls ? 'calls random(), which a generator cannot yet' : 'has nothing for its reroll');
+        }
+        const parameters = new Handed();
+        const inputs = writeInputs(site, wgsl, used, parameters);
+        const call = site.program.custom(
+            [inputs, helpers, `fn c@Value(${parameters.declared}t: f32) -> ${GENERATES[type][1]} {\n{\n${code}\n}\n}`],
+            'c@Value',
+            {wgsl, name: site.name}
+        );
+        return (t: string) => call(`c@Value(${[...parameters.values, t].join(', ')})`);
+    });
+    return written ?? (() => '');
 }
 
 /** The general reason kernels do not run. */
@@ -635,8 +682,6 @@ export function whyNotCompiled(
 /** The compiler's message with the names as they are in the author's text. */
 function inAuthorsWords(message: string): string {
     return message
-        .replace(/\bc\d+Read_/g, 'input.')
-        .replace(/\bc\d+_/g, '')
-        .replace(/\bparticle_/g, 'particle.')
-        .replace(/\bmemory_/g, 'memory.');
+        .replace(/\bc\d+(Read)?_/g, (_, read) => (read ? 'input.' : ''))
+        .replace(/\b(particle|memory)_/g, '$1.');
 }

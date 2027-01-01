@@ -34,13 +34,13 @@ import {
 import {blendsTiles} from '../../batchKey';
 import type {ParticleSystem} from '../../ParticleSystem';
 import {SIMULATION_STEP} from '../../system/SimulationClock';
-import {BehaviorWGSL, birthSeed, customHook, withCustomCode} from '../customCode';
+import {BehaviorWGSL, customHook, withCustomCode} from '../customCode';
 import {NOISE_PARTS, NoiseLineage} from '../gpuRandom';
 import type {KernelBuilder, ProgramBuilder} from '../ProgramBuilder';
 import {
-    GENERATORS,
     ScalarGenerator,
     colorCode,
+    customSite,
     eulerSigns,
     isExactly,
     largestOverLife,
@@ -1047,42 +1047,20 @@ const ALIVE = {
 /** A behavior of the author's own, by the WGSL its class has. */
 function customBehavior(behavior: Behavior, {program}: CodecContext): void {
     const {type} = behavior;
-    withCustomCode(program, behavior, type, 'a behavior', (wgsl: BehaviorWGSL) => {
+    const site = customSite(program, program.update, behavior, type);
+    withCustomCode(site, 'a behavior', (wgsl: BehaviorWGSL) => {
         if (structure(program, () => Number(behavior.particleDied !== undefined))) {
             program.reject(`${type}: its particleDied is handed the particle`);
             return;
         }
-        const {emit, update} = program;
-        const site = {program, owner: behavior, name: type, generators: GENERATORS};
-        const {memory} = wgsl;
-        const birth = customHook({...site, kernel: emit}, wgsl, {
-            name: 'Initialize',
-            code: wgsl.initialize,
-            writable: MOTION,
-            readable: GIVEN,
-            memory,
-            steps: false,
-            seed: () => birthSeed(program),
-        });
+        const birth = customHook({...site, scope: program.emit}, wgsl, false, MOTION, GIVEN);
         if (birth !== undefined) {
             program.births.push(birth.code);
             const moves = birth.used.has('particle.position');
             program.movesNewborns ||= moves;
             program.opensBounds ||= moves || birth.used.has('particle.velocity') || birth.used.has('particle.size');
         }
-        const step = customHook(
-            {...site, kernel: update, parameter: (kind, write) => program.step(kind, write)},
-            wgsl,
-            {
-                name: 'Update',
-                code: wgsl.update,
-                writable: {...MOTION, alive: ALIVE},
-                readable: GIVEN,
-                memory,
-                steps: true,
-                seed: () => program.stepSeed(),
-            }
-        );
+        const step = customHook(site, wgsl, true, {...MOTION, alive: ALIVE}, GIVEN);
         if (step !== undefined) {
             program.simulate(step.code);
             if (step.used.has('particle.alive')) {

@@ -1346,6 +1346,26 @@ describe('custom WGSL', () => {
         expect(ps.simulationFallbackReasons).toEqual([general]);
     });
 
+    it('is blamed where it is a generator’s, by the one it is in', () => {
+        class Half extends Twice {
+            static readonly wgsl = {value: 'return nothing;'};
+        }
+        class Around extends Twice {
+            static readonly wgsl = {
+                inputs: {half: {type: 'value', value: (around: Around) => around.half}},
+                value: 'return input.half(t);',
+            };
+            readonly half = new Half(1);
+        }
+        breaks('return nothing', "unresolved value 'nothing'");
+        const ps = play(onGpu({behaviors: [new SizeOverLife(new Around(1) as never)]}));
+        frames(3);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual([
+            'cpu',
+            ["Half: its WGSL does not compile: unresolved value 'nothing'"],
+        ]);
+    });
+
     it('is not blamed for a kernel that has none of it', () => {
         engine.gpu.failing = ({kind}) => kind === 'measure';
         const measured = play(onGpu({behaviors: [brake('particle.velocity *= 0.9;', 'Good')]}));

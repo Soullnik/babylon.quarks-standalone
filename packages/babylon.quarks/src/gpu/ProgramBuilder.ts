@@ -172,8 +172,8 @@ export interface ValueScope {
     keptRoll(owner: object, name?: string): string;
     /** See {@link KernelBuilder.rollNumber}; for an expression that goes through {@link local}. */
     rollNumber(owner: object, name?: string): string;
-    /** An expression of what the kernel has where the code is called; returns what stands for it there. */
-    local(type: WgslType, expression: string): string;
+    /** A number the kernel has where the code is called, an expression; returns what stands for it there. */
+    local(expression: string): string;
 }
 
 /**
@@ -267,7 +267,7 @@ export class KernelBuilder implements ValueScope {
     }
 
     /** The expression itself: the code stands where it is called. */
-    local(_type: WgslType, expression: string): string {
+    local(expression: string): string {
         return expression;
     }
 
