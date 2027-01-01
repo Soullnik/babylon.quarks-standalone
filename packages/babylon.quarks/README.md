@@ -465,6 +465,19 @@ gradient and as many alive in each, the frames run back to back without waiting 
 Babylon's own system is a little ahead at a million: it keeps less for each particle, as it has a
 fixed set of effects to run.
 
+A `sortMode` adds this to the GPU's time per frame, measured with the timers of a GeForce GTX 1070, one
+system of alpha-blended billboards:
+
+| Particles | `'distance'` | by age |
+| --------: | -----------: | -----: |
+|    10,000 |       0.2 ms | 0.1 ms |
+|   100,000 |       0.8 ms | 0.6 ms |
+|   300,000 |         3 ms | 1.4 ms |
+| 1,000,000 |        10 ms |   3 ms |
+
+About 0.2 ms of that, and 0.1 ms of JavaScript, is the price of each system sorted by distance, however
+few its particles are: as much as the CPU takes for some 2,500 to 3,000 of them.
+
 ### What stays on the CPU
 
 The library's own behaviors, emitter shapes and value generators run on the GPU, in every render
@@ -505,8 +518,8 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 - **A `sortMode` costs each system memory and time.** Its particles are sorted in compute shaders, in
   25 dispatches a frame by `'distance'` and in 13 or 25 by age, however few they are, and each place in
   its buffers takes about 64 bytes more for a billboard, and more where a particle has more drawn of
-  it. That suits one system with many particles. Many small sorted ones are better left on the CPU, or
-  on `'auto'`. While a system is paused and the camera stands still, nothing is sorted.
+  it. That suits one system with many particles. Fifty small ones sorted by distance take a GPU of 2016
+  some 11 ms a frame: leave such on the CPU, or on `'auto'`. While a system is paused and the camera stands still, nothing is sorted.
 - **Other random numbers.** The particles are spread alike but not the same ones; a `seed` replays
   the same play on the GPU each time, though not the one it gives on the CPU. A generator that
   several behaviors share makes one choice for them all on either, but a `ForceOverLife` that is

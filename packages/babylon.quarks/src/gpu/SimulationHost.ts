@@ -13,7 +13,8 @@ import {GpuSimulation} from './GpuSimulation';
 const AUTO_PARTICLES = 1000;
 /**
  * The same for a system with a `sortMode`, which adds up to some two dozen dispatches a frame, however
- * few its particles are. Not measured yet, and so set with a wide margin.
+ * few its particles are. Measured likewise, they cost as much as the CPU takes to sort and move some
+ * 2,500 to 3,000 particles; the rest is the margin.
  */
 const AUTO_SORTED_PARTICLES = 5000;
 
