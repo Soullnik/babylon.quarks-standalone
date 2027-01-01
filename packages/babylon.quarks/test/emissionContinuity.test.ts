@@ -115,6 +115,37 @@ describe('emission continuity at whole-number occupancy', () => {
     });
 });
 
+describe('a particle that takes over from the last', () => {
+    /** Frames of `frame` seconds with no particle in `system`, from its first one on. */
+    function blank(system: ParticleSystem, frame: number, maxSimulationStep = 1 / 60): number {
+        const renderer = new BatchedRenderer('handover', scene);
+        renderer.maxSimulationStep = maxSimulationStep;
+        renderer.addSystem(system);
+        let blank = 0;
+        let started = false;
+        for (let time = 0; time < 12; time += frame) {
+            renderer.update(frame);
+            started ||= system.particleNum > 0;
+            blank += started && system.particleNum === 0 ? 1 : 0;
+        }
+        renderer.dispose();
+        expect(started).toBe(true);
+        return blank;
+    }
+
+    it('finds it there when it comes from a burst in the last step of the loop', () => {
+        const system = makeSystem(0, 1);
+        system.emissionBursts = [{time: 0.99, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}];
+        expect(blank(system, 1 / 60)).toBe(0);
+    });
+
+    it('has its place under maxParticles in a long step too', () => {
+        const system = makeSystem(1, 1.04);
+        system.maxParticles = 1;
+        expect(blank(system, 0.05, 0.1)).toBe(0);
+    });
+});
+
 describe('the step that emits a particle', () => {
     it('leaves age at zero for exactly one step', () => {
         // Behaviors keyed on a particle being new — a sub emitter in Birth mode

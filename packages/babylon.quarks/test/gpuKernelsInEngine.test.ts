@@ -357,6 +357,22 @@ describe('the kernels, run on what the engine writes for them', () => {
         pair.dispose();
     });
 
+    it('keep the newest end of the way in a ring buffer that one step overfills', () => {
+        const pair = new Pair(() => ({
+            looping: true,
+            worldSpace: true,
+            emissionBursts: [],
+            emissionOverDistance: constant(40),
+            maxParticles: 7,
+            ringBufferMode: 'pauseUntilReplaced',
+            startSpeed: constant(0),
+            shape: new PointEmitter(),
+        }));
+        const drive = ({emitter}: ParticleSystem, frame: number) => emitter.position.set(frame * 0.6, 0, 0);
+        pair.play({frames: 9, drive}).expectSame();
+        pair.dispose();
+    });
+
     it('take each step with its own settings, and the particles from the step they are born on', () => {
         const pair = new Pair(() => ({...bursts(), behaviors: moving()}));
         const drive = (system: ParticleSystem, frame: number) => {

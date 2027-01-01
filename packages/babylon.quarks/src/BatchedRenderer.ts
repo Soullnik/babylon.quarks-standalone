@@ -25,6 +25,7 @@ import {ProgramCache, ProgramCompiledInfo, ProgramRequest, WarmUpOptions, WarmUp
 import {depthBinding, DepthBinding, DepthTextureOptions, SoftDepthEncoding} from './softDepth';
 import {SpriteBatch} from './SpriteBatch';
 import {ParticleRibbons} from './system/ParticleRibbons';
+import {SIMULATION_STEP, validLongestStep} from './system/SimulationClock';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
 import {sceneMeshesOf, setSceneSorting} from './transparentSort';
@@ -391,6 +392,33 @@ export class BatchedRenderer extends TransformNode {
             this.sortsWithScene = on;
             setSceneSorting(this.getScene(), on);
         }
+    }
+
+    private longestStep = SIMULATION_STEP;
+
+    /**
+     * Longest step of the simulation, in seconds: 1/60 by default, at most 0.1. A frame that took
+     * longer than 1/60 s runs several steps of that, each of which costs as much as a whole frame
+     * at 60 fps: a frame that was late makes the next one late too, and a slow device pays most.
+     * With a longer step allowed such a frame runs fewer and longer ones, one where it fits, as
+     * Unity's particles do up to `Time.maximumParticleDeltaTime` (0.03 s). A frame that owes one
+     * step runs it as before: each at 60 fps and above, unless `playbackSpeed` is over 1.
+     *
+     * Curves over life are the same at any step, and so are the bursts, how many particles a
+     * steady rate emits and where along the way of a moving emitter. The rest is followed more
+     * coarsely the longer a step is: its particles are all of one age, one that lives no longer
+     * than it is never seen, and a rate that changes, a force, a noise field and a collision are
+     * taken once for the whole of it.
+     *
+     * Trail systems, whose length is counted in steps, and systems simulated on the GPU keep steps
+     * of 1/60 s, and so does the time a culled system catches up on.
+     */
+    get maxSimulationStep(): number {
+        return this.longestStep;
+    }
+
+    set maxSimulationStep(seconds: number) {
+        this.longestStep = validLongestStep(seconds);
     }
 
     /** Frustum planes of each active camera, six per camera, reused across updates. */
@@ -1218,7 +1246,7 @@ export class BatchedRenderer extends TransformNode {
                 !system._ownFrames &&
                 system.rendererEnabled &&
                 !this.isSystemInView(system);
-            system.update(delta, stepDeadline, catchUpDeadline);
+            system.update(delta, stepDeadline, catchUpDeadline, this.longestStep);
         }
         for (const part of this.frameParts) {
             part.afterSteps();

@@ -597,12 +597,17 @@ export class GpuSimulation {
             ledger.release();
         }
         if (maxParticles !== undefined) {
+            const wanted = count;
             // As `ParticleSpawner.roomFor` has it. The dying keep their slots until the step has run, so
             // the newborn need others beyond `maxParticles`, as far as the device has them.
             const ending = system._endingMakeRoom(emissionState)
                 ? Math.max(0, Math.min(ledger.ending, this.deviceLimit - maxParticles))
                 : 0;
             count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live + ending);
+            if (program.ring && from !== undefined) {
+                // Those left out are the ones the rest would have replaced: the first of the way.
+                pathStart += (wanted - count) * pathStep;
+            }
         }
         // A fraction spawns one more, as the CPU's loop does.
         count = Math.ceil(count);

@@ -117,6 +117,12 @@ export interface Behavior {
      */
     followEmitter?(): boolean;
     /**
+     * Optional, beside {@link followEmitter}: whether the updates go by nothing of the emitter but
+     * the system's `motionScale`, with the settings as they are. Each place costs a pass over the
+     * particles emitted there; to a behavior that returns true, places of one scale are one.
+     */
+    followsScaleOnly?(): boolean;
+    /**
      * Optional. Called once for a particle that dies, in the step it does: after every behavior has
      * updated the particles and before they move, so it is where it died. Either its age reaches
      * its life by the end of the step, or something ended it early: a behavior, as a collision with

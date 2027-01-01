@@ -16,7 +16,6 @@ import {copyPrefix} from '../prefixViews';
 import {trailLifetime, trailMinVertexDistance} from '../trailSettings';
 import type {BoundsTracker} from './BoundsTracker';
 import {leavePlay} from './PlayEmission';
-import {SIMULATION_STEP} from './SimulationClock';
 
 // The passes of one simulation step after emission: the snapshot the renderer extrapolates
 // from, the behaviors, then the motion, ageing and removal of the sprite path (one pass over
@@ -98,10 +97,15 @@ export function snapshotPreviousState(
 
 /** The live particles of a system that emits in many places at once, by place. */
 export interface PlayParts {
-    /** Sorts the first `count` out, for {@link enter}, and returns how many places there are. */
-    sort(count: number): number;
-    /** Puts the emitter at place `index` and returns the particles emitted there. */
+    /**
+     * Sorts the first `count` out, for {@link enter}, and returns how many places there are. With
+     * `byScale`, those where the system's `motionScale` is the same are one.
+     */
+    sort(count: number, byScale: boolean): number;
+    /** Puts the emitter at place `index`, or one of those that are one with it, and returns the particles emitted there. */
     enter(index: number): Particle[];
+    /** Puts the emitter back where the latest play is, which what does not go place by place goes by. */
+    leave(): void;
 }
 
 /**
@@ -118,6 +122,7 @@ export function runBehaviorSteps(
     store: ParticleStore,
     parts?: PlayParts
 ): void {
+    let sorted: true | 'motionScale' | undefined;
     let places = 0;
     for (let s = 0; s < steps.length; s++) {
         const step = steps[s];
@@ -131,27 +136,37 @@ export function runBehaviorSteps(
         if (particleCount === 0) {
             continue;
         }
-        if (parts === undefined || !followEmitter(stepBehaviors)) {
+        const follows = parts !== undefined && followEmitter(stepBehaviors);
+        if (!follows) {
             runStep(step, behaviors, particles, particleCount, delta, store);
             continue;
         }
-        places ||= parts.sort(particleCount);
+        if (sorted !== follows) {
+            sorted = follows;
+            places = parts.sort(particleCount, follows === 'motionScale');
+        }
         for (let i = 0; i < places; i++) {
             const there = parts.enter(i);
-            if (there.length > 0) {
+            if (places === 1) {
+                // All of them at one go, which reads the store row by row.
+                followEmitter(stepBehaviors);
+                runStep(step, behaviors, particles, particleCount, delta, store);
+            } else if (there.length > 0) {
                 followEmitter(stepBehaviors);
                 runStep(step, behaviors, there, there.length, delta, store);
             }
         }
+        parts.leave();
     }
 }
 
-/** Has the behaviors take in where the emitter is; whether any goes by it. */
-function followEmitter(behaviors: readonly Behavior[]): boolean {
-    let follows = false;
+/** Has the behaviors take in where the emitter is; whether any goes by it, and by more than its `motionScale`. */
+function followEmitter(behaviors: readonly Behavior[]): boolean | 'motionScale' {
+    let follows: boolean | 'motionScale' = false;
     for (let i = 0; i < behaviors.length; i++) {
-        if (behaviors[i].followEmitter?.() === true) {
-            follows = true;
+        const behavior = behaviors[i];
+        if (behavior.followEmitter?.() === true && follows !== true) {
+            follows = behavior.followsScaleOnly?.() === true ? 'motionScale' : true;
         }
     }
     return follows;
@@ -485,7 +500,7 @@ export function integrateSprites(
         settings.rendererSettings,
         settings.rendererEmitterSettings,
         settings.worldSpace,
-        SIMULATION_STEP,
+        delta,
         settings._ownFrames && !settings.worldSpace
     );
     return liveParticleCount;

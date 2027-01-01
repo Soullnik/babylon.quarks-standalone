@@ -110,10 +110,10 @@ import {ParticleSpawner, SpawnOverrides} from './system/ParticleSpawner';
 import {cloneTrails, normalizeTrails} from './system/particleTrails';
 import {
     BIRTH_DUE,
-    gatherParticles,
     isMotion,
     NO_BIRTH,
     PlayEmission,
+    PlaySorter,
     type Births,
     type HostedPlay,
 } from './system/PlayEmission';
@@ -125,7 +125,7 @@ import {
     trailSampling,
 } from './system/serialization';
 import {settingsForClone} from './system/settingsSchema';
-import {SIMULATION_STEP, SimulationClock} from './system/SimulationClock';
+import {mergedSteps, SIMULATION_STEP, SimulationClock} from './system/SimulationClock';
 import {
     MeshLighting,
     MeshRim,
@@ -2540,9 +2540,10 @@ export class ParticleSystem implements IParticleSystem {
      * `catchUpDeadline` bounds the steps a `'pauseAndCatchUp'` system runs on
      * coming back into view; unset, the system allows itself
      * {@link catchUpBudgetMs}. The renderer supplies both from its budgets.
+     * `longestStep` is the renderer's `maxSimulationStep`.
      * @internal
      */
-    update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number) {
+    update(delta: number, stepDeadline = Infinity, catchUpDeadline?: number, longestStep = SIMULATION_STEP) {
         if (this.destroyed) return;
         if (this.paused) {
             this._simulation.leaveFailed();
@@ -2619,8 +2620,12 @@ export class ParticleSystem implements IParticleSystem {
 
         this._applyRenderSettings();
 
+        // The GPU's kernels know no other step, and a trail's length is counted in them.
+        if (gpu !== undefined || this.rendererSettings.renderMode === RenderMode.Trail) {
+            longestStep = SIMULATION_STEP;
+        }
         if (plays !== null) {
-            this.stepPlays(plays, passed, this.clock.accrue(delta, speed), stepDeadline);
+            this.stepPlays(plays, passed, this.clock.accrue(delta, speed), stepDeadline, longestStep);
             return;
         }
 
@@ -2634,11 +2639,13 @@ export class ParticleSystem implements IParticleSystem {
             if (delta === 0) return;
         }
 
-        const stepsToRun = this.clock.accrue(delta, speed);
-        if (stepsToRun === 0) return;
+        const stepsOwed = this.clock.accrue(delta, speed);
+        if (stepsOwed === 0) return;
+        const stepsToRun = mergedSteps(stepsOwed, longestStep);
+        const step = (stepsOwed / stepsToRun) * SIMULATION_STEP;
         this.motion.beginFrame(this.emitter.matrixWorld, stepsToRun);
         for (let i = 0; i < stepsToRun; i++) {
-            this.simulateStep(SIMULATION_STEP, this.motion.atStep(i));
+            this.simulateStep(step, this.motion.atStep(i));
             if (this.stopsAfter(i, stepsToRun, stepDeadline)) break;
         }
         if (!this.destroyed) {
@@ -2715,8 +2722,19 @@ export class ParticleSystem implements IParticleSystem {
         return !this.hasPendingSubEmission();
     }
 
-    /** The `steps` of a frame `passed` seconds after the last, with each play where it is at each of them. */
-    private stepPlays(plays: readonly PlayEmission[], passed: number, steps: number, deadline: number): void {
+    /**
+     * The steps of a frame `passed` seconds after the last that owes `owed` of them, with each play
+     * where it is at each of them.
+     */
+    private stepPlays(
+        plays: readonly PlayEmission[],
+        passed: number,
+        owed: number,
+        deadline: number,
+        longestStep: number
+    ): void {
+        const steps = mergedSteps(owed, longestStep);
+        const step = (owed / steps) * SIMULATION_STEP;
         for (let p = 0; p < plays.length; p++) {
             plays[p].beginFrame(passed, steps);
         }
@@ -2724,7 +2742,7 @@ export class ParticleSystem implements IParticleSystem {
             for (let p = 0; p < plays.length; p++) {
                 plays[p].toStep(i);
             }
-            this.simulateStep(SIMULATION_STEP);
+            this.simulateStep(step);
             if (this.stopsAfter(i, steps, deadline)) break;
         }
         for (let p = 0; steps > 0 && p < plays.length; p++) {
@@ -2804,15 +2822,30 @@ export class ParticleSystem implements IParticleSystem {
         if (plays === null || plays.length < 2) {
             return undefined;
         }
-        return (this.playParts ??= {
-            sort: (count) => gatherParticles(this.plays!, this.particles, count),
+        return (this.playParts ??= this.partsOfPlays());
+    }
+
+    private partsOfPlays(): PlayParts {
+        const sorter = new PlaySorter();
+        const scaleOf = (emission: PlayEmission) => this.measureMotionScale(emission.placed.matrix);
+        const goTo = (emission: PlayEmission) => {
+            this.standIn(emission);
+            this.motionScale = scaleOf(emission);
+        };
+        return {
+            sort: (count, byScale) => sorter.sort(this.plays!, this.particles, count, byScale ? scaleOf : undefined),
             enter: (index) => {
-                const emission = this.plays![index];
-                this.standIn(emission);
-                this.motionScale = this.measureMotionScale(emission.placed.matrix);
-                return emission.particles;
+                goTo(this.plays![sorter.first(index)]);
+                return sorter.at(index);
             },
-        });
+            leave: () => {
+                const plays = this.plays!;
+                // A behavior may have ended them all.
+                if (plays.length > 0) {
+                    goTo(plays[plays.length - 1]);
+                }
+            },
+        };
     }
 
     /** Runs the steps a system missed while culled, as many as fit before `deadline`. */
@@ -3141,17 +3174,19 @@ export class ParticleSystem implements IParticleSystem {
         this.bounds.setWorld(min.x, min.y, min.z, max.x, max.y, max.z, padding);
     }
 
-    /** Length of one simulation step, in seconds. See {@link simulationResidual}. */
+    /** Length of the last simulation step, in seconds. See {@link simulationResidual}. */
     get simulationStep(): number {
-        return SIMULATION_STEP;
+        return this.lastStep;
     }
+
+    private lastStep = SIMULATION_STEP;
 
     /**
      * Time the display is ahead of (positive) or still ahead of the simulation
      * (negative: the simulation ran a hair early), in seconds; 0 while paused.
      * Its magnitude never exceeds one step.
      *
-     * The simulation runs on a fixed 1/60 step so that emission and lifetimes
+     * The simulation runs on a fixed grid of 1/60 s so that emission and lifetimes
      * stay in phase; without it a slow emitter flickers when the frame rate
      * wobbles. But frames do not arrive on that grid: a display running at
      * anything other than exactly 60 Hz leaves some frames with no step at all
@@ -3217,6 +3252,7 @@ export class ParticleSystem implements IParticleSystem {
             // Time stops, in the middle of a frame too: what this step emits would be lost.
             return;
         }
+        this.lastStep = delta;
         this.motionScale = this.measureMotionScale(emitterMatrix);
         if (this.plays !== null) {
             this.emitForPlays(this.plays, delta);

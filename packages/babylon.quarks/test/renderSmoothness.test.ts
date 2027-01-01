@@ -133,6 +133,20 @@ describe('render-time smoothness', () => {
         renderer.dispose();
     });
 
+    it('draws where wall-clock time says on uneven frames that run steps of other lengths', () => {
+        const {system, renderer} = setup();
+        renderer.maxSimulationStep = 0.05;
+        const startZ = drawnZ(renderer);
+        let elapsed = 0;
+        for (const delta of [0.04, 1 / 120, 0.033, 0.07, 1 / 144, 0.021, 0.09, 1 / 120]) {
+            renderer.update(delta);
+            elapsed += delta;
+            expect(drawnZ(renderer) - startZ).toBeCloseTo(elapsed * SPEED, 5);
+            expect(Math.abs(system.particles[0].position.z - drawnZ(renderer))).toBeLessThanOrEqual(SPEED / 60 + 1e-6);
+        }
+        renderer.dispose();
+    });
+
     it('applies the same correction to a local-space system', () => {
         const {renderer} = setup(false);
         const delta = 1 / 120;

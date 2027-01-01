@@ -15,10 +15,14 @@ import {hasEnds, ScalarGenerator, writeEnds} from '../gpu/codecs/generators';
 import type {ParticleSystem} from '../ParticleSystem';
 import type {ParticleSpawner} from './ParticleSpawner';
 import {BIRTH_DUE, BORN, NO_BIRTH, PlayEmission} from './PlayEmission';
+import {MAX_FRAME_SECONDS, SIMULATION_STEP} from './SimulationClock';
 import type {BurstParameters} from './types';
 
 /** Points sampled over the rest of the cycle when a non-Bezier rate curve is 0 now, to see if it rises later. */
 const RATE_LOOKAHEAD_SAMPLES = 64;
+
+/** How long before the end of a loop a burst is still owed by it, in seconds: a wave at the very end is the next loop's first. */
+const BEFORE_END = 1e-6;
 
 /** Waves a burst fires per loop: its `cycle`, and never fewer than one. */
 export function burstWaveCount(burst: BurstParameters): number {
@@ -71,8 +75,6 @@ export class EmissionController {
      */
     readonly memory: GeneratorMemory = [];
 
-    /** Emitter matrix moved along the step's path, see {@link spawnAlongPath}. */
-    private readonly pathMatrix = new Matrix4();
     private readonly temp = new Vector3();
 
     constructor(
@@ -274,15 +276,13 @@ export class EmissionController {
         // which still go off as they die after the effect was told to end.
         const endedBefore = system.isEmitEnded && emissionState === system.emissionState;
         const forPlay = emissionState instanceof PlayEmission ? emissionState : undefined;
+        const bursts = system.emissionBursts.length > 0 && !endedBefore;
+        let burst = false;
         if (emissionState.time > duration) {
             if (system.looping) {
-                emissionState.time -= duration;
-                emissionState.burstIndex = 0;
-                if (emissionState.burstWaves !== undefined) {
-                    emissionState.burstWaves.length = 0;
-                }
                 // Behaviors carry on across the loop (a noise field keeps scrolling, sub emissions
                 // of live particles keep going); they reset only when the system restarts.
+                burst = this.startOver(emissionState, emitterMatrix, bursts);
             } else if (forPlay !== undefined) {
                 forPlay.ended = true;
             } else if (!system.isEmitEnded && !system.onlyUsedByOther) {
@@ -292,8 +292,9 @@ export class EmissionController {
 
         const qualityFactor = system.emissionFactor();
 
-        const bursts = system.emissionBursts.length > 0 && !endedBefore;
-        const burst = bursts && this.emitBursts(emissionState, emitterMatrix);
+        if (bursts && this.emitBursts(emissionState, emitterMatrix)) {
+            burst = true;
+        }
 
         // Particles owed to the distance travelled this step, spawned along it.
         let pathSpawn = 0;
@@ -307,7 +308,12 @@ export class EmissionController {
         if (forPlay !== undefined ? !forPlay.ended : !system.isEmitEnded) {
             const timeRatio = emissionState.time / duration;
             const memory = this.memoryOf(emissionState);
-            owed = delta * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
+            // The last step starts by the end of the duration; a long one emits for no more of it than one of 1/60 s.
+            const emits =
+                system.looping || delta <= SIMULATION_STEP
+                    ? delta
+                    : Math.min(delta, duration + SIMULATION_STEP - emissionState.time);
+            owed = emits * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
             emissionState.waitEmiting += owed;
 
             if (previousWorldPos !== undefined) {
@@ -412,17 +418,42 @@ export class EmissionController {
         if (state.waitEmiting + owed >= 1) {
             return true;
         }
-        if (time > duration) {
-            return bursts.length > 0 && bursts[0].time <= time - duration;
+        // A loop's last bursts go off as the next one starts, see `startOver`.
+        const due = time > duration ? duration - BEFORE_END : time;
+        if (time > duration && bursts.length > 0 && bursts[0].time <= time - duration) {
+            return true;
         }
         for (let b = 0; b < bursts.length; b++) {
             const burst = bursts[b];
             const wave = b < burstIndex ? (burstWaves?.[b] ?? 0) : 0;
-            if (wave < burstWaveCount(burst) && burst.time + wave * burstInterval(burst) <= time) {
+            if (wave < burstWaveCount(burst) && burst.time + wave * burstInterval(burst) <= due) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Takes a looping system's clock back by the loops it is through, and with `fires` has the bursts
+     * go off that came due between the last step and the end of each. Returns whether any spawned particles.
+     */
+    private startOver(emissionState: EmissionState, emitterMatrix: Matrix4, fires: boolean): boolean {
+        const {duration} = this.system;
+        let spawned = false;
+        while (emissionState.time > duration) {
+            const past = emissionState.time - duration;
+            // No step goes farther: the duration was made shorter, and what it cut off is not owed.
+            if (fires && past <= MAX_FRAME_SECONDS) {
+                emissionState.time = duration - BEFORE_END;
+                spawned = this.emitBursts(emissionState, emitterMatrix) || spawned;
+            }
+            emissionState.time = past;
+            emissionState.burstIndex = 0;
+            if (emissionState.burstWaves !== undefined) {
+                emissionState.burstWaves.length = 0;
+            }
+        }
+        return spawned;
     }
 
     /**
@@ -514,18 +545,8 @@ export class EmissionController {
         spacing: number,
         length: number
     ): void {
-        const gpu = this.system._simulation.current();
-        if (gpu !== undefined) {
-            const step = spacing / length;
-            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, step - carried / length, step);
-            return;
-        }
-        this.pathMatrix.copy(emitterMatrix);
-        for (let k = 1; k <= count; k++) {
-            const travelled = k * spacing - carried;
-            const f = travelled <= 0 ? 0 : travelled >= length ? 1 : travelled / length;
-            this.spawnOnPath(f, emissionState, emitterMatrix, from);
-        }
+        const step = spacing / length;
+        this.spawner.spawn(count, emissionState, emitterMatrix, undefined, from, step - carried / length, step);
     }
 
     /**
@@ -544,26 +565,7 @@ export class EmissionController {
     ): void {
         const owed = waitAfter - waitBefore;
         const first = Math.floor(waitBefore) + 1;
-        const gpu = this.system._simulation.current();
-        if (gpu !== undefined) {
-            const start = owed > 0 ? (first - waitBefore) / owed : 1;
-            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, start, owed > 0 ? 1 / owed : 0);
-            return;
-        }
-        this.pathMatrix.copy(emitterMatrix);
-        for (let k = 0; k < count; k++) {
-            const f = owed > 0 ? Math.min(1, Math.max(0, (first + k - waitBefore) / owed)) : 1;
-            this.spawnOnPath(f, emissionState, emitterMatrix, from);
-        }
-    }
-
-    /** Spawns one particle with {@link pathMatrix} moved `f` of the way from `from` to `emitterMatrix`'s position. */
-    private spawnOnPath(f: number, emissionState: EmissionState, emitterMatrix: Matrix4, from: Vector3): void {
-        const target = emitterMatrix.elements;
-        const elements = this.pathMatrix.elements;
-        elements[12] = from.x + (target[12] - from.x) * f;
-        elements[13] = from.y + (target[13] - from.y) * f;
-        elements[14] = from.z + (target[14] - from.z) * f;
-        this.spawner.spawn(1, emissionState, this.pathMatrix);
+        const start = owed > 0 ? (first - waitBefore) / owed : 1;
+        this.spawner.spawn(count, emissionState, emitterMatrix, undefined, from, start, owed > 0 ? 1 / owed : 0);
     }
 }
