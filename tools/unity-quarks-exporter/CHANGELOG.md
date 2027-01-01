@@ -4,6 +4,8 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+## [1.6.0] — 2027-01-01
+
 ### Added
 
 - **Trails of a system that draws its particles too** (the Trails module in Particles mode) are

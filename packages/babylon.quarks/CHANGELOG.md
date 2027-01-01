@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.6.0] — 2027-01-01
+
 ### Added
 
 - **Trails behind the particles: `ParticleSystem.trails`**, Unity's Trails module in Particles mode.
@@ -18,7 +20,8 @@ and the package's version moves in lockstep with `quarks.core`.
     `colorOverTrail` and `textureMode` are Unity's, with its defaults; `textureScale`, `tessellation`
     and `curveTension` are those of the Trail render mode.
   - The trails have a texture, blending and surface layers of their own. Order, layers, tint and soft
-    particles are the system's. They batch with the trails of other systems.
+    particles are the system's. Trails of one material share a batch, but those of a transparent system
+    are drawn just before its own particles, so two such systems that took one draw call take four.
   - `lifetime`, `widthOverTrail` and the two colours take plain values, as below, and all but
     `lifetime` no pair, which would read as going from the one to the other.
   - A system with trails is simulated on the CPU, and `simulationFallbackReasons` says so.
@@ -39,6 +42,8 @@ and the package's version moves in lockstep with `quarks.core`.
   - It costs up to one draw call more for each mesh that comes between two systems of a batch.
   - Off by default, and then nothing changes. It is a setting of the application, which effect files do
     not carry. The package README's Water and glass section has the details.
+- **A Dark Spells demo**: four spells of a dark action RPG, cast by a mage you can play, with meteors,
+  wounds and strikes played in many places by `SharedEffect`.
 - **A Water and Glass demo** turns a pane of glass between two columns of smoke and has smoke under and
   over water, with a switch to compare.
 - **Plain values where a generator is taken**, as Unity's MinMaxCurve and MinMaxGradient are made of a
@@ -69,16 +74,19 @@ and the package's version moves in lockstep with `quarks.core`.
     TypeScript, and in plain JavaScript still fails at the first particle.
   - `valueGeneratorFrom` and `colorGeneratorFrom`, with the types `ValueInput` and `ColorInput`, let a
     custom behavior or shape take the same forms.
-
 - **`BatchedRenderer.maxSimulationStep`**: the longest step of the simulation, in seconds. By default
   it is 1/60, as before. A frame that took longer than that runs several steps, each of which costs as
   much as a whole frame at 60 fps, so one late frame made the next one late too. With a longer step
   allowed, up to 0.1, such a frame runs fewer and longer ones, as Unity's particles do up to
   `Time.maximumParticleDeltaTime`. A frame that owes one step, as each does at 60 fps and above, is as
-  before. Trail systems and systems simulated on the GPU keep steps of 1/60 s.
+  before. Systems in the Trail render mode and those simulated on the GPU keep steps of 1/60 s; one with
+  `trails` behind its particles takes the longer ones. Where longer steps are allowed,
+  `ParticleSystem.simulationStep` is the length of the last one rather than always 1/60, and custom
+  behaviors and shapes are given it as their `delta`.
 - **`Behavior.followsScaleOnly`**, optional, beside `followEmitter`: the behavior reads nothing of the
   emitter but its system's `motionScale`, so the plays of a `SharedEffect` that are of one size are
-  updated in one pass. `ApplyForce` and `ForceOverLife` with a force in the world's space have it.
+  updated in one pass. `ApplyForce` and `ForceOverLife` have it where the force and the system are both
+  in the world's space.
 
 ### Changed
 
@@ -98,12 +106,76 @@ and the package's version moves in lockstep with `quarks.core`.
   children of `EffectPlay.root` finds none.
 - **Particles emitted along the way of a moving emitter are born together**, a whole step at a time,
   rather than one by one. They are where and when they were.
-- **Random values are drawn in another order** by a `ForceOverLife` with `randomized` in a
-  `SharedEffect` with a `seed`: particle by particle over all plays of one size, where it was play by
-  play. Such an effect plays differently from 1.5, with the same distribution.
+- **Random values are drawn in another order** by a `ForceOverLife` with `randomized` and a force in the
+  world's space, in a world-space system of a `SharedEffect` with a `seed`: particle by particle over
+  all plays of one size, where it was play by play. Such an effect plays differently from 1.5, with the
+  same distribution.
+- Files are written as **format 6** (`metadata.quarksFormat`), which adds a system's `trails`. An older
+  file means what it did. babylon.quarks 1.2 to 1.5 read the new files after a warning that the format
+  is newer, and draw the particles without their trails. The schema is published as
+  `effect-6.schema.json`; `effect-5.schema.json` stays.
+- The size budget of the bundles is 189 kB gzipped, from 180: this release adds about 10 kB, about
+  half of it the trails, and about 2.5 kB of the old budget were left.
+- **Breaking for some TypeScript code:** a value read back from a `ParticleSystemParameters` object, from the parameters of a shape,
+  from `FrameOverLifeOptions` or from `CustomDataSettings` may now be a plain one, so code that calls
+  `parameters.startLife.clone()` or reads `parameters.emissionBursts[0].cycle` has to check or cast it
+  first to compile. Code that only passes generators runs and compiles as before. What reads back from a `ParticleSystem`, a behavior or a shape is typed as before.
+- The settings of a system that take plain values when set (`startDelay`, `startLife`, `startSpeed`,
+  `startRotation`, `startSize`, `startColor`, `startTileIndex`, `emissionOverTime` and
+  `emissionOverDistance`) are accessors of `ParticleSystem.prototype`, no longer own properties of the
+  system: `Object.keys(system)` does not list them. A subclass that declares one of them as a field
+  compiles and runs as before.
+- Plain JavaScript only, since the types never allowed it: `ApplyForce`, `RotationOverLife` and the
+  other behaviors that take plain values throw when constructed without a generator they need, where one could be
+  set afterwards; construct them with a number instead, such as `new RotationOverLife(0)`. A
+  `speedRange` given as a plain `{a, b}` object throws too: write `[a, b]`. Files are read as before.
 
 ### Fixed
 
+- **A birth takes the place of a particle that dies in the same step, in a system at its
+  `maxParticles`.** The dying one counted against the limit until the end of the step, so the birth
+  was dropped: a single glow with `maxParticles: 1`, a rate of one a second and a life of a second
+  and a little was gone for the whole second after. Its place is free now, on the CPU and the GPU
+  and for each play of a `SharedEffect`; after every step there are still no more than
+  `maxParticles`.
+  - **Breaking for a look:** an effect that reaches its limit may play otherwise than in 1.5, with a
+    `seed` too. It drops fewer births, so more are born, some a step earlier, and each takes its random numbers from then
+    on. A system without a limit, or one that never gets to it, plays the same.
+  - A trail keeps its place until its ribbon is gone, and a ring buffer replaces its oldest as before.
+    What a parent emits into a sub emitter and what `emitParticles` emits still get only the room
+    beside the particles alive at the time: a frame may be drawn before the system's next step, with
+    the dying in it. A sub emitter meant to show one particle after another takes `maxParticles: 2`.
+  - On the GPU the newborn need slots while the dying still have theirs, so the buffers of a system
+    that stays at its limit may be a quarter larger than for `maxParticles`. Where the device has no
+    more, the births are dropped as before.
+- **A glow whose particles follow one another no longer blinks.** Where one particle takes over from
+  the last, by a rate of one per lifetime or a burst in each loop, the last one died a step of 1/60 s
+  before the next was born, and the frame between them was empty. A particle that dies of age in a
+  step in which nothing is born, while a birth is due in the next, now stays for that step, at the
+  end of its life. It works on the CPU and the GPU, in every render mode but Trail, for sub emitters
+  and in each play of a `SharedEffect`; ring buffers never had the gap.
+  - What changes on screen: in those steps the dying particles are drawn once more, at the size and
+    the colour their curves end on, so one that does not fade out is there for 1/60 s longer. Where
+    several are alive, the count no longer dips by one now and then. The births, their random numbers
+    and the order they are drawn in stay as they were, for a `seed` too. Only where several plays of a
+    `SharedEffect` have particles that die in the same step, some held and some not, may the particles
+    be drawn in another order from then on, which shows where they overlap without a `sortMode`.
+  - `particleNum` counts such a particle, and a `particleDied` listener hears of it a step later than
+    before, when it goes; `Behavior.particleDied` and Death sub emitters hear of it in the same step
+    as before. A sub emitter's target that held one particle at a time no longer fires `finished`
+    between two of them.
+  - Any birth into the system lets go of such a particle, one from `emitParticles` too. A glow in a
+    system that code emits into in just that frame still blinks; give what code emits a system of its
+    own.
+  - Emission over distance is not foreseen, since nobody knows how far the emitter will move. A sub
+    emitter can still show a gap where its parent takes several steps in one frame, or takes its steps
+    in other frames than the sub emitter does, as after a start delay. So can a burst in each loop, once,
+    after a first loop whose `duration` the steps add up to exactly, such as 0.3 s: that loop is a
+    step longer than the others, as before.
+  - A life made a step or 1% longer to bridge the gap needs no change: the Unity exporter still writes
+    it, for older versions.
+- A file whose `startColor` is a bare number loads with a warning and white particles. It loaded without
+  a word and failed at the first particle.
 - **A burst in the last 1/60 s of a looping system goes off.** One at 0.99 s of a loop of 1 s never did:
   the loop started over before its time came. Where an effect has such a burst, it is seen now. One at
   the very end of the duration is as before.
