@@ -2,6 +2,7 @@ import {Constants} from '@babylonjs/core/Engines/constants';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {
     type Behavior,
+    type BehaviorWGSL,
     ConstantValue,
     type FunctionValueGenerator,
     GridEmitter,
@@ -32,9 +33,27 @@ interface SinWaveJSON {
  * plane, and colours it by how high the wave carries it, from deep blue in the troughs to white on
  * the crests. Written as docs/EXTENDING.md asks: a prefixed type, generators an artist can turn
  * into curves, read once per particle, `toJSON` writing every field and `fromJSON` giving every
- * missing one its default.
+ * missing one its default, and `update` once more in WGSL, for systems simulated on the GPU.
  */
 class SinWave implements Behavior {
+    static readonly wgsl: BehaviorWGSL<SinWave> = {
+        inputs: {
+            // The clock runs in `frameUpdate`, which is called on either target.
+            time: {type: 'f32', value: (wave) => wave.time},
+            frequency: {type: 'value', value: (wave) => wave.frequency},
+            height: {type: 'value', value: (wave) => wave.height},
+            waveSize: {type: 'f32', value: (wave) => wave.waveSize},
+        },
+        update: `
+            let t = particle.age / particle.life;
+            let phase = input.time * input.frequency(t) + (particle.position.x + particle.position.y) / input.waveSize;
+            let wave = sin(phase);
+            particle.position.z = wave * input.height(t) / 2.0;
+            // Low is deep blue, high is white.
+            let lift = (wave + 1.0) / 2.0;
+            particle.color = vec4f(0.2 + 0.8 * lift, 0.45 + 0.55 * lift, 1.0, 1.0);`,
+    };
+
     static readonly TYPE = 'examples.SinWave';
     type = SinWave.TYPE;
     private time = 0;
@@ -127,8 +146,11 @@ const wavePlugin: Plugin = {
  * wave lifts and colours them. Open it in the editor and the wave's frequency, height and size
  * show as fields, and the effect saves and loads with it. Leaving the demo unloads the plugin
  * (`unloadPlugin`), so its type does not stay registered behind it.
+ *
+ * On WebGPU a switch has the grid simulated in compute shaders (`simulationTarget`), where the wave's
+ * WGSL does what its JavaScript does on the CPU.
  */
-export function init({scene, camera, add}: DemoContext): DemoRun {
+export function init({scene, camera, batchRenderer, add, controls}: DemoContext): DemoRun {
     camera.setPosition(new BVector3(0, 7, 16));
     camera.setTarget(new BVector3(0, 0.5, 0));
     addGround(scene, -1.2);
@@ -154,5 +176,17 @@ export function init({scene, camera, add}: DemoContext): DemoRun {
     // The grid lies in the emitter's xy plane and the wave lifts along its z: lay it flat.
     system.emitter.rotation.x = -Math.PI / 2;
     add(system);
+
+    if (scene.getEngine().isWebGPU) {
+        controls.toggle('Simulate on the GPU', batchRenderer.simulationTarget === 'gpu', (on) => {
+            batchRenderer.simulationTarget = on ? 'gpu' : 'cpu';
+            // Where it is simulated changes with the particles dropped, and the grid is born once.
+            system.restart();
+        });
+    } else if ('gpu' in navigator) {
+        controls.button('Run on WebGPU, to simulate on the GPU', () => {
+            window.location.search = '?engine=webgpu';
+        });
+    }
     return {dispose: () => unloadPlugin(wavePlugin.id)};
 }
