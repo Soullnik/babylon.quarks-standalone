@@ -399,12 +399,13 @@ describe('how a trail samples its path', () => {
             const {system, renderer, particle} = flight;
             system.emitter.position.z = AWAY;
             system.emitter.computeWorldMatrix(true);
-            let before = 0;
+            let before: number[] = [];
+            const recorded = () => Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
             while (!particle.died) {
-                before = particle.historyCount;
+                before = recorded();
                 renderer.update(STEP);
             }
-            const samples = Array.from({length: particle.historyCount}, (_, i) => recordedZ(particle, i));
+            const samples = recorded();
             expect(samples.length).toBeGreaterThan(2);
             // It goes one way, with no sample twice.
             samples.slice(1).forEach((z, i) => expect(z - samples[i]).toBeGreaterThan(1e-3));
@@ -426,7 +427,7 @@ describe('how a trail samples its path', () => {
             const place = worldSpace ? WALL + AWAY : WALL;
             expect(particle.position.z).toBeCloseTo(place, 5);
             renderer.update(STEP);
-            expect(particle.historyCount).toBe(samples.length - 1);
+            expect(recordedZ(particle, 0) - samples[0]).toBeCloseTo(SPEED * STEP, 3);
             for (let i = 0; i < 40; i++) renderer.update(STEP);
             expect(system.particleNum).toBe(0);
             expect(died.mock.calls).toEqual([[expect.closeTo(place, 5)]]);
@@ -455,8 +456,10 @@ describe('how a trail samples its path', () => {
             ['ended by a behavior', {behaviors: [endsAfter(0.2)]}],
         ])('dying %s, with no sample more', (_way, overrides) => {
             const {renderer, before, samples} = end(overrides);
+            expect(samples[samples.length - 1]).toBe(before[before.length - 1]);
             // It fades from that step on.
-            expect(samples).toHaveLength(before - 1);
+            expect(samples[0] - before[0]).toBeCloseTo(SPEED * STEP, 3);
+            expect(samples).toHaveLength(settings.minVertexDistance ? before.length : before.length - 1);
             renderer.dispose();
         });
     });
@@ -509,6 +512,179 @@ describe('how a trail samples its path', () => {
                 expect(samples[samples.length - 1]).toBeLessThan(recorded + 0.25 / 32);
                 renderer.dispose();
             }
+        });
+    });
+
+    describe('fading once its particle has died', () => {
+        /** The ends of the ribbon as drawn and how many steps it took to run out, from the step before the death on. */
+        function fade(settings: Partial<TrailSettings>, overrides: Partial<ParticleSystemParameters> = {}) {
+            const long = {startLength: new ConstantValue(600), ...settings};
+            const flight = flown(long, 0, {startLife: new ConstantValue(1), ...overrides});
+            const {system, renderer, particle} = flight;
+            const drawn = () => ({tail: drawnZ(renderer, 0), head: drawnZ(renderer, drawnPairs(renderer) - 1)});
+            let before = drawn();
+            while (!particle.died) {
+                before = drawn();
+                renderer.update(STEP);
+            }
+            const ends = [before];
+            let steps = 1;
+            for (; system.particleNum > 0; steps++) {
+                // A ribbon of one point is not drawn.
+                if (particle.historyCount > 1) ends.push(drawn());
+                renderer.update(STEP);
+            }
+            renderer.dispose();
+            return {steps, ends};
+        }
+
+        const DISTANCES = [0, 0.05, 0.2, 0.35, 1, 4];
+
+        it.each(DISTANCES)('runs out at the pace it was laid, with points %d apart', (minVertexDistance) => {
+            const {steps, ends} = fade({minVertexDistance});
+            expect(steps).toBe(fade({}).steps);
+            expect(steps).toBeGreaterThanOrEqual(57);
+            expect(steps).toBeLessThanOrEqual(60);
+            expect(ends.length).toBeGreaterThan(55);
+            ends.slice(1).forEach(({tail, head}, i) => {
+                expect(tail - ends[i].tail).toBeCloseTo(SPEED * STEP, 3);
+                expect(head).toBeCloseTo(ends[0].head, 5);
+            });
+        });
+
+        it.each(DISTANCES)('has the points last their lifetime, %d apart', (minVertexDistance) => {
+            const {steps, ends} = fade({minVertexDistance, lifetime: 0.5});
+            expect(steps).toBeGreaterThanOrEqual(30);
+            expect(steps).toBeLessThanOrEqual(31);
+            ends.slice(2).forEach(({tail}, i) => {
+                expect(tail - ends[i + 1].tail).toBeGreaterThan(-1e-5);
+                expect(tail - ends[i + 1].tail).toBeLessThan(SPEED * STEP + 1e-3);
+            });
+        });
+
+        it.each<[string, Partial<TrailSettings>]>([
+            ['in local space', {}],
+            ['recorded in the world', {recordWorldSpace: true}],
+            ['pinned', {followLocalOrigin: true}],
+        ])('runs out alike %s', (_space, settings) => {
+            const steps = (minVertexDistance: number) =>
+                fade({...settings, minVertexDistance}, {worldSpace: false}).steps;
+            expect(steps(0.35)).toBe(steps(0));
+        });
+
+        it('takes as long as its points span where there is no room for more', () => {
+            // Ten points a third of a unit and more apart: four steps each, and the one that follows.
+            const {steps} = fade({minVertexDistance: 0.35, startLength: new ConstantValue(10)});
+            expect(steps).toBeGreaterThan(32);
+            expect(steps).toBeLessThanOrEqual(37);
+            expect(fade({startLength: new ConstantValue(10)}).steps).toBe(10);
+        });
+
+        it('keeps to a pace that changed on the way', () => {
+            const brake: Behavior = {
+                ...endsAfter(Infinity),
+                update: (particle) => particle.velocity.set(0, 0, particle.age < 0.5 ? SPEED : SPEED / 4),
+            };
+            const {steps, ends} = fade({minVertexDistance: 0.35}, {behaviors: [brake]});
+            expect(steps).toBe(fade({}).steps);
+            const paces = ends.slice(1).map(({tail}, i) => tail - ends[i].tail);
+            expect(paces[10]).toBeCloseTo(SPEED * STEP, 3);
+            expect(paces[45]).toBeCloseTo((SPEED * STEP) / 4, 3);
+        });
+
+        it.each([0, 0.35])('goes once its particle does where it dies with it (points %d apart)', (distance) => {
+            expect(fade({minVertexDistance: distance, dieWithParticle: true}).steps).toBe(1);
+        });
+
+        it('takes a shorter lifetime up on the way, and stands still while paused', () => {
+            const {system, renderer, particle} = flown({minVertexDistance: 0.35}, 0, {startLife: new ConstantValue(1)});
+            while (!particle.died) renderer.update(STEP);
+            for (let i = 0; i < 10; i++) renderer.update(STEP);
+            const tail = recordedZ(particle, 0);
+            system.pause();
+            for (let i = 0; i < 30; i++) renderer.update(STEP);
+            expect(recordedZ(particle, 0)).toBe(tail);
+            system.play();
+            (system.rendererEmitterSettings as TrailSettings).lifetime = 0.3;
+            renderer.update(STEP);
+            // 18 steps behind now, which is 12 after the last point.
+            expect(recordedZ(particle, particle.historyCount - 1) - recordedZ(particle, 0)).toBeCloseTo(0.6, 1);
+            renderer.dispose();
+        });
+
+        it.each([0, 0.35])('has the system finish, and stop, after it (points %d apart)', (minVertexDistance) => {
+            const finished = jest.fn();
+            const {system, renderer, particle} = flown({minVertexDistance, startLength: new ConstantValue(600)}, 0, {
+                startLife: new ConstantValue(1),
+                duration: 0.5,
+                looping: false,
+                stopAction: 'destroy',
+            });
+            system.addEventListener('finished', finished);
+            while (!particle.died) renderer.update(STEP);
+            for (let i = 0; i < 55; i++) renderer.update(STEP);
+            expect(finished).not.toHaveBeenCalled();
+            expect(system.isDisposed).toBe(false);
+            for (let i = 0; i < 8; i++) renderer.update(STEP);
+            expect(finished).toHaveBeenCalledTimes(1);
+            expect(system.isDisposed).toBe(true);
+            renderer.dispose();
+        });
+
+        it('keeps the side of a swept ribbon that ends on a wall', () => {
+            const wall = new ApplyCollision(undefined, 1, {
+                planes: [{position: {x: 0, y: 0, z: 1.05}, normal: {x: 0, y: 0, z: -1}}],
+                lifetimeLoss: 1,
+                radiusScale: 0,
+            });
+            const {system, renderer, particle} = flown({minVertexDistance: 0.9, sideAxis: {x: 1, y: 0, z: 0}}, 0, {
+                behaviors: [wall],
+            });
+            while (!particle.died) renderer.update(STEP);
+            for (let steps = 0; system.particleNum > 0; steps++) {
+                expect(steps).toBeLessThan(15);
+                for (let i = 0; i < particle.historyCount; i++) {
+                    const at = particle.getHistoryIndex(i) * 3;
+                    expect(Array.from(particle.historySides.subarray(at, at + 3))).toEqual([1, 0, 0]);
+                }
+                renderer.update(STEP);
+            }
+            renderer.dispose();
+        });
+
+        it('cuts the width, colour, side and distance of its end with it', () => {
+            const {renderer, particle} = flown(
+                {
+                    minVertexDistance: 1,
+                    sideAxis: {x: 1, y: 0, z: 0},
+                    textureMode: 'tile',
+                    startLength: new ConstantValue(600),
+                },
+                0,
+                {startLife: new ConstantValue(1)}
+            );
+            while (!particle.died) renderer.update(STEP);
+            // The oldest piece as if it were laid from wide, red and along X to thin, blue and along Y.
+            const [tail, next] = [particle.getHistoryIndex(0), particle.getHistoryIndex(1)];
+            particle.historySizes.set([3], tail);
+            particle.historySizes.set([1], next);
+            particle.historyColors.set([1, 0, 0, 1], tail * 4);
+            particle.historyColors.set([0, 0, 1, 0], next * 4);
+            particle.historySides.set([1, 0, 0], tail * 3);
+            particle.historySides.set([0, 1, 0], next * 3);
+            const from = recordedZ(particle, 0);
+            const whole = recordedZ(particle, 1) - from;
+            renderer.update(STEP);
+            const cut = (recordedZ(particle, 0) - from) / whole;
+            expect(cut).toBeGreaterThan(0.05);
+            expect(cut).toBeLessThan(0.3);
+            expect(particle.historySizes[tail]).toBeCloseTo(3 - 2 * cut, 5);
+            const color = [1 - cut, 0, cut, 1 - cut].map((value) => expect.closeTo(value, 5));
+            expect(Array.from(particle.historyColors.subarray(tail * 4, tail * 4 + 4))).toEqual(color);
+            const side = [1 - cut, cut, 0].map((value) => expect.closeTo(value, 5));
+            expect(Array.from(particle.historySides.subarray(tail * 3, tail * 3 + 3))).toEqual(side);
+            expect(recordedDistance(particle, 1) - recordedDistance(particle, 0)).toBeCloseTo(whole * (1 - cut), 5);
+            renderer.dispose();
         });
     });
 

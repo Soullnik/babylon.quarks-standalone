@@ -791,6 +791,8 @@ export class TrailParticle implements Particle {
     historyCount = 0;
     /** How long the trail has been recorded, in seconds: what the samples are stamped with. @internal */
     _trailAge = 0;
+    /** How long its samples last, in seconds, where the host has them go by their age. @internal */
+    _lasts = 0;
     /** Whether the particle had died by the end of the last step, and only its trail is left. @internal */
     _fading = false;
     /** Set as it dies: whether something ended it, rather than its life running out within the step. @internal */
@@ -1104,6 +1106,7 @@ export class TrailParticle implements Particle {
         this.headWidthScale = 1;
         this.headColorScale.fill(1);
         this._trailAge = 0;
+        this._lasts = 0;
         this._fading = false;
         this._ended = false;
         this._told = false;

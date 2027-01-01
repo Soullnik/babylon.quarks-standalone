@@ -2518,6 +2518,34 @@ describe('SharedEffect', () => {
         }
     });
 
+    it.each([0, 0.35])('has the ribbons of dead particles run out play by play (points %d apart)', (distance) => {
+        const system = spark({
+            renderMode: RenderMode.Trail,
+            startLife: new ConstantValue(1),
+            startSpeed: new ConstantValue(6),
+            rendererEmitterSettings: {
+                startLength: new ConstantValue(600),
+                followLocalOrigin: false,
+                minVertexDistance: distance,
+            },
+        });
+        const shared = share(system);
+        const held = shared.play({position: new Vector3()});
+        const other = shared.play({position: new Vector3(0, 0, 5)});
+        // Both particles die, and half of their ribbons goes.
+        stage.run(90);
+        expect([held.isFinished, other.isFinished]).toEqual([false, false]);
+        held.root.setEnabled(false);
+        stage.run(40);
+        expect([held.isFinished, other.isFinished]).toEqual([false, true]);
+        // It goes on where it stood, not by the time that has passed.
+        held.root.setEnabled(true);
+        stage.run(15);
+        expect(held.isFinished).toBe(false);
+        stage.run(25);
+        expect(held.isFinished).toBe(true);
+    });
+
     describe('keeps bounds of what it draws', () => {
         /** The least x of the bounds, those out of date too, and whether they are not. */
         const boundsOf = (system: ParticleSystem): [number, boolean] | undefined => {

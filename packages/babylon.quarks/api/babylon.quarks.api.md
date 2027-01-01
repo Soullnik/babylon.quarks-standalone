@@ -4167,6 +4167,7 @@ export class TrailParticle implements Particle {
     historyPositions: Float32Array;
     historySides: Float32Array;
     historySizes: Float32Array;
+    _lasts: number;
     length: number;
     get life(): number;
     set life(value: number);

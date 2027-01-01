@@ -6,6 +6,22 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **In the Trail render mode the ribbon a dead particle leaves runs out at the pace it was laid, also with
+  a `minVertexDistance`.** It lost a point every step, however many steps apart they were, so it vanished
+  several times too fast, the sooner the further apart its points: of a particle that lived for a second,
+  in 22 steps at a distance of 0.2 and in 7 at 1, where it takes about 60 without one. Its points now go
+  by their age, as those of `ParticleSystem.trails` and of Unity's trails do.
+  - On screen such a ribbon stays longer after its particle has died, as long as its points span in time,
+    or the trail's `lifetime` where that is shorter, and its tail draws in smoothly instead of jumping from
+    point to point.
+  - `particleDied`, `finished` and the stop action wait for the ribbon, as before, so they come later, and
+    the particle counts towards `maxParticles` until then. Where the ribbon of a particle that stood still
+    for long before its end is to go sooner, set the trail's `lifetime`.
+  - Trails without a `minVertexDistance`, those with `dieWithParticle` and those of living particles are as
+    they were.
+
 ## [1.6.0] — 2027-01-01
 
 ### Added
