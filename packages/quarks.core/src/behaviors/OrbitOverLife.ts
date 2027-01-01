@@ -10,6 +10,7 @@ import {readPart} from '../util/JSONUtil';
 import {addAnimatedVelocity} from './animatedVelocity';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
+import {livesInParents, parentFrame} from './ParentFrame';
 import {stepEndLife} from './stepAge';
 
 /** The JSON of an orbit over life: a {@link OrbitOverLife}. */
@@ -32,7 +33,8 @@ export interface OrbitOverLifeJSON extends BehaviorJSON {
  * emitter's origin, so in a world-space system the orbit follows the emitter
  * and the effect looks the same whichever space the system simulates in.
  * `'world'` orbits the world origin about a world axis wherever the emitter
- * goes (Niagara's Vortex Force with a fixed origin). The axis need not be a
+ * goes (Niagara's Vortex Force with a fixed origin). In a sub emitter simulated in local space
+ * `'local'` is the frame of the parent particle. The axis need not be a
  * unit vector; only its direction matters, and a zero axis orbits nothing.
  * Applies in every render mode. The velocity of the turn is added to the particle's
  * `animatedVelocity` when it keeps one, as Unity's orbital velocity is part of its animated
@@ -63,6 +65,12 @@ export class OrbitOverLife implements Behavior {
     readonly _axis = new Vector3(0, 1, 0);
     /** The pivot in the simulation space; refreshed by {@link frameUpdate}. */
     readonly _center = new Vector3();
+    /**
+     * Whether what is authored is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by {@link _frame}; refreshed with it.
+     * @internal
+     */
+    _inParents = false;
 
     private _axisValue: Vector3;
 
@@ -114,12 +122,25 @@ export class OrbitOverLife implements Behavior {
         }
     }
 
+    /**
+     * Takes the axis and the pivot into the frame of the particle's parent.
+     * @internal
+     */
+    _turnFor(particle: Particle): void {
+        parentFrame.enter(particle, this.ps!);
+        parentFrame.axis(this._axis.copy(this.axis));
+        parentFrame.point(this._center.set(0, 0, 0));
+    }
+
     /** Whether the frame is read: only when the authored space differs from the simulation space. */
     private converts(): boolean {
         return this.ps !== undefined && this.ps.worldSpace !== (this.space === 'world');
     }
 
     update(particle: Particle, delta: number): void {
+        if (this._inParents) {
+            this._turnFor(particle);
+        }
         const axis = this._axis;
         if (axis.x === 0 && axis.y === 0 && axis.z === 0) {
             return;
@@ -142,6 +163,15 @@ export class OrbitOverLife implements Behavior {
     }
 
     updateAll(particles: Array<Particle>, count: number, delta: number): void {
+        if (this._inParents) {
+            for (let i = 0; i < count; i++) {
+                const particle = particles[i];
+                if (particle.age < particle.life) {
+                    this.update(particle, delta);
+                }
+            }
+            return;
+        }
         const axis = this._axis;
         if (axis.x === 0 && axis.y === 0 && axis.z === 0) {
             return;
@@ -179,6 +209,11 @@ export class OrbitOverLife implements Behavior {
 
     followEmitter(): boolean {
         const converts = this.converts();
+        this._inParents = converts && livesInParents(this.ps);
+        if (this._inParents) {
+            parentFrame.forget();
+            return false;
+        }
         if (converts) {
             this._frame.refresh(this.ps as IParticleSystem);
         }

@@ -7,6 +7,7 @@ import {Particle} from '../Particle';
 import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
+import {livesInParents, parentFrame} from './ParentFrame';
 import {stepEndLife} from './stepAge';
 
 /**
@@ -50,6 +51,12 @@ export class LimitSpeedOverLife implements Behavior {
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate} for per-axis limits. */
     readonly _frame = new EmitterFrame();
+    /**
+     * Whether what is authored is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by {@link _frame}; refreshed with it.
+     * @internal
+     */
+    _inParents = false;
     /**
      * Scratch values.
      * @internal
@@ -103,7 +110,11 @@ export class LimitSpeedOverLife implements Behavior {
         const limit = (this.speed as Vector3Function).genValue(particle.memory, this._limit, t);
         const velocity = this._velocity.copy(particle.velocity);
         const worldSpace = this.ps === undefined || this.ps.worldSpace;
-        if (convert) {
+        const inParents = convert && this._inParents;
+        if (inParents) {
+            parentFrame.enter(particle, this.ps!);
+            velocity.applyMatrix3(parentFrame.linear);
+        } else if (convert) {
             this._frame.fromSimulation(velocity, this.space, worldSpace);
         }
         const ex = excess(velocity.x, limit.x);
@@ -113,7 +124,9 @@ export class LimitSpeedOverLife implements Behavior {
             return;
         }
         velocity.set(-ex * step, -ey * step, -ez * step);
-        if (convert) {
+        if (inParents) {
+            velocity.applyMatrix3(parentFrame.inverse);
+        } else if (convert) {
             this._frame.toSimulation(velocity, this.space, worldSpace);
         }
         particle.velocity.add(velocity);
@@ -212,6 +225,11 @@ export class LimitSpeedOverLife implements Behavior {
 
     followEmitter(): boolean {
         const converts = this.ps !== undefined && this._convertsSpace();
+        this._inParents = converts && livesInParents(this.ps);
+        if (this._inParents) {
+            parentFrame.forget();
+            return false;
+        }
         if (converts) {
             this._frame.refresh(this.ps!);
         }
