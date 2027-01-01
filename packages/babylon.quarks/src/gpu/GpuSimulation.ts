@@ -12,6 +12,7 @@ import {ScalarGenerator, writeEnds} from './codecs/generators';
 import {shapeReach} from './codecs/shapes';
 import {ComputeBuffer, ComputeDevice, computeDevice, ComputeKernel} from './ComputeDevice';
 import {gpuHash, gpuRoll, LIFE_ROLL, RollBook} from './gpuRandom';
+import {ALL_PASSES, GpuSort, SHORT_PASSES} from './GpuSort';
 import {LifeLedger} from './LifeLedger';
 import {HEADER, ProgramBuilder, RECORD} from './ProgramBuilder';
 import {BINDINGS, buildSimulationProgram, SimulationProgram, SpawnSource} from './simulationProgram';
@@ -44,6 +45,8 @@ const MIN_CAPACITY = 256;
  * by copies on the GPU, and what a long life promises may never come.
  */
 const MOST_AT_START = 1 << 17;
+/** Lives up to so many steps are sorted by 16 bits of the age: short of all those hold by a margin. */
+const MOST_SHORT_AGE = 65000;
 
 const NOTHING = new Uint32Array(0);
 
@@ -71,6 +74,8 @@ interface Resources {
     instances: ComputeBuffer;
     frame: ComputeBuffer;
     tables: ComputeBuffer | undefined;
+    /** What puts the instances in the order of the program's `sortMode`, if it has one. */
+    readonly sort: GpuSort | undefined;
 }
 
 /** A spawn waiting for the next dispatch; its parameters are in `recordWords`, in the same order. */
@@ -170,6 +175,11 @@ export class GpuSimulation {
 
     /** What {@link commit} last returned, while the instances are still as it had them written. */
     private lastDrawn = 0;
+    /**
+     * Steps the oldest a particle can have become lives in all, since the system was last empty;
+     * infinite once an age can have been a fraction.
+     */
+    private longestLife = 0;
 
     private measuring = false;
     private measuredStep = 0;
@@ -233,9 +243,10 @@ export class GpuSimulation {
         return this.program.layout;
     }
 
-    /** The instances as {@link commit} last wrote them. */
+    /** The instances as {@link commit} last had them drawn: in the order of the `sortMode`, if there is one. */
     get instances(): DataBuffer | undefined {
-        return this.resources?.instances.data;
+        const {resources} = this;
+        return (resources?.sort?.sorted ?? resources?.instances)?.data;
     }
 
     /**
@@ -255,9 +266,12 @@ export class GpuSimulation {
             return 'failed';
         }
         this.checkDevice();
-        const {emit, update, copy, measure, waitsForPipelines} = (this.resources ??= this.allocate(device));
+        const {emit, update, copy, measure, sort, waitsForPipelines} = (this.resources ??= this.allocate(device));
         ahead ||= waitsForPipelines;
         const states = [emit.poll(ahead), update.poll(ahead), copy.poll(ahead), measure.poll(ahead)];
+        if (sort !== undefined) {
+            states.push(...sort.poll(ahead));
+        }
         if (states.includes('failed')) {
             this.failed = true;
             return 'failed';
@@ -345,14 +359,20 @@ export class GpuSimulation {
             this.resources = undefined;
             const {device, particles, writtenBy} = resources;
             let instances: ComputeBuffer | undefined = resources.instances;
+            let {sort} = resources;
             if (!sameLayout(program.layout, old.layout)) {
                 this.disposeInstances(instances);
-                instances = undefined;
+                sort?.dispose();
+                instances = sort = undefined;
+            } else if (program.sort === undefined) {
+                // The batch draws the same particles from the instances that are not sorted.
+                sort?.dispose();
+                sort = undefined;
             }
             resources.frame.dispose();
             resources.tables?.dispose();
             resources.measured.dispose();
-            this.resources = this.allocate(device, {particles, writtenBy, instances});
+            this.resources = this.allocate(device, {particles, writtenBy, instances, sort});
         }
         return true;
     }
@@ -424,11 +444,12 @@ export class GpuSimulation {
 
     /**
      * Makes the kernels, and buffers for the particles in `kept` or, without, {@link expected} of
-     * them. The instances kept, if any, are drawn from until the kernels first run.
+     * them. The instances kept, if any, are drawn from until the kernels first run, in the order
+     * they were sorted in if what did that is kept too.
      */
     private allocate(
         device: ComputeDevice,
-        kept?: Pick<Resources, 'particles' | 'writtenBy'> & {instances: ComputeBuffer | undefined}
+        kept?: Pick<Resources, 'particles' | 'writtenBy' | 'sort'> & {instances: ComputeBuffer | undefined}
     ): Resources {
         const {program} = this;
         const {particleWords, instanceWords} = program;
@@ -450,6 +471,7 @@ export class GpuSimulation {
                 if (kept.instances !== undefined) {
                     this.disposeInstances(kept.instances);
                 }
+                kept.sort?.dispose();
                 kept = undefined;
                 this.clear();
             }
@@ -467,6 +489,9 @@ export class GpuSimulation {
         if (program.updateReadsTables) {
             updateBindings.tables = BINDINGS.tables;
         }
+        if (program.sort !== undefined) {
+            updateBindings.pairs = BINDINGS.pairs;
+        }
         const {tableWords} = program.builder;
         const resources: Resources = {
             device,
@@ -482,6 +507,10 @@ export class GpuSimulation {
             instances: kept?.instances ?? device.createBuffer(capacity * instanceWords, 'quarks instances', true),
             frame: device.createBuffer(this.upload.u32.length, 'quarks frame'),
             tables: tableWords > 0 ? device.createBuffer(tableWords, 'quarks tables') : undefined,
+            sort:
+                program.sort &&
+                (kept?.sort ??
+                    new GpuSort(device, instanceWords, capacity, (sorted) => this.onInstancesGone?.(sorted.data))),
         };
         this.tablesReady = false;
         this.bind(resources);
@@ -490,7 +519,7 @@ export class GpuSimulation {
 
     /** Binds every buffer to the kernels that read it. */
     private bind(resources: Resources): void {
-        const {emit, update, measure, particles, instances, frame, tables, measured} = resources;
+        const {emit, update, measure, particles, instances, frame, tables, measured, sort} = resources;
         emit.bind('particles', particles);
         emit.bind('frame', frame);
         update.bind('particles', particles);
@@ -501,6 +530,10 @@ export class GpuSimulation {
         }
         if (this.program.updateReadsTables) {
             update.bind('tables', tables!);
+        }
+        if (sort !== undefined) {
+            update.bind('pairs', sort.pairs);
+            sort.bind(instances, frame);
         }
         measure.bind('particles', particles);
         measure.bind('instances', instances);
@@ -559,6 +592,7 @@ export class GpuSimulation {
         this.ringSlots = 0;
         this.wipes = true;
         this.lastDrawn = 0;
+        this.longestLife = 0;
         this.forgetBounds();
     }
 
@@ -620,6 +654,7 @@ export class GpuSimulation {
             this.forgetBounds();
             // Nor are they to be seen again, while the kernels that would draw these compile.
             this.lastDrawn = 0;
+            this.longestLife = 0;
         }
         const source = this.spawnSource;
         source.count = count;
@@ -685,6 +720,7 @@ export class GpuSimulation {
         } else {
             spawn.until = this.enterLives(spawn, at);
         }
+        this.longestLife = Math.max(this.longestLife, spawn.until - spawn.step);
     }
 
     /**
@@ -768,7 +804,8 @@ export class GpuSimulation {
 
     /**
      * Whether another step can be recorded: a full queue is dispatched first, which has to wait
-     * while the kernels are not ready.
+     * while the kernels are not ready. Nobody sees what that draws, so it is not sorted, and the
+     * instances last sorted stay as they are until {@link commit} has them written again.
      */
     makeRoom(): boolean {
         if (this.queuedSteps < MAX_QUEUED_STEPS) {
@@ -777,7 +814,11 @@ export class GpuSimulation {
         if (this.poll() !== 'ready') {
             return false;
         }
-        this.commit();
+        if (this.program.sort === undefined) {
+            this.commit();
+        } else if (this.dispatch(this.resources!, 0, false) === 0) {
+            this.lastDrawn = 0;
+        }
         return true;
     }
 
@@ -795,15 +836,22 @@ export class GpuSimulation {
         return this.lastDrawn;
     }
 
-    private dispatch(resources: Resources, ahead: number): number {
-        const {device} = resources;
-        const {builder} = this.program;
+    /** Runs what was recorded, and sorts the instances if they are to be and `drawing` has them seen. */
+    private dispatch(resources: Resources, ahead: number, drawing = true): number {
+        const {device, sort} = resources;
+        const {builder, sort: order, wholeAges} = this.program;
         this.makeSlots(resources);
         if (this.spawnCount === 0 && this.drawnSlots === 0) {
             this.forgetQueue();
             return 0;
         }
         this.takeOver(resources);
+        if (!wholeAges) {
+            this.longestLife = Infinity;
+        }
+        if (order !== undefined) {
+            order.shortAges = order.byAge && this.longestLife < MOST_SHORT_AGE;
+        }
         const {upload} = this;
         upload.clear();
         upload.append(HEADER.size);
@@ -828,9 +876,14 @@ export class GpuSimulation {
 
         this.fitInstances(resources);
         this.send(resources, tablesChanged);
-        this.keepFrame(frameEnd);
         resources.emit.run(spawned);
         resources.update.run(drawn);
+        if (drawing) {
+            this.keepFrame(frameEnd);
+            sort?.run(drawn, order!.shortAges ? SHORT_PASSES : ALL_PASSES);
+        } else {
+            this.lastFrame = NOTHING;
+        }
         this.submission = device.submission;
         this.started = true;
         if (this.nextStep - this.measuredStep >= MEASURE_EVERY || !this.system.bounds.valid) {
@@ -1156,12 +1209,21 @@ export class GpuSimulation {
         this.bind(resources);
     }
 
-    /** Has an instance for every slot, for a dispatch that writes them all. */
+    /** Has an instance for every slot, for a dispatch that writes them all, and a place in their order. */
     private fitInstances(resources: Resources): void {
-        const words = this.slots.size * this.program.instanceWords;
+        const {size} = this.slots;
+        const words = size * this.program.instanceWords;
+        let replaced = false;
         if (resources.instances.words !== words) {
             this.disposeInstances(resources.instances);
             resources.instances = resources.device.createBuffer(words, 'quarks instances', true);
+            replaced = true;
+        }
+        if (resources.sort?.fit(size)) {
+            this.lastDrawn = 0;
+            replaced = true;
+        }
+        if (replaced) {
             this.bind(resources);
         }
     }
@@ -1444,6 +1506,7 @@ export class GpuSimulation {
         this.resources = undefined;
         resources.particles.dispose();
         this.disposeInstances(resources.instances);
+        resources.sort?.dispose();
         resources.frame.dispose();
         resources.tables?.dispose();
         resources.measured.dispose();

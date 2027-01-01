@@ -1,3 +1,4 @@
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Quaternion as BQuaternion, Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
@@ -922,6 +923,69 @@ describe('what the kernels draw', () => {
             const spin = [new Rotation3DOverLife(new AxisAngleGenerator(v(0, 1, 0), constant(2))), ...turning()];
             expectSameAsCpu({...parameters, behaviors: spin}, {frames: 60, delta: 1 / 80});
         }
+    });
+});
+
+describe('the keys of a sortMode', () => {
+    const LAST = 0xfffffffe;
+    const DEAD = 0xffffffff;
+    /** Three particles, the second gone when those after it are one and two steps old, and the keys of four slots. */
+    function keysOf(sortMode: ParticleSystem['sortMode'], shortAges = false): [kernels: KernelRun, keys: number[]] {
+        const ps = system({sortMode, startLife: constant(1), startSpeed: constant(0), behaviors: []});
+        const kernels = new KernelRun(ps);
+        kernels.program.sort!.shortAges = shortAges;
+        kernels.pairs.fill(7);
+        const life = (value: number) => ({overrides: {life: value} as SpawnOverrides});
+        kernels.newborns(1).newborns(1, life(0.02)).step().newborns(1).step().dispatch();
+        expect([1, 3, 5, 6, 7].map((i) => kernels.pairs[i])).toEqual([0, 1, 2, 7, 7]);
+        const keys = [0, 1, 2].map((slot) => kernels.pairs[slot * 2]);
+        // Once it is gone it takes another way there.
+        kernels.step().dispatch();
+        expect(kernels.pairs[2]).toBe(DEAD);
+        return [kernels, keys];
+    }
+
+    it('are the bits of the age, or the age itself while it is short', () => {
+        const [one, two] = bitsOf([1, 2]);
+        expect(keysOf('oldestInFront')[1]).toEqual([two, DEAD, one]);
+        expect(keysOf('youngestInFront')[1]).toEqual([LAST - two, DEAD, LAST - one]);
+        expect(keysOf('oldestInFront', true)[1]).toEqual([2, DEAD, 1]);
+        expect(keysOf('youngestInFront', true)[1]).toEqual([LAST - 2, DEAD, LAST - 1]);
+    });
+
+    it('are those of the distance from the camera, the farthest first, and all the same without one', () => {
+        expect(keysOf('distance')[1]).toEqual([LAST, DEAD, LAST]);
+        scene.activeCamera = new FreeCamera('eye', new BVector3(3, 4, -9), scene);
+        scene.activeCamera.computeWorldMatrix();
+        const [kernels, keys] = keysOf('distance');
+        for (const slot of [0, 2]) {
+            const [x, y, z] = kernels.instance(slot).offset;
+            const away = (x - 3) ** 2 + (y - 4) ** 2 + (z + 9) ** 2;
+            expect(Math.abs(LAST - keys[slot] - bitsOf([away])[0])).toBeLessThan(64);
+        }
+        scene.activeCamera.dispose();
+        scene.activeCamera = null;
+    });
+
+    it('are all that a sortMode adds to the kernels', () => {
+        const plain = programOf(system());
+        expect([plain.sort, plain.updateSource.includes('pairs')]).toEqual([undefined, false]);
+        for (const sortMode of ['distance', 'oldestInFront'] as const) {
+            const {emitSource, updateSource, sort, builder} = programOf(system({sortMode}));
+            expect(sort).toEqual({byAge: sortMode !== 'distance', shortAges: false});
+            expect(builder.unsupported).toEqual([]);
+            expect(emitSource).toBe(plain.emitSource);
+            expect(updateSource.match(/\bpairs\[slot\] = /g)).toHaveLength(3);
+        }
+    });
+
+    it('are of whole ages unless a ring buffer or a collision makes fractions of them', () => {
+        const planes = [{position: v(0, -1, 0), normal: v(0, 1, 0)}];
+        const whole = (parameters: Parameters) => programOf(system(parameters)).wholeAges;
+        expect(whole({behaviors: [new SizeOverLife(curve(0, 4, 8, 12))]})).toBe(true);
+        expect(whole({ringBufferMode: 'pauseUntilReplaced', maxParticles: 9})).toBe(false);
+        expect(whole({behaviors: [new ApplyCollision(undefined, 1, {planes})]})).toBe(false);
+        expect(whole({behaviors: [new ApplyCollision(undefined, 1)]})).toBe(true);
     });
 });
 

@@ -367,8 +367,11 @@ export class ProgramBuilder {
     private readonly extraState: StateField[] = [];
     private nextRoll = 1;
     private stepSeeds = 0;
-    /** A behavior so far can end a particle within a step, so the ones after it check. */
-    private endsParticles = false;
+    /**
+     * A behavior so far can end a particle within a step, which it does by making it older, so the
+     * ones after it check.
+     */
+    endsParticles = false;
 
     /** @param rolls - The numbers of the rolls behaviors read, kept from one program of a system to the next. */
     constructor(readonly rolls = new RollBook()) {}

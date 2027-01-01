@@ -1461,6 +1461,21 @@ describe('a GPU that fails', () => {
         expect([ps.activeSimulationTarget, ps.particleNum, ps.isEmitEnded]).toEqual(['cpu', 5, true]);
     });
 
+    it.each(['histogram', 'scan', 'scatter', 'gather'])(
+        'has a sorted system on the CPU when it fails in the %s',
+        (failing) => {
+            engine.gpu.failing = ({kind}) => kind === failing;
+            const sorted = play(onGpu({sortMode: 'oldestInFront'}));
+            const other = play(onGpu());
+            frames(10);
+            expect(sorted.simulationFallbackReasons).toEqual(['the compute shaders could not be compiled']);
+            expect([sorted, other].map((ps) => ps.activeSimulationTarget)).toEqual(['cpu', 'gpu']);
+            // It began a frame later, when that was known.
+            expect(sorted.particleNum).toBe(other.particleNum - 1);
+            expect(batchOf(sorted)).not.toBeInstanceOf(GpuSpriteBatch);
+        }
+    );
+
     it('has a system that had begun, with nothing to see yet, emit what was due meanwhile', () => {
         engine.gpu.failing = ({kind}) => kind === 'update';
         engine.gpu.holdsCompiles = true;
@@ -1771,6 +1786,18 @@ describe('simulationTarget "auto"', () => {
         ]);
         expect(ps._expectedParticles()).toBeCloseTo(expected, 0);
         expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('takes more particles of a system that is to be sorted, which costs more there whatever it holds', () => {
+        for (const [rate, sortMode, target] of [
+            [3000, 'none', 'gpu'],
+            [3000, 'distance', 'cpu'],
+            [6000, 'distance', 'gpu'],
+            [6000, 'youngestInFront', 'gpu'],
+        ] as const) {
+            const ps = play(auto({...flood(rate), sortMode}));
+            expect([rate, sortMode, ps.activeSimulationTarget]).toEqual([rate, sortMode, target]);
+        }
     });
 
     it('counts by the middle of what a life is rolled between, the same each time', () => {
@@ -2473,6 +2500,32 @@ describe('BatchedRenderer.warmUp for systems on the GPU', () => {
         // Nothing is left to compile: drawn on its first frame.
         expect(batch.mesh.isVisible).toBe(true);
         expect(particlesOf(ps)).toHaveLength(ps.particleNum);
+    });
+
+    it('waits for the pipelines that sort, which every system and pass shares', async () => {
+        engine.gpu.holdsPipelines = true;
+        const systems = [onGpu({sortMode: 'distance'}), onGpu({sortMode: 'oldestInFront'})];
+        const warm = renderer.warmUp(systems);
+        expect(await settles(warm)).toBe(false);
+        const kinds = engine.gpu.pipelines.map(({kind}) => kind).sort();
+        expect(kinds).toEqual([
+            'copy',
+            'emit',
+            'gather',
+            'histogram',
+            'measure',
+            'scan',
+            'scatter',
+            'update',
+            'update',
+        ]);
+        await engine.gpu.finishPipelines();
+        await warm;
+        systems.forEach(play);
+        frames(20);
+        expect(engine.gpu.ran('gather')).toHaveLength(40);
+        expect(systems.map((ps) => particlesOf(ps).length)).toEqual(systems.map((ps) => ps.particleNum));
+        expect(engine.gpu.stalls).toBe(0);
     });
 
     it("waits for the kernels' pipelines, all asked for at once, and leaves none to the first frame", async () => {

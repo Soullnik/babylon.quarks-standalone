@@ -1192,6 +1192,8 @@ export class KernelRun {
     update!: WgslModule;
     particles!: Uint32Array;
     instances!: Uint32Array;
+    /** The sort key and the slot of each, for a system with a `sortMode`. */
+    pairs!: Uint32Array;
     private readonly spawn: SpawnSource;
     private readonly records: Array<{
         count: number;
@@ -1226,6 +1228,7 @@ export class KernelRun {
         this.update = new WgslModule(updateSource);
         this.particles = new Uint32Array(capacity * particleWords);
         this.instances = new Uint32Array(capacity * instanceWords);
+        this.pairs = new Uint32Array(capacity * 2);
     }
 
     /**
@@ -1317,6 +1320,9 @@ export class KernelRun {
             }
         }
         this.update.bind(BINDINGS.instances, this.instances);
+        if (this.program.sort !== undefined) {
+            this.update.bind(BINDINGS.pairs, this.pairs);
+        }
         this.emit.run(spawned);
         this.update.run(this.serial);
         return this;
