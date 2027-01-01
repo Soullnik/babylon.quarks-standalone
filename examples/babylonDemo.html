@@ -230,7 +230,9 @@
                 right: 14px;
                 z-index: 19;
                 display: flex;
-                justify-content: center;
+                flex-direction: column;
+                align-items: center;
+                gap: 8px;
                 /* The scene beside the tabs can still be dragged. */
                 pointer-events: none;
             }
@@ -302,6 +304,107 @@
 
             .topic-tab.is-active .topic-number {
                 background: rgba(255, 255, 255, 0.25);
+            }
+
+            /* A demo that can be played: what starts it, and its actions once it is. */
+            .game-start {
+                pointer-events: auto;
+                border: 1px solid rgba(255, 190, 120, 0.55);
+                border-radius: 999px;
+                background: rgba(140, 52, 14, 0.82);
+                color: #fff3e4;
+                font-size: 15px;
+                font-weight: 600;
+                min-height: 40px;
+                padding: 8px 20px;
+                cursor: pointer;
+                box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            }
+
+            .game-start:hover {
+                background: rgba(186, 72, 20, 0.92);
+            }
+
+            .game-bar {
+                position: fixed;
+                left: 10px;
+                right: 10px;
+                bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+                z-index: 20;
+                display: none;
+                justify-content: center;
+                pointer-events: none;
+            }
+
+            .is-playing .game-bar {
+                display: flex;
+            }
+
+            .is-playing .panel,
+            .is-playing .topic-bar {
+                display: none;
+            }
+
+            .game-bar-inner {
+                display: grid;
+                justify-items: center;
+                gap: 8px;
+            }
+
+            .game-hint {
+                margin: 0;
+                font-size: 13px;
+                text-align: center;
+                color: #d5def7;
+                text-shadow: 0 1px 6px #000;
+            }
+
+            .game-actions {
+                display: flex;
+                gap: 8px;
+            }
+
+            .game-action,
+            .game-leave {
+                pointer-events: auto;
+                position: relative;
+                overflow: hidden;
+                border: 1px solid rgba(151, 172, 255, 0.4);
+                border-radius: 12px;
+                background: rgba(12, 18, 36, 0.85);
+                color: #eef2ff;
+                font-size: 14px;
+                min-height: 52px;
+                padding: 6px 14px;
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                cursor: pointer;
+                touch-action: manipulation;
+                user-select: none;
+                -webkit-user-select: none;
+            }
+
+            .game-action:hover,
+            .game-leave:hover {
+                border-color: #8fa8ff;
+            }
+
+            /* What is left of the wait, going down. Its layer is there from the start: made at the first
+               cast, it cost the frame a tenth of a second. */
+            .game-action::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                background: rgba(0, 0, 0, 0.62);
+                transform: scaleY(var(--wait, 0.001));
+                transform-origin: bottom;
+                will-change: transform;
+                pointer-events: none;
+            }
+
+            .game-leave {
+                color: #aebfe8;
             }
 
             /* The topic's name, large for a moment when it is switched to. */
@@ -400,6 +503,32 @@
             }
 
             @media (max-width: 720px) {
+                .is-playing .hud {
+                    display: none;
+                }
+
+                .game-bar-inner,
+                .game-actions {
+                    width: 100%;
+                }
+
+                .game-action {
+                    flex: 1 1 0;
+                    min-width: 0;
+                    min-height: 64px;
+                    flex-direction: column;
+                    justify-content: center;
+                    gap: 4px;
+                    padding: 6px 4px;
+                    font-size: 12px;
+                    line-height: 1.15;
+                }
+
+                .game-leave {
+                    padding: 6px 10px;
+                    font-size: 12px;
+                }
+
                 .hud {
                     gap: 8px;
                     padding: 8px 10px;
@@ -424,6 +553,30 @@
                 #demo-select {
                     flex: 1;
                     max-width: 100%;
+                }
+            }
+
+            /* A phone on its side has room for the scene and, of the panel, a demo's controls. */
+            @media (max-height: 480px) {
+                .panel {
+                    width: auto;
+                }
+
+                .panel:not(:has(.panel-controls:not([hidden]))),
+                .panel-category,
+                .panel-description,
+                .panel-foot,
+                .is-playing .hud {
+                    display: none;
+                }
+
+                .topic-tab {
+                    height: 30px;
+                    font-size: 13px;
+                }
+
+                .game-hint {
+                    display: none;
                 }
             }
         </style>
@@ -510,6 +663,7 @@
             </div>
         </header>
         <nav id="topic-bar" class="topic-bar" aria-label="Topics of this demo" hidden></nav>
+        <div id="game-bar" class="game-bar" aria-label="Play this demo"></div>
         <div id="topic-toast" class="topic-toast" aria-live="polite"></div>
         <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
             <div class="drop-overlay-inner">

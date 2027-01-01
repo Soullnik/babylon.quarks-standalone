@@ -23,6 +23,17 @@ export const SECTIONS: readonly {id: DemoSection; title: string; categories: rea
 
 export const demoManifest: DemoManifestEntry[] = [
     {
+        key: 'DarkSpellsDemo',
+        name: 'Dark Spells',
+        module: 'darkSpells',
+        section: 'showcase',
+        category: 'Magic',
+        description:
+            'Four spells of a dark action RPG, seen from above, and yours to cast: take the mage over with WASD, a click or a tap, and the foes come for you and get up from every blow. A shower of meteors that set the ground on fire (sheets of flame run up through a still mask), a frozen orb that throws shards and breaks into a ring of ice spikes, a surge of blood drawn out of a crowd and thrown back, and lightning that jumps from foe to foe. Meteors, wounds and strikes play in many places at once with the systems of one (SharedEffect); craters, blood and frost spread by erosion behind a glowing edge.',
+        tags: ['SharedEffect', 'erosion', 'gradientMap', 'mask', 'CustomData', 'Beam', 'softParticles'],
+        captureAt: 3.9,
+    },
+    {
         key: 'BlackHoleDemo',
         name: 'Black Hole',
         module: 'blackhole',

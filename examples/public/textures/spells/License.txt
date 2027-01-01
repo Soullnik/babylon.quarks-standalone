@@ -1,0 +1,8 @@
+ground.webp and ground_n.webp are blended, graded and scaled down from two materials of Poly Haven:
+
+    Mud Cracked Dry Riverbed 002    https://polyhaven.com/a/mud_cracked_dry_riverbed_002
+    Rocks Ground 02                 https://polyhaven.com/a/rocks_ground_02
+
+    License: Creative Commons Zero, CC0    https://polyhaven.com/license
+
+Every other texture here is drawn by tools/spell-textures/make.py.

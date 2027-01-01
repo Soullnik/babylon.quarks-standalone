@@ -17,6 +17,30 @@ export interface DemoControls {
      */
     topics(names: readonly string[], value: string, onChange: (name: string) => void): void;
     button(label: string, onClick: () => void): void;
+    /** Lets whoever watches the demo play it; the viewer draws what it takes. */
+    game(options: GameOptions): DemoGame;
+}
+
+/** A demo that can be played: a show until someone starts it, and again once they stop. */
+export interface GameOptions {
+    /** On the button that starts it, next to how else to. */
+    start: string;
+    /** How to play, shown over the actions. */
+    hint: string;
+    /** What can be done, a button each, and the digit keys from 1 on. */
+    actions: readonly string[];
+    onStart(): void;
+    onStop(): void;
+    /** `byButton`: pressed on the screen, so the pointer aims at nothing. */
+    onAction(index: number, byButton: boolean): void;
+}
+
+export interface DemoGame {
+    readonly playing: boolean;
+    start(): void;
+    stop(): void;
+    /** Shows how much of the wait for an action is left, from 1 to 0. */
+    cooldown(index: number, left: number): void;
 }
 
 /** What the host (the viewer, or the landing page's stage) gives a demo to build in. */
