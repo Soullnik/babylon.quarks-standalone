@@ -71,8 +71,6 @@ export class EmissionController {
      */
     readonly memory: GeneratorMemory = [];
 
-    /** Emitter matrix moved along the step's path, see {@link spawnAlongPath}. */
-    private readonly pathMatrix = new Matrix4();
     private readonly temp = new Vector3();
 
     constructor(
@@ -467,18 +465,8 @@ export class EmissionController {
         spacing: number,
         length: number
     ): void {
-        const gpu = this.system._simulation.current();
-        if (gpu !== undefined) {
-            const step = spacing / length;
-            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, step - carried / length, step);
-            return;
-        }
-        this.pathMatrix.copy(emitterMatrix);
-        for (let k = 1; k <= count; k++) {
-            const travelled = k * spacing - carried;
-            const f = travelled <= 0 ? 0 : travelled >= length ? 1 : travelled / length;
-            this.spawnOnPath(f, emissionState, emitterMatrix, from);
-        }
+        const step = spacing / length;
+        this.spawner.spawn(count, emissionState, emitterMatrix, undefined, from, step - carried / length, step);
     }
 
     /**
@@ -497,26 +485,7 @@ export class EmissionController {
     ): void {
         const owed = waitAfter - waitBefore;
         const first = Math.floor(waitBefore) + 1;
-        const gpu = this.system._simulation.current();
-        if (gpu !== undefined) {
-            const start = owed > 0 ? (first - waitBefore) / owed : 1;
-            gpu.spawn(count, emissionState, emitterMatrix, undefined, from, start, owed > 0 ? 1 / owed : 0);
-            return;
-        }
-        this.pathMatrix.copy(emitterMatrix);
-        for (let k = 0; k < count; k++) {
-            const f = owed > 0 ? Math.min(1, Math.max(0, (first + k - waitBefore) / owed)) : 1;
-            this.spawnOnPath(f, emissionState, emitterMatrix, from);
-        }
-    }
-
-    /** Spawns one particle with {@link pathMatrix} moved `f` of the way from `from` to `emitterMatrix`'s position. */
-    private spawnOnPath(f: number, emissionState: EmissionState, emitterMatrix: Matrix4, from: Vector3): void {
-        const target = emitterMatrix.elements;
-        const elements = this.pathMatrix.elements;
-        elements[12] = from.x + (target[12] - from.x) * f;
-        elements[13] = from.y + (target[13] - from.y) * f;
-        elements[14] = from.z + (target[14] - from.z) * f;
-        this.spawner.spawn(1, emissionState, this.pathMatrix);
+        const start = owed > 0 ? (first - waitBefore) / owed : 1;
+        this.spawner.spawn(count, emissionState, emitterMatrix, undefined, from, start, owed > 0 ? 1 / owed : 0);
     }
 }

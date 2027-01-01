@@ -84,6 +84,8 @@ const tempV = new Vector3();
 const tempV2 = new Vector3();
 const tempM3 = new Matrix3();
 const unscaledDirection = new Vector3();
+/** Spawns begun so far, in any system: a spawn that finds it changed had another one inside it, which used the scratch above. */
+let emissions = 0;
 
 /**
  * Gives a system its newborn particles: grows the pool and the store they live in, rolls each
@@ -390,31 +392,52 @@ export class ParticleSpawner {
      * emission), each rolled on the system's start generators at `emissionState`'s normalised
      * time, then given what `overrides` sets in their place. A full system (see `maxParticles`)
      * spawns only what it has room for.
+     *
+     * With `from`, those of a world-space system are spread along the way from there to where
+     * `matrix` is, all with its rotation and scale: the first `pathStart` of the way along, each
+     * next one `pathStep` farther, none past either end.
      */
-    spawn(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
+    spawn(
+        count: number,
+        emissionState: EmissionState,
+        matrix: Matrix4,
+        overrides?: SpawnOverrides,
+        from?: Vector3,
+        pathStart = 0,
+        pathStep = 0
+    ): void {
         const system = this.system;
         const gpu = system._simulation.current();
         if (gpu !== undefined) {
-            gpu.spawn(count, emissionState, matrix, overrides);
+            gpu.spawn(count, emissionState, matrix, overrides, from, pathStart, pathStep);
             return;
         }
         const {memoryLayout} = this;
         memoryLayout.begin();
         try {
-            this.bear(count, emissionState, matrix, overrides);
+            this.bear(count, emissionState, matrix, overrides, from, pathStart, pathStep);
         } finally {
             memoryLayout.end();
         }
     }
 
     /** The particles of a {@link spawn}, on the CPU. */
-    private bear(count: number, emissionState: EmissionState, matrix: Matrix4, overrides?: SpawnOverrides): void {
+    private bear(
+        count: number,
+        emissionState: EmissionState,
+        matrix: Matrix4,
+        overrides: SpawnOverrides | undefined,
+        from: Vector3 | undefined,
+        pathStart: number,
+        pathStep: number
+    ): void {
         const system = this.system;
         const translation = tempV;
         const scale = tempV2;
         // decompose writes tempQ, so no separate setFromRotationMatrix is needed.
         matrix.decompose(translation, tempQ, scale);
         const linear = tempM3.setFromMatrix4(matrix);
+        let begun = ++emissions;
         const {memoryLayout} = this;
         const renderMode = system.rendererSettings.renderMode;
         const isTrailMode = renderMode === RenderMode.Trail;
@@ -473,6 +496,13 @@ export class ParticleSpawner {
                 if (i === count) {
                     break;
                 }
+            }
+            if (emissions !== begun) {
+                // A behavior emitted into some system as the last one was born, which took the same
+                // scratch for its own emitter.
+                begun = emissions;
+                matrix.decompose(translation, tempQ, scale);
+                linear.setFromMatrix4(matrix);
             }
             emissionState.burstParticleIndex = i;
             let particle: Particle;
@@ -634,6 +664,14 @@ export class ParticleSpawner {
             }
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);
+                if (from !== undefined) {
+                    // Back from where the emitter is now to where it was.
+                    const left = 1 - Math.min(1, Math.max(0, pathStart + i * pathStep));
+                    const now = matrix.elements;
+                    particle.position.x -= (now[12] - from.x) * left;
+                    particle.position.y -= (now[13] - from.y) * left;
+                    particle.position.z -= (now[14] - from.z) * left;
+                }
                 particle.startSize.multiply(scale).abs();
                 particle.size.copy(particle.startSize);
                 // Through the matrix's own axes, as the position is: turned, mirrored and scaled
