@@ -1026,6 +1026,9 @@ const GENERATORS = {value: scalarCode, color: colorCode};
 const MOTION = {
     position: {type: 'vec3f', value: 'p.position'},
     velocity: {type: 'vec3f', value: 'p.velocity'},
+    // Kept by a program that has code which names them.
+    size: {type: 'vec3f', value: 'p.size'},
+    color: {type: 'vec4f', value: 'p.color'},
 } as const;
 
 /** What it may read, in seconds; the kernels count steps. */
@@ -1070,7 +1073,7 @@ function customBehavior(behavior: Behavior, {program}: CodecContext): void {
             program.births.push(birth.code);
             const moves = birth.used.has('particle.position');
             program.movesNewborns ||= moves;
-            program.opensBounds ||= moves || birth.used.has('particle.velocity');
+            program.opensBounds ||= moves || birth.used.has('particle.velocity') || birth.used.has('particle.size');
         }
         const step = customHook(
             {...site, kernel: update, parameter: (kind, write) => program.step(kind, write)},

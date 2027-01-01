@@ -5,6 +5,7 @@ import {
     ApplyForce,
     Behavior,
     ColorGenerator,
+    ColorOverLife,
     ColorRange,
     ForceOverLife,
     FunctionColorGenerator,
@@ -15,6 +16,7 @@ import {
     PiecewiseBezier,
     RandomColor,
     SizeBySpeed,
+    SizeOverLife,
     SpeedOverLife,
     SpriteParticle,
     ValueGenerator,
@@ -230,13 +232,9 @@ describe('the text of custom code', () => {
     it.each([
         [
             'particle.mass = 1.0;',
-            'reads particle.mass, which is none of position, velocity, alive, age, life, startSize, startColor',
+            'reads particle.mass, which is none of position, velocity, size, color, alive, age, life, startSize, startColor',
         ],
-        ['particle.age = particle.life;', 'sets particle.age, which it may only read'],
-        [
-            'particle.velocity.x = 1.0; particle.startSize . x *= 2.0;',
-            'sets particle.startSize, which it may only read',
-        ],
+        ['particle.age = particle.life;', 'sets none of position, velocity, size, color, alive, heading'],
         ['input.speed', 'reads input.speed, which is none of drag, from, pull'],
         ['memory.age = 1.0;', 'reads memory.age, which is none of heading'],
         ['let input = 1.0;', 'uses input as a whole, not input.<name>'],
@@ -285,8 +283,8 @@ describe('the text of custom code', () => {
                     withWgsl({}),
                     withWgsl({
                         inputs: {speed: {type: 'f32', value: () => 1}},
-                        initialize: 'let a = particle.age;',
-                        update: 'let b = input.speed;',
+                        initialize: ' // particle.size ',
+                        update: '',
                     }),
                 ],
             })
@@ -378,6 +376,145 @@ describe('a custom behavior in the kernels', () => {
                 {frames: 40}
             );
         }
+    });
+});
+
+/** Grows particles by a share of what they are, and fades them. */
+class Swell extends Custom {
+    static readonly wgsl: BehaviorWGSL<Swell> = {
+        inputs: {
+            growth: {type: 'vec3f', value: (behavior) => behavior.growth},
+            fade: {type: 'f32', value: (behavior) => behavior.fade},
+        },
+        update: `particle.size *= 1.0 + input.growth * delta;
+            particle.color.a = max(0.0, particle.color.a - input.fade * delta);
+            particle.color.r *= 0.98;`,
+    };
+    override type = 'Swell';
+    constructor(
+        public growth = v(3, 1, -2),
+        public fade = 1
+    ) {
+        super();
+    }
+    override update({size, color}: SpriteParticle, delta: number): void {
+        size.x *= 1 + this.growth.x * delta;
+        size.y *= 1 + this.growth.y * delta;
+        size.z *= 1 + this.growth.z * delta;
+        color.w = Math.max(0, color.w - this.fade * delta);
+        color.x *= 0.98;
+    }
+}
+
+/** Takes from the size until it is below zero, where it was born as another. */
+class Shrink extends Custom {
+    static readonly wgsl: BehaviorWGSL<Shrink> = {
+        initialize: 'particle.size.y = 2.0; particle.color = vec4f(0.1, 0.2, 0.3, 0.4);',
+        update: 'particle.size -= vec3f(2.0, 1.0, 0.0) * delta; particle.velocity.x += particle.size.x * delta;',
+    };
+    override type = 'Shrink';
+    override initialize({size, color}: SpriteParticle): void {
+        size.y = 2;
+        color.set(0.1, 0.2, 0.3, 0.4);
+    }
+    override update({size, velocity}: SpriteParticle, delta: number): void {
+        size.x -= 2 * delta;
+        size.y -= delta;
+        velocity.x += size.x * delta;
+    }
+}
+
+describe('a size and a colour custom code names', () => {
+    const grow = () => new SizeOverLife(curve(0.2, 1, 3, 0));
+    const fade = () =>
+        new ColorOverLife(
+            new Gradient(
+                [
+                    [{r: 1, g: 0.5, b: 0}, 0],
+                    [{r: 0, g: 0.5, b: 1}, 1],
+                ],
+                [
+                    [1, 0],
+                    [0, 1],
+                ]
+            )
+        );
+    const floor = () =>
+        new ApplyCollision(undefined, 0.5, {planes: [{position: v(0, -0.5, 0), normal: v(0, 1, 0)}], radiusScale: 1});
+
+    it.each<[string, () => Behavior[], Parameters?]>([
+        ['alone', () => [new Swell()]],
+        ['twice', () => [new Swell(), new Swell(v(1, 1, 1), 0.2)]],
+        ['after stock looks', () => [grow(), fade(), new Swell()]],
+        ['before stock looks', () => [new Swell(), grow(), fade()]],
+        [
+            'between two',
+            () => [grow(), new Swell(), new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(0, 4)), fade()],
+        ],
+        [
+            'of a particle that changes its speed',
+            () => [new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(0, 4)), new Drag(3), new Swell()],
+        ],
+        ['that it sets at the birth and takes below zero', () => [new Shrink()]],
+        ['in a collision', () => [new ApplyForce(v(0, -20, 0), constant(1)), new Swell(), floor(), grow()]],
+        ['in a collision, before', () => [new ApplyForce(v(0, -20, 0), constant(1)), grow(), floor(), new Swell()]],
+        ['of meshes', () => [grow(), new Swell()], {renderMode: RenderMode.Mesh}],
+        [
+            'stretched',
+            () => [grow(), new Swell(), new Drag(2)],
+            {renderMode: RenderMode.StretchedBillBoard, rendererEmitterSettings: {speedFactor: 0.2, lengthFactor: 1.5}},
+        ],
+        ['in a ring buffer', () => [grow(), new Swell()], {ringBufferMode: 'pauseUntilReplaced', maxParticles: 6}],
+        [
+            'in a loop',
+            () => [grow(), fade(), new Swell()],
+            {
+                ringBufferMode: 'loopUntilReplaced',
+                ringBufferLoopRange: new Vector2(0.1, 0.2),
+                maxParticles: 6,
+            } as Parameters,
+        ],
+    ])('are kept from step to step, and carried on between two: %s', (...[, behaviors, parameters]) => {
+        // One step, and a part of the next: a newborn's first look is not one it went to.
+        const first = {frames: 3, delta: 1 / 144};
+        for (const worldSpace of [false, true]) {
+            for (const play of [first, {frames: 15}, {frames: 5, delta: 1 / 144}, {frames: 40, delta: 1 / 144}]) {
+                expectSameAsCpu({behaviors: behaviors(), worldSpace, ...parameters}, play);
+            }
+        }
+    });
+
+    it('are kept only where one is named, each by itself', () => {
+        const states = (...behaviors: Behavior[]) => {
+            const {builder} = programOf(system({behaviors}));
+            return ['size', 'last_size', 'color', 'last_color'].filter((name) => builder.hasState(name));
+        };
+        expect(states(grow(), fade(), new Drag())).toEqual([]);
+        expect(states(withWgsl({update: 'particle.velocity *= 2.0; // not particle.size'}))).toEqual([]);
+        expect(states(grow(), withWgsl({initialize: 'particle . size *= 2.0;'}))).toEqual(['size', 'last_size']);
+        expect(states(withWgsl({update: 'particle.velocity.x = particle.color.a;'}))).toEqual(['color', 'last_color']);
+        // One that is not its own, or cannot be read, keeps the system on the CPU as it would.
+        expect(reasons(withWgsl({update: 'particle.size *= 2.0; /* no end'}))).toEqual([
+            'Custom: its WGSL has a comment without its end',
+        ]);
+    });
+
+    it('have the bounds open for a size set at the birth, and count on no less than the start size', () => {
+        const builderOf = (...behaviors: Behavior[]) => programOf(system({behaviors})).builder;
+        expect(builderOf(new Shrink()).opensBounds).toBe(true);
+        expect(builderOf(new Swell()).opensBounds).toBe(false);
+        const small = () => new SizeOverLife(curve(0.1, 0.1, 0.1, 0.1));
+        expect(builderOf(small(), new Swell()).growth()).toBe(1);
+    });
+
+    it('go on from the start values in particles that have lived without them', () => {
+        const swell = new Swell(v(0, 0, 0), 0);
+        const ps = system({behaviors: [grow()]});
+        const kernels = new KernelRun(ps, 1).newborns(1).step(3).dispatch();
+        ps.behaviors = [swell];
+        kernels.rewrite().step().dispatch();
+        expectNear(kernels.particle(0).size, [0.5, 0.5, 0.5], 1e-6);
+        expectNear(kernels.instance(0).size, [0.5, 0.5, 0.5], 1e-6);
     });
 });
 

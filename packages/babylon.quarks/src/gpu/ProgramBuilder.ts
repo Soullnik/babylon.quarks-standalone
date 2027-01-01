@@ -286,6 +286,15 @@ export class KernelBuilder implements ValueScope {
     }
 }
 
+/** What is drawn of a particle that custom code may set. */
+export type Look = 'size' | 'color';
+
+/** The type of each look, and the field of the particle it starts out as. @internal */
+export const LOOKS = {size: ['vec3f', 'startSize'], color: ['vec4f', 'startColor']} as const;
+
+/** The code of a look that is kept. */
+const keptLook = (look: Look) => `${look} = p.${look};`;
+
 /** Whose custom code a text is. @internal */
 export interface CustomOwner {
     /** The description it was written from, which holds the author's WGSL. */
@@ -400,6 +409,8 @@ export class ProgramBuilder {
     custom1 = '';
     /** Code that assigns `custom2`, as {@link size}. */
     custom2 = '';
+    /** The looks that the particles keep from step to step, see {@link keepLook}. */
+    readonly keptLooks: Look[] = [];
     /** The most {@link size} makes of a particle's start size over its life, a factor. */
     growth: () => number = () => 1;
     /** Some behavior scales the particles' speed: they keep `speedModifier`. */
@@ -524,6 +535,29 @@ export class ProgramBuilder {
     simulate(code: string | (() => string)): void {
         this.stepCode.push(code);
         this.stepChecks.push(this.endsParticles);
+    }
+
+    /**
+     * Has the particles keep `look`, for the custom code that names it. Stock kernels work it out as
+     * they draw, which a behavior cannot go by, nor change for the next step. `last_<look>` is what it
+     * was before the last one.
+     */
+    keepLook(look: Look): void {
+        const [type, like] = LOOKS[look];
+        this.state(look, type, {like});
+        this.state(`last_${look}`, type, {like});
+        this.keptLooks.push(look);
+        this[look] = keptLook(look);
+    }
+
+    /** Moves the kept looks a stock behavior has just set to where it stands in the step; to be called after each. */
+    settleLooks(): void {
+        for (const look of this.keptLooks) {
+            if (this[look] !== keptLook(look)) {
+                this.simulate(`var ${look} = p.${LOOKS[look][1]};\n{\n${this[look]}\n}\np.${look} = ${look};`);
+                this[look] = keptLook(look);
+            }
+        }
     }
 
     /** The code of a simulation step, in behavior order. */

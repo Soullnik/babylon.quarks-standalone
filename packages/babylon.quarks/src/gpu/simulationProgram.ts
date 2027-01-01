@@ -44,9 +44,10 @@ import {
 } from './codecs/generators';
 import {shapeCode, ShapeSpawn} from './codecs/shapes';
 import {WORKGROUP_SIZE} from './ComputeDevice';
+import {namesField} from './customCode';
 import type {RollBook} from './gpuRandom';
 import {lifeInSteps, STEPS_PER_SECOND} from './LifeLedger';
-import {HEADER, ProgramBuilder, RECORD} from './ProgramBuilder';
+import {HEADER, Look, LOOKS, ProgramBuilder, RECORD} from './ProgramBuilder';
 import {DEAD_KEY} from './sortKernels';
 import {wgslFunctions} from './wgslLibrary';
 
@@ -508,9 +509,11 @@ if ((${given} & ${SENT_IN_WORLD}u) != 0u) {
     if (builder.scalesSpeed) {
         code.push('p.speedModifier = 1.0;');
     }
+    code.push(...builder.keptLooks.map((look) => `p.${look} = p.${LOOKS[look][1]};`));
     for (const birth of builder.births) {
         code.push(`{\n${birth}\n}`);
     }
+    code.push(snapshotLooks(builder));
     if (builder.movesNewborns) {
         code.push('p.previousPosition = p.position;');
     }
@@ -551,6 +554,8 @@ if (p.age >= life + ${held}) {
     ${still}
 }`;
     }
+    // The jump back is no motion to carry a look on along.
+    const looks = snapshotLooks(builder);
     const range = builder.update.frame('vec2f', (out, at) => {
         const {loopStart, loopEnd} = system._ringBufferStep()!;
         out[at] = loopStart;
@@ -564,7 +569,7 @@ if (${range}.y > ${range}.x) {
     ${move}
     p.age += 1.0;
     if (p.age >= end) {
-        p.age = max(begin + (p.age - end) % (end - begin), 1e-6 * life);
+        p.age = max(begin + (p.age - end) % (end - begin), 1e-6 * life);${looks && `\n        ${looks}`}
     }
 } else if (p.age < end) {
     ${move}
@@ -584,6 +589,23 @@ function holdAge(system: ParticleSystem, builder: ProgramBuilder): string {
         out[at] = loopEnd > loopStart ? 1 : Math.max(loopEnd, 1e-6);
     });
     return `${end} * life`;
+}
+
+/** The code that notes the kept looks for {@link lookCode}, before a step changes them. */
+const snapshotLooks = ({keptLooks}: ProgramBuilder) =>
+    keptLooks.map((look) => `p.last_${look} = p.${look};`).join('\n');
+
+/**
+ * The code of a look: a kept one is carried on along its last step, as `SpriteBatch.continueSize` and
+ * `continueColor` have it, where one on its way to nothing stops there.
+ */
+function lookCode(builder: ProgramBuilder, look: Look): string {
+    if (!builder.keptLooks.includes(look)) {
+        return builder[look];
+    }
+    const none = `${LOOKS[look][0]}(0.0)`;
+    return `let next = p.${look} + (p.${look} - p.last_${look}) * ahead;
+${look} = select(select(${none}, next, next * p.${look} > ${none}), next, ahead < 0.0);`;
 }
 
 /** The code that writes `p` into its instance, drawn `ahead` of its last step. */
@@ -609,9 +631,9 @@ function instanceCode(
         `var t = clamp(p.age + ahead, 0.0, ${ring ? holdAge(system, builder) : 'life'}) / life;`,
         'var position = p.position + (p.position - p.previousPosition) * ahead;',
         'var size = p.startSize;',
-        `{\n${builder.size}\n}`,
+        `{\n${lookCode(builder, 'size')}\n}`,
         'var color = p.startColor;',
-        `{\n${builder.color}\n}`,
+        `{\n${lookCode(builder, 'color')}\n}`,
     ];
     const hasCustom = layout.some(([kind]) => kind === 'customData');
     if (hasCustom) {
@@ -940,10 +962,21 @@ export function buildSimulationProgram(
         // Before the behaviors, which turn the particle about it.
         builder.state('axis', 'vec3f', {words: [0, 0, 1]});
     }
+    for (const look of ['size', 'color'] as const) {
+        if (list.some((behavior) => namesField(behavior, look))) {
+            builder.keepLook(look);
+        }
+    }
     list.forEach((behavior, i) => {
         const followers = list.slice(i + 1);
         behaviorCode(behavior, {system, program: builder, frame, turnsByQuaternion: isMesh, tracksMotion, followers});
+        builder.settleLooks();
     });
+    if (builder.keptLooks.includes('size')) {
+        // What custom code makes of it is known once it has been measured.
+        const {growth} = builder;
+        builder.growth = () => Math.max(growth(), 1);
+    }
     keepDeparted(builder, isMesh);
 
     const {emit, update} = builder;
@@ -1001,13 +1034,15 @@ if (${isDead}) {
         : '';
     // A newborn has no last step to have moved in.
     const firstMotion = tracksMotion ? 'if (p.birth == now) {\n    p.previousMotion += p.animated;\n}' : '';
+    const looks = snapshotLooks(builder);
+    const firstLooks = looks && `if (p.birth == now) {\n    ${looks}\n}`;
     const step = `p.previousPosition = p.position;
-    ${keepsMotion}
+    ${[keepsMotion, looks].filter(Boolean).join('\n')}
     if (p.age < life) {
         var t = min(p.age + 1.0, life) / life;
 ${steps}
     }
-    ${firstMotion}
+    ${[firstMotion, firstLooks].filter(Boolean).join('\n')}
     ${integrate}`;
     const updateSource = kernelSource(
         builder,

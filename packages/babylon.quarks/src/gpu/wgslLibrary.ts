@@ -194,24 +194,20 @@ fn noise4(table: u32, v: vec4f) -> f32 {
 }`,
 } as const;
 
-/** What a kernel declares beside the functions of the library. */
-const DECLARED = ['Particle', 'particles', 'frame', 'instances', 'tables', 'pairs', 'DT', 'main', 'randomSeed'];
-const kernelNames = new Set(DECLARED);
-for (const source of Object.values(LIBRARY)) {
-    for (const [, name] of source.matchAll(/\bfn (\w+)/g)) {
-        kernelNames.add(name);
-    }
-}
-// This one is for custom code to call.
-kernelNames.delete('random');
-
 /**
- * Whether a kernel has `name` for something of its own, which custom code is not to reach or take.
+ * What a kernel has names for, which custom code is not to reach or take: what it declares and the
+ * functions of the library but `random`, which is there for such code to call.
  * @internal
  */
-export function isKernelName(name: string): boolean {
-    return kernelNames.has(name);
-}
+export const kernelNames: ReadonlySet<string> = new Set([
+    ...['Particle', 'particles', 'frame', 'instances', 'tables', 'pairs', 'DT', 'main', 'randomSeed'],
+    ...Array.from(
+        Object.values(LIBRARY)
+            .join()
+            .matchAll(/\bfn (?!random\b)(\w+)/g),
+        ([, name]) => name
+    ),
+]);
 
 /**
  * The source of the functions `code` calls, of the library and of the `customs`, and of those they

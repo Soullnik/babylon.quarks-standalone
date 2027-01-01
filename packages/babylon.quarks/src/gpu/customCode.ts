@@ -12,7 +12,7 @@ import type {
 import type {AnyColorGenerator, GeneratorCode, ScalarGenerator} from './codecs/generators';
 import type {CompileError} from './ComputeDevice';
 import type {CustomText, KernelBuilder, ProgramBuilder, ValueScope, WgslType, WriteParameter} from './ProgramBuilder';
-import {isKernelName} from './wgslLibrary';
+import {kernelNames} from './wgslLibrary';
 
 // The WGSL an author gives a class of his own, and how it gets into the kernels: its text is checked
 // and renamed, and becomes a function that is passed all it may see and returns what it has set.
@@ -95,8 +95,8 @@ const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.
 
 /** What the class `type` itself has in its static field `wgsl`. */
 function ownWgsl(type: unknown): object | undefined {
-    const wgsl: unknown = typeof type === 'function' && hasOwn(type, 'wgsl') ? (type as {wgsl?: unknown}).wgsl : null;
-    return typeof wgsl === 'object' && wgsl !== null ? wgsl : undefined;
+    const wgsl: unknown = typeof type === 'function' && hasOwn(type, 'wgsl') && (type as {wgsl?: unknown}).wgsl;
+    return typeof wgsl === 'object' ? (wgsl ?? undefined) : undefined;
 }
 
 /** The methods whose work the WGSL does, which an instance may have been given though its class has none. */
@@ -127,6 +127,16 @@ function wgslOf(owner: object, name: string): object | string | undefined {
             (key in prototype || HOOKS.includes(key)) && typeof (owner as Record<string, unknown>)[key] === 'function'
     );
     return set === undefined ? wgsl : `${name}: its ${set} is set on the instance, and its WGSL is the class's`;
+}
+
+/** Whether the WGSL of `behavior` names `field` of the particle. @internal */
+export function namesField(behavior: object, field: string): boolean {
+    const wgsl = wgslOf(behavior, '');
+    if (typeof wgsl !== 'object') {
+        return false;
+    }
+    const {initialize = '', update = ''} = wgsl as BehaviorWGSL;
+    return new RegExp(`\\bparticle\\s*\\.\\s*${field}\\b`).test(withoutComments(`${initialize}\n${update}`));
 }
 
 /** Descriptions whose WGSL did not compile, and why: the next system with one need not try. */
@@ -192,10 +202,7 @@ const GENERATED = /^(?:particle_|c\d)/;
 // would keep the whole bundle from loading there.
 const NAMES = /\d[\w.]*|(\.\s*)?\b(?:(particle|input|memory)\b(?:\s*\.\s*([A-Za-z_]\w*)(\s*\()?)?|([A-Za-z_]\w*))/g;
 
-/** A statement that sets a field which a hook may only read, in rewritten code. */
-const SETS_READABLE = /\bparticle_(\w+)(?:\s*\.\s*\w+)?\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)/;
-
-/** The text with a space for each comment; those of WGSL can hold others. */
+/** The text with a space for each comment; those of WGSL can hold others. One without its end leaves its start. */
 function withoutComments(text: string): string {
     let code = '';
     let at = 0;
@@ -204,10 +211,7 @@ function withoutComments(text: string): string {
         mark.lastIndex = at;
         const found = mark.exec(text);
         if (found === null) {
-            if (depth > 0) {
-                throw new Error('has a comment without its end');
-            }
-            return code + text.slice(at);
+            return code + (depth > 0 ? '/*' : text.slice(at));
         }
         if (depth === 0) {
             code += `${text.slice(at, found.index)} `;
@@ -222,6 +226,9 @@ function cleanCode(text = ''): string {
     const code = withoutComments(text).trim();
     if (/[@#]|\bvar\s*</.test(code)) {
         throw new Error('may have no attribute, directive or var<…>');
+    }
+    if (code.endsWith('/*')) {
+        throw new Error('has a comment without its end');
     }
     const open: string[] = [];
     for (const letter of code) {
@@ -272,7 +279,7 @@ function declaredNames(functions: string): Set<string> {
 function rewrite(code: string, names: Names, helpers = false): Rewritten {
     const used = new Set<string>();
     const rename = (name: string) =>
-        names.own.has(name) || isKernelName(name) || GENERATED.test(name) ? `c@_${name}` : name;
+        names.own.has(name) || kernelNames.has(name) || GENERATED.test(name) ? `c@_${name}` : name;
     const known = (space: string, list: Iterable<string>, name: string) => {
         const all = Array.from(list);
         if (!all.includes(name)) {
@@ -314,46 +321,48 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
     return {code: code.replace(NAMES, replace).replace(/\brandom\s+\(/g, 'random('), used};
 }
 
+/** The method that reads each type of input which is a generator. */
+const GENERATES: {readonly [type: string]: string} = {value: 'genValue', color: 'genColor'};
+/** How many numbers each of the others is. */
+const SIZES: {readonly [type: string]: number} = {f32: 1, vec2f: 2, vec3f: 3, vec4f: 4};
+
 /** Whether an input is read by a call. */
-const isGenerator = (type: string) => type === 'value' || type === 'color';
+const isGenerator = (type: string) => type in GENERATES;
 
-const areNumbers = (value: unknown, ...keys: string[]) =>
-    typeof value === 'object' &&
-    value !== null &&
-    keys.every((key) => typeof (value as Record<string, unknown>)[key] === 'number');
+/** Number `i` of the `size` that `value` has to be; a colour has its own names for them. */
+function numberOf(value: unknown, size: number, i: number): unknown {
+    const from = value as Record<string, unknown> | null | undefined;
+    return size === 1 ? value : (from?.['xyzw'[i]] ?? (size === 4 ? from?.['rgba'[i]] : undefined));
+}
 
-/** Whether a generator of a number or a colour is what `value` is, by the method that reads it. */
-const generates = (value: unknown, method: string) =>
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as Record<string, unknown>)[method] === 'function' &&
-    ['value', 'function'].includes((value as {type: string}).type);
-
-/** Whether a value is of an input's type. */
-const FITS: {readonly [type: string]: (value: unknown) => boolean} = {
-    f32: (value) => typeof value === 'number',
-    vec2f: (value) => areNumbers(value, 'x', 'y'),
-    vec3f: (value) => areNumbers(value, 'x', 'y', 'z'),
-    vec4f: (value) => areNumbers(value, 'x', 'y', 'z', 'w') || areNumbers(value, 'r', 'g', 'b', 'a'),
-    value: (value) => generates(value, 'genValue'),
-    color: (value) => generates(value, 'genColor'),
-};
-
-/** What can be wrong with an input. */
-const MISFIT = 1;
-const THROWS = 2;
-const CHANGES = 3;
-
-/** What is wrong with an input of `owner` now, or 0. */
-function faultOf(owner: object, input: WGSLInput<never>): number {
-    try {
-        const value = input.value(owner as never);
-        if (!FITS[input.type]?.(value)) {
-            return MISFIT;
+/** Whether `value` is of an input's type. */
+function fits(type: string, value: unknown): boolean {
+    if (isGenerator(type)) {
+        const generator = value as Record<string, unknown> | null | undefined;
+        return (
+            typeof generator?.[GENERATES[type]] === 'function' && /^(?:value|function)$/.test(String(generator.type))
+        );
+    }
+    const size = SIZES[type];
+    for (let i = 0; i < size; i++) {
+        if (typeof numberOf(value, size, i) !== 'number') {
+            return false;
         }
-        return isGenerator(input.type) && input.value(owner as never) !== value ? CHANGES : 0;
-    } catch {
-        return THROWS;
+    }
+    return size > 0;
+}
+
+/** What is wrong with an input of `owner` now, or nothing; `inFull` with what it throws, which can differ each time. */
+function faultOf(owner: object, input: WGSLInput<never>, inFull = false): string {
+    const {type} = input;
+    try {
+        const now = input.value(owner as never);
+        if (!fits(type, now)) {
+            return `is not of its type, ${type}`;
+        }
+        return isGenerator(type) && input.value(owner as never) !== now ? 'gives another generator each time' : '';
+    } catch (error) {
+        return `throws${inFull ? `: ${messageOf(error)}` : ''}`;
     }
 }
 
@@ -366,33 +375,14 @@ function readInput(owner: object, input: WGSLInput<never>): unknown {
     }
 }
 
-function describeFault(owner: object, name: string, input: WGSLInput<never>, fault: number): string {
-    if (fault === CHANGES) {
-        return `its input ${name} gives another generator each time`;
-    }
-    if (fault === MISFIT) {
-        return `its input ${name} is not of its type, ${input.type}`;
-    }
-    try {
-        input.value(owner as never);
-    } catch (error) {
-        return `its input ${name} throws: ${messageOf(error)}`;
-    }
-    return `its input ${name} throws`;
-}
-
-const AXES = ['x', 'y', 'z', 'w'];
-const CHANNELS = ['r', 'g', 'b', 'a'];
-
 /** What writes the value an input has by then: 0 for one that has turned out bad, until the next look at it. */
 function inputWriter(owner: object, input: WGSLInput<never>): WriteParameter {
-    const size = input.type === 'f32' ? 1 : Number(input.type[3]);
+    const size = SIZES[input.type];
     return (out, at) => {
         const value = readInput(owner, input);
-        const fits = FITS[input.type](value);
-        const keys = fits && size === 4 && !('x' in (value as object)) ? CHANNELS : AXES;
         for (let i = 0; i < size; i++) {
-            out[at + i] = !fits ? 0 : size === 1 ? (value as number) : (value as Record<string, number>)[keys[i]];
+            const number = numberOf(value, size, i);
+            out[at + i] = typeof number === 'number' ? number : 0;
         }
     };
 }
@@ -467,8 +457,8 @@ function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<stri
         }
         const fault = faultOf(owner, input);
         program.guard(() => faultOf(owner, input) === fault);
-        if (fault !== 0) {
-            program.reject(`${site.name}: ${describeFault(owner, name, input, fault)}`);
+        if (fault) {
+            program.reject(`${site.name}: its input ${name} ${faultOf(owner, input, true)}`);
         } else if (isGenerator(input.type)) {
             const write = site.generators[input.type as 'value'];
             const code = write(program, scope, () => readInput(owner, input) as ScalarGenerator);
@@ -517,7 +507,7 @@ export interface CustomHook {
 
 /**
  * Writes the function of a hook and returns the statements that call it, with what its code names, as
- * `particle.position`. Undefined for a hook that can change nothing, which is left out. Throws what is
+ * `particle.position`. Undefined where it has no code. Throws what is
  * wrong with its text, to be said after `its WGSL`.
  * @internal
  */
@@ -537,11 +527,6 @@ export function customHook(
         own: declaredNames(functions),
     };
     const {code, used} = rewrite(cleanCode(hook.code), names);
-    // A compiler would say so too, but of a hook that sets nothing else there is no code to compile.
-    const constant = SETS_READABLE.exec(code);
-    if (constant) {
-        throw new Error(`sets particle.${constant[1]}, which it may only read`);
-    }
     const members: string[] = [];
     const values: string[] = [];
     const stores: string[] = [];
@@ -562,7 +547,11 @@ export function customHook(
         carry(`memory_${field}`, {type, value: program.uniqueState(`${field}_`, type, owner)});
     }
     if (stores.length === 0) {
-        return undefined;
+        if (code === '') {
+            return undefined;
+        }
+        // Left out, one that sets a field it may only read would do so unheard.
+        throw new Error(`sets none of ${[...names.writable, ...names.memory].join(', ')}`);
     }
 
     const helpers = /\bc@_/.test(code) ? rewrite(functions, names, true).code : '';
