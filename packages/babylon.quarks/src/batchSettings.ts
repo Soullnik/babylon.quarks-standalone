@@ -79,6 +79,11 @@ export type {TextureUV, TextureUVBindings, UVChannel} from './surface/textureUV'
  *   other cameras, a second viewport or a render target, draw the same order.
  * - `'oldestInFront'` / `'youngestInFront'`: by age.
  *
+ * The order is the same whether the system is simulated on the CPU or on the GPU
+ * (see {@link ParticleSystem.simulationTarget}). Particles at the same distance,
+ * or of the same age as those of one burst are, have no promised order among
+ * themselves.
+ *
  * As in Unity, each system's particles are sorted among themselves, after each
  * fill; the transparent systems are drawn back to front by the centre of their
  * bounds (see {@link VFXBatchSettings.sortingFudge}). Trails are not sorted.
@@ -342,7 +347,7 @@ export interface StoredBatchSettings extends SurfaceLayerSettings {
     applyImageProcessing: boolean;
     /** Billboard pivot in particle-size units, see {@link VFXBatchSettings.pivot}. */
     pivot?: Vector3Like;
-    /** Draw order within the batch, see {@link SortMode}. */
+    /** Draw order within each system, see {@link SortMode}. */
     sortMode: SortMode;
     /** Which faces a mesh particle draws, see {@link RenderFace}; `'both'` outside the Mesh render mode. */
     renderFace: RenderFace;

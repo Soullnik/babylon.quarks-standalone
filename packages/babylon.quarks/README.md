@@ -410,7 +410,8 @@ console.log(galaxy.activeSimulationTarget, galaxy.simulationFallbackReasons);
 - `'auto'` does so when the system's own rate and bursts give it about 1,000 particles or more at a
   time. It decides when the system starts and again at each `restart()`. Particles that come by
   distance, from `emitParticles()` or from a parent system count as none: tell a system that lives on
-  those `'gpu'`.
+  those `'gpu'`. One with a `sortMode` goes there from about 5,000 on, as the sort takes
+  [a number of dispatches](#what-differs) however few the particles are.
 
 The target is a choice of the application, not a part of the effect: it is not saved in the effect
 JSON, `clone()` copies it, and it can change at any time, which drops the particles alive.
@@ -479,7 +480,6 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 | every system on a WebGL engine                                       | WebGL has no compute shaders                                     |
 | the Trail render mode                                                | a trail's history is kept on the CPU                             |
 | `trails` behind the particles                                        | they are kept with a trail's history, on the CPU                 |
-| a `sortMode`                                                         | sorting reads every particle's position                          |
 | a `particleDied` listener                                            | it is handed the particle                                        |
 | behaviors, shapes and generators of your own (not the emission's)    | they are JavaScript                                              |
 | `ApplyCollision` with a physics resolver (its planes run on the GPU) | the resolver is your code                                        |
@@ -496,9 +496,17 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
   collision's `lifetimeLoss` ends early counts until its full life is over.
 - **A draw call for each system.** Systems on the CPU share batches; one on the GPU draws alone. A
   scene of many small systems is better left on the CPU, or on `'auto'`, which does that.
-- **Another draw order within the system.** Particles are drawn in the order of the slots they took in
-  the buffer, neither oldest first nor as on the CPU. Additive blending does not show it;
-  alpha-blended particles overlap differently.
+- **Another draw order within a system without a `sortMode`.** Its particles are drawn in the order of
+  the slots they took in the buffer, neither oldest first nor as on the CPU. Additive blending does not
+  show it; alpha-blended particles overlap differently. With a `sortMode` they are drawn in the same
+  order on either. Only among particles equally old, or equally far away, is there none to keep: on the
+  GPU those stay as their slots are for as long as they live, on the CPU they may change places when
+  another dies.
+- **A `sortMode` costs each system memory and time.** Its particles are sorted in compute shaders, in
+  25 dispatches a frame by `'distance'` and in 13 or 25 by age, however few they are, and each place in
+  its buffers takes about 64 bytes more for a billboard, and more where a particle has more drawn of
+  it. That suits one system with many particles. Many small sorted ones are better left on the CPU, or
+  on `'auto'`. While a system is paused and the camera stands still, nothing is sorted.
 - **Other random numbers.** The particles are spread alike but not the same ones; a `seed` replays
   the same play on the GPU each time, though not the one it gives on the CPU. A generator that
   several behaviors share makes one choice for them all on either, but a `ForceOverLife` that is
