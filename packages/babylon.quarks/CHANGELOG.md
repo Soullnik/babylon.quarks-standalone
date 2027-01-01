@@ -6,6 +6,14 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Sorting particles on the CPU takes less time**, by `sortMode` `'distance'`, `'oldestInFront'` or
+  `'youngestInFront'`, and gives the same order. For 60,000 billboards in one system the sort takes
+  between 0.6 and 0.7 of the time it did and the whole frame about 0.85; for systems of a hundred
+  particles the sort takes a third, and for those of twenty a ninth. A batch whose systems all lie in
+  order already, as a burst of one age does, copies nothing.
+
 ## [1.6.0] — 2027-01-01
 
 ### Added

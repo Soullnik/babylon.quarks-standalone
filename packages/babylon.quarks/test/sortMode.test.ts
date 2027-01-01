@@ -3,7 +3,7 @@ import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantValue, PointEmitter} from 'quarks.core';
+import {ConstantValue, PointEmitter, SpriteParticle} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {gather, sortByKey, SortScratch} from '../src/instanceSort';
 import {ParticleSystem} from '../src/ParticleSystem';
@@ -11,45 +11,75 @@ import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
 import {instancesOf} from './instancesOf';
 
+/** The order of `keys` by comparison, which the sort has to give to the last index; NaN comes first. */
+function expectedOrder(keys: ArrayLike<number>): number[] {
+    const rank = (i: number): number => (Number.isNaN(keys[i]) ? -Infinity : keys[i]);
+    return Array.from({length: keys.length}, (_, i) => i).sort((a, b) => {
+        const [x, y] = [rank(a), rank(b)];
+        return x < y ? -1 : x > y ? 1 : Number(Number.isNaN(keys[b])) - Number(Number.isNaN(keys[a])) || a - b;
+    });
+}
+
+/** The order the sort gives `values`, as 32-bit floats; those that lie in order already as they are. */
+function sortedOrder(values: ArrayLike<number>, scratch = new SortScratch(values.length)): number[] {
+    scratch.ensure(values.length);
+    scratch.keys.set(Float32Array.from(values));
+    const order = sortByKey(scratch, values.length);
+    return order === undefined
+        ? Array.from({length: values.length}, (_, i) => i)
+        : Array.from(order.subarray(0, values.length));
+}
+
 describe('instance sorting', () => {
-    it('radix sorts indices by key, ascending, for any key spread', () => {
-        const scratch = new SortScratch(8);
-        const values = [3.5, 0.25, 1e6, 0, 7, 0.0001, 42, 2];
-        for (let i = 0; i < values.length; i++) {
-            scratch.keys[i] = scratch.floatKey(values[i], false);
+    const noise = (i: number): number => ((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1;
+    const spreads: Record<string, (i: number, count: number) => number> = {
+        'an even spread': noise,
+        'negative keys': (i) => -900 - 400 * noise(i),
+        'keys on both sides of zero': (i) => noise(i) - 1,
+        'few different keys': (i) => Math.floor(noise(i) * 4) * 0.3,
+        'one key apart from the rest': (i) => (i === 5 ? 1e12 : noise(i)),
+        'keys over many magnitudes': (i) => Math.exp(noise(i) * 15),
+        'the reverse order': (i, count) => count - i,
+        'order but for a few': (i) => (i % 97 === 3 ? 0 : i),
+        'an endless key': (i) => (i === 3 ? -Infinity : noise(i)),
+        'keys that are no numbers': (i) => (i % 7 === 3 ? NaN : noise(i)),
+    };
+
+    it.each(Object.keys(spreads))('sorts %s, equal keys in their own order', (spread) => {
+        // One scratch for all, as the systems of a batch share theirs.
+        const scratch = new SortScratch(4);
+        for (const count of [2, 3, 9, 64, 100, 700, 5000]) {
+            const keys = Float32Array.from({length: count}, (_, i) => spreads[spread](i, count));
+            expect(sortedOrder(keys, scratch)).toEqual(expectedOrder(keys));
         }
-        const order = Array.from(sortByKey(scratch, values.length));
-        expect(order.map((i) => values[i])).toEqual([...values].sort((a, b) => a - b));
-        for (let i = 0; i < values.length; i++) {
-            scratch.keys[i] = scratch.floatKey(values[i], true);
-        }
-        const descending = Array.from(sortByKey(scratch, values.length));
-        expect(descending.map((i) => values[i])).toEqual([...values].sort((a, b) => b - a));
     });
 
-    it('sorts a long sequence and gathers attributes in that order', () => {
-        const count = 5000;
-        const scratch = new SortScratch(count);
-        const values = new Float32Array(count);
-        for (let i = 0; i < count; i++) {
-            values[i] = ((i * 7919) % 1013) * 0.37;
-            scratch.keys[i] = scratch.floatKey(values[i], false);
+    it('says when the keys lie in order already, equal ones among them', () => {
+        const scratch = new SortScratch(4);
+        for (const keys of [[1], [1, 1, 1], [-3, -2, -2, 7]]) {
+            scratch.keys.set(keys);
+            expect(sortByKey(scratch, keys.length)).toBeUndefined();
         }
-        const order = sortByKey(scratch, count);
-        for (let i = 1; i < count; i++) {
-            expect(values[order[i]]).toBeGreaterThanOrEqual(values[order[i - 1]]);
+        scratch.keys.set([1, 2, 3, 2]);
+        expect(sortByKey(scratch, 3)).toBeUndefined();
+        expect(sortByKey(scratch, 4)).toBeDefined();
+    });
+
+    it.each([1, 4, 11, 12, 23, 31])('gathers instances of %d floats in order, from any instance on', (stride) => {
+        const first = 3;
+        // The longer one is read ahead.
+        for (const count of [50, 7001]) {
+            const source = Float32Array.from({length: (first + count + 1) * stride}, (_, i) => i);
+            const target = new Float32Array(source.length).fill(-1);
+            const order = Uint32Array.from({length: count}, (_, i) => (i * 4999) % count);
+            const expected = target.slice();
+            order.forEach((from, i) => {
+                const start = (first + from) * stride;
+                expected.set(source.subarray(start, start + stride), (first + i) * stride);
+            });
+            gather(source, target, order, count, stride, first);
+            expect(target).toEqual(expected);
         }
-        const source = new Float32Array(count * 3);
-        for (let i = 0; i < count; i++) {
-            source[i * 3] = values[i];
-            source[i * 3 + 1] = i;
-            source[i * 3 + 2] = -i;
-        }
-        const target = new Float32Array(count * 3);
-        gather(source, target, order, count, 3);
-        expect(target[0]).toBe(values[order[0]]);
-        expect(target[1]).toBe(order[0]);
-        expect(target[(count - 1) * 3 + 2]).toBe(-order[count - 1]);
     });
 });
 
@@ -143,6 +173,29 @@ describe('sort mode and screen-size limits', () => {
         // is the same either way.
         expect(make('oldestInFront')).toEqual([2, 2, 2, 1, 1, 1]);
         expect(make('youngestInFront')).toEqual([2, 2, 2, 1, 1, 1]);
+    });
+
+    it('keeps the systems that lie in order as they are when another of the batch is sorted', () => {
+        const renderer = new BatchedRenderer('r', scene);
+        // The systems are drawn far to near, and the particles of each lie in one place.
+        const systems = [9, 5, 0].map((z) => {
+            const system = makeSystem({sortMode: 'distance'});
+            system.emitter.position.z = z;
+            renderer.addSystem(system);
+            return system;
+        });
+        renderer.update(STEP);
+        const batch = renderer.batches[0] as unknown as {instances: Float32Array};
+        const held = batch.instances;
+        renderer.update(STEP);
+        // Nothing to sort: the instances were not copied.
+        expect(batch.instances).toBe(held);
+        const nearest = systems[1].particles[0] as SpriteParticle;
+        nearest.position.z -= 1;
+        nearest.previousPosition.z -= 1;
+        renderer.update(0);
+        expect(drawnZ(renderer)).toEqual([9, 9, 9, 5, 5, 4, 0, 0, 0]);
+        renderer.dispose();
     });
 
     it('batches systems with different sort modes or size limits apart', () => {
