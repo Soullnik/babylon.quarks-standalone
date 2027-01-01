@@ -34,10 +34,11 @@ import {
 import {blendsTiles} from '../../batchKey';
 import type {ParticleSystem} from '../../ParticleSystem';
 import {SIMULATION_STEP} from '../../system/SimulationClock';
-import {BehaviorWGSL, customHook, withCustomCode} from '../customCode';
+import {BehaviorWGSL, birthSeed, customHook, withCustomCode} from '../customCode';
 import {NOISE_PARTS, NoiseLineage} from '../gpuRandom';
 import type {KernelBuilder, ProgramBuilder} from '../ProgramBuilder';
 import {
+    GENERATORS,
     ScalarGenerator,
     colorCode,
     eulerSigns,
@@ -1019,9 +1020,6 @@ const CODECS: {readonly [type: string]: (behavior: never, context: CodecContext)
     WidthOverLength: trailOnly,
 };
 
-/** The stock generators, for an input of custom code to be written by. */
-const GENERATORS = {value: scalarCode, color: colorCode};
-
 /** What custom code may set of a particle, in the space the JavaScript has it in. */
 const MOTION = {
     position: {type: 'vec3f', value: 'p.position'},
@@ -1046,9 +1044,6 @@ const ALIVE = {
     store: (next: string) => `if (!${next}) {\n    p.age = max(p.age, life);\n}`,
 } as const;
 
-/** A roll number no step has for the count of steps its seed goes by: no particle lives so many. */
-const BIRTH_SEED = 0x80000000;
-
 /** A behavior of the author's own, by the WGSL its class has. */
 function customBehavior(behavior: Behavior, {program}: CodecContext): void {
     const {type} = behavior;
@@ -1060,14 +1055,14 @@ function customBehavior(behavior: Behavior, {program}: CodecContext): void {
         const {emit, update} = program;
         const site = {program, owner: behavior, name: type, generators: GENERATORS};
         const {memory} = wgsl;
-        const birth = customHook({...site, kernel: emit, parameter: (kind, write) => emit.frame(kind, write)}, wgsl, {
+        const birth = customHook({...site, kernel: emit}, wgsl, {
             name: 'Initialize',
             code: wgsl.initialize,
             writable: MOTION,
             readable: GIVEN,
             memory,
             steps: false,
-            seed: () => `hashPair(p.seed, ${BIRTH_SEED + program.claimRoll()}u)`,
+            seed: () => birthSeed(program),
         });
         if (birth !== undefined) {
             program.births.push(birth.code);

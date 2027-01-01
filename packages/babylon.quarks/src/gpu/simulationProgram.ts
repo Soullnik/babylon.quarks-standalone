@@ -42,7 +42,7 @@ import {
     writeUnitAxis,
     writeVector,
 } from './codecs/generators';
-import {shapeCode, ShapeSpawn} from './codecs/shapes';
+import {isCustomShape, shapeCode, ShapeSpawn} from './codecs/shapes';
 import {WORKGROUP_SIZE} from './ComputeDevice';
 import {namesField} from './customCode';
 import type {RollBook} from './gpuRandom';
@@ -390,14 +390,16 @@ function emitBody(
         `p.tile = ${startValue(builder, spawn, 'startTileIndex', () => system.startTileIndex, {atStart: true})};`
     );
 
-    code.push('var way = vec3f(0.0);', `{\n${shapeCode(builder, spawn, () => system.emitterShape)}\n}`);
+    code.push('var way = vec3f(0.0);');
+    const placing = [`{\n${shapeCode(builder, spawn, () => system.emitterShape)}\n}`];
     const scalesShape = system.scalingMode === 'shape';
     builder.guard(() => (system.scalingMode === 'shape') === scalesShape);
     if (scalesShape) {
         const shapeScale = emit.frame('vec3f', (out, at) => writeVector(out, at, system.emitter.shapeScale));
-        code.push(`p.position *= ${shapeScale};\nway = scaleDirection(way, ${shapeScale});`);
+        placing.push(`p.position *= ${shapeScale};\nway = scaleDirection(way, ${shapeScale});`);
     }
-    code.push(`var speed = ${startValue(builder, spawn, 'startSpeed', () => system.startSpeed)};`);
+    const speed = `var speed = ${startValue(builder, spawn, 'startSpeed', () => system.startSpeed)};`;
+    code.push(...(isCustomShape(system.emitterShape) ? [speed, ...placing] : [...placing, speed]));
 
     const given = builder.record('given', 'u32', (_, at, integers) => {
         const {overrides} = spawn;

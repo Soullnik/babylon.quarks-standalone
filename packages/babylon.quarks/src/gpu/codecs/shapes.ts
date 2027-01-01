@@ -19,8 +19,9 @@ import {
     getValueFromEmitterMode,
 } from 'quarks.core';
 import {MeshSurfaceEmitter} from '../../MeshSurfaceEmitter';
+import {EmitterShapeWGSL, birthSeed, customHook, withCustomCode} from '../customCode';
 import type {ProgramBuilder} from '../ProgramBuilder';
-import {isExactly, writeVector} from './generators';
+import {GENERATORS, isExactly, writeVector} from './generators';
 
 /** What the writer of a spawn's parameters reads about it. @internal */
 export interface ShapeSpawn {
@@ -290,8 +291,37 @@ way /= max(length(way), 1e-30);`;
 
 const vector = new Vector3();
 
+/**
+ * A shape of the author's own, by the WGSL its class has. It sends the newborn at its start speed,
+ * which `way` then has; but where that hides the way from the axis a mesh is turned about, at a speed
+ * of 1, as `ParticleSpawner` has it.
+ */
+function customShape(shape: EmitterShape, {program}: ShapeContext): string {
+    const {type} = shape;
+    const atFullSpeed = !program.hasState('axis');
+    return (
+        withCustomCode(program, shape, type, 'an emitter shape', (wgsl: EmitterShapeWGSL) => {
+            const site = {program, kernel: program.emit, owner: shape, name: type, generators: GENERATORS};
+            const hook = customHook(site, wgsl, {
+                name: 'Initialize',
+                code: wgsl.initialize,
+                writable: {
+                    position: {type: 'vec3f', value: 'p.position'},
+                    velocity: {type: 'vec3f', value: 'way'},
+                },
+                readable: {startSpeed: {type: 'f32', value: atFullSpeed ? 'speed' : '1.0'}},
+                steps: false,
+                seed: () => birthSeed(program),
+            });
+            // How far that reaches is known once it has been measured.
+            program.opensBounds = true;
+            return `${hook?.code ?? ''}${atFullSpeed ? '\nspeed = 1.0;' : ''}`;
+        }) ?? ''
+    );
+}
+
 /** The shape's own transform, the last thing it does to a newborn. */
-function transform(read: () => ShapeTransform | undefined, {program}: ShapeContext): string {
+function transform(read: () => ShapeTransform | undefined, {program}: ShapeContext, isCustom: boolean): string {
     const present = read() !== undefined;
     program.guard(() => (read() !== undefined) === present);
     if (!present) {
@@ -305,9 +335,11 @@ function transform(read: () => ShapeTransform | undefined, {program}: ShapeConte
         }
         writeVector(out, at + 9, position);
     });
-    return `p.position = ${matrix} * vec4f(p.position, 1.0);
+    const code = `p.position = ${matrix} * vec4f(p.position, 1.0);
 way = ${matrix} * vec4f(way, 0.0);
 way /= max(length(way), 1e-30);`;
+    // A custom one's way has the speed in it.
+    return isCustom ? `let sent = length(way);\n${code}\nway *= sent;` : code;
 }
 
 /** What a stock shape is written with. */
@@ -360,7 +392,14 @@ type TransformedShape = EmitterShape & {transform?: ShapeTransform};
 
 const codecOf = (shape: EmitterShape) => SHAPES.find(([type]) => isExactly(shape, type))?.[1];
 
-/** How far from the emitter `shape`, one {@link shapeCode} writes, starts a particle at the most. @internal */
+/** Whether `shape` has a class of the author's own. @internal */
+export const isCustomShape = (shape: EmitterShape): boolean => codecOf(shape) === undefined;
+
+/**
+ * How far from the emitter `shape`, one {@link shapeCode} writes, starts a particle at the most; as
+ * if from one point for a custom one, which has the bounds open instead.
+ * @internal
+ */
 export function shapeReach(shape: TransformedShape): number {
     const reach = codecOf(shape)?.reach(shape as never) ?? 0;
     const {transform} = shape;
@@ -373,17 +412,19 @@ export function shapeReach(shape: TransformedShape): number {
 
 /**
  * The code that puts the newborn where the shape starts it, `p.position`, and gives the unit
- * vector it is sent along, `way`; or a reason why it cannot.
+ * vector it is sent along, `way`; or a reason why it cannot. That of a custom shape reads the start
+ * `speed`, and leaves there what `way` is still to be scaled by.
  * @internal
  */
 export function shapeCode(program: ProgramBuilder, spawn: ShapeSpawn, read: () => TransformedShape): string {
     const shape = read();
     program.guard(() => read() === shape);
     const codec = codecOf(shape);
-    if (codec === undefined) {
-        program.reject(`an emitter shape of its own kind (${shape.type})`);
-        return '';
-    }
     const context = {program, spawn};
-    return [codec.code(shape as never, context), transform(() => shape.transform, context)].filter(Boolean).join('\n');
+    return [
+        codec === undefined ? customShape(shape, context) : codec.code(shape as never, context),
+        transform(() => shape.transform, context, codec === undefined),
+    ]
+        .filter(Boolean)
+        .join('\n');
 }

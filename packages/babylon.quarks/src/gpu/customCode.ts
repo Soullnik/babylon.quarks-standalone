@@ -441,15 +441,15 @@ export interface CustomSite {
     readonly owner: object;
     /** What the owner goes by in a reason. */
     readonly name: string;
-    /** Declares a parameter the kernel reads an input from: of the step, of the spawn or of the frame. */
-    readonly parameter: (type: WgslType, write: WriteParameter) => string;
+    /** Declares a parameter the kernel reads an input from, which is one of the step; else `kernel.frame` does. */
+    readonly parameter?: (type: WgslType, write: WriteParameter) => string;
     readonly generators: GeneratorCodecs;
 }
 
 /** The inputs of `wgsl` a text names, in WGSL: the struct with what reads its generators, and the value passed. */
 function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<string>): {source: string; value: string} {
-    const {program, owner} = site;
-    const scope = new InputScope(site.kernel);
+    const {program, owner, kernel, parameter = kernel.frame.bind(kernel)} = site;
+    const scope = new InputScope(kernel);
     const reads: string[] = [];
     for (const [name, input] of Object.entries(wgsl.inputs ?? {})) {
         if (!used.has(`input.${name}`)) {
@@ -466,7 +466,7 @@ function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<stri
             reads.push(`fn c@Read_${name}(input: c@Input, t: f32) -> ${type} {\nreturn ${code('t')};\n}`);
         } else {
             const type = input.type as WgslType;
-            scope.add(`${name}_`, type, site.parameter(type, inputWriter(owner, input)));
+            scope.add(`${name}_`, type, parameter(type, inputWriter(owner, input)));
         }
     }
     if (reads.length > 0 && scope.members.length === 0) {
@@ -480,6 +480,12 @@ function writeInputs(site: CustomSite, wgsl: Description, used: ReadonlySet<stri
               value: `c@Input(${scope.values.join(', ')})`,
           };
 }
+
+/** A roll number no step has for the count of steps its seed goes by: no particle lives so many. */
+const BIRTH_SEED = 0x80000000;
+
+/** The seed of `random()` in a hook that runs at a birth. @internal */
+export const birthSeed = (program: ProgramBuilder): string => `hashPair(p.seed, ${BIRTH_SEED + program.claimRoll()}u)`;
 
 /** A field of `particle` as a hook has it. @internal */
 export interface CustomField {

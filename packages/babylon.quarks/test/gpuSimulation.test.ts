@@ -2038,24 +2038,31 @@ describe('with a device', () => {
             expect(bounds.padding).toBeCloseTo(padding, 5);
         });
 
-        it('are open while custom code starts particles nobody knows where, until those are measured', async () => {
-            class Scatter implements Behavior {
-                static readonly wgsl = {initialize: 'particle.position *= 100.0;'};
-                type = 'Scatter';
-                initialize(): void {}
-                update(): void {}
-                frameUpdate(): void {}
-                reset(): void {}
-                toJSON() {
-                    return {type: this.type};
-                }
-                clone(): Behavior {
-                    return new Scatter();
-                }
+        class Scatter implements Behavior {
+            static readonly wgsl = {initialize: 'particle.position *= 100.0;'};
+            type = 'Scatter';
+            initialize(): void {}
+            update(): void {}
+            frameUpdate(): void {}
+            reset(): void {}
+            toJSON() {
+                return {type: this.type};
             }
+            clone(): Behavior {
+                return new Scatter();
+            }
+        }
+        class Far extends PointEmitter {
+            static readonly wgsl = {initialize: 'particle.position = vec3f(100.0);'};
+        }
+
+        it.each([
+            ['behavior', () => ({behaviors: [new Scatter()]})],
+            ['shape', () => ({shape: new Far()})],
+        ])('are open while a custom %s starts particles, until those are measured', async (_, custom) => {
             const measurements = () => gpu.ran('measure').length;
             gpu.newborn = ({position}) => (position[0] = 100);
-            const simulation = simulate({behaviors: [new Scatter()], startLife: new ConstantValue(100)});
+            const simulation = simulate({...custom(), startLife: new ConstantValue(100)});
             const {bounds} = simulation['system'];
             spawn(simulation, 1);
             let asked = measurements();
@@ -2090,6 +2097,7 @@ describe('with a device', () => {
             // With no particles there is nothing open.
             simulation.restart();
             simulation['system'].behaviors = [];
+            simulation['system'].emitterShape = new PointEmitter();
             simulation.refresh();
             spawn(simulation, 1);
             await measure(simulation);

@@ -136,6 +136,9 @@ export function colorCode(program: ProgramBuilder, scope: ValueScope, read: () =
     return () => 'vec4f(1.0)';
 }
 
+/** What writes the inputs of custom code that are generators. @internal */
+export const GENERATORS = {value: scalarCode, color: colorCode};
+
 /**
  * The code of a generator of one number or of one per axis, as a `vec3f` factor.
  * @internal

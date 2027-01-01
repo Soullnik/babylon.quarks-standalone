@@ -7,23 +7,28 @@ import {
     ColorGenerator,
     ColorOverLife,
     ColorRange,
+    EmitterShape,
     ForceOverLife,
     FunctionColorGenerator,
     FunctionValueGenerator,
     Gradient,
     IntervalValue,
     LimitSpeedOverLife,
+    Particle,
     PiecewiseBezier,
+    Quaternion,
     RandomColor,
+    ShapeTransform,
     SizeBySpeed,
     SizeOverLife,
     SpeedOverLife,
     SpriteParticle,
     ValueGenerator,
     Vector2,
+    Vector3,
     Vector4,
 } from 'quarks.core';
-import type {BehaviorWGSL} from '../src';
+import type {BehaviorWGSL, EmitterShapeWGSL} from '../src';
 import type {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
 import {
@@ -515,6 +520,171 @@ describe('a size and a colour custom code names', () => {
         kernels.rewrite().step().dispatch();
         expectNear(kernels.particle(0).size, [0.5, 0.5, 0.5], 1e-6);
         expectNear(kernels.instance(0).size, [0.5, 0.5, 0.5], 1e-6);
+    });
+});
+
+/** Starts every particle at one place, and sends it one way. */
+class Nozzle implements EmitterShape {
+    static readonly wgsl: EmitterShapeWGSL<Nozzle> = {
+        inputs: {
+            place: {type: 'vec3f', value: (shape) => shape.place},
+            way: {type: 'vec3f', value: (shape) => shape.way},
+            push: {type: 'value', value: (shape) => shape.push},
+        },
+        functions: 'fn sent(way: vec3f, speed: f32) -> vec3f { return way * speed; }',
+        initialize: `particle.position = input.place;
+            if (particle.startSpeed == 0.0) { return; }
+            particle.velocity = sent(input.way, particle.startSpeed * input.push(0.5));`,
+    };
+    type = 'nozzle';
+    push = curve(1, 1, 1, 1);
+    constructor(
+        public place = v(0.5, 1, -2),
+        public way = v(0.6, 0, 0.8),
+        public transform?: ShapeTransform
+    ) {}
+    initialize(particle: Particle): void {
+        particle.position.copy(this.place);
+        particle.velocity.copy(this.way).multiplyScalar(particle.startSpeed);
+        this.transform?.apply(particle);
+    }
+    update(): void {}
+    toJSON() {
+        return {type: this.type};
+    }
+    clone(): EmitterShape {
+        return new Nozzle(this.place, this.way, this.transform);
+    }
+}
+
+/** Starts particles at random along a line. */
+class LineEmitter extends Nozzle {
+    static override readonly wgsl: EmitterShapeWGSL<LineEmitter> = {
+        inputs: {length: {type: 'f32', value: (shape) => shape.length}},
+        initialize: `particle.position = vec3f((random() - 0.5) * input.length, 0.0, 0.0);
+            particle.velocity = vec3f(0.0, particle.startSpeed, 0.0);`,
+    };
+    override type = 'line';
+    length = 4;
+}
+
+describe('a custom shape in the kernels', () => {
+    const turned = () => new ShapeTransform(v(1, -2, 0.5), new Quaternion(0.5, -0.5, 0.5, 0.5), v(3, 0.5, 1));
+    const mesh = {renderMode: RenderMode.Mesh};
+
+    it.each<[string, () => EmitterShape, Parameters?]>([
+        ['as it is', () => new Nozzle()],
+        ['moved, turned and scaled', () => new Nozzle(undefined, undefined, turned())],
+        [
+            'scaled to nothing the way it sends',
+            () => new Nozzle(v(1, 1, 1), v(0, 1, 0), new ShapeTransform(undefined, undefined, v(1, 0, 1))),
+        ],
+        ['sent at no length of 1', () => new Nozzle(v(1, 1, 1), v(0, 3, 1), turned())],
+        ['at no speed', () => new Nozzle(undefined, undefined, turned()), {startSpeed: constant(0)}],
+        ['backwards', () => new Nozzle(undefined, undefined, turned()), {startSpeed: constant(-3)}],
+        ['scaled with the emitter', () => new Nozzle(undefined, undefined, turned()), {scalingMode: 'shape'}],
+        ['of meshes', () => new Nozzle(undefined, undefined, turned()), {...mesh, alignToDirection: true}],
+        ['about its axis', () => new Nozzle(), {...mesh, rotationAxis: 'emission'}],
+        [
+            'about its axis, at no speed',
+            () => new Nozzle(undefined, undefined, turned()),
+            {...mesh, rotationAxis: 'emission', startSpeed: constant(0)},
+        ],
+        [
+            'about its axis, backwards',
+            () => new Nozzle(v(1, 1, 1), v(0, 3, 1), turned()),
+            {...mesh, rotationAxis: 'emission', startSpeed: constant(-2), scalingMode: 'shape'},
+        ],
+        ['along the velocity', () => new Nozzle(), {alignToDirection: true}],
+        ['before a custom behavior', () => new Nozzle(), {behaviors: [new Spiral(), new Drag(2)]}],
+    ])('starts the particles as on the CPU: %s', (...[, shape, parameters]) => {
+        for (const worldSpace of [false, true]) {
+            expectSameAsCpu({behaviors: [new Drag(1)], ...parameters, shape: shape(), worldSpace}, {frames: 5});
+        }
+    });
+
+    it('rolls each newborn a place of its own, the same ones with the seed', () => {
+        const play = (seed: number) => {
+            const ps = system({shape: new LineEmitter()});
+            const places = new KernelRun(ps, 400, seed).newborns(400).step(0).dispatch().all();
+            for (const {position, velocity} of places) {
+                expect([...position.slice(1), ...velocity]).toEqual([0, 0, 0, 2, 0]);
+            }
+            return places.map(({position}) => position[0]);
+        };
+        const places = play(3);
+        const [mean, deviation] = spread(places);
+        expect(Math.abs(mean)).toBeLessThan(0.2);
+        expect(deviation).toBeCloseTo(4 / Math.sqrt(12), 0);
+        expect(Math.max(...places.map(Math.abs))).toBeLessThanOrEqual(2);
+        expect(new Set(places).size).toBeGreaterThan(390);
+        expect(play(3)).toEqual(places);
+        expect(play(4)).not.toEqual(places);
+    });
+
+    it('gives way to where and how fast a newborn is told to start', () => {
+        const none = {
+            life: undefined,
+            size: undefined,
+            color: undefined,
+            worldPosition: undefined,
+            worldVelocity: undefined,
+        };
+        const given = (overrides: {position?: Vector3; velocity?: Vector3; addShapePosition: boolean}) => {
+            const ps = system({shape: new Nozzle(), worldSpace: false});
+            const all = {position: undefined, velocity: undefined, ...none, ...overrides};
+            const {position, velocity} = new KernelRun(ps, 1)
+                .newborns(1, {overrides: all})
+                .step(0)
+                .dispatch()
+                .particle(0);
+            return [...position, ...velocity];
+        };
+        expectNear(given({position: v(7, 8, 9), addShapePosition: false}), [7, 8, 9, 1.2, 0, 1.6], 1e-6);
+        expectNear(given({position: v(7, 8, 9), addShapePosition: true}), [7.5, 9, 7, 1.2, 0, 1.6], 1e-6);
+        expectNear(given({velocity: v(3, 4, 5), addShapePosition: false}), [0.5, 1, -2, 3, 4, 5], 1e-6);
+    });
+
+    it('reads its inputs as they are when a particle is born', () => {
+        const shape = new Nozzle();
+        const ps = system({shape, behaviors: [], worldSpace: false});
+        const kernels = new KernelRun(ps, 2).newborns(1);
+        shape.place = v(9, 9, 9);
+        kernels.newborns(1).step(0).dispatch();
+        expect(kernels.all().map(({position}) => position[0])).toEqual([0.5, 9]);
+        expect(kernels.program.builder.current()).toBe(true);
+        shape.transform = turned();
+        expect(kernels.program.builder.current()).toBe(false);
+    });
+
+    it('has the bounds open, and what keeps it on the CPU told', () => {
+        const reasonsOf = (shape: EmitterShape) => programOf(system({shape})).builder.unsupported;
+        const withShape = (wgsl: EmitterShapeWGSL<never>) =>
+            new (class extends Nozzle {
+                static override readonly wgsl = wgsl;
+            })();
+        const {builder} = programOf(system({shape: new LineEmitter()}));
+        expect([builder.unsupported, builder.opensBounds]).toEqual([[], true]);
+        expect(programOf(system()).builder.opensBounds).toBe(false);
+        class Other extends Nozzle {}
+        expect(reasonsOf(new Other())).toEqual(['Other: inherits the WGSL of Nozzle, which may not hold for it']);
+        const patched = Object.assign(new Nozzle(), {initialize: () => {}});
+        expect(reasonsOf(patched)).toEqual([
+            "nozzle: its initialize is set on the instance, and its WGSL is the class's",
+        ]);
+        expect(reasonsOf(withShape({initialize: 'particle.size = vec3f(1.0);'}))).toEqual([
+            'nozzle: its WGSL reads particle.size, which is none of position, velocity, startSpeed',
+        ]);
+        expect(reasonsOf(withShape({initialize: 'particle.startSpeed = 1.0;'}))).toEqual([
+            'nozzle: its WGSL sets none of position, velocity',
+        ]);
+        // One that does nothing leaves the newborn at the emitter, standing still.
+        const still = new KernelRun(system({shape: withShape({initialize: ''}), worldSpace: false}), 1);
+        const {position, velocity} = still.newborns(1).step(0).dispatch().particle(0);
+        expect([position, velocity]).toEqual([
+            [0, 0, 0],
+            [0, 0, 0],
+        ]);
     });
 });
 
