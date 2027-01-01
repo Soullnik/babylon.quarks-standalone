@@ -1,0 +1,649 @@
+import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {Scene} from '@babylonjs/core/scene';
+import {
+    ApplyCollision,
+    ApplyForce,
+    Behavior,
+    ColorGenerator,
+    ColorRange,
+    ForceOverLife,
+    FunctionColorGenerator,
+    FunctionValueGenerator,
+    Gradient,
+    IntervalValue,
+    LimitSpeedOverLife,
+    PiecewiseBezier,
+    RandomColor,
+    SizeBySpeed,
+    SpeedOverLife,
+    SpriteParticle,
+    ValueGenerator,
+    Vector2,
+    Vector4,
+} from 'quarks.core';
+import type {BehaviorWGSL} from '../src';
+import type {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
+import {RenderMode} from '../src/VFXBatch';
+import {
+    burstSystem,
+    constant,
+    curve,
+    expectNear,
+    expectSameAsCpu as expectSameKernels,
+    KernelRun,
+    Play,
+    programOf,
+    spread,
+    v,
+} from './gpuTestUtils';
+
+/**
+ * WGSL an author gives a class of his own: what becomes of its text, and that the kernels with it do
+ * what the JavaScript does. What a real compiler makes of it is for `npm run validate:shaders`.
+ */
+let engine: NullEngine;
+let scene: Scene;
+
+beforeAll(() => {
+    engine = new NullEngine();
+    scene = new Scene(engine);
+});
+
+afterAll(() => {
+    scene.dispose();
+    engine.dispose();
+});
+
+type Parameters = Partial<ParticleSystemParameters>;
+const system = (parameters: Parameters = {}): ParticleSystem => burstSystem(scene, parameters);
+const expectSameAsCpu = (parameters: Parameters, play?: Play) => expectSameKernels(scene, parameters, play);
+
+/** A behavior that does nothing in JavaScript; each test gives a subclass its WGSL. */
+abstract class Custom implements Behavior {
+    type = 'Custom';
+    initialize(_particle: SpriteParticle): void {}
+    update(_particle: SpriteParticle, _delta: number): void {}
+    frameUpdate(_delta: number): void {}
+    toJSON() {
+        return {type: this.type};
+    }
+    clone(): Behavior {
+        return this;
+    }
+    reset(): void {}
+}
+
+/** One whose class has `wgsl`. */
+function withWgsl(wgsl: BehaviorWGSL<never>): Custom {
+    return new (class extends Custom {
+        static readonly wgsl = wgsl;
+    })();
+}
+
+/** Slows particles down in proportion to their speed: Unity's Limit Velocity "Drag". */
+class Drag extends Custom {
+    static readonly wgsl: BehaviorWGSL<Drag> = {
+        inputs: {drag: {type: 'f32', value: (behavior) => behavior.drag}},
+        update: 'particle.velocity *= max(0.0, 1.0 - input.drag * delta);',
+    };
+    override type = 'Drag';
+    constructor(public drag = 1) {
+        super();
+    }
+    override update(particle: SpriteParticle, delta: number): void {
+        particle.velocity.multiplyScalar(Math.max(0, 1 - this.drag * delta));
+    }
+}
+
+/** Speeds particles up along y over their life. */
+class Updraft extends Custom {
+    static readonly wgsl: BehaviorWGSL<Updraft> = {
+        inputs: {strength: {type: 'value', value: (behavior) => behavior.strength}},
+        update: 'particle.velocity.y += input.strength(particle.age / particle.life) * delta;',
+    };
+    override type = 'Updraft';
+    constructor(public strength: ValueGenerator | FunctionValueGenerator) {
+        super();
+    }
+    override initialize(particle: SpriteParticle): void {
+        this.strength.startGen(particle.memory);
+    }
+    override update(particle: SpriteParticle, delta: number): void {
+        particle.velocity.y += this.strength.genValue(particle.memory, particle.age / particle.life) * delta;
+    }
+}
+
+/** Memory of its own, a helper, a private field, an early end, every type of input. */
+class Spiral extends Custom {
+    static readonly wgsl: BehaviorWGSL<Spiral> = {
+        inputs: {
+            time: {type: 'f32', value: (behavior) => behavior.time},
+            pace: {type: 'vec2f', value: (behavior) => behavior.pace},
+            lift: {type: 'vec3f', value: (behavior) => behavior.lift},
+            from: {type: 'vec4f', value: (behavior) => behavior.from},
+        },
+        memory: {heading: 'f32', start: 'vec3f'},
+        functions: 'fn onCircle(angle: f32) -> vec3f { return vec3f(cos(angle), 0.0, sin(angle)); }',
+        initialize: `memory.heading = input.from.x * 6.0; // ; { as a comment may have them
+            memory.start = particle.position;
+            particle.position += input.lift; particle.velocity = vec3f(0.0);`,
+        update: `memory.heading += input.pace.x * delta;
+            particle.velocity = onCircle(memory.heading + input.time) * input.pace.y + memory.start;
+            if (particle.age > 0.21 && memory.start.x < 0.0) { return; }
+            particle.position.y += 0.01;`,
+    };
+    override type = 'Spiral';
+    private time = 0;
+    private readonly pace = new Vector2(3, 2);
+    private readonly lift = v(0, 1, 0.5);
+    private readonly from = {r: 0.5, g: 0, b: 0, a: 1};
+    private readonly kept = new Map<SpriteParticle, {heading: number; start: [number, number, number]}>();
+    override initialize(particle: SpriteParticle): void {
+        const {x, y, z} = particle.position;
+        this.kept.set(particle, {heading: this.from.r * 6, start: [x, y, z]});
+        particle.position.add(this.lift);
+        particle.velocity.set(0, 0, 0);
+    }
+    override frameUpdate(delta: number): void {
+        this.time += delta;
+    }
+    override update(particle: SpriteParticle, delta: number): void {
+        const kept = this.kept.get(particle)!;
+        kept.heading += this.pace.x * delta;
+        const angle = kept.heading + this.time;
+        const [x, y, z] = kept.start;
+        particle.velocity.set(Math.cos(angle) * this.pace.y + x, y, Math.sin(angle) * this.pace.y + z);
+        if (particle.age > 0.21 && x < 0) {
+            return;
+        }
+        particle.position.y += 0.01;
+    }
+}
+
+const reasons = (...behaviors: Behavior[]) => programOf(system({behaviors})).builder.unsupported;
+
+describe('the text of custom code', () => {
+    /** What becomes of `update`, or why it is refused. */
+    function rewritten(update: string, more: Partial<BehaviorWGSL<never>> = {}): string {
+        const inputs = {
+            drag: {type: 'f32', value: () => 1},
+            from: {type: 'vec3f', value: () => v(1, 2, 3)},
+            pull: {type: 'value', value: () => ONE},
+        } as const;
+        const behavior = withWgsl({inputs, memory: {heading: 'f32'}, update, ...more});
+        const {unsupported, customs} = programOf(system({behaviors: [behavior]})).builder;
+        if (unsupported.length > 0) {
+            return unsupported.join('; ').replace('Custom: its WGSL ', '');
+        }
+        const source = Array.from(customs.values()).pop()?.source ?? '';
+        return /var particle = c\dGiven;\n\{\n([^]*)\n\}\nreturn particle;\n\}$/.exec(source)?.[1] ?? '';
+    }
+    const ONE = constant(1);
+
+    it.each([
+        ['particle.velocity *= 2.0;', 'particle.velocity *= 2.0;'],
+        ['particle . velocity . y = 1.f;', 'particle.velocity . y = 1.f;'],
+        ['particle.velocity.x = particle.age;', 'particle.velocity.x = particle_age;'],
+        ['memory.heading += input.drag;', 'particle.memory_heading += input.drag_;'],
+        ['memory.heading = input.from.x;', 'particle.memory_heading = input.from_.x;'],
+        ['memory.heading = input.pull(0.5);', 'particle.memory_heading = c0Read_pull(input, 0.5);'],
+        ['memory.heading = input.pull (particle.age);', 'particle.memory_heading = c0Read_pull(input, particle_age);'],
+        ['memory.heading = random () + random();', 'particle.memory_heading = random() + random();'],
+        // What a kernel declares is out of reach, and a local may have any such name.
+        ['let curve = 1.0; memory.heading = curve;', 'let c0_curve = 1.0; particle.memory_heading = c0_curve;'],
+        ['memory.heading = rand(1u, 2u);', 'particle.memory_heading = c0_rand(1u, 2u);'],
+        // So are the names made for the function around it.
+        ['let particle_age = 1.0; memory.heading = 1.0;', 'let c0_particle_age = 1.0; particle.memory_heading = 1.0;'],
+        ['let c1Input = 1.0; memory.heading = 1.0;', 'let c0_c1Input = 1.0; particle.memory_heading = 1.0;'],
+        // A return of a hook hands on what is set so far.
+        [
+            'if (input.drag > 1.0) { return; } memory.heading = 1.0;',
+            'if (input.drag_ > 1.0) { return particle; } particle.memory_heading = 1.0;',
+        ],
+        // Comments hold others, and a `;`.
+        ['memory.heading = 1.0; // a ; and a {', 'particle.memory_heading = 1.0;'],
+        ['memory.heading /* a /* b; */ } */ = 1.0;', 'particle.memory_heading   = 1.0;'],
+        // These go by what stands in the block alone.
+        [
+            'let delta = 2.0; let random = 3.0; let t = 1.0; memory.heading = delta;',
+            'let delta = 2.0; let random = 3.0; let t = 1.0; particle.memory_heading = delta;',
+        ],
+    ])('reads %s', (update, code) => expect(rewritten(update)).toBe(code));
+
+    it('gives what its functions declare names of its own', () => {
+        const functions = `const size = 2.0;
+            struct Ring { radius: f32, size: f32, }
+            alias Turn = vec4f;
+            fn rotate(ring: Ring, v: vec3f) -> vec3f { return v.zyx * ring.size * size * ring.radius; }`;
+        expect(rewritten('particle.velocity = rotate(Ring(1.0, size), particle.velocity.xyz);', {functions})).toBe(
+            'particle.velocity = c0_rotate(c0_Ring(1.0, c0_size), particle.velocity.xyz);'
+        );
+        const behavior = withWgsl({functions, update: 'particle.velocity = rotate(Ring(1.0, size), vec3f(1.0));'});
+        const kernels = new KernelRun(system({behaviors: [behavior]}), 1).newborns(1).step().dispatch();
+        expect(kernels.particle(0).velocity).toEqual([4, 4, 4]);
+    });
+
+    it.each([
+        [
+            'particle.mass = 1.0;',
+            'reads particle.mass, which is none of position, velocity, alive, age, life, startSize, startColor',
+        ],
+        ['input.speed', 'reads input.speed, which is none of drag, from, pull'],
+        ['memory.age = 1.0;', 'reads memory.age, which is none of heading'],
+        ['let input = 1.0;', 'uses input as a whole, not input.<name>'],
+        ['let copy = particle;', 'uses particle as a whole, not particle.<name>'],
+        ['memory.heading = input.pull;', 'has to call input.pull(t)'],
+        ['memory.heading = input.drag(1.0);', 'calls input.drag, which is a value'],
+        ['memory.heading = 1.0; /* no end', 'has a comment without its end'],
+        ['if (true) { memory.heading = 1.0;', 'has a bracket without its pair'],
+        ['memory.heading = 1.0; } fn other() {', 'has a bracket without its pair'],
+        ['memory.heading = (1.0];', 'has a bracket without its pair'],
+        ['#if A\nmemory.heading = 1.0;', 'may have no attribute, directive or var<…>'],
+    ])('refuses %s', (update, reason) => expect(rewritten(update)).toBe(reason));
+
+    it.each([
+        ['@group(0) @binding(9) var<storage> mine: array<u32>;', 'may have no attribute, directive or var<…>'],
+        ['var <private> mine: f32;', 'may have no attribute, directive or var<…>'],
+        ['override mine = 1.0;', 'has something else than a fn, const, struct or alias among its functions'],
+        ['enable f16;', 'has something else than a fn, const, struct or alias among its functions'],
+        ['const_assert true;', 'has something else than a fn, const, struct or alias among its functions'],
+        ['fn random() -> f32 { return 0.5; }', 'declares random, a name of the library'],
+        ['const input = 1.0;', 'declares input, a name of the library'],
+        ['const g = 1.0; struct Mine { g: f32, }', 'has g for a name and for a member of a struct'],
+    ])('refuses the functions %s', (functions, reason) =>
+        expect(rewritten('memory.heading = 1.0;', {functions})).toBe(reason)
+    );
+
+    it('takes a word WGSL reserves for the name of an input and of a memory', () => {
+        const names = ['from', 'target', 'class', 'new', 'default', 'loop', 'f32', 'vec3f', 'u', 'x'];
+        const behavior = withWgsl({
+            inputs: Object.fromEntries(names.map((name, i) => [name, {type: 'f32' as const, value: () => i}])),
+            memory: Object.fromEntries(names.map((name) => [name, 'f32' as const])),
+            update: names.map((name) => `memory.${name} += input.${name};`).join('\n'),
+        });
+        const ps = system({behaviors: [behavior]});
+        const particle = new KernelRun(ps, 1).newborns(1).step(2).dispatch().particle(0);
+        names.forEach((name, i) => {
+            const field = Object.keys(particle).find((key) => key.startsWith(`${name}_`))!;
+            expect([name, particle[field]]).toEqual([name, [i * 2]]);
+        });
+    });
+
+    it('is not there where it does nothing', () => {
+        const {builder, updateSource, emitSource} = programOf(
+            system({
+                behaviors: [
+                    withWgsl({}),
+                    withWgsl({
+                        inputs: {speed: {type: 'f32', value: () => 1}},
+                        initialize: 'let a = particle.age;',
+                        update: 'let b = input.speed;',
+                    }),
+                ],
+            })
+        );
+        expect(builder.unsupported).toEqual([]);
+        expect(builder.customs.size).toBe(0);
+        const plain = programOf(system());
+        expect([emitSource, updateSource]).toEqual([plain.emitSource, plain.updateSource]);
+    });
+});
+
+describe('a custom behavior in the kernels', () => {
+    const mesh = {renderMode: RenderMode.Mesh};
+    const stretched = {
+        renderMode: RenderMode.StretchedBillBoard,
+        rendererEmitterSettings: {speedFactor: 0.2, lengthFactor: 1.5},
+    };
+    const force = () => new ApplyForce(v(0, -3, 1), constant(2));
+
+    it.each<[string, () => Behavior[], Parameters?]>([
+        ['Drag', () => [new Drag(4)]],
+        ['Drag twice', () => [new Drag(4), new Drag(1)]],
+        ['Drag before a force', () => [new Drag(4), force()]],
+        ['Drag after a force', () => [force(), new Drag(4)]],
+        ['Drag, of meshes', () => [new Drag(4)], mesh],
+        ['Drag, stretched', () => [new Drag(4)], stretched],
+        ['Drag and a scaled speed', () => [new SpeedOverLife(curve(1, 3, 0, 2)), new Drag(4)]],
+        ['Updraft, constant', () => [new Updraft(constant(5))]],
+        ['Updraft, over a curve', () => [new Updraft(curve(0, 9, -9, 20))]],
+        ['Spiral', () => [new Spiral()]],
+        ['Spiral, before others', () => [new Spiral(), force(), new Drag(2)]],
+        ['Spiral, stretched', () => [new Spiral()], stretched],
+    ])('moves the particles as on the CPU: %s', (...[, behaviors, parameters]) => {
+        expectSameAsCpu({behaviors: behaviors(), worldSpace: false, ...parameters});
+        expectSameAsCpu({behaviors: behaviors(), worldSpace: true, ...parameters});
+        // Between two steps, and with a newborn that was moved.
+        expectSameAsCpu({behaviors: behaviors(), worldSpace: true, ...parameters}, {frames: 5, delta: 1 / 144});
+    });
+
+    it('has a look at the speed before it drawn from there, as a stock one that changes the speed', () => {
+        const look = () => new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(0, 4));
+        expectSameAsCpu({behaviors: [look(), new Drag(4)]});
+        expectSameAsCpu({behaviors: [new Drag(4), look()]});
+    });
+
+    it('sees the ages and the sizes the particles have', () => {
+        const seen = withWgsl({
+            memory: {born: 'vec4f', stepped: 'vec4f', size: 'vec3f'},
+            initialize:
+                'memory.born = vec4f(particle.age, particle.life, particle.startSize.x, particle.startColor.a);',
+            update: 'memory.stepped = vec4f(particle.age, particle.life, delta, 1.0); memory.size = particle.startSize;',
+        });
+        const ps = system({behaviors: [seen]});
+        const particle = new KernelRun(ps, 1).newborns(1).step(4).dispatch().particle(0);
+        const [born, stepped, size] = ['born', 'stepped', 'size'].map(
+            (name) => particle[Object.keys(particle).find((key) => key.startsWith(`${name}_`))!]
+        );
+        // A life is kept in steps, a thousandth of one longer.
+        expectNear(born, [0, 0.4, 0.5, 0.9], 1e-4);
+        // The age before the step, as `update` has it on the CPU.
+        expectNear(stepped, [3 / 60, 0.4, 1 / 60, 1], 1e-4);
+        expectNear(size, [0.5, 0.5, 0.5], 1e-6);
+    });
+
+    it('ends a particle for the behaviors after it and for good', () => {
+        const ends = withWgsl({update: 'particle.alive = particle.position.x > 0.0;'});
+        const {builder, wholeAges} = programOf(system({behaviors: [ends, force()]}));
+        expect(builder.endsParticles).toBe(true);
+        expect(wholeAges).toBe(false);
+        const kernels = new KernelRun(system({behaviors: [ends, force()], startSpeed: constant(0)}));
+        kernels.newborns(6).step(1).dispatch();
+        const alive = kernels.all().filter(({life}) => life[0] > 0);
+        expect(alive.length).toBeGreaterThan(0);
+        expect(alive.length).toBeLessThan(6);
+        expect(alive.every(({position}) => position[0] > 0)).toBe(true);
+    });
+
+    it('goes on working with what came before in the list, hit by a plane', () => {
+        const floor = () =>
+            new ApplyCollision(undefined, 0.5, {planes: [{position: v(0, 0.3, 0), normal: v(0, -1, 0)}]});
+        expectSameAsCpu({behaviors: [new Updraft(constant(30)), floor(), new Drag(3)]});
+        expectSameAsCpu({behaviors: [floor(), new Updraft(curve(0, 9, -9, 20))]});
+    });
+
+    it('is held at the end of its life in a ring buffer', () => {
+        for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+            expectSameAsCpu(
+                {behaviors: [new Updraft(curve(0, 9, -9, 20))], ringBufferMode, maxParticles: 6},
+                {frames: 40}
+            );
+        }
+    });
+});
+
+describe('the inputs of custom code', () => {
+    it('are read anew each step and at each birth, without other kernels', () => {
+        const drag = new Drag(0);
+        const ps = system({behaviors: [drag], startSpeed: constant(1)});
+        const kernels = new KernelRun(ps, 1).newborns(1).step();
+        drag.drag = 30;
+        kernels.step().dispatch();
+        expect(Math.hypot(...kernels.particle(0).velocity)).toBeCloseTo(0.5, 5);
+        expect(kernels.program.builder.current()).toBe(true);
+    });
+
+    it.each([
+        [NaN, 0],
+        [Infinity, 1],
+        [-Infinity, -1],
+    ])('that are %p arrive as a number', (value, sign) => {
+        const behavior = withWgsl({
+            inputs: {given: {type: 'f32', value: () => value}},
+            memory: {got: 'f32'},
+            update: 'memory.got = select(0.0, select(-1.0, 1.0, input.given > 1e38), abs(input.given) > 1e38);',
+        });
+        const particle = new KernelRun(system({behaviors: [behavior]}), 1).newborns(1).step().dispatch().particle(0);
+        expect(Object.entries(particle).find(([name]) => name.startsWith('got_'))![1]).toEqual([sign]);
+    });
+
+    /** What `input.given(t)` gives each of `count` particles at a birth and after each of three steps. */
+    function given(
+        generator: ValueGenerator | FunctionValueGenerator | ColorGenerator | FunctionColorGenerator,
+        type: 'value' | 'color',
+        count = 400
+    ): number[][][] {
+        const memory = type === 'value' ? 'f32' : 'vec4f';
+        const behavior = withWgsl({
+            inputs: {given: {type, value: () => generator} as never},
+            memory: {born: memory, got: memory},
+            initialize: 'memory.born = input.given(0.0);',
+            update: 'memory.got = input.given(particle.age / 0.05);',
+        });
+        const kernels = new KernelRun(system({behaviors: [behavior]}), count).newborns(count);
+        const read = (name: string) =>
+            kernels.all().map((particle) => Object.entries(particle).find(([key]) => key.startsWith(name))![1]);
+        const got = [1, 2, 3].map(() => {
+            kernels.step().dispatch();
+            return read('got_');
+        });
+        return [read('born_'), ...got];
+    }
+
+    it('that are a random range keep the choice from the birth on', () => {
+        const [born, ...later] = given(new IntervalValue(2, 4), 'value');
+        const [mean, deviation] = spread(born.flat());
+        expect(mean).toBeCloseTo(3, 0);
+        expect(deviation).toBeCloseTo(2 / Math.sqrt(12), 0);
+        later.forEach((got) => expect(got).toEqual(born));
+    });
+
+    it('that are colours are read by a call too', () => {
+        const a = new Vector4(0, 0.25, 0.5, 1);
+        const gradient = new Gradient([
+            [{r: 0, g: 0, b: 1}, 0],
+            [{r: 1, g: 0, b: 1}, 1],
+        ]);
+        const [born, first, , last] = given(gradient, 'color', 2);
+        expect(born[0]).toEqual([0, 0, 1, 1]);
+        expect(first[0]).toEqual([0, 0, 1, 1]);
+        expectNear(last[0], [2 / 3, 0, 1, 1]);
+        const [kept, ...later] = given(new ColorRange(a, new Vector4(1, 1, 1, 1)), 'color', 50);
+        later.forEach((got) => expect(got).toEqual(kept));
+        // A random colour is drawn anew each time it is read, once a step.
+        const [, one, two] = given(new RandomColor(a, new Vector4(1, 1, 1, 1)), 'color', 50);
+        expect(one.filter((color, i) => Math.abs(color[0] - two[i][0]) < 1e-3).length).toBeLessThan(5);
+    });
+
+    it('have the system written anew for a generator of another kind, which keeps the memory', () => {
+        const behavior = new (class extends Custom {
+            static readonly wgsl: BehaviorWGSL<Updraft> = {
+                ...Updraft.wgsl,
+                memory: {steps: 'f32'},
+                update: `${Updraft.wgsl.update} memory.steps += 1.0;`,
+            };
+            strength: PiecewiseBezier | IntervalValue = curve(1, 1, 1, 1);
+        })();
+        const kernels = new KernelRun(system({behaviors: [behavior]}), 1).newborns(1).step(2).dispatch();
+        behavior.strength = curve(2, 2, 2, 2);
+        expect(kernels.program.builder.current()).toBe(false);
+        kernels.rewrite();
+        expect(kernels.program.builder.current()).toBe(true);
+        behavior.strength = new IntervalValue(1, 2);
+        expect(kernels.program.builder.current()).toBe(false);
+        const particle = kernels.rewrite().step(3).dispatch().particle(0);
+        expect(Object.entries(particle).find(([name]) => name.startsWith('steps_'))![1]).toEqual([5]);
+    });
+
+    it('that are wrong keep the system on the CPU, until they are right', () => {
+        const input = (type: string, value: unknown) =>
+            withWgsl({
+                inputs: {
+                    given: {
+                        type,
+                        value: typeof value === 'function' ? value : () => value,
+                    } as never,
+                },
+                memory: {got: 'f32'},
+                update: `memory.got = f32(${type === 'value' || type === 'color' ? 'input.given(0.5)' : 'input.given'}.x);`,
+            });
+        const fails = () => {
+            throw new Error('not yet');
+        };
+        expect(reasons(input('f32', '1'))).toEqual(['Custom: its input given is not of its type, f32']);
+        expect(reasons(input('vec3f', {x: 1, y: 2}))).toEqual(['Custom: its input given is not of its type, vec3f']);
+        expect(reasons(input('mat4x4f', 1))).toEqual(['Custom: its input given is not of its type, mat4x4f']);
+        expect(reasons(input('value', 1))).toEqual(['Custom: its input given is not of its type, value']);
+        expect(reasons(input('color', constant(1)))).toEqual(['Custom: its input given is not of its type, color']);
+        expect(reasons(input('f32', fails))).toEqual(['Custom: its input given throws: not yet']);
+        expect(reasons(input('value', () => constant(1)))).toEqual([
+            'Custom: its input given gives another generator each time',
+        ]);
+
+        let value: unknown = undefined;
+        const {builder} = programOf(system({behaviors: [input('f32', () => value)]}));
+        expect(builder.current()).toBe(true);
+        value = 3;
+        expect(builder.current()).toBe(false);
+        const {builder: next} = programOf(system({behaviors: [input('f32', () => value)]}));
+        expect([next.current(), next.unsupported]).toEqual([true, []]);
+        // One that goes bad while it plays is 0 until the next look at it, and throws nothing.
+        value = null;
+        const words = new Float32Array(16);
+        expect(() =>
+            next.stepBlock.appendTo({append: () => 0, f32: words, u32: new Uint32Array(16)} as never)
+        ).not.toThrow();
+        expect(words[0]).toBe(0);
+        expect(next.current()).toBe(false);
+    });
+});
+
+describe('random() in custom code', () => {
+    const rolls = {
+        memory: {one: 'f32', two: 'f32', born: 'f32'},
+        functions: 'fn roll() -> f32 { return random(); }',
+        initialize: 'memory.born = random();',
+        update: 'memory.one = random(); memory.two = roll();',
+    } as const;
+    const values = (kernels: KernelRun, name: string) =>
+        kernels.all().map((particle) => Object.entries(particle).find(([key]) => key.startsWith(`${name}_`))![1][0]);
+
+    it('gives another number each call, particle, step and behavior, and the same ones with the seed', () => {
+        const play = (seed: number) => {
+            const ps = system({behaviors: [withWgsl(rolls), withWgsl({...rolls})], startLife: constant(100)});
+            const kernels = new KernelRun(ps, 40, seed).newborns(40);
+            const seen: number[] = [];
+            for (let step = 0; step < 5; step++) {
+                kernels.step().dispatch();
+                for (const particle of kernels.all()) {
+                    for (const [name, [value]] of Object.entries(particle)) {
+                        if (/^(one|two)_/.test(name)) {
+                            seen.push(value);
+                        }
+                    }
+                }
+            }
+            return [...seen, ...values(kernels, 'born')];
+        };
+        const seen = play(7);
+        expect(seen).toHaveLength(40 * 2 * 2 * 5 + 40);
+        expect(new Set(seen).size).toBe(seen.length);
+        expect(Math.min(...seen)).toBeGreaterThanOrEqual(0);
+        expect(Math.max(...seen)).toBeLessThan(1);
+        const [mean, deviation] = spread(seen);
+        expect(mean).toBeCloseTo(0.5, 1);
+        expect(deviation).toBeCloseTo(1 / Math.sqrt(12), 1);
+        expect(play(7)).toEqual(seen);
+        expect(play(8)[0]).not.toBe(seen[0]);
+    });
+
+    it('does not give a newborn the numbers of a step to come', () => {
+        const kernels = new KernelRun(system({behaviors: [withWgsl(rolls)], startLife: constant(100)}), 4);
+        kernels.newborns(4).step().dispatch();
+        const born = values(kernels, 'born');
+        for (let step = 0; step < 100; step++) {
+            kernels.step().dispatch();
+            values(kernels, 'one').forEach((value, i) => expect(value).not.toBe(born[i]));
+        }
+    });
+});
+
+describe('the sources of custom code', () => {
+    const sources = (...behaviors: Behavior[]) => {
+        const {emitSource, updateSource, builder} = programOf(system({behaviors}));
+        expect(builder.unsupported).toEqual([]);
+        return [emitSource, updateSource];
+    };
+
+    it('are the same for systems with other numbers, and have a text once', () => {
+        expect(sources(new Drag(1))).toEqual(sources(new Drag(2)));
+        const [, twice] = sources(new Drag(1), new Drag(2));
+        expect(twice.match(/\bfn c\d+Update\b/g)).toEqual(['fn c0Update']);
+        expect(twice.match(/\bc0Update\(/g)).toHaveLength(3);
+        // What a class is called is not in them.
+        class Brake extends Drag {
+            static override readonly wgsl = Drag.wgsl;
+            override type = 'Brake';
+        }
+        expect(sources(new Brake(3))).toEqual(sources(new Drag(3)));
+    });
+
+    it('keep the names of two classes apart', () => {
+        const one = withWgsl({functions: 'fn help() -> f32 { return 1.0; }', update: 'particle.velocity.x = help();'});
+        const two = withWgsl({functions: 'fn help() -> f32 { return 2.0; }', update: 'particle.velocity.y = help();'});
+        const kernels = new KernelRun(system({behaviors: [one, two]}), 1).newborns(1).step().dispatch();
+        expect(kernels.particle(0).velocity.slice(0, 2)).toEqual([1, 2]);
+    });
+
+    it('end in a struct with a member where a curve is all a text reads', () => {
+        const [, source] = sources(new Updraft(curve(0, 1, 2, 3)));
+        expect(source).not.toMatch(/struct \w+ \{\s*\}/);
+    });
+});
+
+describe('what keeps a class with WGSL on the CPU', () => {
+    it('is WGSL that is not its own', () => {
+        class Heavier extends Drag {}
+        class Heaviest extends Heavier {}
+        expect(reasons(new Heavier())).toEqual(['Heavier: inherits the WGSL of Drag, which may not hold for it']);
+        expect(reasons(new Heaviest())).toEqual(['Heaviest: inherits the WGSL of Drag, which may not hold for it']);
+        class Same extends Drag {
+            static override readonly wgsl = Drag.wgsl;
+        }
+        expect(reasons(new Same())).toEqual([]);
+        // Nor does a class that says it has none.
+        class None extends Custom {
+            static readonly wgsl = undefined;
+        }
+        expect(reasons(new None())).toEqual(['a behavior of its own kind (Custom)']);
+    });
+
+    it('is a method set on the instance, and no other function', () => {
+        const patched = new Drag();
+        patched.update = () => {};
+        expect(reasons(patched)).toEqual(["Drag: its update is set on the instance, and its WGSL is the class's"]);
+        const whole = Object.assign(new Drag(), {updateAll: () => {}});
+        expect(reasons(whole)).toEqual(["Drag: its updateAll is set on the instance, and its WGSL is the class's"]);
+        expect(reasons(Object.assign(new Drag(), {easing: (t: number) => t}))).toEqual([]);
+        // It is looked at again.
+        const drag = new Drag();
+        const {builder} = programOf(system({behaviors: [drag]}));
+        drag.update = () => {};
+        expect(builder.current()).toBe(false);
+    });
+
+    it('is a method that is handed a particle when it dies', () => {
+        class Mourning extends Drag {
+            static override readonly wgsl = Drag.wgsl;
+            particleDied(): void {}
+        }
+        expect(reasons(new Mourning())).toEqual(['Drag: its particleDied is handed the particle']);
+    });
+
+    it('is a memory of another type', () => {
+        const behavior = withWgsl({memory: {count: 'u32' as never}, update: 'memory.count += 1u;'});
+        expect(reasons(behavior)).toEqual([
+            'Custom: its WGSL has memory.count of type u32, and not f32, vec3f or vec4f',
+        ]);
+    });
+
+    it('is nothing for a limit and a force of its own beside stock ones', () => {
+        expect(
+            reasons(
+                new LimitSpeedOverLife(constant(1), 0.5),
+                new Drag(),
+                new ForceOverLife(constant(1), constant(1), constant(1))
+            )
+        ).toEqual([]);
+    });
+});

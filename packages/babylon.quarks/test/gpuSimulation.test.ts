@@ -5,6 +5,7 @@ import {Scene} from '@babylonjs/core/scene';
 import {
     ApplyCollision,
     ApplyForce,
+    Behavior,
     Bezier,
     ColorOverLife,
     ConeEmitter,
@@ -2035,6 +2036,64 @@ describe('with a device', () => {
             expect(bounds.max.x).toBeGreaterThanOrEqual(50);
             expect(bounds.max.x).toBeLessThan(60);
             expect(bounds.padding).toBeCloseTo(padding, 5);
+        });
+
+        it('are open while custom code starts particles nobody knows where, until those are measured', async () => {
+            class Scatter implements Behavior {
+                static readonly wgsl = {initialize: 'particle.position *= 100.0;'};
+                type = 'Scatter';
+                initialize(): void {}
+                update(): void {}
+                frameUpdate(): void {}
+                reset(): void {}
+                toJSON() {
+                    return {type: this.type};
+                }
+                clone(): Behavior {
+                    return new Scatter();
+                }
+            }
+            const measurements = () => gpu.ran('measure').length;
+            gpu.newborn = ({position}) => (position[0] = 100);
+            const simulation = simulate({behaviors: [new Scatter()], startLife: new ConstantValue(100)});
+            const {bounds} = simulation['system'];
+            spawn(simulation, 1);
+            let asked = measurements();
+            for (let i = 1; i <= 8; i++) {
+                expect(bounds.valid).toBe(false);
+                await measure(simulation);
+                // Not each frame, though the bounds are not valid.
+                expect(measurements() - asked).toBe(i === 8 ? 1 : 0);
+            }
+            expect(bounds.valid).toBe(true);
+            expect(bounds.max.x).toBe(100);
+
+            // One born while a measurement is under way is not in it.
+            step(simulation, 7);
+            draw(simulation);
+            asked = measurements();
+            step(simulation);
+            draw(simulation);
+            expect(measurements() - asked).toBe(1);
+            spawn(simulation, 1);
+            expect(bounds.valid).toBe(false);
+            await gpu.settleReads();
+            expect(bounds.valid).toBe(false);
+            step(simulation);
+            expect(bounds.valid).toBe(false);
+            // The draw order goes by where the others were.
+            expect(bounds.known).toBe(true);
+            step(simulation, 7);
+            await measure(simulation);
+            expect(bounds.valid).toBe(true);
+
+            // With no particles there is nothing open.
+            simulation.restart();
+            simulation['system'].behaviors = [];
+            simulation.refresh();
+            spawn(simulation, 1);
+            await measure(simulation);
+            expect(bounds.valid).toBe(true);
         });
 
         it('are none of particles that are all dead, or that have no end', async () => {

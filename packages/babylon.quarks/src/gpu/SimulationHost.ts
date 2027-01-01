@@ -147,7 +147,7 @@ export class SimulationHost {
     private fallBack(simulation: GpuSimulation): void {
         const {system, playedBefore, replaysFrom} = this;
         const loaded = !computeFailed(system.emitter.getScene().getEngine());
-        this.reject(simulation, [loaded ? 'the compute shaders could not be compiled' : NOT_LOADED]);
+        this.reject(simulation, loaded ? simulation.failure : [NOT_LOADED]);
         this.broken = true;
         if (simulation.started) {
             return;

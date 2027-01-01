@@ -11,6 +11,7 @@ import {SIMULATION_STEP} from '../system/SimulationClock';
 import {ScalarGenerator, writeEnds} from './codecs/generators';
 import {shapeReach} from './codecs/shapes';
 import {ComputeBuffer, ComputeDevice, computeDevice, ComputeKernel} from './ComputeDevice';
+import {whyNotCompiled} from './customCode';
 import {gpuHash, gpuRoll, LIFE_ROLL, RollBook} from './gpuRandom';
 import {ALL_PASSES, GpuSort, SHORT_PASSES} from './GpuSort';
 import {LifeLedger} from './LifeLedger';
@@ -277,6 +278,21 @@ export class GpuSimulation {
             return 'failed';
         }
         return states.includes('compiling') ? 'loading' : 'ready';
+    }
+
+    /** Why the kernels cannot run, once {@link poll} has said that they do not. */
+    get failure(): readonly string[] {
+        const {customs} = this.program.builder;
+        const {emit, update} = this.resources ?? {};
+        for (const [kernel, source] of [
+            [emit, this.program.emitSource],
+            [update, this.program.updateSource],
+        ] as const) {
+            if (kernel?.poll() === 'failed') {
+                return whyNotCompiled(customs, source, kernel.error);
+            }
+        }
+        return whyNotCompiled(customs, '', undefined);
     }
 
     /** Lets go of what was on a device that has been lost since, the particles too. */
@@ -601,6 +617,7 @@ export class GpuSimulation {
         this.epoch++;
         this.measuredStep = this.boxStep = this.nextStep;
         this.box.fill(-Infinity);
+        this.boxOpen = false;
         this.acceleration = 0;
         this.startSize = 0;
         this.system.bounds.forget();
@@ -886,7 +903,7 @@ export class GpuSimulation {
         }
         this.submission = device.submission;
         this.started = true;
-        if (this.nextStep - this.measuredStep >= MEASURE_EVERY || !this.system.bounds.valid) {
+        if (this.nextStep - this.measuredStep >= MEASURE_EVERY || (!this.system.bounds.valid && !this.boxOpen)) {
             this.measure(resources, drawn);
         }
         return drawn;
@@ -1341,6 +1358,7 @@ export class GpuSimulation {
         measured.write(words);
         measure.run(slots);
         this.unseen.fill(-Infinity);
+        this.unseenOpen = false;
         // A local-space system's instances have the emitter's scale in their size, unless a mesh.
         const {elements} = system.emitter.matrixWorld;
         const scale =
@@ -1370,6 +1388,14 @@ export class GpuSimulation {
     private readonly box = new Float64Array(8);
     /** The same of the particles spawned since the measurement under way was dispatched, which it has not seen. */
     private readonly unseen = new Float64Array(8).fill(-Infinity);
+    /**
+     * Some particles may start anywhere: custom code put them there, and until they are measured
+     * nothing is known of where they are. The system is then as one that was not measured yet, which
+     * is never culled.
+     */
+    private boxOpen = false;
+    /** The same of those in {@link unseen}. */
+    private unseenOpen = false;
 
     /** The step the box is from. */
     private boxStep = 0;
@@ -1417,6 +1443,9 @@ export class GpuSimulation {
             (sent === undefined ? largest(system.startSpeed, timeRatio) : sent.length()) *
             (overrides?.worldVelocity === undefined ? scale : 1);
         this.startSize = Math.max(this.startSize, size * scale);
+        if (this.program.builder.opensBounds) {
+            this.boxOpen = this.unseenOpen = true;
+        }
         for (const box of [this.box, this.unseen]) {
             cover(box, x, y, z, reach);
             if (from !== undefined) {
@@ -1445,6 +1474,7 @@ export class GpuSimulation {
         for (let i = 0; i < box.length; i++) {
             box[i] = Math.max(measured[i], unseen[i]);
         }
+        this.boxOpen = this.unseenOpen;
         // One that is small yet can be at its largest before the next measurement is back.
         this.growth = this.program.builder.growth();
         box[MEASURED.size] = Math.max(box[MEASURED.size], this.startSize * this.growth);
@@ -1496,6 +1526,9 @@ export class GpuSimulation {
             system.worldSpace,
             SIMULATION_STEP
         );
+        if (this.boxOpen) {
+            system.bounds.outdate();
+        }
     }
 
     private release(): void {

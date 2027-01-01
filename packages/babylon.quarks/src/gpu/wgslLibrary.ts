@@ -21,6 +21,14 @@ const LIBRARY = {
     t = t ^ (t + (t ^ (t >> 7u)) * (t | 61u));
     return f32((t ^ (t >> 14u)) >> 8u) * 5.9604644775390625e-8;
 }`,
+    // The next number in [0, 1) of the function that set the seed, for custom code: `rand` of its
+    // seed, by the rolls from 0 on.
+    random: `var<private> randomSeed: u32;
+fn random() -> f32 {
+    let roll = rand(randomSeed, 0u);
+    randomSeed += 0x6d2b79f5u;
+    return roll;
+}`,
     // A baked curve of 257 samples over [0, 1], read as PiecewiseBezier reads its table.
     curve: `fn curve(table: u32, t: f32) -> f32 {
     let x = clamp(t, 0.0, 1.0) * 256.0;
@@ -186,15 +194,40 @@ fn noise4(table: u32, v: vec4f) -> f32 {
 }`,
 } as const;
 
+/** What a kernel declares beside the functions of the library. */
+const DECLARED = ['Particle', 'particles', 'frame', 'instances', 'tables', 'pairs', 'DT', 'main', 'randomSeed'];
+const kernelNames = new Set(DECLARED);
+for (const source of Object.values(LIBRARY)) {
+    for (const [, name] of source.matchAll(/\bfn (\w+)/g)) {
+        kernelNames.add(name);
+    }
+}
+// This one is for custom code to call.
+kernelNames.delete('random');
+
 /**
- * The source of the library functions `code` calls and of those they call, each once, callees first.
+ * Whether a kernel has `name` for something of its own, which custom code is not to reach or take.
  * @internal
  */
-export function wgslFunctions(code: string): string {
+export function isKernelName(name: string): boolean {
+    return kernelNames.has(name);
+}
+
+/**
+ * The source of the functions `code` calls, of the library and of the `customs`, and of those they
+ * call, each once, callees first. A kernel has nothing else: what it declares and does not reach
+ * could read a buffer that its layout then has no place for.
+ * @internal
+ */
+export function wgslFunctions(
+    code: string,
+    customs: Iterable<{readonly entry: string; readonly source: string}> = []
+): string {
+    const sources = [...Object.entries(LIBRARY), ...Array.from(customs, ({entry, source}) => [entry, source] as const)];
     const written = new Set<string>();
     const parts: string[] = [];
     const writeCalled = (text: string) => {
-        for (const [name, source] of Object.entries(LIBRARY)) {
+        for (const [name, source] of sources) {
             if (!written.has(name) && new RegExp(`\\b${name}\\(`).test(text)) {
                 written.add(name);
                 writeCalled(source);

@@ -511,6 +511,9 @@ if ((${given} & ${SENT_IN_WORLD}u) != 0u) {
     for (const birth of builder.births) {
         code.push(`{\n${birth}\n}`);
     }
+    if (builder.movesNewborns) {
+        code.push('p.previousPosition = p.position;');
+    }
     if (alongVelocity) {
         code.push('p.previousMotion = p.velocity;');
     }
@@ -825,7 +828,7 @@ const WRITES_PAIRS = /\bpairs\[/;
 export const BINDINGS = {particles: 0, frame: 1, instances: 2, tables: 3, pairs: 4} as const;
 
 function kernelSource(builder: ProgramBuilder, body: string, drawing: boolean): string {
-    const functions = wgslFunctions(body);
+    const functions = wgslFunctions(body, builder.customs.values());
     // Declared only when read: the pipeline's layout has no place for a buffer that is not.
     const tables = READS_TABLES.test(functions) || READS_TABLES.test(body);
     return [

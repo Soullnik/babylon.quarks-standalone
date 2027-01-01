@@ -1237,6 +1237,161 @@ describe('what covers what among systems at one distance', () => {
     });
 });
 
+describe('custom WGSL', () => {
+    /** Slows particles down on either target. */
+    class Brake extends Drag {
+        static readonly wgsl = {
+            inputs: {drag: {type: 'f32', value: (behavior: Brake) => behavior.read()}},
+            update: 'particle.velocity *= 1.0 - input.drag * delta;',
+        } as const;
+        override type = 'Brake';
+        drag: unknown = 1;
+        read = undefined as never as () => number;
+    }
+    Brake.prototype.read = function (this: Brake) {
+        return this.drag as number;
+    };
+    /** A class of its own each time, so that what failed before is not remembered. */
+    const brake = (update: string, type = 'Brake', functions = ''): Behavior =>
+        new (class extends Drag {
+            static readonly wgsl = {update, functions};
+            override type = type;
+        })();
+
+    /** Has sources with `text` fail as a browser does, at the first line with it. */
+    function breaks(text: string, message: string): void {
+        engine.gpu.failing = ({source}) => source.includes(text);
+        engine.gpu.messages = ({computeSourceCode}) => {
+            const line = computeSourceCode.split('\n').findIndex((one) => one.includes(text)) + 1;
+            return `Line ${line}, Offset 1, Length 3, error: ${message}`;
+        };
+    }
+
+    it('runs on the GPU, and its loop on the CPU no more', () => {
+        const own = new Brake();
+        delete (own as Partial<Brake>).read;
+        const update = jest.spyOn(Brake.prototype, 'update');
+        const frameUpdate = jest.spyOn(Brake.prototype, 'frameUpdate');
+        const ps = play(onGpu({behaviors: [own]}));
+        frames(10);
+        expect([ps.activeSimulationTarget, ps.simulationFallbackReasons]).toEqual(['gpu', []]);
+        expect(update).not.toHaveBeenCalled();
+        expect(frameUpdate).toHaveBeenCalled();
+        update.mockRestore();
+        frameUpdate.mockRestore();
+    });
+
+    it('that does not compile has the system on the CPU from its beginning, and is not tried again', () => {
+        breaks('drg', "unresolved value 'drg'");
+        const parameters = {
+            emissionBursts: [burst(9)],
+            emissionOverTime: new ConstantValue(0),
+            behaviors: [brake('particle.velocity *= drg;')],
+        };
+        const ps = play(onGpu(parameters));
+        frames(5);
+        const reason = "Brake: its WGSL does not compile: unresolved value 'drg'";
+        expect(ps.simulationFallbackReasons).toEqual([reason]);
+        expect(ps.activeSimulationTarget).toBe('cpu');
+        expect(ps.particleNum).toBe(9);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain(reason);
+        // The next one with the class need not try.
+        engine.gpu.failing = () => {
+            throw new Error('compiled again');
+        };
+        const next = system({simulationTarget: 'gpu', ...parameters});
+        play(next);
+        expect([next.activeSimulationTarget, next.simulationFallbackReasons]).toEqual(['cpu', [reason]]);
+    });
+
+    it('is blamed by where the error is, in the words of its author', () => {
+        const good = () => brake('particle.velocity *= 0.9;', 'Good');
+        const blamed = (text: string, message: string, ...behaviors: Behavior[]) => {
+            breaks(text, message);
+            const ps = play(onGpu({behaviors}));
+            frames(3);
+            return ps.simulationFallbackReasons;
+        };
+        // In the first line of the second of two, then within a helper of the first.
+        expect(
+            blamed(
+                'fn c1_bad',
+                "no matching 'c1_bad'",
+                good(),
+                brake('particle.velocity *= bad();', 'Bad', 'fn bad() {}')
+            )
+        ).toEqual(["Bad: its WGSL does not compile: no matching 'bad'"]);
+        expect(
+            blamed(
+                'c0_half',
+                "'particle_age' of c0_half",
+                brake('particle.velocity *= half() * particle.age;', 'Half', 'fn half() -> i32 { return 1; }'),
+                good()
+            )
+        ).toEqual(["Half: its WGSL does not compile: 'particle.age' of half"]);
+        // Classes with one text are all it can be.
+        const text = 'particle.velocity *= nothing;';
+        expect(blamed('nothing', 'unresolved', brake(text, 'One'), brake(text, 'Two'))).toEqual([
+            'One: its WGSL does not compile: unresolved',
+            'Two: its WGSL does not compile: unresolved',
+        ]);
+        // An error of the kernel itself is nobody's, nor is one that cannot be read.
+        const general = 'the compute shaders could not be compiled, with the WGSL of Good, Other in them';
+        const others = () => [good(), brake('particle.velocity.x = 2.0;', 'Other')];
+        expect(blamed('let next', 'broken', ...others())).toEqual([general]);
+        engine.gpu.messages = () => 'it did not work';
+        const ps = play(onGpu({behaviors: others(), worldSpace: true}));
+        frames(3);
+        expect(ps.simulationFallbackReasons).toEqual([general]);
+    });
+
+    it('is not blamed for a kernel that has none of it', () => {
+        engine.gpu.failing = ({kind}) => kind === 'measure';
+        const measured = play(onGpu({behaviors: [brake('particle.velocity *= 0.9;', 'Good')]}));
+        frames(3);
+        expect(measured.simulationFallbackReasons).toEqual(['the compute shaders could not be compiled']);
+    });
+
+    it('with an input that goes wrong while the system plays takes it to the CPU, and back once it is right', () => {
+        const own = new Brake();
+        delete (own as Partial<Brake>).read;
+        const ps = play(onGpu({behaviors: [own]}));
+        frames(5);
+        expect(ps.activeSimulationTarget).toBe('gpu');
+        own.drag = 'much';
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual(['Brake: its input drag is not of its type, f32']);
+        own.drag = 2;
+        frames(60);
+        expect(ps.simulationFallbackReasons).toEqual([]);
+        Object.defineProperty(own, 'drag', {
+            get() {
+                throw new Error('gone');
+            },
+        });
+        frames(1);
+        expect(ps.simulationFallbackReasons).toEqual(['Brake: its input drag throws: gone']);
+    });
+
+    it('with an input that makes a generator each time has its program written once, not each frame', () => {
+        const value = jest.fn(() => new ConstantValue(1));
+        const own = new (class extends Drag {
+            static readonly wgsl = {
+                inputs: {drag: {type: 'value', value}},
+                update: 'particle.velocity *= 1.0 - input.drag(0.5) * delta;',
+            };
+        })();
+        const ps = play(onGpu({behaviors: [own]}));
+        frames(1);
+        const program = ps._simulation['rejected'];
+        frames(10);
+        expect(ps._simulation['rejected']).toBe(program);
+        expect(program).toBeDefined();
+        expect(ps.simulationFallbackReasons).toEqual(['Drag: its input drag gives another generator each time']);
+    });
+});
+
 describe('a GPU that fails', () => {
     const REASON = 'the compute shaders could not be compiled';
 

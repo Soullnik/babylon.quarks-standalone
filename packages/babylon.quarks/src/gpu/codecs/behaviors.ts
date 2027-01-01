@@ -34,6 +34,7 @@ import {
 import {blendsTiles} from '../../batchKey';
 import type {ParticleSystem} from '../../ParticleSystem';
 import {SIMULATION_STEP} from '../../system/SimulationClock';
+import {BehaviorWGSL, customHook, withCustomCode} from '../customCode';
 import {NOISE_PARTS, NoiseLineage} from '../gpuRandom';
 import type {KernelBuilder, ProgramBuilder} from '../ProgramBuilder';
 import {
@@ -139,7 +140,8 @@ const CHANGES_SPEED = new Set([
  */
 function drawnSpeedFraction(context: CodecContext, behavior: BySpeed): string {
     const {program, followers} = context;
-    if (!followers.some(({type}) => CHANGES_SPEED.has(type))) {
+    // One that is not stock can change anything.
+    if (!followers.some((one) => CHANGES_SPEED.has(one.type) || stockBehaviorType(one) === undefined)) {
         return speedFraction(context, program.update, behavior);
     }
     const kept = program.uniqueState('speedFraction', 'f32', behavior, [-1]);
@@ -1017,11 +1019,86 @@ const CODECS: {readonly [type: string]: (behavior: never, context: CodecContext)
     WidthOverLength: trailOnly,
 };
 
+/** The stock generators, for an input of custom code to be written by. */
+const GENERATORS = {value: scalarCode, color: colorCode};
+
+/** What custom code may set of a particle, in the space the JavaScript has it in. */
+const MOTION = {
+    position: {type: 'vec3f', value: 'p.position'},
+    velocity: {type: 'vec3f', value: 'p.velocity'},
+} as const;
+
+/** What it may read, in seconds; the kernels count steps. */
+const GIVEN = {
+    age: {type: 'f32', value: '(p.age * DT)'},
+    life: {type: 'f32', value: '(p.life * DT)'},
+    startSize: {type: 'vec3f', value: 'p.startSize'},
+    startColor: {type: 'vec4f', value: 'p.startColor'},
+} as const;
+
+/** Ends the particle where the code has `particle.alive` false, as an age of its `life` does. */
+const ALIVE = {
+    type: 'bool',
+    value: 'true',
+    store: (next: string) => `if (!${next}) {\n    p.age = max(p.age, life);\n}`,
+} as const;
+
+/** A roll number no step has for the count of steps its seed goes by: no particle lives so many. */
+const BIRTH_SEED = 0x80000000;
+
+/** A behavior of the author's own, by the WGSL its class has. */
+function customBehavior(behavior: Behavior, {program}: CodecContext): void {
+    const {type} = behavior;
+    withCustomCode(program, behavior, type, 'a behavior', (wgsl: BehaviorWGSL) => {
+        if (structure(program, () => Number(behavior.particleDied !== undefined))) {
+            program.reject(`${type}: its particleDied is handed the particle`);
+            return;
+        }
+        const {emit, update} = program;
+        const site = {program, owner: behavior, name: type, generators: GENERATORS};
+        const {memory} = wgsl;
+        const birth = customHook({...site, kernel: emit, parameter: (kind, write) => emit.frame(kind, write)}, wgsl, {
+            name: 'Initialize',
+            code: wgsl.initialize,
+            writable: MOTION,
+            readable: GIVEN,
+            memory,
+            steps: false,
+            seed: () => `hashPair(p.seed, ${BIRTH_SEED + program.claimRoll()}u)`,
+        });
+        if (birth !== undefined) {
+            program.births.push(birth.code);
+            const moves = birth.used.has('particle.position');
+            program.movesNewborns ||= moves;
+            program.opensBounds ||= moves || birth.used.has('particle.velocity');
+        }
+        const step = customHook(
+            {...site, kernel: update, parameter: (kind, write) => program.step(kind, write)},
+            wgsl,
+            {
+                name: 'Update',
+                code: wgsl.update,
+                writable: {...MOTION, alive: ALIVE},
+                readable: GIVEN,
+                memory,
+                steps: true,
+                seed: () => program.stepSeed(),
+            }
+        );
+        if (step !== undefined) {
+            program.simulate(step.code);
+            if (step.used.has('particle.alive')) {
+                program.markEndsParticles();
+            }
+        }
+    });
+}
+
 /** Writes `behavior` into the program, or notes why it cannot be. @internal */
 export function behaviorCode(behavior: Behavior, context: CodecContext): void {
     const type = stockBehaviorType(behavior);
     if (type === undefined || CODECS[type] === undefined) {
-        context.program.reject(`a behavior of its own kind (${behavior.type})`);
+        customBehavior(behavior, context);
         return;
     }
     CODECS[type](behavior as never, context);
