@@ -361,7 +361,64 @@ export function integrateSprites(
     const curCustom = store.customData;
     const prevCustom = store.previousCustomData;
     const hasCustom = curCustom.length > 0;
+    // Most particles are neither born nor end in a step and do nothing but move and age: the loops
+    // at the top take every run of those, at a third of what the rest asks of each.
+    const runs = ring === undefined && !hasAnimated;
     for (let i = 0; i < liveParticleCount; i++) {
+        if (runs) {
+            if (measure) {
+                for (; i < liveParticleCount; i++) {
+                    const o = i * 3;
+                    const s = i * stride;
+                    const age = scalars[s + ParticleStore.AGE];
+                    const aged = age + delta;
+                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+                        break;
+                    }
+                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+                    const vx = velocities[o];
+                    const vy = velocities[o + 1];
+                    const vz = velocities[o + 2];
+                    const x = positions[o] + vx * step;
+                    const y = positions[o + 1] + vy * step;
+                    const z = positions[o + 2] + vz * step;
+                    positions[o] = x;
+                    positions[o + 1] = y;
+                    positions[o + 2] = z;
+                    minX = Math.min(minX, x);
+                    maxX = Math.max(maxX, x);
+                    minY = Math.min(minY, y);
+                    maxY = Math.max(maxY, y);
+                    minZ = Math.min(minZ, z);
+                    maxZ = Math.max(maxZ, z);
+                    maxSize = Math.max(maxSize, curSize[o], curSize[o + 1], curSize[o + 2]);
+                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+                    scalars[s + ParticleStore.AGE] = aged;
+                }
+            } else {
+                for (; i < liveParticleCount; i++) {
+                    const o = i * 3;
+                    const s = i * stride;
+                    const age = scalars[s + ParticleStore.AGE];
+                    const aged = age + delta;
+                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+                        break;
+                    }
+                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+                    const vx = velocities[o];
+                    const vy = velocities[o + 1];
+                    const vz = velocities[o + 2];
+                    positions[o] += vx * step;
+                    positions[o + 1] += vy * step;
+                    positions[o + 2] += vz * step;
+                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+                    scalars[s + ParticleStore.AGE] = aged;
+                }
+            }
+            if (i >= liveParticleCount) {
+                break;
+            }
+        }
         const scalar = i * stride;
         let age = scalars[scalar + ParticleStore.AGE];
         const offset = i * 3;
