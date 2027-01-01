@@ -374,7 +374,8 @@ A system told to simulate on the GPU (`simulationTarget`) runs there only if eve
 For a class of your own that means a second version of its work, in WGSL, in a **static field
 `wgsl`** of the class, as the examples above have it: `BehaviorWGSL` for a behavior,
 `EmitterShapeWGSL` for a shape, `GeneratorWGSL` for a value or colour generator. There is nothing
-to register and nothing to set on the system. This is the role of the Custom HLSL block and
+to register and nothing to set on the system. The field holds one object for good: a getter that makes
+it anew each time is refused. This is the role of the Custom HLSL block and
 operator in Unity's VFX Graph and of Custom HLSL in Niagara.
 
 The JavaScript stays required. It runs on WebGL, and wherever something else keeps the system on
@@ -410,13 +411,24 @@ does, for one particle. These are the names it can use:
 
 Everything else of WGSL is there too, and nothing else of the library's shaders is. A later minor
 may add names, but never one that stops your code: a local variable or a function of yours hides
-the library's.
+the library's. Only `particle`, `input` and `memory` are taken for good, and `random` among the
+`functions`.
 
 - `return;` leaves a behavior's or a shape's code early, with what it has set so far. Comments are
   fine.
 - **`functions`** holds what the code calls: `fn`, `const`, `struct` and `alias`, and nothing
   else. They see what they are passed, and can call `random()`; `particle`, `input` and `memory`
-  are for the statements alone. Attributes (`@`), directives and `var<…>` are refused anywhere.
+  are for the statements alone. None of the four can be declared there, so a `random(at)` brought from
+  elsewhere needs another name; nor can a local variable be called `particle`, `input` or `memory`.
+  Attributes (`@`), directives and `var<…>` are refused anywhere.
+- The names of `inputs`, of `memory` and of what `functions` declare are made of the letters A to Z,
+  digits and `_`, though WGSL would take others.
+- **A particle that `particle.alive = false` has ended keeps its place** on the GPU until its full life
+  is over. It is not drawn, but it counts in `particleNum` and towards `maxParticles`: a system full of
+  such emits nothing meanwhile, where the CPU has the next ones born at once. Where a wall or a floor ends most
+  of them early, give them a shorter life, or the system a higher `maxParticles` or none. A ring buffer
+  holds such a particle until it is replaced, and under `'pauseUntilReplaced'` the library's behaviors of
+  size and colour draw it as at the end of its life, where the CPU leaves it as it looked when it ended.
 - Code that sets nothing it could set is refused, as it would be left out without a word.
 - Write a loop as `while`, not as `for (;;)`, which older releases of Babylon.js do not pass on
   whole. Be sure that it ends: one that does not hangs the GPU.
@@ -431,8 +443,11 @@ generators, stock ones or your own, which the code calls with the time to read t
 
 - **An edit takes effect at once** and compiles nothing, since `value` is called all the time: for
   a behavior's `update` after the `frameUpdate` of each step, for a birth when the particle is
-  emitted, for a generator once a frame. Only another kind of generator, a curve in the place of a
-  constant, has the shaders written anew.
+  emitted, for a generator class of your own once a frame. Only another kind of generator, a curve in
+  the place of a constant, has the shaders written anew.
+- **What is within a `'value'` or `'color'` input is read once a frame** for a behavior's `update`, not
+  once a step, and a slow frame has several steps. A number that `frameUpdate` moves belongs in an
+  `'f32'` or a vector, not in a `ConstantValue`.
 - **`value` has to work from the constructor on**, before any `frameUpdate`, and give the same
   generator each time. What depends on the system goes through a field with a first value:
   `private scale = 1;` and, in `frameUpdate(delta, system)`, `this.scale = system.motionScale;`.
@@ -445,7 +460,8 @@ generators, stock ones or your own, which the code calls with the time to read t
 On the GPU the library goes on calling a behavior's `frameUpdate` and `reset`, and a shape's
 `update` and `reset`. It never calls what the WGSL stands for: a behavior's `initialize`, `update`
 and `updateAll`, a shape's `initialize`, a generator's `startGen` and `genValue`. So no input can
-read what `initialize` has stored; keep that in `memory`:
+read what `initialize` has stored. A behavior keeps that in `memory`; a shape has nothing of the kind,
+[see below](#shapes-and-generators):
 
 ```ts
 import type {Behavior, BehaviorJSON, BehaviorWGSL, Particle} from 'babylon.quarks';
@@ -522,12 +538,19 @@ export class Wander implements Behavior {
 as on the CPU: a `SizeOverLife` after your behavior in the list sets the size anew each step, one
 before it gives it the size to go on from. The library's own behaviors only work them out when a
 particle is drawn, so a behavior that names one has every particle of its systems keep it: about
-24 to 32 bytes more for each of the two.
+24 to 32 bytes more for each of the two. The first such behavior of a system that is added while it
+plays finds its living particles without: they go on from their start size or colour, and can be seen
+with it for one frame.
 
 ### Shapes and generators
 
 - **A shape's `transform` is applied for you**, after the code: do not write it in WGSL, though
   the JavaScript has to call it.
+- **A shape's code cannot tell one newborn from the next**, but by `random()`. It has no `memory`, no
+  index of the particle in its burst and no `emissionState`, so no `arcPoint` either, and its `inputs`
+  are read once for all the particles born together. A shape that places them one after another, or
+  spreads a burst evenly, leaves `wgsl` out: an input that counts would have the whole burst in one
+  place.
 - `particle.startSpeed` is 1 for mesh particles with `rotationAxis: 'emission'`, as it is in
   JavaScript: the speed comes after.
 - Call no `random()` in a generator: it is refused. Take a generator such as
@@ -572,6 +595,7 @@ for a system whose own `simulationTarget` is `'gpu'`:
   Babylon.js also logs with the whole shader. Such a class is not tried again until the page is
   loaded anew.
 - `SlowDrag: inherits the WGSL of Drag, which may not hold for it`.
+- `Drag: its wgsl is another object each time`: a getter makes it.
 
 Behaviors and shapes go by their `type` there, generators by the name of their class.
 
@@ -629,4 +653,5 @@ the only way to print there is.
 
 `particle.rotation`, `uvTile` and the custom data, the velocity other behaviors animate, inputs
 that are integers, matrices or arrays, memory other than the three types, `random()` in a
-generator, and `particleDied`: a class that needs one of these leaves `wgsl` out.
+generator, a shape's `emissionState`, arc and index in the burst, and `particleDied`: a class that
+needs one of these leaves `wgsl` out.

@@ -21,12 +21,14 @@ import {kernelNames} from './wgslLibrary';
  * A value that custom WGSL reads as `input.<name>`, Niagara's module input. `value` gets the behavior,
  * shape or generator the code runs for and is called again all the time, so an edit takes effect at once
  * and compiles nothing: for a behavior's `update` after the `frameUpdate` of the step, for a birth when
- * the particle is emitted, for a generator once a frame. It has to work from the constructor on, before
+ * the particle is emitted, once for all that are born together, for a generator once a frame. It has to work from the constructor on, before
  * any `frameUpdate`, and not rely on `initialize`, which a system on the GPU never calls.
  *
  * `'value'` and `'color'` are generators, for a number or a colour that an artist may want a curve or a
  * random range for. The code calls one with the time in [0, 1] to read it at, `input.strength(t)`, and
  * gets an `f32`, or a `vec4f` of red, green, blue and alpha. `value` gives the same generator each time.
+ * The numbers in it are read once a frame for an `update`, which can be several steps: one that
+ * `frameUpdate` moves belongs in an `'f32'` or a vector.
  * A random range keeps its choice for the particle's life, as it does in `particle.memory`; no `startGen`
  * is needed.
  */
@@ -77,7 +79,8 @@ export type WGSLInput<T> =
  * The WGSL version of a behavior, in the static field `wgsl` of its class: VFX Graph's Custom HLSL
  * block. A system that has the behavior can then be simulated on the GPU, see
  * {@link ParticleSystem.simulationTarget}. It has to do what the JavaScript does, which goes on
- * running wherever the system is simulated on the CPU. A subclass does not inherit it: it has its
+ * running wherever the system is simulated on the CPU. The field holds one object, not a getter that
+ * makes it anew. A subclass does not inherit it: it has its
  * own, or `static readonly wgsl = Base.wgsl`. The names the code can use are in docs/EXTENDING.md.
  */
 export interface BehaviorWGSL<T extends Behavior = Behavior> {

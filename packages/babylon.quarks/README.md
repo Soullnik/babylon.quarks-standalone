@@ -521,7 +521,8 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
   a system whose particles your code reads: which systems go to the GPU by themselves may change
   between versions. `particleNum` counts them all the same, and exactly, except that a particle a
   collision's `lifetimeLoss` or WGSL of your own (`particle.alive = false`) ends early counts until
-  its full life is over.
+  its full life is over. It counts towards `maxParticles` as well: a system full of such emits nothing
+  until then, where the CPU has the next ones born. Give them a shorter life, or the system more room.
 - **A draw call for each system.** Systems on the CPU share batches; one on the GPU draws alone. A
   scene of many small systems is better left on the CPU, or on `'auto'`, which does that.
 - **Another draw order within a system without a `sortMode`.** Its particles are drawn in the order of
@@ -561,8 +562,10 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 - **Meshes built far off their pivot sort by the pivot.** Between systems, transparent meshes are
   drawn from the farthest to the nearest; on the CPU the middle of the drawn geometry counts, on the
   GPU the middle of the particles' positions. Set `renderOrder` where two such systems overlap.
-- **A ring buffer's particle that a collision ends** (`ringBufferMode` with `lifetimeLoss`) is held as
-  it looks at the end of its life, where the CPU holds it as it looked just before the hit.
+- **A ring buffer's particle that is ended early** (`ringBufferMode` with a collision's `lifetimeLoss`, or
+  with WGSL of your own that sets `particle.alive = false`) is held as the library's behaviors have it
+  look at the end of its life, where the CPU holds it as it looked just before. A size or a colour that
+  WGSL of your own names is kept as it was on either.
 - **A limit from the device.** A system holds as many particles as fit in one of the device's
   buffers: about a million with the default limits, more or fewer by how much its behaviors keep for
   each. Particles born together keep their places until the last of them has died, so with lives of

@@ -28,10 +28,12 @@ and the package's version moves in lockstep with `quarks.core`.
     names JavaScript has: `particle.velocity *= max(0.0, 1.0 - input.drag * delta);`. It reads settings of
     the class as typed `inputs`, curves, random ranges and gradients among them, which an edit changes at once
     without compiling anything; keeps what it likes in each particle's `memory`; rolls with `random()`; reads and sets
-    position, velocity, size and colour; and ends a particle with `particle.alive = false`.
+    position, velocity, size and colour; and ends a particle with `particle.alive = false`, which on the GPU
+    counts towards `maxParticles` until its full life is over.
   - It works in every render mode that runs on the GPU, in both spaces, with a `sortMode` and in ring
     buffers, and next to the library's own behaviors in the order of the list. A generator of your own
-    serves wherever a behavior takes one, but not as a start value.
+    serves wherever a behavior takes one, but not as a start value. A shape's code cannot tell one
+    newborn from the next but by `random()`, so one that spreads a burst evenly stays on the CPU.
   - The JavaScript stays required, as WebGL and the CPU run it, and nothing checks that the two do the
     same. A subclass does not inherit the WGSL. Code that is wrong or does not compile leaves the system on
     the CPU, and `simulationFallbackReasons` names the class and what the compiler says.
