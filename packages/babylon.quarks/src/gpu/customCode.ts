@@ -192,6 +192,9 @@ const GENERATED = /^(?:particle_|c\d)/;
 // would keep the whole bundle from loading there.
 const NAMES = /\d[\w.]*|(\.\s*)?\b(?:(particle|input|memory)\b(?:\s*\.\s*([A-Za-z_]\w*)(\s*\()?)?|([A-Za-z_]\w*))/g;
 
+/** A statement that sets a field which a hook may only read, in rewritten code. */
+const SETS_READABLE = /\bparticle_(\w+)(?:\s*\.\s*\w+)?\s*(?:(?:[-+*/%&|^]|<<|>>)?=(?!=)|\+\+|--)/;
+
 /** The text with a space for each comment; those of WGSL can hold others. */
 function withoutComments(text: string): string {
     let code = '';
@@ -534,6 +537,11 @@ export function customHook(
         own: declaredNames(functions),
     };
     const {code, used} = rewrite(cleanCode(hook.code), names);
+    // A compiler would say so too, but of a hook that sets nothing else there is no code to compile.
+    const constant = SETS_READABLE.exec(code);
+    if (constant) {
+        throw new Error(`sets particle.${constant[1]}, which it may only read`);
+    }
     const members: string[] = [];
     const values: string[] = [];
     const stores: string[] = [];

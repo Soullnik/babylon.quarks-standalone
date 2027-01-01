@@ -184,6 +184,10 @@ describe('the text of custom code', () => {
         ['particle.velocity *= 2.0;', 'particle.velocity *= 2.0;'],
         ['particle . velocity . y = 1.f;', 'particle.velocity . y = 1.f;'],
         ['particle.velocity.x = particle.age;', 'particle.velocity.x = particle_age;'],
+        [
+            'if (particle.age <= 1.0 && particle.life == 1.0) { memory.heading = 1.0; }',
+            'if (particle_age <= 1.0 && particle_life == 1.0) { particle.memory_heading = 1.0; }',
+        ],
         ['memory.heading += input.drag;', 'particle.memory_heading += input.drag_;'],
         ['memory.heading = input.from.x;', 'particle.memory_heading = input.from_.x;'],
         ['memory.heading = input.pull(0.5);', 'particle.memory_heading = c0Read_pull(input, 0.5);'],
@@ -227,6 +231,11 @@ describe('the text of custom code', () => {
         [
             'particle.mass = 1.0;',
             'reads particle.mass, which is none of position, velocity, alive, age, life, startSize, startColor',
+        ],
+        ['particle.age = particle.life;', 'sets particle.age, which it may only read'],
+        [
+            'particle.velocity.x = 1.0; particle.startSize . x *= 2.0;',
+            'sets particle.startSize, which it may only read',
         ],
         ['input.speed', 'reads input.speed, which is none of drag, from, pull'],
         ['memory.age = 1.0;', 'reads memory.age, which is none of heading'],
