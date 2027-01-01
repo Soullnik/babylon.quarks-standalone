@@ -517,7 +517,7 @@ function coverage(): Promise<number> {
             const width = engine.getRenderWidth();
             const height = engine.getRenderHeight();
             const clear = [scene.clearColor.r, scene.clearColor.g, scene.clearColor.b].map((c) => c * 255);
-            const read = engine.readPixels(0, 0, width, height, true, false);
+            const read = engine.readPixels(0, 0, width, height);
             for (const mesh of hidden) {
                 mesh.isVisible = true;
             }
