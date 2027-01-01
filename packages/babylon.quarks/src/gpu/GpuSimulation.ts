@@ -590,7 +590,12 @@ export class GpuSimulation {
             return;
         }
         if (maxParticles !== undefined) {
+            const wanted = count;
             count = Math.min(count, program.ring ? this.ringLimit() : maxParticles - ledger.live);
+            if (program.ring && from !== undefined) {
+                // Those left out are the ones the rest would have replaced: the first of the way.
+                pathStart += (wanted - count) * pathStep;
+            }
         }
         // A fraction spawns one more, as the CPU's loop does.
         count = Math.ceil(count);

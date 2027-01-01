@@ -120,6 +120,8 @@ describe('the longest step', () => {
         expect([0, 1, 2, 3, 8].map((owed) => mergedSteps(owed, 1 / 30))).toEqual([0, 1, 1, 2, 4]);
         expect([1, 3, 4, 8].map((owed) => mergedSteps(owed, 0.05))).toEqual([1, 1, 2, 3]);
         expect(mergedSteps(6, MAX_FRAME_SECONDS)).toBe(1);
+        // Not a whole number of 1/60 s: two of 0.025 s.
+        expect(mergedSteps(3, 0.03)).toBe(2);
     });
 });
 
@@ -206,6 +208,98 @@ describe('the clock in a particle system', () => {
         it('changes nothing at 60 frames a second, and nothing by default', () => {
             expect(after(1, SIMULATION_STEP, 0.05)).toEqual(after(1, SIMULATION_STEP));
             expect(new BatchedRenderer('renderer', scene).maxSimulationStep).toBe(SIMULATION_STEP);
+        });
+
+        /** Runs `system` for `seconds` in frames of `frame`, and returns it. */
+        function played(of: ParticleSystem, seconds: number, frame: number, maxSimulationStep: number) {
+            const renderer = new BatchedRenderer('renderer', scene);
+            renderer.maxSimulationStep = maxSimulationStep;
+            renderer.addSystem(of);
+            for (let time = 0; time < seconds - 1e-9; time += frame) {
+                renderer.update(frame);
+            }
+            renderer.dispose();
+            return of;
+        }
+
+        it.each([0.07, 0.08, SIMULATION_STEP])('fires each burst of each loop, in frames of %f s', (frame) => {
+            for (const time of [0, 0.5, 0.95, 0.98, 0.99]) {
+                for (const longest of [SIMULATION_STEP, 0.03, 0.1]) {
+                    const looping = system({
+                        looping: true,
+                        startLife: new ConstantValue(100),
+                        emissionOverTime: new ConstantValue(0),
+                        emissionBursts: [{time, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                    });
+                    expect([time, longest, played(looping, 10.4, frame, longest).particleNum]).toEqual([
+                        time,
+                        longest,
+                        time < 0.4 ? 11 : 10,
+                    ]);
+                    looping.dispose();
+                }
+            }
+        });
+
+        it('keeps the time of a loop shorter than a step', () => {
+            const count = (longest: number) => {
+                const looping = system({
+                    looping: true,
+                    duration: 0.05,
+                    startLife: new ConstantValue(100),
+                    emissionOverTime: new ConstantValue(0),
+                    emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+                });
+                const {particleNum, time} = played(looping, 6, 0.1, longest);
+                looping.dispose();
+                expect(time).toBeLessThan(0.05 + 0.1 + 1e-6);
+                return particleNum;
+            };
+            expect(Math.abs(count(0.1) - count(SIMULATION_STEP))).toBeLessThanOrEqual(2);
+        });
+
+        it('owes a loop cut short by a change of the duration no bursts', () => {
+            const looping = system({
+                looping: true,
+                duration: 10,
+                startLife: new ConstantValue(100),
+                emissionOverTime: new ConstantValue(0),
+                emissionBursts: [{time: 0.5, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+            });
+            played(looping, 8.2, SIMULATION_STEP, SIMULATION_STEP);
+            looping.duration = 1;
+            played(looping, SIMULATION_STEP * 2, SIMULATION_STEP, SIMULATION_STEP);
+            expect(looping.particleNum).toBe(1);
+            looping.dispose();
+        });
+
+        it.each([0.05, 0.25])('emits no more at the end of a duration of %f s', (duration) => {
+            const counts = [SIMULATION_STEP, 0.05, 0.1].map((longest) => {
+                const once = system({
+                    duration,
+                    startLife: new ConstantValue(100),
+                    emissionOverTime: new ConstantValue(200),
+                });
+                const {particleNum} = played(once, 0.6, 0.1, longest);
+                once.dispose();
+                return particleNum;
+            });
+            expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+        });
+
+        it('leaves a trail as long as it is at any frame rate', () => {
+            const reach = (longest: number) => {
+                const trail = system({
+                    renderMode: RenderMode.Trail,
+                    startLife: new ConstantValue(4),
+                    startSpeed: new ConstantValue(1),
+                    rendererEmitterSettings: {startLength: new ConstantValue(12), followLocalOrigin: false},
+                });
+                const {simulationStep} = played(trail, 1, 0.1, longest);
+                trail.dispose();
+                return simulationStep;
+            };
+            expect([reach(SIMULATION_STEP), reach(0.1)]).toEqual([SIMULATION_STEP, SIMULATION_STEP]);
         });
 
         it('runs as many as the frame needs when they do not cover it', () => {

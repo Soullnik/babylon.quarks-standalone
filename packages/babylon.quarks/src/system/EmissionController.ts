@@ -15,10 +15,14 @@ import {hasEnds, ScalarGenerator, writeEnds} from '../gpu/codecs/generators';
 import type {ParticleSystem} from '../ParticleSystem';
 import type {ParticleSpawner} from './ParticleSpawner';
 import {PlayEmission} from './PlayEmission';
+import {MAX_FRAME_SECONDS, SIMULATION_STEP} from './SimulationClock';
 import type {BurstParameters} from './types';
 
 /** Points sampled over the rest of the cycle when a non-Bezier rate curve is 0 now, to see if it rises later. */
 const RATE_LOOKAHEAD_SAMPLES = 64;
+
+/** How long before the end of a loop a burst is still owed by it, in seconds: a wave at the very end is the next loop's first. */
+const BEFORE_END = 1e-6;
 
 /** Waves a burst fires per loop: its `cycle`, and never fewer than one. */
 export function burstWaveCount(burst: BurstParameters): number {
@@ -274,13 +278,9 @@ export class EmissionController {
         const forPlay = emissionState instanceof PlayEmission ? emissionState : undefined;
         if (emissionState.time > duration) {
             if (system.looping) {
-                emissionState.time -= duration;
-                emissionState.burstIndex = 0;
-                if (emissionState.burstWaves !== undefined) {
-                    emissionState.burstWaves.length = 0;
-                }
                 // Behaviors carry on across the loop (a noise field keeps scrolling, sub emissions
                 // of live particles keep going); they reset only when the system restarts.
+                this.startOver(emissionState, emitterMatrix, system.emissionBursts.length > 0 && !endedBefore);
             } else if (forPlay !== undefined) {
                 forPlay.ended = true;
             } else if (!system.isEmitEnded && !system.onlyUsedByOther) {
@@ -305,7 +305,12 @@ export class EmissionController {
         if (forPlay !== undefined ? !forPlay.ended : !system.isEmitEnded) {
             const timeRatio = emissionState.time / duration;
             const memory = this.memoryOf(emissionState);
-            emissionState.waitEmiting += delta * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
+            // The last step starts by the end of the duration; a long one emits for no more of it than one of 1/60 s.
+            const emits =
+                system.looping || delta <= SIMULATION_STEP
+                    ? delta
+                    : Math.min(delta, duration + SIMULATION_STEP - emissionState.time);
+            emissionState.waitEmiting += emits * system.emissionOverTime.genValue(memory, timeRatio) * qualityFactor;
 
             if (previousWorldPos !== undefined) {
                 this.temp.set(emitterMatrix.elements[12], emitterMatrix.elements[13], emitterMatrix.elements[14]);
@@ -377,6 +382,27 @@ export class EmissionController {
             emitterMatrix.elements[14]
         );
         emissionState.time += delta;
+    }
+
+    /**
+     * Takes a looping system's clock back by the loops it is through, and with `fires` has the bursts
+     * go off that came due between the last step and the end of each.
+     */
+    private startOver(emissionState: EmissionState, emitterMatrix: Matrix4, fires: boolean): void {
+        const {duration} = this.system;
+        while (emissionState.time > duration) {
+            const past = emissionState.time - duration;
+            // No step goes farther: the duration was made shorter, and what it cut off is not owed.
+            if (fires && past <= MAX_FRAME_SECONDS) {
+                emissionState.time = duration - BEFORE_END;
+                this.emitBursts(emissionState, emitterMatrix);
+            }
+            emissionState.time = past;
+            emissionState.burstIndex = 0;
+            if (emissionState.burstWaves !== undefined) {
+                emissionState.burstWaves.length = 0;
+            }
+        }
     }
 
     /**

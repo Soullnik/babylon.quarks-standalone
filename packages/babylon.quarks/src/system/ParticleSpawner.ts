@@ -481,7 +481,12 @@ export class ParticleSpawner {
         if (maxParticles !== undefined) {
             // Like Unity, a full system skips the particles it has no room for rather than
             // queueing them; a ring buffer replaces at most every particle once.
+            const wanted = count;
             count = Math.min(count, ring ? maxParticles : this.roomFor(count, maxParticles, emissionState.play));
+            if (ring && from !== undefined) {
+                // Those left out are the ones the rest would have replaced: the first of the way.
+                pathStart += (wanted - count) * pathStep;
+            }
         }
 
         let spawns = ++this.spawns;

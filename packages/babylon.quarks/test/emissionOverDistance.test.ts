@@ -195,6 +195,23 @@ describe('emission over distance', () => {
         }
     );
 
+    it.each([
+        ['over distance', {perMeter: 10}],
+        ['over time', {perMeter: 0, perSecond: 1200}],
+    ])('keeps the newest end of the way in a ring buffer that the rate %s overfills in one step', (_name, rates) => {
+        const system = distanceSystem(rates);
+        moveTo(system, 0);
+        system.update(1 / 60);
+        system.clear();
+        system.maxParticles = 10;
+        system.ringBufferMode = 'pauseUntilReplaced';
+        moveTo(system, 2);
+        system.update(1 / 60);
+        const marks = spawnedX(system).sort((a, b) => a - b);
+        expect(marks).toHaveLength(10);
+        marks.forEach((x, i) => expect(x).toBeCloseTo(1.1 + i / 10, 5));
+    });
+
     it('spawns the rate over time of a still emitter at the emitter', () => {
         const system = distanceSystem({perMeter: 0, perSecond: 600});
         system.play();
