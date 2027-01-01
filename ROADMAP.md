@@ -29,7 +29,8 @@ plans are in the git history. What 1.x promises is in [STABILITY.md](STABILITY.m
   benchmark table and `examples/benchmark.html`).
 - On WebGPU a system can run in compute shaders behind the same `ParticleSystem` API
   (`simulationTarget`, [#18](https://github.com/Soullnik/babylon.quarks-standalone/issues/18)):
-  the library's behaviors, shapes and generators, in every render mode but Trail. A million
+  the library's behaviors, shapes and generators, and those of an application that have a WGSL
+  version ([docs/EXTENDING.md](docs/EXTENDING.md#gpu-simulation)), in every render mode but Trail. A million
   particles take 0.4 ms of JavaScript and a 3.8 ms frame on a desktop NVIDIA GPU. What cannot run
   there falls back to the CPU and says why; the package README's
   [GPU simulation](packages/babylon.quarks/README.md#gpu-simulation) lists it.

@@ -494,7 +494,8 @@ export class ParticleSystem implements IParticleSystem {
      * whatever this says; {@link activeSimulationTarget} tells which it is and
      * {@link simulationFallbackReasons} why. Those are the engines without compute shaders, the
      * Trail render mode, {@link trails} behind the particles, a `particleDied` listener, and behaviors, shapes and
-     * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
+     * generators from outside the library whose class has no WGSL (see {@link BehaviorWGSL}) or, for a
+     * generator, that give a start value; also an `ApplyCollision` that asks a physics resolver
      * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
      * points (`ApplySequences`), a sub emitter simulated in local space, and the systems of an
      * effect a `SharedEffect` holds, or that such an effect emits into unless they are ring
@@ -505,8 +506,8 @@ export class ParticleSystem implements IParticleSystem {
      * it has no particles or starts over. One on `'auto'` moves when it next starts.
      *
      * On the GPU, {@link particles} is empty: the particles are never read back. {@link particleNum}
-     * counts them all the same, exactly, except that one a collision's `lifetimeLoss` ends early is
-     * counted to the end of its full life. The bounds culling reads are measured on the GPU and a
+     * counts them all the same, exactly, except that one a collision's `lifetimeLoss` or a custom
+     * behavior's WGSL ends early is counted to the end of its full life. The bounds culling reads are measured on the GPU and a
      * few frames old. Without a {@link sortMode}, particles are drawn in no particular order within
      * the system. A {@link seed} replays the same effect there each time, though not the one it plays
      * on the CPU.

@@ -31,12 +31,47 @@ import {kernelNames} from './wgslLibrary';
  * is needed.
  */
 export type WGSLInput<T> =
-    | {readonly type: 'f32'; value(self: T): number}
-    | {readonly type: 'vec2f'; value(self: T): Vector2Like}
-    | {readonly type: 'vec3f'; value(self: T): Vector3Like}
-    | {readonly type: 'vec4f'; value(self: T): (Vector3Like & {w: number}) | Color4Like}
-    | {readonly type: 'value'; value(self: T): ValueGenerator | FunctionValueGenerator}
-    | {readonly type: 'color'; value(self: T): ColorGenerator | FunctionColorGenerator};
+    | {
+          /** A number, an `f32`. */
+          readonly type: 'f32';
+          /** The number, now. */
+          value(self: T): number;
+      }
+    | {
+          /** Two numbers, a `vec2f`. */
+          readonly type: 'vec2f';
+          /** The vector, now. */
+          value(self: T): Vector2Like;
+      }
+    | {
+          /** Three numbers, a `vec3f`. */
+          readonly type: 'vec3f';
+          /** The vector, now. */
+          value(self: T): Vector3Like;
+      }
+    | {
+          /** Four numbers or a colour, a `vec4f`. */
+          readonly type: 'vec4f';
+          /** The vector or the colour, now. */
+          value(self: T):
+              | (Vector3Like & {
+                    /** The fourth number. */
+                    w: number;
+                })
+              | Color4Like;
+      }
+    | {
+          /** A generator of a number, called as `input.<name>(t)`. */
+          readonly type: 'value';
+          /** The generator, the same one each time. */
+          value(self: T): ValueGenerator | FunctionValueGenerator;
+      }
+    | {
+          /** A generator of a colour, called as `input.<name>(t)`. */
+          readonly type: 'color';
+          /** The generator, the same one each time. */
+          value(self: T): ColorGenerator | FunctionColorGenerator;
+      };
 
 /**
  * The WGSL version of a behavior, in the static field `wgsl` of its class: VFX Graph's Custom HLSL

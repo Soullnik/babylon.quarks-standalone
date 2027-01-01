@@ -21,6 +21,28 @@ and the package's version moves in lockstep with `quarks.core`.
     `sortMode` run as they did.
   - The Renderer Options demo sorts its smoke on either target, and the benchmark page has a draw order
     and alpha blending to choose.
+- **Behaviors, emitter shapes and value generators of your own run on the GPU** (`simulationTarget`) once
+  their class has its work in WGSL too, in a static field `wgsl`, as VFX Graph's Custom HLSL block and
+  operator and Niagara's Custom HLSL do. Until now one of them kept its whole system on the CPU.
+  - The code is the statements of `initialize` and `update`, or of a generator's value, and goes by the
+    names JavaScript has: `particle.velocity *= max(0.0, 1.0 - input.drag * delta);`. It reads settings of
+    the class as typed `inputs`, curves, random ranges and gradients among them, which an edit changes at once
+    without compiling anything; keeps what it likes in each particle's `memory`; rolls with `random()`; reads and sets
+    position, velocity, size and colour; and ends a particle with `particle.alive = false`.
+  - It works in every render mode that runs on the GPU, in both spaces, with a `sortMode` and in ring
+    buffers, and next to the library's own behaviors in the order of the list. A generator of your own
+    serves wherever a behavior takes one, but not as a start value.
+  - The JavaScript stays required, as WebGL and the CPU run it, and nothing checks that the two do the
+    same. A subclass does not inherit the WGSL. Code that is wrong or does not compile leaves the system on
+    the CPU, and `simulationFallbackReasons` names the class and what the compiler says.
+  - A system with a shape of your own is not culled while it emits, nor is one with a behavior whose WGSL
+    places, moves or sizes its newborns. WGSL that names the size or the colour has each particle keep it, in 24
+    to 32 bytes.
+  - New types: `BehaviorWGSL`, `EmitterShapeWGSL`, `GeneratorWGSL` and `WGSLInput`. How to write it, every
+    name it can use and how to check it against the CPU:
+    [Extending babylon.quarks](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/EXTENDING.md#gpu-simulation).
+  - Systems without such code run the same shaders as before. The Custom Plugin demo plays its wave on
+    either target.
 
 ### Changed
 
@@ -28,7 +50,7 @@ and the package's version moves in lockstep with `quarks.core`.
   `'auto'`. As for every system on the GPU, its `particles` are empty then, it takes a draw call of its
   own and plays other random numbers. Give it `simulationTarget: 'cpu'` where your code reads its
   particles. The default target is still `'cpu'`.
-- The bundle grows by about 3.4 kB gzipped for the sort.
+- The bundle grows by about 3.4 kB gzipped for the sort, and by 4.7 kB for WGSL of your own.
 
 ## [1.6.0] — 2027-01-01
 
