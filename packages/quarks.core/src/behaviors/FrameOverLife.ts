@@ -702,7 +702,7 @@ export class FrameOverLife implements Behavior {
      * Writes after each frame the step from its cell to the one it fades into, as VFX Graph's
      * `texIndexBlend`: 1 to the next, from the last frame of a row or of a part of the sheet back to
      * the first, and 0 where that one stays. The frames are those of the first `count` of
-     * `particles`, every other number of `tiles` from `at` on.
+     * `particles`, `stride` apart in `tiles` from `at` on.
      *
      * With `mayDiffer` other code may have set some since: a behavior after this one, or a `frameAt`
      * of a subclass. Which frames such a one belongs to is not known, so it fades into the next cell.
@@ -716,13 +716,14 @@ export class FrameOverLife implements Behavior {
         particles: ArrayLike<IParticle>,
         count: number,
         system = this._system,
-        mayDiffer = false
+        mayDiffer = false,
+        stride = 2
     ): void {
         const {held, frames} = this._tileLoop(system);
         const {rowLength, ends} = this;
         const atRate = this.fps > 0;
         const paused = system?.paused === true;
-        for (let i = 0, o = at; i < count; i++, o += 2) {
+        for (let i = 0, o = at; i < count; i++, o += stride) {
             if (mayDiffer && tiles[o] !== this.frameGiven(particles[i] as Particle, ends)) {
                 tiles[o + 1] = 1;
                 continue;

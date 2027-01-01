@@ -18,13 +18,19 @@ function flipbookOf(system: IParticleSystem): FrameOverLife | undefined {
 }
 
 /**
- * Puts that step after each of the `count` frames of `system`, every other number of `tiles` from
- * `at` on, where it may be another than the 1 to the next cell that is there.
+ * Puts that step after each of the `count` frames of `system`, `stride` apart in `tiles` from `at` on,
+ * where it may be another than the 1 to the next cell that is there.
  */
-export function writeTileSteps(system: IParticleSystem, tiles: Float32Array, at: number, count: number): void {
+export function writeTileSteps(
+    system: IParticleSystem,
+    tiles: Float32Array,
+    at: number,
+    count: number,
+    stride: number
+): void {
     const flipbook = flipbookOf(system);
     if (flipbook?._stepsTiles(system)) {
         const {_changesFrames: mayDiffer} = system as ParticleSystem;
-        flipbook._writeTileSteps(tiles, at, system.particles, count, system, mayDiffer);
+        flipbook._writeTileSteps(tiles, at, system.particles, count, system, mayDiffer, stride);
     }
 }

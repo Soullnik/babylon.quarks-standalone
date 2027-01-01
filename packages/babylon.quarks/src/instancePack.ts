@@ -1,7 +1,7 @@
 import {Buffer} from '@babylonjs/core/Buffers/buffer';
 import type {DataBuffer} from '@babylonjs/core/Buffers/dataBuffer';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
-import {PrefixViews} from './prefixViews';
+import {copyRange, PrefixViews} from './prefixViews';
 
 /** A view of an interleaved instance attribute: its vertex buffer kind, offset and size, in floats. */
 export type InstanceView = readonly [kind: string, offset: number, size: number];
@@ -34,16 +34,17 @@ export const CUSTOM_DATA_ATTRIBUTE: InstanceAttribute = [
 ];
 
 /**
- * The instance attributes of one draw, interleaved in a single vertex buffer: the batch fills an
- * array per attribute, and each frame the draw's instances are packed from them and go up in one
- * upload, where a buffer per attribute took one each (five to eight a draw). The attributes are
- * views of that buffer, so the shader reads them as before, and WebGPU binds one buffer for all
- * of them. The buffer grows and is kept until the batch resizes, so a draw made every frame
- * reallocates nothing; a buffer that moved would rebuild the mesh's vertex bindings.
+ * The instances of one draw on the GPU, their attributes interleaved in a single vertex buffer: the
+ * batch writes them that way, and each frame the draw's go up in one upload, where a buffer per
+ * attribute took one each (five to eight a draw). The attributes are views of that buffer, so the
+ * shader reads them as before, and WebGPU binds one buffer for all of them. The buffer grows and is
+ * kept until the batch resizes, so a draw made every frame reallocates nothing; a buffer that moved
+ * would rebuild the mesh's vertex bindings.
  * @internal
  */
 export class InstancePack {
-    private array = new Float32Array(0);
+    /** Instances copied out of the middle of a batch, for a draw of those alone; see {@link uploadFrom}. */
+    private part?: Float32Array;
     private buffer?: Buffer;
     private readonly views = new PrefixViews();
     private capacity = 0;
@@ -57,26 +58,21 @@ export class InstancePack {
     private static readonly MIN_CAPACITY = 64;
 
     /**
-     * Packs `count` instances from `first` of each of `sources` (one array per attribute of
-     * `layout`, in its order) into the buffer from its start and uploads them. The caller sets
-     * how many the mesh draws.
+     * Uploads the first `count` instances of `source`, interleaved by `layout`. The caller sets how
+     * many the mesh draws.
      */
-    write(
-        sources: ReadonlyArray<Float32Array | undefined>,
-        layout: readonly InstanceAttribute[],
-        first: number,
-        count: number
-    ): void {
+    upload(source: Float32Array, layout: readonly InstanceAttribute[], count: number): void {
         this.reserve(count, layout);
-        const target = this.array;
-        const stride = this.stride;
-        let offset = 0;
-        for (let a = 0; a < layout.length; a++) {
-            const size = layout[a][1];
-            pack(target, stride, offset, sources[a]!, size, first, count);
-            offset += size;
-        }
-        this.buffer!.update(this.views.of(target, count * stride));
+        this.buffer!.update(this.views.of(source, count * this.stride));
+    }
+
+    /** The same for `count` instances of `source` from `first` on. */
+    uploadFrom(source: Float32Array, layout: readonly InstanceAttribute[], first: number, count: number): void {
+        this.reserve(count, layout);
+        const {stride} = this;
+        const part = (this.part ??= new Float32Array(this.capacity * stride));
+        copyRange(part, 0, source, first * stride, (first + count) * stride);
+        this.buffer!.update(this.views.of(part, count * stride));
     }
 
     /**
@@ -115,10 +111,10 @@ export class InstancePack {
         this.capacity = capacity;
         this.layout = layout;
         this.stride = stride;
-        this.array = new Float32Array(capacity * stride);
+        this.part = undefined;
         // The views do not own the buffer they read, so the one replaced goes here.
         this.buffer?.dispose();
-        this.buffer = bindInstances(this.mesh, this.array, layout);
+        this.buffer = bindInstances(this.mesh, new Float32Array(capacity * stride), layout);
     }
 
     /**
@@ -135,54 +131,35 @@ export class InstancePack {
     dispose(): void {
         this.buffer?.dispose();
         this.buffer = undefined;
-        this.array = new Float32Array(0);
+        this.part = undefined;
         this.capacity = 0;
         this.layout = [];
     }
 }
 
-/**
- * Copies `count` instances of `size` floats from `first` of `source` into `target`, each at
- * `offset` within its `stride`.
- */
-function pack(
-    target: Float32Array,
-    stride: number,
-    offset: number,
-    source: Float32Array,
-    size: number,
-    first: number,
-    count: number
-): void {
-    let from = first * size;
-    let to = offset;
-    switch (size) {
-        case 1:
-            for (let i = 0; i < count; i++, to += stride) {
-                target[to] = source[from++];
-            }
-            return;
-        case 3:
-            for (let i = 0; i < count; i++, to += stride, from += 3) {
-                target[to] = source[from];
-                target[to + 1] = source[from + 1];
-                target[to + 2] = source[from + 2];
-            }
-            return;
-        case 4:
-            for (let i = 0; i < count; i++, to += stride, from += 4) {
-                target[to] = source[from];
-                target[to + 1] = source[from + 1];
-                target[to + 2] = source[from + 2];
-                target[to + 3] = source[from + 3];
-            }
-            return;
-        default:
-            for (let i = 0; i < count; i++, to += stride) {
-                for (let c = 0; c < size; c++) {
-                    target[to + c] = source[from++];
-                }
-            }
+/** Writes `count` numbers of `source` into `target` from `base` on, `stride` apart. */
+export function spread1(target: Float32Array, base: number, stride: number, source: Float32Array, count: number): void {
+    for (let i = 0, t = base; i < count; i++, t += stride) {
+        target[t] = source[i];
+    }
+}
+
+/** The same for `count` times three numbers. */
+export function spread3(target: Float32Array, base: number, stride: number, source: Float32Array, count: number): void {
+    for (let i = 0, o = 0, t = base; i < count; i++, o += 3, t += stride) {
+        target[t] = source[o];
+        target[t + 1] = source[o + 1];
+        target[t + 2] = source[o + 2];
+    }
+}
+
+/** The same for `count` times four numbers. */
+export function spread4(target: Float32Array, base: number, stride: number, source: Float32Array, count: number): void {
+    for (let i = 0, o = 0, t = base; i < count; i++, o += 4, t += stride) {
+        target[t] = source[o];
+        target[t + 1] = source[o + 1];
+        target[t + 2] = source[o + 2];
+        target[t + 3] = source[o + 3];
     }
 }
 

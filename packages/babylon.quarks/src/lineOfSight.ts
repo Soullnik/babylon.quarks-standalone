@@ -73,10 +73,10 @@ export class LineOfSight {
         return scale;
     }
 
-    /** Moves the points in `points`, from the `first`th up to the `end`th, nearer to the camera by `distance`. */
-    pull(points: Float32Array, first: number, end: number, distance: number): void {
+    /** Moves the points in `points`, from the `first`th up to the `end`th, nearer to the camera by `distance`. They lie `stride` apart. */
+    pull(points: Float32Array, first: number, end: number, distance: number, stride = 3): void {
         const {eye, back, parallel} = this;
-        for (let o = first * 3; o < end * 3; o += 3) {
+        for (let o = first * stride; o < end * stride; o += stride) {
             let x = back.x;
             let y = back.y;
             let z = back.z;

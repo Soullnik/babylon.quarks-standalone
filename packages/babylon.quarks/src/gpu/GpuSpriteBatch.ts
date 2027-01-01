@@ -17,7 +17,7 @@ export class GpuSpriteBatch extends SpriteBatch {
     private drawn = 0;
 
     /** Nothing is filled here: the mesh draws from an empty pack until a simulation has instances. */
-    protected override allocateArrays(): void {}
+    protected override allocateInstances(): void {}
 
     /** Whether the batch is free for a system to take. */
     get vacant(): boolean {
