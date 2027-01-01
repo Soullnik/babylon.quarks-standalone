@@ -1340,8 +1340,7 @@ describe('buildSimulationProgram', () => {
             'a sub emitter simulated in local space, whose particles follow their parents',
             {onlyUsedByOther: true, worldSpace: false},
         ],
-        ["sortMode 'distance'", {sortMode: 'distance'}],
-        ["sortMode 'oldestInFront'", {sortMode: 'oldestInFront'}],
+        ['trails behind the particles', {trails: {}}],
         ['a particleDied listener', (ps) => ps.addEventListener('particleDied', () => {})],
     ])('leaves on the CPU: %s', (reason, setup) => {
         const ps = system(typeof setup === 'function' ? {} : setup);
@@ -1355,21 +1354,21 @@ describe('buildSimulationProgram', () => {
     });
 
     it('gives every reason there is', () => {
-        const parameters = {worldSpace: false, onlyUsedByOther: true, sortMode: 'youngestInFront' as const};
+        const parameters = {worldSpace: false, onlyUsedByOther: true, trails: {}};
         expect(programOf(system(parameters)).builder.unsupported).toHaveLength(2);
         expect(programOf(system({onlyUsedByOther: true, worldSpace: true})).builder.unsupported).toEqual([]);
         expect(programOf(system()).builder.unsupported).toEqual([]);
     });
 
     it('notices that what kept a system on the CPU is gone', () => {
-        const ps = system({sortMode: 'distance'});
+        const ps = system({trails: {}});
         const listener = () => {};
         ps.addEventListener('particleDied', listener);
         const {builder} = programOf(ps);
         expect(builder.unsupported).toHaveLength(2);
-        ps.sortMode = 'none';
+        ps.trails = undefined;
         expect(builder.current()).toBe(false);
-        ps.sortMode = 'distance';
+        ps.trails = {};
         expect(builder.current()).toBe(true);
         ps.removeEventListener('particleDied', listener);
         expect(builder.current()).toBe(false);

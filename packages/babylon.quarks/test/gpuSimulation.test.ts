@@ -1112,10 +1112,10 @@ describe('with a device', () => {
         it('are none when the GPU cannot run the system as it is', () => {
             const simulation = simulate();
             expect(simulation.unsupported).toEqual([]);
-            simulation['system'].sortMode = 'distance';
+            simulation['system'].trails = {};
             expect(simulation.refresh()).toBe(false);
-            expect(simulation.unsupported).toEqual(["sortMode 'distance'"]);
-            simulation['system'].sortMode = 'none';
+            expect(simulation.unsupported).toEqual(['trails behind the particles']);
+            simulation['system'].trails = undefined;
             expect(simulation.refresh()).toBe(true);
             expect(simulation.unsupported).toEqual([]);
         });
@@ -2425,7 +2425,7 @@ describe('with a device', () => {
             frame();
             expect(system._simulation.simulation!.isCurrent()).toBe(true);
             expect([batch.mesh.isVisible, batch.drawnInstances()]).toEqual([true, 1]);
-            system.sortMode = 'distance';
+            system.trails = {};
             frame();
             expect(system.activeSimulationTarget).toBe('cpu');
             expect([batch.mesh.isVisible, batch.systems.size]).toEqual([false, 0]);

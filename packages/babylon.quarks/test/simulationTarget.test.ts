@@ -110,6 +110,16 @@ const seconds = (value: number) => new ConstantValue(value);
 
 const onGpu = (parameters: Partial<ParticleSystemParameters> = {}) => system({simulationTarget: 'gpu', ...parameters});
 
+const heard = () => {};
+/** Keeps a system on the CPU until {@link unheard}, and returns it. */
+function listened(ps: ParticleSystem): ParticleSystem {
+    ps.addEventListener('particleDied', heard);
+    return ps;
+}
+const unheard = (ps: ParticleSystem) => ps.removeEventListener('particleDied', heard);
+/** The reason that gives. */
+const LISTENED = 'a particleDied listener';
+
 /** Adds a system to the renderer and returns it. */
 function play(ps: ParticleSystem): ParticleSystem {
     renderer.addSystem(ps);
@@ -443,16 +453,8 @@ describe('an engine without compute shaders', () => {
 /** Everything that keeps a system on the CPU, with the reason it gives. */
 const REJECTED: Array<[string, () => ParticleSystem, string]> = [
     ['trails', () => onGpu({renderMode: RenderMode.Trail}), 'trails'],
-    ['a sort mode', () => onGpu({sortMode: 'distance'}), "sortMode 'distance'"],
-    [
-        'a listener of the particles’ deaths',
-        () => {
-            const ps = onGpu();
-            ps.addEventListener('particleDied', () => {});
-            return ps;
-        },
-        'a particleDied listener',
-    ],
+    ['trails of its particles', () => onGpu({trails: {}}), 'trails behind the particles'],
+    ['a listener of the particles’ deaths', () => listened(onGpu()), LISTENED],
     [
         'a behavior from outside the library',
         () => onGpu({behaviors: [new Drag()]}),
@@ -544,26 +546,22 @@ describe('what cannot run on the GPU', () => {
     });
 
     it('gives every reason there is', () => {
-        const ps = play(
-            onGpu({sortMode: 'youngestInFront', behaviors: [new Drag(), new Drag(), new ApplySequences(1)]})
-        );
-        const reasons = ["sortMode 'youngestInFront'", 'a behavior of its own kind (Drag)', 'ApplySequences'];
+        const ps = play(onGpu({trails: {}, behaviors: [new Drag(), new Drag(), new ApplySequences(1)]}));
+        const reasons = ['trails behind the particles', 'a behavior of its own kind (Drag)', 'ApplySequences'];
         expect(ps.simulationFallbackReasons).toEqual(reasons);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn.mock.calls[0][0]).toContain(`${reasons.join('; ')}.`);
     });
 
     it('warns for the "gpu" of the system alone: a renderer’s, or "auto", asks for what can be', () => {
-        const auto = play(
-            system({simulationTarget: 'auto', sortMode: 'distance', emissionOverTime: new ConstantValue(5000)})
-        );
-        expect(auto.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+        const auto = play(listened(system({simulationTarget: 'auto', emissionOverTime: new ConstantValue(5000)})));
+        expect(auto.simulationFallbackReasons).toEqual([LISTENED]);
         expect(warn).not.toHaveBeenCalled();
         renderer.simulationTarget = 'gpu';
-        const unset = play(system({sortMode: 'distance'}));
-        expect(unset.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+        const unset = play(listened(system()));
+        expect(unset.simulationFallbackReasons).toEqual([LISTENED]);
         expect(warn).not.toHaveBeenCalled();
-        play(onGpu({sortMode: 'distance'}));
+        play(listened(onGpu()));
         expect(warn).toHaveBeenCalledTimes(1);
     });
 
@@ -571,26 +569,26 @@ describe('what cannot run on the GPU', () => {
         const makers = [
             () => {
                 renderer.simulationTarget = 'gpu';
-                return play(system({sortMode: 'distance'}));
+                return play(listened(system()));
             },
             () => {
                 renderer.simulationTarget = 'cpu';
-                const parameters = {sortMode: 'distance' as const, emissionOverTime: new ConstantValue(5000)};
-                return play(system({simulationTarget: 'auto', ...parameters}));
+                const emissionOverTime = new ConstantValue(5000);
+                return play(listened(system({simulationTarget: 'auto', emissionOverTime})));
             },
         ];
         for (const make of makers) {
             warn.mockClear();
             const ps = make();
             frames(3);
-            expect(ps.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
+            expect(ps.simulationFallbackReasons).toEqual([LISTENED]);
             expect(warn).not.toHaveBeenCalled();
             ps.simulationTarget = 'gpu';
             frames(3);
             ps.restart();
             frames(3);
             expect(warn).toHaveBeenCalledTimes(1);
-            expect(warn.mock.calls[0][0]).toContain("sortMode 'distance'");
+            expect(warn.mock.calls[0][0]).toContain(LISTENED);
             renderer.deleteSystem(ps);
         }
     });
@@ -599,11 +597,11 @@ describe('what cannot run on the GPU', () => {
         const ps = play(onGpu());
         frames(5);
         ps.pause();
-        ps.sortMode = 'distance';
+        listened(ps);
         ps.simulationTarget = 'cpu';
         ps.emitParticles(3);
         expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 3]);
-        ps.sortMode = 'none';
+        unheard(ps);
         ps.simulationTarget = 'gpu';
         ps.play();
         frames(3);
@@ -633,7 +631,7 @@ describe('what cannot run on the GPU', () => {
     });
 
     it.each([
-        ['sortMode', (ps: ParticleSystem) => (ps.sortMode = 'distance'), "sortMode 'distance'"],
+        ['a listener', listened, LISTENED],
         ['renderMode', (ps: ParticleSystem) => (ps.renderMode = RenderMode.Trail), 'trails'],
         ['trails', (ps: ParticleSystem) => (ps.trails = {}), 'trails behind the particles'],
         ['behaviors', (ps: ParticleSystem) => ps.addBehavior(new Drag()), 'a behavior of its own kind (Drag)'],
@@ -1114,7 +1112,7 @@ describe('what covers what among systems at one distance', () => {
         const layers = {
             back: play(system(smoke)),
             // One it cannot run.
-            middle: play(system({...flash, sortMode: 'distance'})),
+            middle: play(listened(system(flash))),
             front: play(system({...smoke, ...look})),
         };
         const root = new TransformNode('effect', scene);
@@ -1476,24 +1474,24 @@ describe('a GPU that fails', () => {
         const jumped = system({...later, simulationTarget: 'gpu', emissionBursts: [burst(7, 2.1)]});
         jumped.time = 2;
         play(jumped);
-        const sorted = play(onGpu({...later, emissionBursts: [burst(7, 0.3)]}));
-        sorted.sortMode = 'distance';
+        const held = play(onGpu({...later, emissionBursts: [burst(7, 0.3)]}));
+        listened(held);
         frames(6);
-        expect(sorted.activeSimulationTarget).toBe('cpu');
-        sorted.sortMode = 'none';
+        expect(held.activeSimulationTarget).toBe('cpu');
+        unheard(held);
         frames(20);
-        expect([jumped, sorted].map((ps) => [ps.activeSimulationTarget, ps.particleNum])).toEqual([
+        expect([jumped, held].map((ps) => [ps.activeSimulationTarget, ps.particleNum])).toEqual([
             ['gpu', 7],
             ['gpu', 7],
         ]);
         engine.gpu.finishCompiles();
         frames(20);
-        for (const ps of [jumped, sorted]) {
+        for (const ps of [jumped, held]) {
             expect([ps.activeSimulationTarget, ps.particleNum, ps.isDisposed]).toEqual(['cpu', 7, false]);
         }
         // From where they were when they came to the GPU, not from their beginning.
         expect(jumped.time).toBeCloseTo(2 + 20 * STEP, 6);
-        expect(sorted.time).toBeCloseTo(26 * STEP, 6);
+        expect(held.time).toBeCloseTo(26 * STEP, 6);
     });
 
     it('has a one-shot that ran out meanwhile start over', () => {
@@ -2023,16 +2021,15 @@ describe('a move nobody asked for', () => {
         [
             'a listener',
             (ps) => {
-                const listener = () => {};
-                ps.addEventListener('particleDied', listener);
-                return () => ps.removeEventListener('particleDied', listener);
+                listened(ps);
+                return () => unheard(ps);
             },
         ],
         [
-            'a sort mode',
+            'trails',
             (ps) => {
-                ps.sortMode = 'distance';
-                return () => (ps.sortMode = 'none');
+                ps.trails = {};
+                return () => (ps.trails = undefined);
             },
         ],
     ])('waits for the end of an effect that would lose its last particles: %s', (_name, hinder) => {
@@ -2053,30 +2050,30 @@ describe('a move nobody asked for', () => {
     });
 
     it('is no obstacle to tell of, and leaves the one warning to what is', () => {
-        const ps = play(system(once({sortMode: 'distance'})));
+        const ps = play(listened(system(once())));
         renderer.simulationTarget = 'gpu';
         frames(5);
-        ps.sortMode = 'none';
+        unheard(ps);
         ps.simulationTarget = 'gpu';
         frames(5);
         expect(ps.simulationFallbackReasons).toEqual(WAITS);
         expect(warn).not.toHaveBeenCalled();
-        ps.sortMode = 'distance';
+        listened(ps);
         frames(2);
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(warn.mock.calls[0][0]).toContain("sortMode 'distance'");
+        expect(warn.mock.calls[0][0]).toContain(LISTENED);
     });
 
     it('is given up when the reason for the CPU is back, and goes by the settings there are by then', () => {
-        const ps = play(onGpu(once({sortMode: 'distance'})));
+        const ps = play(listened(onGpu(once())));
         frames(5);
-        ps.sortMode = 'none';
+        unheard(ps);
         frames(1);
         expect(ps.simulationFallbackReasons).toEqual(WAITS);
-        ps.sortMode = 'distance';
+        listened(ps);
         frames(1);
-        expect(ps.simulationFallbackReasons).toEqual(["sortMode 'distance'"]);
-        ps.sortMode = 'none';
+        expect(ps.simulationFallbackReasons).toEqual([LISTENED]);
+        unheard(ps);
         frames(1);
         ps.behaviors = [new RotationOverLife(new ConstantValue(1))];
         frames(1);
@@ -2088,16 +2085,16 @@ describe('a move nobody asked for', () => {
 
     it('goes by the render settings of the time it is made', () => {
         const ramp = () => ({ramp: new Texture(null, scene), bind: {offset: 'custom1.x' as const}});
-        const ps = play(onGpu(once({sortMode: 'distance'})));
+        const ps = play(onGpu(once()));
         for (const [before, after] of [
             [undefined, ramp()],
             [ramp(), undefined],
         ]) {
-            ps.sortMode = 'distance';
+            listened(ps);
             ps.gradientMap = before;
             ps.restart();
             frames(5);
-            ps.sortMode = 'none';
+            unheard(ps);
             frames(1);
             expect(ps.simulationFallbackReasons).toEqual(WAITS);
             ps.gradientMap = after;
@@ -2113,10 +2110,10 @@ describe('a move nobody asked for', () => {
     });
 
     it('waits for the last particles of a system that is turned down to nothing', () => {
-        const ps = play(onGpu({sortMode: 'distance', startLife: new ConstantValue(2)}));
+        const ps = play(listened(onGpu({startLife: new ConstantValue(2)})));
         frames(60);
         ps.emissionMultiplier = 0;
-        ps.sortMode = 'none';
+        unheard(ps);
         frames(5);
         expect([ps.particleNum, ps.simulationFallbackReasons]).toEqual([60, WAITS]);
         ps.emissionMultiplier = 1;
@@ -2130,12 +2127,12 @@ describe('a move nobody asked for', () => {
             (ps) => (ps.simulationTarget = 'auto'),
         ];
         for (const edit of edits) {
-            const ps = play(onGpu({sortMode: 'distance'}));
+            const ps = play(listened(onGpu()));
             frames(40);
             const {particleNum} = ps;
             expect(particleNum).toBeGreaterThan(25);
             edit(ps);
-            ps.sortMode = 'none';
+            unheard(ps);
             frames(1);
             expect([ps.particleNum, ps.activeSimulationTarget]).toEqual([particleNum, 'cpu']);
         }
