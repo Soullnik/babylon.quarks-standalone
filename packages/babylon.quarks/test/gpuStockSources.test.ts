@@ -27,11 +27,12 @@ it('keeps the kernels of every parity case without custom code', () => {
         const system = new ParticleSystem({scene, texture: null, ...parameters(scene)} as ParticleSystemParameters);
         const {builder, emitSource, updateSource} = programOf(system);
         expect({name, unsupported: builder.unsupported}).toEqual({name, unsupported: []});
-        const source = emitSource + updateSource;
-        // What every custom code in a kernel begins with.
-        if (!/\balias c0Text\b/.test(source)) {
+        if (!name.startsWith('Custom code: ')) {
             expect(hashes).not.toHaveProperty([name]);
-            hashes[name] = createHash('sha256').update(source).digest('hex').slice(0, 16);
+            hashes[name] = createHash('sha256')
+                .update(emitSource + updateSource)
+                .digest('hex')
+                .slice(0, 16);
         }
         system.dispose();
     }

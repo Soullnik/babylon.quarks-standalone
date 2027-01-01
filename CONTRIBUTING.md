@@ -98,7 +98,9 @@ installed browser there, as in `CHROMIUM_CHANNEL=msedge npm run validate:gpu`.
   settings, so `examples/src/shaderValidate.ts` sets up systems that together have all the code there
   is: each behavior alone and with all the others, each shape, each kind of generator, each render
   setup. A stock behavior or shape that no system there has fails the check. Add a form of a behavior
-  or a shape that writes other code to the lists in that file.
+  or a shape that writes other code to the lists in that file. The WGSL an author gives a class of his
+  own is among them too (`examples/src/gpuCustomCode.ts`), and is compiled once with a mistake in it:
+  the system has to name the class, which it reads from what Babylon reports.
 - `validate:gpu` plays the effects of `examples/src/gpuParityCases.ts` on the CPU and on the GPU at
   once and compares what each would draw, in which order too where a case has a `sortMode`. A change to
   what a behavior, a shape or a render mode does goes into both simulations, with a case there. Run it
