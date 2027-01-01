@@ -23,7 +23,7 @@ import {RenderMode, VFXBatch} from '../src/VFXBatch';
 import {stepOrder} from './internals';
 
 const FRAME = 1 / 60;
-const SETTLED = VFXBatch.IDLE_FRAMES_BEFORE_HIDING + 2;
+const SETTLED = 2;
 
 const MODES: Array<[string, RenderMode]> = [
     ['billboard', RenderMode.BillBoard],

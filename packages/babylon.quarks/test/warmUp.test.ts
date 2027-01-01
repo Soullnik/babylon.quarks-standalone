@@ -84,13 +84,18 @@ function added(before: Set<string>): string[] {
     return [...programs()].filter((key) => !before.has(key));
 }
 
-/** Plays `ps` in `renderer` and draws it with particles, then without. */
-function drawFullThenEmpty(renderer: BatchedRenderer, ps: ParticleSystem): void {
-    renderer.addSystem(ps);
+/** Draws the systems of `renderer` until each has particles. */
+function drawFull(renderer: BatchedRenderer): void {
     for (let i = 0; i < 20; i++) {
         renderer.update(STEP);
         scene.render();
     }
+}
+
+/** Plays `ps` in `renderer` and draws it with particles, then without. */
+function drawFullThenEmpty(renderer: BatchedRenderer, ps: ParticleSystem): void {
+    renderer.addSystem(ps);
+    drawFull(renderer);
     expect(ps.particleNum).toBeGreaterThan(0);
     ps.stop();
     for (let i = 0; i < 3; i++) {
@@ -112,16 +117,14 @@ describe('BatchedRenderer.warmUp', () => {
     it('makes a draw compile the programs it was not warmed up with', () => {
         const before = programs();
         drawFullThenEmpty(new BatchedRenderer('cold', scene), system());
-        expect(added(before).filter((key) => key.startsWith('quarksParticle'))).toHaveLength(2);
+        expect(added(before).filter((key) => key.startsWith('quarksParticle'))).toHaveLength(1);
     });
 
-    it.each(MODES)('compiles every program a %s system draws with, before it draws', async (_, renderMode) => {
+    it.each(MODES)('compiles the program a %s system draws with, before it draws', async (_, renderMode) => {
         const renderer = new BatchedRenderer('warm', scene);
         const ps = system({renderMode});
         const report = await renderer.warmUp([ps]);
-        // A trail is one mesh whatever it draws; the others draw an instance a particle, and a
-        // plain mesh while they have none.
-        expect(report).toEqual({compiled: renderMode === RenderMode.Trail ? 1 : 2, cached: 0});
+        expect(report).toEqual({compiled: 1, cached: 0});
         expect(renderer.batches[0].systems.size).toBe(0);
 
         const before = programs();
@@ -133,7 +136,7 @@ describe('BatchedRenderer.warmUp', () => {
         const renderer = new BatchedRenderer('existing', scene);
         const ps = system();
         renderer.addSystem(ps);
-        expect(await renderer.warmUp()).toEqual({compiled: 2, cached: 0});
+        expect(await renderer.warmUp()).toEqual({compiled: 1, cached: 0});
         const before = programs();
         drawFullThenEmpty(renderer, ps);
         expect(added(before)).toEqual([]);
@@ -142,7 +145,7 @@ describe('BatchedRenderer.warmUp', () => {
     it('counts what was compiled already as cached', async () => {
         const renderer = new BatchedRenderer('twice', scene);
         await renderer.warmUp([system()]);
-        expect(await renderer.warmUp([system()])).toEqual({compiled: 0, cached: 2});
+        expect(await renderer.warmUp([system()])).toEqual({compiled: 0, cached: 1});
     });
 
     it('warms up every system under an effect root', async () => {
@@ -150,7 +153,7 @@ describe('BatchedRenderer.warmUp', () => {
         const root = new TransformNode('effect', scene);
         system().emitter.parent = root;
         system({renderMode: RenderMode.Trail}).emitter.parent = root;
-        expect(await QuarksUtil.warmUp(root, renderer)).toEqual({compiled: 3, cached: 0});
+        expect(await QuarksUtil.warmUp(root, renderer)).toEqual({compiled: 2, cached: 0});
     });
 
     it('waits for a texture the material samples, then compiles', async () => {
@@ -164,7 +167,7 @@ describe('BatchedRenderer.warmUp', () => {
         await new Promise((resolve) => setTimeout(resolve, 60));
         expect(settled).toBe(false);
         loaded(map, true);
-        expect(await warming).toEqual({compiled: 2, cached: 0});
+        expect(await warming).toEqual({compiled: 1, cached: 0});
     });
 
     it('does not wait for a texture that failed to load, which nothing will draw', async () => {
@@ -216,7 +219,7 @@ describe('BatchedRenderer.warmUp', () => {
         expect(settled).toBe(false);
         loaded(atlas, true);
         atlas.onLoadObservable.notifyObservers(atlas);
-        expect(await warming).toEqual({compiled: 2, cached: 0});
+        expect(await warming).toEqual({compiled: 1, cached: 0});
 
         const before = programs();
         drawFullThenEmpty(renderer, ps);
@@ -246,7 +249,7 @@ describe('BatchedRenderer.warmUp', () => {
             await new Promise((resolve) => setTimeout(resolve, 40));
             expect(settled).toBe(false);
             finish(loaded(texture(), true));
-            expect(await warming).toEqual({compiled: 4, cached: 0});
+            expect(await warming).toEqual({compiled: 2, cached: 0});
 
             const before = programs();
             drawFullThenEmpty(renderer, ps);
@@ -264,7 +267,7 @@ describe('BatchedRenderer.warmUp', () => {
         const warming = renderer.warmUp([ps], {signal: AbortSignal.timeout(2000)});
         await new Promise((resolve) => setTimeout(resolve, 40));
         atlas.dispose();
-        await expect(warming).resolves.toEqual({compiled: 2, cached: 0});
+        await expect(warming).resolves.toEqual({compiled: 1, cached: 0});
     });
 
     it.each([
@@ -294,7 +297,7 @@ describe('BatchedRenderer.warmUp', () => {
         // Attaching a depth texture rebuilds a soft batch's material.
         renderer.setDepthTexture(loaded(texture(), true));
         await expect(renderer.warmUp(undefined, {signal: AbortSignal.timeout(2000)})).resolves.toEqual({
-            compiled: 2,
+            compiled: 1,
             cached: 0,
         });
     });
@@ -309,7 +312,7 @@ describe('BatchedRenderer.warmUp', () => {
         const warming = renderer.warmUp([ps]);
         await new Promise((resolve) => setTimeout(resolve, 40));
         loadedAsSRGB(map);
-        expect((await warming).compiled).toBe(renderMode === RenderMode.Trail ? 1 : 2);
+        expect((await warming).compiled).toBe(1);
         expect(batchDefines(renderer)).toContain('MAP_LINEAR');
 
         const before = programs();
@@ -326,7 +329,7 @@ describe('BatchedRenderer.warmUp', () => {
         const internal = map.getInternalTexture()!;
         internal._useSRGBBuffer = true;
         internal.isReady = true;
-        expect(await warming).toEqual({compiled: 2, cached: 0});
+        expect(await warming).toEqual({compiled: 1, cached: 0});
         expect(batchDefines(renderer)).toContain('MAP_LINEAR');
         expect(map.onLoadObservable.hasObservers()).toBe(false);
 
@@ -388,7 +391,7 @@ describe('BatchedRenderer.warmUp', () => {
         }
         expect(renderer.batches).toHaveLength(1);
         loaded(map, true);
-        expect(await second).toEqual({compiled: 2, cached: 0});
+        expect(await second).toEqual({compiled: 1, cached: 0});
     });
 
     it('counts a draw of a batch it waits on as its own', async () => {
@@ -401,14 +404,11 @@ describe('BatchedRenderer.warmUp', () => {
         renderer.addSystem(ps);
         const warming = renderer.warmUp([ps]);
         loaded(map, true);
-        // Drawn before the warm-up looks again: the empty batch asks for its program first.
-        scene.render();
+        // Drawn before the warm-up looks again, so it is the draw that asks for the program.
+        drawFull(renderer);
         expect(seen).toHaveLength(1);
-        expect(await warming).toEqual({compiled: 2, cached: 0});
-        expect(seen.map((info) => [info.warmUp, info.systems])).toEqual([
-            [true, ['flash']],
-            [true, ['flash']],
-        ]);
+        expect(await warming).toEqual({compiled: 1, cached: 0});
+        expect(seen.map((info) => [info.warmUp, info.systems])).toEqual([[true, ['flash']]]);
     });
 
     it('warms up the new programs after the image processing changes', async () => {
@@ -416,7 +416,7 @@ describe('BatchedRenderer.warmUp', () => {
         const ps = system();
         await renderer.warmUp([ps]);
         scene.imageProcessingConfiguration.toneMappingEnabled = true;
-        expect(await renderer.warmUp([ps])).toEqual({compiled: 2, cached: 0});
+        expect(await renderer.warmUp([ps])).toEqual({compiled: 1, cached: 0});
         const before = programs();
         drawFullThenEmpty(renderer, ps);
         expect(added(before)).toEqual([]);
@@ -427,7 +427,7 @@ describe('BatchedRenderer.warmUp', () => {
         const ps = system({softParticles: true});
         await renderer.warmUp([ps]);
         renderer.setDepthTexture(loaded(texture(), true));
-        expect(await renderer.warmUp([ps])).toEqual({compiled: 2, cached: 0});
+        expect(await renderer.warmUp([ps])).toEqual({compiled: 1, cached: 0});
         const before = programs();
         drawFullThenEmpty(renderer, ps);
         expect(added(before)).toEqual([]);
@@ -456,12 +456,10 @@ describe('BatchedRenderer.warmUp', () => {
 });
 
 describe('BatchedRenderer program keeping', () => {
-    // A trail draws with one program, so Babylon holds nothing of its own once the batch is gone;
-    // a sprite batch that switched between its two keeps references Babylon never gives back.
-    it('keeps a program after its batch is disposed, so the effect played again compiles nothing', () => {
+    it.each(MODES)('keeps the program of a %s after its batch is disposed, for the next play', (_, renderMode) => {
         const renderer = new BatchedRenderer('keep', scene);
         const before = programs();
-        const first = system({renderMode: RenderMode.Trail});
+        const first = system({renderMode});
         drawFullThenEmpty(renderer, first);
         const drawn = added(before);
         expect(drawn).toHaveLength(1);
@@ -473,14 +471,14 @@ describe('BatchedRenderer program keeping', () => {
         expect(added(before)).toEqual(drawn);
 
         const again = programs();
-        drawFullThenEmpty(renderer, system({renderMode: RenderMode.Trail}));
+        drawFullThenEmpty(renderer, system({renderMode}));
         expect(added(again)).toEqual([]);
     });
 
-    it('lets a released program go with its batch', () => {
+    it.each(MODES)('lets a released program of a %s go with its batch', (_, renderMode) => {
         const renderer = new BatchedRenderer('let-go', scene);
         const before = programs();
-        const ps = system({renderMode: RenderMode.Trail});
+        const ps = system({renderMode});
         drawFullThenEmpty(renderer, ps);
         expect(added(before)).toHaveLength(1);
         renderer.releasePrograms();
@@ -497,7 +495,7 @@ describe('BatchedRenderer program keeping', () => {
         const before = programs();
         await renderer.warmUp([system()]);
         const warmed = added(before);
-        expect(warmed).toHaveLength(2);
+        expect(warmed).toHaveLength(1);
         // The warmed batch is left empty and disposed; a batch drawing other programs stays.
         for (let i = 0; i < 200; i++) {
             renderer.update(STEP);
@@ -505,8 +503,7 @@ describe('BatchedRenderer program keeping', () => {
         expect(renderer.batches).toHaveLength(0);
         const drawingBefore = programs();
         renderer.addSystem(system({uTileCount: 4, vTileCount: 4}));
-        renderer.update(STEP);
-        scene.render();
+        drawFull(renderer);
         const drawing = added(drawingBefore);
         expect(drawing.length).toBeGreaterThan(0);
 
@@ -527,7 +524,7 @@ describe('BatchedRenderer program keeping', () => {
         const warming = renderer.warmUp([ready, system({texture: map})]);
         renderer.releasePrograms();
         loaded(map, true);
-        expect(await warming).toEqual({compiled: 4, cached: 0});
+        expect(await warming).toEqual({compiled: 2, cached: 0});
         const before = programs();
         drawFullThenEmpty(renderer, ready);
         expect(added(before)).toEqual([]);
@@ -550,23 +547,19 @@ describe('BatchedRenderer.onProgramCompiledObservable', () => {
         const warmed = system();
         warmed.emitter.name = 'smoke';
         await renderer.warmUp([warmed]);
-        expect(seen).toHaveLength(2);
-        for (const info of seen) {
-            expect(info).toMatchObject({renderMode: RenderMode.BillBoard, systems: ['smoke'], warmUp: true});
-        }
-        expect(seen.map((info) => info.defines.includes('INSTANCES')).sort()).toEqual([false, true]);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({renderMode: RenderMode.BillBoard, systems: ['smoke'], warmUp: true});
+        expect(seen[0].defines).toContain('INSTANCES');
         expect(seen[0].defines.some((define) => define.startsWith('#define'))).toBe(false);
 
         drawFullThenEmpty(renderer, warmed);
-        expect(seen).toHaveLength(2);
+        expect(seen).toHaveLength(1);
 
         const cold = system({uTileCount: 4, vTileCount: 4});
         cold.emitter.name = 'sparks';
         drawFullThenEmpty(renderer, cold);
-        expect(seen).toHaveLength(4);
-        for (const info of seen.slice(2)) {
-            expect(info).toMatchObject({systems: ['sparks'], warmUp: false});
-        }
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toMatchObject({systems: ['sparks'], warmUp: false});
     });
 });
 

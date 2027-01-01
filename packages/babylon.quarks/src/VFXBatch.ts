@@ -62,14 +62,8 @@ export abstract class VFXBatch {
     protected scene: Scene;
     /** @internal */
     protected readonly visibleSystems: IParticleSystem[] = [];
-    /**
-     * Frames in a row with nothing to draw past which the mesh is taken out of the frame. A gap
-     * between the particles of a playing effect is shorter, so it never toggles; a pooled
-     * effect's batch, kept for its next play, stops costing a draw call a frame.
-     * @internal
-     */
-    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
-    private idleFrames = 0;
+    /** Whether the last fill found nothing to draw. */
+    private filledEmpty = false;
     /**
      * The depth texture soft particles read, from {@link BatchedRenderer.setDepthTexture}.
      * @internal
@@ -77,17 +71,14 @@ export abstract class VFXBatch {
     protected depth: DepthBinding | null;
 
     /**
-     * Each frame, whether the batch has anything to draw. `isVisible`, not `setEnabled`: a mesh
-     * enabled again is drawn a frame late, while a visible one is drawn the frame it is set.
+     * Each frame, whether the batch has anything to draw: with nothing it costs no draw call.
+     * `isVisible`, not `setEnabled`: a mesh enabled again is drawn a frame late, while a visible one
+     * is drawn the frame it is set.
      * @internal
      */
     protected drawsWhile(filled: boolean): void {
-        if (filled) {
-            this.idleFrames = 0;
-            this.mesh.isVisible = true;
-        } else if (++this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING) {
-            this.mesh.isVisible = false;
-        }
+        this.filledEmpty = !filled;
+        this.mesh.isVisible = filled;
     }
 
     /** Takes the mesh out of the frame now: the batch has no system left to fill it. @internal */
@@ -135,6 +126,8 @@ export abstract class VFXBatch {
      * @internal
      */
     protected configureDrawMesh(mesh: Mesh): void {
+        // Until a fill has something for it to draw.
+        mesh.isVisible = false;
         // Until the first fill measures the particles, the batch has no bounds
         // to cull by and is drawn regardless. The instance data is already in
         // world space, so the bounds never need the mesh's own matrix.
@@ -553,7 +546,7 @@ export abstract class VFXBatch {
      * @internal
      */
     isSettled(): boolean {
-        return this.idleFrames > VFXBatch.IDLE_FRAMES_BEFORE_HIDING && this.maxParticles <= this.initialCapacity;
+        return this.filledEmpty && this.maxParticles <= this.initialCapacity;
     }
 
     /** Stands in for the fill of a settled batch: lets go of the systems the last one drew. @internal */
@@ -862,8 +855,7 @@ export abstract class VFXBatch {
     }
 
     /**
-     * Whether the mesh is drawn instanced while it holds particles and plainly while it holds none.
-     * Babylon compiles a material once for each, so both are warmed up. @internal
+     * Whether the mesh is drawn instanced: Babylon compiles a program of its own for it. @internal
      */
     protected drawsInstanced(): boolean {
         return false;
@@ -960,9 +952,9 @@ export abstract class VFXBatch {
     }
 
     /**
-     * Compiles every program a draw of this batch can ask for (with particles and without, see
-     * {@link drawsInstanced}) and returns them, or null while the material cannot compile yet
-     * because a texture it samples has not loaded or it is still to be rebuilt. Draws nothing.
+     * Compiles the program the batch is drawn with and returns it in a list, empty when it draws
+     * with none, or null while the material cannot compile yet because a texture it samples has not
+     * loaded or it is still to be rebuilt. Draws nothing.
      * @internal
      */
     compilePrograms(request: ProgramRequest): Effect[] | null {
@@ -980,48 +972,44 @@ export abstract class VFXBatch {
         const mesh = this.mesh;
         const instanced = this.drawsInstanced();
         const count = mesh.forcedInstanceCount;
-        const effects: Effect[] = [];
-        let waiting = false;
+        // A sub mesh of its own: the draw's sub mesh remembers the defines it was last drawn with and
+        // would skip asking for a program it already has.
+        const probe = new SubMesh(
+            0,
+            0,
+            mesh.getTotalVertices(),
+            0,
+            mesh.getTotalIndices(),
+            mesh,
+            undefined,
+            false,
+            false
+        );
         this.warmUps.push(request);
         try {
-            for (const withInstances of instanced ? WITH_AND_WITHOUT_INSTANCES : WITHOUT_INSTANCES) {
-                if (instanced) {
-                    // Babylon reads "has instances" off the count, as a draw does.
-                    mesh.forcedInstanceCount = withInstances ? Math.max(1, count) : 0;
-                }
-                // A sub mesh of its own: the draw's sub mesh remembers the defines it was last
-                // drawn with and would skip asking for a program it already has.
-                const probe = new SubMesh(
-                    0,
-                    0,
-                    mesh.getTotalVertices(),
-                    0,
-                    mesh.getTotalIndices(),
-                    mesh,
-                    undefined,
-                    false,
-                    false
-                );
-                material.isReadyForSubMesh(mesh, probe, withInstances);
-                const effect = probe.effect;
-                if (effect) {
-                    this.programs?.hold(effect, request, material.name);
-                    effects.push(effect);
-                } else if (!material.getActiveTextures().some(neverReady)) {
-                    // Nor is such a material ever drawn.
-                    waiting = true;
-                }
-                // Not probe.dispose(): it was never added to the mesh's list, and dispose removes
-                // whatever sits at the index it does not find.
-                probe.resetDrawCache(undefined, true);
+            if (instanced) {
+                // Babylon reads "has instances" off the count, as a draw does.
+                mesh.forcedInstanceCount = Math.max(1, count);
             }
+            material.isReadyForSubMesh(mesh, probe, instanced);
         } finally {
             this.warmUps.splice(this.warmUps.lastIndexOf(request), 1);
             if (instanced) {
                 mesh.forcedInstanceCount = count;
             }
         }
-        return waiting ? null : effects;
+        const effect = probe.effect;
+        if (effect) {
+            this.programs?.hold(effect, request, material.name);
+        }
+        // Not probe.dispose(): it was never added to the mesh's list, and dispose removes whatever
+        // sits at the index it does not find.
+        probe.resetDrawCache(undefined, true);
+        if (effect) {
+            return [effect];
+        }
+        // A material with a texture that never loads is never drawn.
+        return material.getActiveTextures().some(neverReady) ? [] : null;
     }
 
     /** @internal */
@@ -1044,9 +1032,6 @@ export abstract class VFXBatch {
 function neverReady(texture: BaseTexture): boolean {
     return texture.loadingError || (texture.getScene() === null && texture.getInternalTexture() === null);
 }
-
-const WITHOUT_INSTANCES: readonly boolean[] = [false];
-const WITH_AND_WITHOUT_INSTANCES: readonly boolean[] = [false, true];
 
 /**
  * Replaces, in a material option list, the entries `previous` added with those of `next`: one

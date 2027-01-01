@@ -10,7 +10,7 @@ import {Scene, ScenePerformancePriority} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, PointEmitter, Vector4} from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
-import {RenderMode, VFXBatch} from '../src/VFXBatch';
+import {RenderMode} from '../src/VFXBatch';
 import {FakeComputeEngine, loadCompute} from './fakeCompute';
 
 /**
@@ -38,12 +38,6 @@ afterEach(() => {
     engine.dispose();
 });
 
-/**
- * A quad alone. An empty batch draws one with nothing on it for a while, but not in a scene whose
- * lists it has yet to join.
- */
-const LONE_QUAD = '6 indices x 1';
-
 /** A scene with a level in it, one camera and one renderer, and what each frame drew. */
 class Stage {
     readonly scene = new Scene(engine);
@@ -51,7 +45,7 @@ class Stage {
     /** A triangle fan of nine indices, which no draw of an effect has. */
     readonly level: Mesh;
     readonly renderer: BatchedRenderer;
-    /** The indices and the instances of each draw of an effect, but for a {@link LONE_QUAD}. */
+    /** The indices and the instances of each draw of an effect. */
     readonly frames: string[][] = [];
     /** How often each frame drew the level. */
     readonly levels: number[] = [];
@@ -122,7 +116,7 @@ class Stage {
             const drawn = draws.mock.calls
                 .filter(([, , indices]) => indices !== levelIndices)
                 .map(([, , indices, instances]) => `${indices} indices x ${instances ?? 1}`);
-            this.frames.push(drawn.filter((draw) => draw !== LONE_QUAD));
+            this.frames.push(drawn);
             this.levels.push(draws.mock.calls.length - drawn.length);
         }
         draws.mockRestore();
@@ -414,7 +408,7 @@ describe.each(FREEZES)('a scene that froze %s draws as any other', (freeze) => {
                 for (const batch of t.renderer.batches) {
                     for (const system of batch.systems) (system as ParticleSystem).stop();
                 }
-                t.run(VFXBatch.IDLE_FRAMES_BEFORE_HIDING + 40);
+                t.run(70);
                 expect(t.draws()).toBe(0);
             });
             stage.scene.dispose();

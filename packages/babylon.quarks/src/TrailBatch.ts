@@ -1,13 +1,14 @@
 import {Buffer, VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {BoundingInfo} from '@babylonjs/core/Culling/boundingInfo';
 import {Constants} from '@babylonjs/core/Engines/constants';
-import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
+import type {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {SubMesh} from '@babylonjs/core/Meshes/subMesh';
 import {Scene} from '@babylonjs/core/scene';
 import {IParticleSystem, Matrix4, ParticleStore, Quaternion, TrailParticle, TrailSettings, Vector3} from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
+import {BatchMaterial} from './batchMaterial';
 import {joinFrozenDraws} from './frozenScene';
 import {LineOfSight} from './lineOfSight';
 import type {ParticleSystem} from './ParticleSystem';
@@ -127,8 +128,6 @@ export class TrailBatch extends VFXBatch {
      */
     private customDataBuffer: Float32Array | null = null;
     private indexBuffer!: Uint32Array;
-    /** True while the batch is parked on the degenerate draw, see uploadGeometry. */
-    private drawsNothing = false;
     /**
      * The sub meshes the runs of the batch's systems (see `runCount`) are drawn with, one each
      * over the run's indices, kept for the mesh's life.
@@ -234,7 +233,6 @@ export class TrailBatch extends VFXBatch {
         // The vertex buffers above are already created at full capacity; this
         // was the one that was not.
         this.mesh.setIndices(this.indexBuffer, null, true);
-        this.drawsNothing = false;
         // Until the first update, only the dummy triangle is real. Drawn with the batch's own sub
         // mesh rather than the one Babylon has just made over all the indices: a scene frozen
         // before that update keeps the one it finds.
@@ -301,7 +299,7 @@ export class TrailBatch extends VFXBatch {
         const shaderLanguage = shaderLanguageFor(this.scene.getEngine());
         registerShaders(shaderName, program.vertex, program.fragment, shaderLanguage);
 
-        const mat = new ShaderMaterial(
+        const mat = new BatchMaterial(
             shaderName,
             this.scene,
             {vertex: shaderName, fragment: shaderName},
@@ -1056,29 +1054,8 @@ export class TrailBatch extends VFXBatch {
             if (colorVB) colorVB.update(this.uploadViews.color.of(this.colorBuffer, index * 4));
 
             this.drawRuns();
-            this.drawsNothing = false;
             this.drawsWhile(true);
-        } else if (this.mesh.subMeshes && this.mesh.subMeshes.length > 0) {
-            // Nothing to draw. Leaving the count at zero still submits the draw,
-            // and WebGPU complains about it once per frame for as long as the
-            // batch stays empty — which, for a looping effect, is every gap
-            // between passes. Disabling the mesh instead costs a frame coming
-            // back, the flicker the sprite batch already works around.
-            //
-            // So draw a triangle whose corners are all the same vertex: it is a
-            // legal draw that rasterises nothing, whatever stale geometry is
-            // still in the buffers. Only written on the way into empty, not on
-            // every empty frame.
-            if (!this.drawsNothing) {
-                this.indexBuffer.fill(0, 0, 6);
-                if (indexBuffer) {
-                    this.scene
-                        .getEngine()
-                        .updateDynamicIndexBuffer(indexBuffer, this.uploadViews.index.of(this.indexBuffer, 6), 0);
-                }
-                this.drawsNothing = true;
-            }
-            this.drawFirstTriangles();
+        } else {
             this.drawsWhile(false);
         }
     }

@@ -9,7 +9,6 @@ import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode, VFXBatch} from '../src/VFXBatch';
 
 const FRAME = 1 / 60;
-const IDLE = VFXBatch.IDLE_FRAMES_BEFORE_HIDING;
 
 const MODES: Array<[string, RenderMode, number]> = [
     ['billboard', RenderMode.BillBoard, 0],
@@ -37,11 +36,12 @@ describe('a batch with nothing to draw', () => {
         engine.dispose();
     });
 
-    function system(renderMode: RenderMode): ParticleSystem {
+    function system(renderMode: RenderMode, startDelay = 0): ParticleSystem {
         return new ParticleSystem({
             scene,
             looping: true,
             duration: 1,
+            startDelay: new ConstantValue(startDelay),
             startLife: new ConstantValue(1),
             startSpeed: new ConstantValue(1),
             startSize: new ConstantValue(1),
@@ -72,23 +72,38 @@ describe('a batch with nothing to draw', () => {
 
     function drawn(batch: VFXBatch): boolean {
         scene.render();
-        return scene.getActiveMeshes().data.includes(batch.mesh);
+        return scene.getActiveMeshes().contains(batch.mesh);
     }
 
-    it.each(MODES)('keeps drawing a %s through a short gap', (_name, mode) => {
-        const {system: played, renderer, batch} = mount(mode);
-        expect(batch.mesh.isVisible).toBe(true);
-        park(played);
-        for (let i = 0; i < IDLE; i++) renderer.update(FRAME);
-        expect(batch.mesh.isVisible).toBe(true);
+    it.each(MODES)('is not drawn as a new %s before it has a particle, and compiles one program', (_name, mode) => {
+        const waiting = system(mode, 0.2);
+        const renderer = new BatchedRenderer('new', scene);
+        let programs = 0;
+        renderer.onProgramCompiledObservable.add(() => programs++);
+        renderer.addSystem(waiting);
+        const batch = renderer.batches[0];
+        expect(drawn(batch)).toBe(false);
+        waiting.play();
+        for (let i = 0; i < 5; i++) {
+            renderer.update(FRAME);
+            expect(drawn(batch)).toBe(false);
+        }
+        expect(programs).toBe(0);
+        for (let i = 0; i < 20; i++) renderer.update(FRAME);
+        expect(drawn(batch)).toBe(true);
+        park(waiting);
+        renderer.update(FRAME);
+        scene.render();
+        expect(programs).toBe(1);
     });
 
     it.each(MODES)(
-        'stops drawing a %s left idle, and draws it again in the frame it has something to draw',
+        'stops drawing a %s in the frame it is empty, and draws it again in the frame it is not',
         (_name, mode, history) => {
             const {system: played, renderer, batch} = mount(mode);
+            expect(drawn(batch)).toBe(true);
             park(played);
-            for (let i = 0; i <= IDLE; i++) renderer.update(FRAME);
+            renderer.update(FRAME);
             expect(drawn(batch)).toBe(false);
 
             played.emitter.setEnabled(true);

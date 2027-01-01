@@ -728,9 +728,8 @@ export class BatchedRenderer extends TransformNode {
 
     /**
      * Compiles every shader program the given systems will draw with in this renderer, before
-     * they draw: each one's batch with particles and without (Babylon compiles a batch's material
-     * once for each), under the depth texture and the scene's image processing set now, so call
-     * it once the scene is set up. The systems are not added, and a batch made for them is not
+     * they draw, under the depth texture and the scene's image processing set now, so call it once
+     * the scene is set up. The systems are not added, and a batch made for them is not
      * drawn until a system is; an effect can be loaded, warmed up and disposed, and played later.
      * Without systems, it warms up the batches the renderer has now. Unity's
      * `ShaderVariantCollection.WarmUp` does the same for its shaders.

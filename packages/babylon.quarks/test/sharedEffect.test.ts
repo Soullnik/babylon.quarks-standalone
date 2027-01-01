@@ -168,7 +168,7 @@ describe('SharedEffect', () => {
     /** What every batch draws, a row of numbers per particle, or per vertex of a ribbon. */
     function drawn({renderer}: Stage): number[][] {
         const rows: number[][] = [];
-        for (const batch of renderer.batches) {
+        for (const batch of renderer.batches.filter(({mesh}) => mesh.isVisible)) {
             const read = batch as unknown as Record<string, Float32Array | undefined>;
             const ribbon = batch.settings.renderMode === RenderMode.Trail;
             const instances = ribbon ? undefined : instancesOf(batch);
@@ -585,8 +585,7 @@ describe('SharedEffect', () => {
             true,
             switching
         );
-        // A batch of trails with none to draw is left with one vertex.
-        const shown = frames.slice(0, 30).map((rows) => rows.length > 1);
+        const shown = frames.slice(0, 30).map((rows) => rows.length > 0);
         const stood = (frame: number): boolean => (frame >= 12 && frame < 20) || (frame >= 23 && frame < 26);
         expect(shown.slice(10)).toEqual(shown.slice(10).map((_, i) => !stood(i + 10)));
     });

@@ -4557,8 +4557,6 @@ export abstract class VFXBatch {
     // @internal
     hide(): void;
     // @internal
-    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
-    // @internal
     protected imageProcessing(): ShaderImageProcessing | null;
     // @internal
     protected abstract readonly initialCapacity: number;

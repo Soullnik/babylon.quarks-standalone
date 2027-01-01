@@ -6,6 +6,20 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A batch with nothing to draw costs no draw call**, from the frame its last particle dies to the frame
+  the next is born, in every render mode. It was drawn on for 30 frames, as one invisible particle or an
+  empty triangle, so a pool of short effects spent most of its draw calls on batches with nothing in them.
+  - A new batch is not drawn before its first particle either. A trail batch that waited for one, as with
+    `startDelay`, had its program compiled by those empty draws; `warmUp` is what compiles ahead.
+  - Billboards, meshes and beams took two shader programs, one of them only for the empty draw, and now
+    take one. `warmUp` reports one a batch, and a program let go by `releasePrograms` is freed with its
+    batch.
+- **Less work for each draw of a batch.** Babylon's `ShaderMaterial` writes out the defines of its shader
+  and compares them as one long string before every draw. A batch now does so only after something the
+  shader depends on has changed.
+
 ## [1.6.0] — 2027-01-01
 
 ### Added
