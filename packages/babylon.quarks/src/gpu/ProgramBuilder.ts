@@ -159,10 +159,28 @@ function readWords(type: WgslType, at: (offset: number) => string): string {
 }
 
 /**
+ * Where the code of a generator is written, and what it reads there: a kernel, or the input of
+ * custom code, whose functions see no more than they are passed.
+ * @internal
+ */
+export interface ValueScope {
+    /** A value that is the same for every particle; returns the expression for it. */
+    frame(type: WgslType, write: WriteParameter): string;
+    /** The roll a generator makes its choice by: one of its own at a birth, else the kept one. */
+    choice(owner: object): string;
+    /** See {@link KernelBuilder.keptRoll}. */
+    keptRoll(owner: object, name?: string): string;
+    /** See {@link KernelBuilder.rollNumber}; for an expression that goes through {@link local}. */
+    rollNumber(owner: object, name?: string): string;
+    /** An expression of what the kernel has where the code is called; returns what stands for it there. */
+    local(type: WgslType, expression: string): string;
+}
+
+/**
  * One of a program's kernels while it is written: the values it reads once at its start.
  * @internal
  */
-export class KernelBuilder {
+export class KernelBuilder implements ValueScope {
     private readonly declared: string[] = [];
     private readonly rolls = new Map<number, string>();
     private readonly rollNumbers = new Map<number, string>();
@@ -237,6 +255,20 @@ export class KernelBuilder {
             this.rollNumbers.set(roll, known);
         }
         return known;
+    }
+
+    /**
+     * The roll of a generator that keeps its choice in the particle's memory. Read while the particle
+     * lives, it is the same for every place the generator is used in, as each of them on the CPU reads
+     * the last choice it made; read at the birth, right as it is made, each place has its own.
+     */
+    choice(owner: object): string {
+        return this === this.program.emit ? this.roll() : this.keptRoll(owner);
+    }
+
+    /** The expression itself: the code stands where it is called. */
+    local(_type: WgslType, expression: string): string {
+        return expression;
     }
 
     private rollOf(roll: number, number: string): string {

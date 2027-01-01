@@ -19,7 +19,7 @@ import {
     Vector3Function,
     Vector3Generator,
 } from 'quarks.core';
-import type {KernelBuilder, ProgramBuilder} from '../ProgramBuilder';
+import type {KernelBuilder, ProgramBuilder, ValueScope} from '../ProgramBuilder';
 
 /** Any generator of one number. @internal */
 export type ScalarGenerator = ValueGenerator | FunctionValueGenerator;
@@ -49,16 +49,11 @@ export function isExactly<T>(value: unknown, type: abstract new (...args: never[
 const CURVE_WORDS = PiecewiseBezier.TABLE_SIZE;
 const GRADIENT_WORDS = Gradient.TABLE_SIZE * 4;
 
-/**
- * The roll of a generator that keeps its choice in the particle's memory. Read while the particle
- * lives, it is the same for every place the generator is used in, as each of them on the CPU reads
- * the last choice it made; read at the birth, right as it is made, each place has its own.
- */
-function rollCode(program: ProgramBuilder, kernel: KernelBuilder, generator: object, mode: RollMode): string {
-    if (mode === 'step') {
-        return `rand(stepSeed, ${kernel.rollNumber(generator)})`;
-    }
-    return kernel === program.emit ? kernel.roll() : kernel.keptRoll(generator);
+/** The roll `generator` makes its choice by. */
+function rollCode(scope: ValueScope, generator: object, mode: RollMode): string {
+    return mode === 'step'
+        ? scope.local('f32', `rand(stepSeed, ${scope.rollNumber(generator)})`)
+        : scope.choice(generator);
 }
 
 /**
@@ -68,24 +63,24 @@ function rollCode(program: ProgramBuilder, kernel: KernelBuilder, generator: obj
  */
 export function scalarCode(
     program: ProgramBuilder,
-    kernel: KernelBuilder,
+    scope: ValueScope,
     read: () => ScalarGenerator,
     mode: RollMode = 'particle'
 ): GeneratorCode {
     const generator = read();
     program.guard(() => read() === generator);
     if (isExactly(generator, ConstantValue)) {
-        const value = kernel.frame('f32', (out, at) => {
+        const value = scope.frame('f32', (out, at) => {
             out[at] = generator.value;
         });
         return () => value;
     }
     if (isExactly(generator, IntervalValue)) {
-        const range = kernel.frame('vec2f', (out, at) => {
+        const range = scope.frame('vec2f', (out, at) => {
             out[at] = generator.a;
             out[at + 1] = generator.b;
         });
-        const roll = rollCode(program, kernel, generator, mode);
+        const roll = rollCode(scope, generator, mode);
         return () => `mix(${range}.x, ${range}.y, ${roll})`;
     }
     if (isExactly(generator, PiecewiseBezier)) {
@@ -98,7 +93,7 @@ export function scalarCode(
         if (isExactly(curve1, PiecewiseBezier) && isExactly(curve2, PiecewiseBezier)) {
             const first = program.table(curve1, CURVE_WORDS);
             const second = program.table(curve2, CURVE_WORDS);
-            const roll = rollCode(program, kernel, generator, mode);
+            const roll = rollCode(scope, generator, mode);
             return (t) => `mix(curve(${first}u, ${t}), curve(${second}u, ${t}), ${roll})`;
         }
     }
@@ -107,24 +102,20 @@ export function scalarCode(
 }
 
 /** The code of a colour generator, a `vec4f`; as {@link scalarCode}. @internal */
-export function colorCode(
-    program: ProgramBuilder,
-    kernel: KernelBuilder,
-    read: () => AnyColorGenerator
-): GeneratorCode {
+export function colorCode(program: ProgramBuilder, scope: ValueScope, read: () => AnyColorGenerator): GeneratorCode {
     const generator = read();
     program.guard(() => read() === generator);
     if (isExactly(generator, ConstantColor)) {
-        const color = kernel.frame('vec4f', (out, at) => writeColor(out, at, generator.color));
+        const color = scope.frame('vec4f', (out, at) => writeColor(out, at, generator.color));
         return () => color;
     }
     if (isExactly(generator, ColorRange) || isExactly(generator, RandomColor)) {
-        const a = kernel.frame('vec4f', (out, at) => writeColor(out, at, generator.a));
-        const b = kernel.frame('vec4f', (out, at) => writeColor(out, at, generator.b));
+        const a = scope.frame('vec4f', (out, at) => writeColor(out, at, generator.a));
+        const b = scope.frame('vec4f', (out, at) => writeColor(out, at, generator.b));
         // A random colour is drawn anew each time it is read, once a step.
         const roll = isExactly(generator, RandomColor)
-            ? `rand(hashPair(p.seed, u32(p.age)), ${kernel.rollNumber(generator)})`
-            : kernel.keptRoll(generator);
+            ? scope.local('f32', `rand(hashPair(p.seed, u32(p.age)), ${scope.rollNumber(generator)})`)
+            : scope.keptRoll(generator);
         return () => `mix(${a}, ${b}, ${roll})`;
     }
     if (isExactly(generator, Gradient)) {
@@ -137,7 +128,7 @@ export function colorCode(
         if (isExactly(gradient1, Gradient) && isExactly(gradient2, Gradient)) {
             const first = program.table(gradient1, GRADIENT_WORDS);
             const second = program.table(gradient2, GRADIENT_WORDS);
-            const roll = kernel.keptRoll(generator);
+            const roll = scope.keptRoll(generator);
             return (t) => `mix(gradient(${first}u, ${t}), gradient(${second}u, ${t}), ${roll})`;
         }
     }
@@ -151,12 +142,12 @@ export function colorCode(
  */
 export function sizeCode(
     program: ProgramBuilder,
-    kernel: KernelBuilder,
+    scope: ValueScope,
     read: () => ScalarGenerator | Vector3Generator
 ): GeneratorCode {
     const generator = read();
     if (generator.type !== 'vec3function') {
-        const code = scalarCode(program, kernel, read as () => ScalarGenerator);
+        const code = scalarCode(program, scope, read as () => ScalarGenerator);
         return (t) => `vec3f(${code(t)})`;
     }
     program.guard(() => read() === generator);
@@ -164,7 +155,7 @@ export function sizeCode(
         program.reject(`a vector generator of its own kind (${describe(generator)})`);
         return () => 'vec3f(1.0)';
     }
-    const axes = (['x', 'y', 'z'] as const).map((axis) => scalarCode(program, kernel, () => generator[axis]));
+    const axes = (['x', 'y', 'z'] as const).map((axis) => scalarCode(program, scope, () => generator[axis]));
     return (t) => `vec3f(${axes.map((axis) => axis(t)).join(', ')})`;
 }
 

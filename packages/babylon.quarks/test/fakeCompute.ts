@@ -340,6 +340,11 @@ export class FakeEffect {
     getPipelineContext(): object {
         return this.context;
     }
+
+    /** What the driver was given: Babylon puts a line of its own first. */
+    get computeSourceCode(): string {
+        return `//#define SHADER_NAME compute:[object Object]\n${this.kernel.source}`;
+    }
 }
 
 /** A dispatch as it ran. */
@@ -395,6 +400,8 @@ export class FakeGpu {
     holdsCompiles = false;
     /** Whether a kernel does not compile; it fails at the end of the frame, or in {@link finishCompiles}. */
     failing: (kernel: FakeKernel) => boolean = () => false;
+    /** What Babylon tells of one that does not. */
+    messages: (effect: FakeEffect) => string = ({kernel}) => `error in the ${kernel.kind} kernel`;
     /** Effects compile without a pipeline, and one asked for waits for {@link finishPipelines}. */
     holdsPipelines = false;
     /** Every pipeline that was asked for ahead of a dispatch, by the kernel it is of. */
@@ -484,7 +491,7 @@ export class FakeGpu {
     private finish(effect: FakeEffect): void {
         effect.state = this.failing(effect.kernel) ? 'failed' : 'ready';
         if (effect.state === 'failed') {
-            effect.onError?.(effect as unknown as ComputeEffect, `error in the ${effect.kernel.kind} kernel`);
+            effect.onError?.(effect as unknown as ComputeEffect, this.messages(effect));
             return;
         }
         if (!this.holdsPipelines) {
