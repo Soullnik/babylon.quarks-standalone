@@ -2044,6 +2044,8 @@ export class OrbitOverLife implements Behavior {
     orbitSpeed: ValueInput,
     axis?: Vector3Like,
     space?: BehaviorSpace);
+    // @internal
+    _angle: number;
     get axis(): Vector3;
     set axis(value: Vector3Like);
     readonly _axis: Vector3;

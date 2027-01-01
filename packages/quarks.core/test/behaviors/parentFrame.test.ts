@@ -86,14 +86,19 @@ function step(behavior: Behavior, system: IParticleSystem, particles: SpritePart
 }
 
 const numbers = (particles: SpriteParticle[]) =>
-    particles.flatMap(({position, velocity}) => [
+    particles.flatMap(({position, velocity, animatedVelocity}) => [
         position.x,
         position.y,
         position.z,
         velocity.x,
         velocity.y,
         velocity.z,
+        animatedVelocity!.x,
+        animatedVelocity!.y,
+        animatedVelocity!.z,
     ]);
+/** How many of them each particle has. */
+const EACH = 9;
 
 const roll = () => new IntervalValue(1, 4);
 const DOWN = new Vector3(0, -1, 0);
@@ -138,9 +143,9 @@ describe('each particle of a local-space sub emitter in its own frame', () => {
         });
         const still = numbers(makePool(frames()));
         expect(results[0].every(Number.isFinite)).toBe(true);
-        expect(results[0].slice(0, -6)).not.toEqual(still.slice(0, -6));
+        expect(results[0].slice(0, -EACH)).not.toEqual(still.slice(0, -EACH));
         // The dead one is left alone.
-        expect(results[0].slice(-6)).toEqual(still.slice(-6));
+        expect(results[0].slice(-EACH)).toEqual(still.slice(-EACH));
         for (const result of results.slice(1)) {
             result.forEach((value, i) => expect(value).toBeCloseTo(results[0][i], 4));
         }
@@ -187,6 +192,29 @@ describe('each particle of a local-space sub emitter in its own frame', () => {
                 compose(turn, new Vector3(1, 1, 1).multiplyScalar(scale))
             );
             expect(way.distanceTo(new Vector3(0, -4 * DELTA, 0).applyQuaternion(turn))).toBeLessThan(1e-5);
+        }
+    });
+
+    it('keeps the distance from the axis and the height along it of an orbit of the world, in any frame', () => {
+        const axis = new Vector3(1, 3, 0).normalize();
+        for (const matrix of frames().slice(0, SKEWED + 1)) {
+            const [particle] = makePool([matrix]);
+            const orbit = new OrbitOverLife(2, new Vector3(1, 3, 0), 'world');
+            orbit.initialize(particle, makeSystem());
+            const from = particle.position.clone().applyMatrix4(matrix);
+            step(orbit, makeSystem(), [particle], 'compiled');
+            const to = particle.position.clone().applyMatrix4(matrix);
+            const turn = new Quaternion().setFromAxisAngle(axis, 2 * DELTA);
+            expect(to.distanceTo(from.clone().applyQuaternion(turn))).toBeLessThan(1e-5);
+            expect(to.distanceTo(from)).toBeGreaterThan(0.1);
+        }
+    });
+
+    it('leaves a particle orbiting no axis where it is', () => {
+        for (const way of ['update', 'updateAll', 'compiled'] as const) {
+            const particles = makePool(frames());
+            step(new OrbitOverLife(2, new Vector3(0, 0, 0), 'world'), makeSystem(), particles, way);
+            expect(numbers(particles)).toEqual(numbers(makePool(frames())));
         }
     });
 

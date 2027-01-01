@@ -69,31 +69,6 @@ class ParentFrame {
         return space === 'local' ? this.unscale : scaled ? this.turnBack : this.inverse;
     }
 
-    /** Takes a point of the world into the frame. */
-    point(point: Vector3): Vector3 {
-        return point.sub(this.position).applyMatrix3(this.inverse);
-    }
-
-    /**
-     * Takes an axis something turns about in the world into the frame, as a unit one, or zero where there
-     * is none left. A mirrored frame has it turn the other way.
-     */
-    axis(axis: Vector3): void {
-        axis.applyMatrix3(this.inverse);
-        const {x, y, z} = axis;
-        const length = Math.sqrt(x * x + y * y + z * z);
-        const l = this.linear.elements;
-        const volume =
-            l[0] * (l[4] * l[8] - l[5] * l[7]) +
-            l[3] * (l[2] * l[7] - l[1] * l[8]) +
-            l[6] * (l[1] * l[5] - l[2] * l[4]);
-        // Written here: a number handed to a call, or back from one, may be boxed for every particle.
-        const by = length > 0 ? (volume < 0 ? -1 : 1) / length : 0;
-        axis.x = x * by;
-        axis.y = y * by;
-        axis.z = z * by;
-    }
-
     private take(matrix: Matrix4): void {
         const m = matrix.elements;
         const {position} = this;

@@ -7,6 +7,7 @@ import {
     AxisAngleGenerator,
     Behavior,
     ColorOverLife,
+    ConeEmitter,
     ConstantValue,
     EmitSubParticleSystem,
     ForceOverLife,
@@ -16,6 +17,8 @@ import {
     Matrix3,
     OrbitOverLife,
     PointEmitter,
+    Quaternion,
+    ShapeTransform,
     SubParticleEmitMode,
     Vector3,
     Vector3Function,
@@ -72,17 +75,23 @@ interface Pose {
     emitterTurn?: BQuaternion;
 }
 
-function parentOf(child: ParticleSystem, {turn = 0, axis, scale = [1, 1, 1], emitterTurn}: Pose): ParticleSystem {
+function parentOf(
+    child: ParticleSystem,
+    {turn = 0, axis, scale = [1, 1, 1], emitterTurn}: Pose,
+    settings: Partial<ParticleSystemParameters> = {},
+    useVelocityAsBasis = false
+): ParticleSystem {
     const parent = system({
         renderMode: axis === undefined ? RenderMode.BillBoard : RenderMode.Mesh,
         startRotation:
             axis === undefined ? new ConstantValue(turn) : new AxisAngleGenerator(axis, new ConstantValue(turn)),
+        ...settings,
     });
     parent.emitter.position.set(3, 4, 5);
     parent.emitter.scaling.set(...scale);
     parent.emitter.rotationQuaternion = emitterTurn ?? null;
     parent.emitter.computeWorldMatrix(true);
-    parent.addBehavior(new EmitSubParticleSystem(parent, false, child.emitter, SubParticleEmitMode.Birth));
+    parent.addBehavior(new EmitSubParticleSystem(parent, useVelocityAsBasis, child.emitter, SubParticleEmitMode.Birth));
     return parent;
 }
 
@@ -178,6 +187,40 @@ describe('a world force in a local-space sub emitter', () => {
         expect(way.x).toBeCloseTo(0, 5);
     });
 
+    it.each([
+        ['useVelocityAsBasis', {}, true],
+        [
+            'a parent drawn as a trail',
+            {renderMode: RenderMode.Trail, rendererEmitterSettings: {startLength: new ConstantValue(8)}},
+            false,
+        ],
+    ])('pulls straight down in a frame along the flight of the parent: %s', (_name, settings, basis) => {
+        const child = system();
+        child.addBehavior(new ApplyForce(DOWN, 6, 'world', false));
+        // A cone without an angle sends every parent along the Z axis of its shape, turned here to the side.
+        const sideways = new ConeEmitter({
+            radius: 0,
+            angle: 0,
+            transform: new ShapeTransform(undefined, new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 1.2)),
+        });
+        const flying = {startSpeed: new ConstantValue(2), shape: sideways, ...settings};
+        const parent = parentOf(child, {}, flying, basis);
+        const renderer = play(parent, child);
+        const {elements} = child.particles[0].parentMatrix!;
+        expect(elements[8]).toBeCloseTo(Math.sin(1.2), 5);
+        expect(elements[10]).toBeCloseTo(Math.cos(1.2), 5);
+        // The particle rides along with its parent: what the force does is the way between the two.
+        const apart = () => places(child)[0].sub(places(parent)[0]);
+        const from = apart();
+        for (let i = 0; i < 20; i++) renderer.update(STEP);
+        const way = apart().sub(from);
+        const [plain] = ways(forces[0][1], [{}]);
+        expect(way.x).toBeCloseTo(0, 5);
+        expect(way.y).toBeCloseTo(plain.y, 5);
+        expect(way.z).toBeCloseTo(0, 5);
+        renderer.dispose();
+    });
+
     it('goes on pulling down as the parent turns after the birth', () => {
         const child = system();
         child.addBehavior(new ApplyForce(DOWN, 6, 'world', false));
@@ -219,20 +262,40 @@ describe('other behaviors with a world space in a local-space sub emitter', () =
         expect(way.z).toBeCloseTo(0, 5);
     });
 
-    it.each(poses.filter(([, {scale}]) => scale === undefined || Math.abs(scale[0]) === scale[2]))(
-        'OrbitOverLife goes around the world origin with the parent %s',
-        (_name, pose) => {
-            const child = system();
-            child.addBehavior(new OrbitOverLife(Math.PI, new Vector3(0, 1, 0), 'world'));
-            const renderer = play(parentOf(child, pose), child);
-            const [from] = places(child);
-            for (let i = 0; i < 30; i++) renderer.update(STEP);
-            const [to] = places(child);
-            // A quarter turn about +y in half a second: x goes to -z and z to x.
-            expect(to.x).toBeCloseTo(from.z, 4);
-            expect(to.y).toBeCloseTo(from.y, 4);
-            expect(to.z).toBeCloseTo(-from.x, 4);
-            renderer.dispose();
+    /** Where a particle orbiting the world's `axis` by half a turn a second is, and where half a second later. */
+    const orbited = (axis: Vector3, pose: Pose): [Vector3, Vector3] => {
+        const child = system();
+        child.addBehavior(new OrbitOverLife(Math.PI, axis, 'world'));
+        const renderer = play(parentOf(child, pose), child);
+        const [from] = places(child);
+        for (let i = 0; i < 30; i++) renderer.update(STEP);
+        const [to] = places(child);
+        renderer.dispose();
+        return [from, to];
+    };
+
+    it.each<[string, Pose]>([
+        // A frame flattened to a plane has no way out of it, as an orbit across the plane has to go.
+        ...poses.filter(([, {scale}]) => scale === undefined || scale[2] !== 0),
+        [
+            'from a stretched emitter that is turned',
+            {scale: [1, 3, 1], emitterTurn: BQuaternion.RotationAxis(BVector3.Forward(), 0.6)},
+        ],
+    ])('OrbitOverLife goes around the world origin with the parent %s', (_name, pose) => {
+        const [from, to] = orbited(new Vector3(0, 2, 0), pose);
+        // A quarter turn about +y: x goes to -z and z to x.
+        expect(to.x).toBeCloseTo(from.z, 4);
+        expect(to.y).toBeCloseTo(from.y, 4);
+        expect(to.z).toBeCloseTo(-from.x, 4);
+    });
+
+    it.each(poses)(
+        'OrbitOverLife goes around the axis a frame may be flattened along, with the parent %s',
+        (_, pose) => {
+            const [from, to] = orbited(new Vector3(0, 0, 1), pose);
+            expect(to.x).toBeCloseTo(-from.y, 4);
+            expect(to.y).toBeCloseTo(from.x, 4);
+            expect(to.z).toBeCloseTo(from.z, 4);
         }
     );
 

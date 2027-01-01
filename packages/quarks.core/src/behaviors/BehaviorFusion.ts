@@ -318,36 +318,6 @@ function orbitInPlace(angle: string, ax: string, ay: string, az: string): string
 }
 
 /**
- * Statements orbiting the particle of an OrbitOverLife about the axis and the centre named, whose squared
- * length is `length`; by the turn the setup made once where `fixed`.
- */
-function orbitOnce(k: number, axis: string, center: string, length: string, fixed: string): string {
-    return `let px = Math.fround(pos[o3] - ${center}x), py = Math.fround(pos[o3 + 1] - ${center}y), pz = Math.fround(pos[o3 + 2] - ${center}z);
-            // Divided by the squared length as projectOnVector does, so the bits match.
-            const f = (${axis}x * px + ${axis}y * py + ${axis}z * pz) / ${length};
-            const tx = ${axis}x * f, ty = ${axis}y * f, tz = ${axis}z * f;
-            let qx, qy, qz, qw;
-            if (${fixed}) {
-                qx = cqx${k}; qy = cqy${k}; qz = cqz${k}; qw = cqw${k};
-            } else {
-                ${scalarValue(`g${k}`, 'sp', 't')}
-                const half = (sp * delta) / 2;
-                const sn = Math.sin(half);
-                qx = ${axis}x * sn; qy = ${axis}y * sn; qz = ${axis}z * sn; qw = Math.cos(half);
-            }
-            px = Math.fround(px - tx); py = Math.fround(py - ty); pz = Math.fround(pz - tz);
-            ${rotateInPlace('px', 'py', 'pz', 'qx', 'qy', 'qz', 'qw')}
-            px = Math.fround(Math.fround(px) + tx); py = Math.fround(Math.fround(py) + ty); pz = Math.fround(Math.fround(pz) + tz);
-            px = Math.fround(px + ${center}x); py = Math.fround(py + ${center}y); pz = Math.fround(pz + ${center}z);
-            if (keepAv${k}) {
-                av${k}[o3] += (px - pos[o3]) / delta;
-                av${k}[o3 + 1] += (py - pos[o3 + 1]) / delta;
-                av${k}[o3 + 2] += (pz - pos[o3 + 2]) / delta;
-            }
-            pos[o3] = px; pos[o3 + 1] = py; pos[o3 + 2] = pz;`;
-}
-
-/**
  * Statements taking `(fx, fy, fz)`, authored in world space, into the frame of the particle's parent: by
  * way of the behavior's scratch vector, since numbers handed to a call are boxed.
  */
@@ -701,17 +671,39 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     const csn${k} = Math.sin(chalf${k});
                     const cqx${k} = ax${k}x * csn${k}, cqy${k} = ax${k}y * csn${k}, cqz${k} = ax${k}z * csn${k};
                     const cqw${k} = Math.cos(chalf${k});`,
-                body: `if (own${k}) {
+                body: `if (orbit${k} && own${k}) {
+                        ${scalarValue(`g${k}`, 'sp', 't')}
+                        b${k}._angle = sp * delta;
                         b${k}._turnFor(p);
-                        ${vectorSetup('oa', `b${k}._axis`)}
-                        const ol = oax * oax + oay * oay + oaz * oaz;
-                        if (ol !== 0) {
-                            ${vectorSetup('oc', `b${k}._center`)}
-                            ${orbitOnce(k, 'oa', 'oc', 'ol', 'false')}
+                        const m = b${k}.temp;
+                        pos[o3] += m.x; pos[o3 + 1] += m.y; pos[o3 + 2] += m.z;
+                        if (keepAv${k}) {
+                            av${k}[o3] += m.x / delta; av${k}[o3 + 1] += m.y / delta; av${k}[o3 + 2] += m.z / delta;
                         }
                     } else if (orbit${k}) {
-                        ${orbitOnce(k, `ax${k}`, `c${k}`, `alen${k}`, `g${k}_const`)}
-                    }`,
+                    let px = Math.fround(pos[o3] - c${k}x), py = Math.fround(pos[o3 + 1] - c${k}y), pz = Math.fround(pos[o3 + 2] - c${k}z);
+                    // Divided by the squared length as projectOnVector does, so the bits match.
+                    const f = (ax${k}x * px + ax${k}y * py + ax${k}z * pz) / alen${k};
+                    const tx = ax${k}x * f, ty = ax${k}y * f, tz = ax${k}z * f;
+                    let qx, qy, qz, qw;
+                    if (g${k}_const) {
+                        qx = cqx${k}; qy = cqy${k}; qz = cqz${k}; qw = cqw${k};
+                    } else {
+                        ${scalarValue(`g${k}`, 'sp', 't')}
+                        const half = (sp * delta) / 2;
+                        const sn = Math.sin(half);
+                        qx = ax${k}x * sn; qy = ax${k}y * sn; qz = ax${k}z * sn; qw = Math.cos(half);
+                    }
+                    px = Math.fround(px - tx); py = Math.fround(py - ty); pz = Math.fround(pz - tz);
+                    ${rotateInPlace('px', 'py', 'pz', 'qx', 'qy', 'qz', 'qw')}
+                    px = Math.fround(Math.fround(px) + tx); py = Math.fround(Math.fround(py) + ty); pz = Math.fround(Math.fround(pz) + tz);
+                    px = Math.fround(px + c${k}x); py = Math.fround(py + c${k}y); pz = Math.fround(pz + c${k}z);
+                    if (keepAv${k}) {
+                        av${k}[o3] += (px - pos[o3]) / delta;
+                        av${k}[o3 + 1] += (py - pos[o3 + 1]) / delta;
+                        av${k}[o3 + 2] += (pz - pos[o3 + 2]) / delta;
+                    }
+                    pos[o3] = px; pos[o3 + 1] = py; pos[o3 + 2] = pz;}`,
             };
         case 'Rotation3DOverLife':
             return {
