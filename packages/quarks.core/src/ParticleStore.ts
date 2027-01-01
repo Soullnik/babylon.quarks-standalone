@@ -150,6 +150,8 @@ export class ParticleStore {
     startSpeed: Float32Array;
     /** Bit 1 mirrors along U, bit 2 along V. */
     flip: Uint8Array;
+    /** 1 where the behaviors have been told of the particle's death, see `Behavior.particleDied`. @internal */
+    told: Uint8Array;
     /**
      * Quaternion rotation and one step's quaternion turn, 4 per row, for
      * particles that rotate by quaternion (mesh render mode). Empty until
@@ -229,6 +231,7 @@ export class ParticleStore {
         this.uvTile = new Float32Array(this.capacity);
         this.startSpeed = new Float32Array(this.capacity);
         this.flip = new Uint8Array(this.capacity);
+        this.told = new Uint8Array(this.capacity);
         const none = ParticleStore.EMPTY;
         this.views = {
             position: new RowViews(Vector3View, this.position, 3),
@@ -330,9 +333,8 @@ export class ParticleStore {
         this.angularVelocity = ParticleStore.grow(this.angularVelocity, capacity);
         this.uvTile = ParticleStore.grow(this.uvTile, capacity);
         this.startSpeed = ParticleStore.grow(this.startSpeed, capacity);
-        const flip = new Uint8Array(capacity);
-        flip.set(this.flip);
-        this.flip = flip;
+        this.flip = ParticleStore.growBytes(this.flip, capacity);
+        this.told = ParticleStore.growBytes(this.told, capacity);
         this.capacity = capacity;
         this.bindViews();
         return true;
@@ -564,6 +566,7 @@ export class ParticleStore {
         copy(this.uvTile, source.uvTile, 1);
         copy(this.startSpeed, source.startSpeed, 1);
         copy(this.flip, source.flip, 1);
+        copy(this.told, source.told, 1);
     }
 
     /** Swaps every column's rows `a` and `b`. */
@@ -622,12 +625,19 @@ export class ParticleStore {
         ParticleStore.swap1(this.uvTile, a, b);
         ParticleStore.swap1(this.startSpeed, a, b);
         ParticleStore.swap1(this.flip, a, b);
+        ParticleStore.swap1(this.told, a, b);
     }
 
     private static swap1(data: Float32Array | Uint8Array, a: number, b: number): void {
         const temp = data[a];
         data[a] = data[b];
         data[b] = temp;
+    }
+
+    private static growBytes(source: Uint8Array, length: number): Uint8Array {
+        const grown = new Uint8Array(length);
+        grown.set(source);
+        return grown;
     }
 
     private static growDouble(source: Float64Array, length: number): Float64Array {

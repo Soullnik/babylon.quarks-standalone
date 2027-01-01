@@ -172,7 +172,33 @@ function runStep(
         behavior.updateAll!(particles, count, delta);
         return;
     }
-    for (let i = 0; i < count; i++) {
+    for (let from = 0; from < count; from += BLOCK) {
+        const end = Math.min(from + BLOCK, count);
+        // Always so; asking it keeps the reading from being optimised away.
+        if (touch(particles, from, end) >= 0) {
+            updateBlock(behavior, particles, from, end, delta);
+        }
+    }
+}
+
+/** Particles {@link runStep} gives a behavior of the user's own at a time. */
+const BLOCK = 64;
+
+/**
+ * Reads the row of every particle from `from` to `end`, and returns a number that is not negative.
+ * Deaths have left the objects in any order in memory: in a loop this short the processor waits for
+ * many of them at once, where it would wait for one after the other while it updates them.
+ */
+function touch(particles: Particle[], from: number, end: number): number {
+    let sum = 0;
+    for (let i = from; i < end; i++) {
+        sum ^= (particles[i] as StoreBackedParticle).storeIndex;
+    }
+    return sum;
+}
+
+function updateBlock(behavior: Behavior, particles: Particle[], from: number, end: number, delta: number): void {
+    for (let i = from; i < end; i++) {
         const particle = particles[i];
         // Inlined `died` — this runs once per behavior per particle.
         if (particle.age < particle.life) {
@@ -201,18 +227,19 @@ export function tellDeaths(
         // Read anew each time: it may also emit into the system, whose store then grows.
         const {scalars} = store;
         const scalar = i * ParticleStore.SCALAR_STRIDE;
+        // By the columns alone for the many that live on: their objects lie all over memory.
         const dies = scalars[scalar + ParticleStore.AGE] + delta >= scalars[scalar + ParticleStore.LIFE];
-        const particle = particles[i] as SpriteParticle | TrailParticle;
         if (!dies) {
             // Something else may have given one told of more life.
-            particle._told = false;
-        } else if (!particle._told) {
-            particle._told = true;
+            store.told[i] = 0;
+        } else if (store.told[i] === 0) {
+            store.told[i] = 1;
+            const particle = particles[i] as SpriteParticle | TrailParticle;
             for (let j = 0; j < behaviors.length; j++) {
                 behaviors[j].particleDied!(particle);
             }
             // One of them may have given it more life, be it for a step.
-            particle._told = particle.age + delta >= particle.life;
+            particle.store.told[particle.storeIndex] = particle.age + delta >= particle.life ? 1 : 0;
         }
     }
 }
@@ -334,7 +361,7 @@ export function integrateSprites(
     ring?: RingBufferStep,
     staysOn?: StaysOn
 ): number {
-    const scalars = store.scalars;
+    const {scalars, told} = store;
     const pause = ring !== undefined && ring.pause;
     const stride = ParticleStore.SCALAR_STRIDE;
     const positions = store.position;
@@ -513,7 +540,7 @@ export function integrateSprites(
                     collapseCustomData(prevCustom, curCustom, i);
                 }
             }
-        } else if (age >= life && (!tells || (particles[i] as SpriteParticle)._told)) {
+        } else if (age >= life && (!tells || told[i] !== 0)) {
             // One that was ended before its time goes at once.
             if (staysOn !== undefined && !still && staysOn(particles[i])) {
                 continue;
@@ -560,8 +587,8 @@ export function removeEnded(
     const {particles, store} = system;
     // Counted down one by one: a listener may clear the system.
     for (let i = 0; i < system.liveCount; i++) {
-        const particle = particles[i] as SpriteParticle;
-        if (particle.age >= particle.life && (!tells || particle._told)) {
+        const particle = particles[i];
+        if (particle.age >= particle.life && (!tells || store.told[i] !== 0)) {
             retire(particles, store, i, --system.liveCount);
             i--;
             onDied?.(particle);
@@ -817,9 +844,9 @@ export function removeDeadTrails(
         }
         if (!tells) {
             // A behavior that joins while its ribbon fades is not to hear of it.
-            particle._told = true;
+            store.told[i] = 1;
         }
-        if (particle._told && particle.historyCount === 0) {
+        if (store.told[i] !== 0 && particle.historyCount === 0) {
             retire(particles, store, i, liveParticleCount - 1);
             liveParticleCount--;
             i--;

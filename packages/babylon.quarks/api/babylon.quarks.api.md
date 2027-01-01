@@ -2249,6 +2249,7 @@ export class ParticleStore {
     startSize: Float32Array;
     startSpeed: Float32Array;
     swapRows(a: number, b: number): void;
+    told: Uint8Array;
     useColorSnapshot(enabled: boolean): boolean;
     useSizeSnapshot(enabled: boolean): boolean;
     uvTile: Float32Array;
@@ -4676,10 +4677,10 @@ export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
 // Warnings were encountered during analysis:
 //
 // dist/types/index.d.ts:1204:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
-// dist/types/index.d.ts:2943:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
-// dist/types/index.d.ts:2943:9 - (ae-forgotten-export) The symbol "Vector3View" needs to be exported by the entry point index.d.ts
-// dist/types/index.d.ts:2950:9 - (ae-forgotten-export) The symbol "Vector4View" needs to be exported by the entry point index.d.ts
-// dist/types/index.d.ts:2952:9 - (ae-forgotten-export) The symbol "QuaternionView" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2945:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2945:9 - (ae-forgotten-export) The symbol "Vector3View" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2952:9 - (ae-forgotten-export) The symbol "Vector4View" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2954:9 - (ae-forgotten-export) The symbol "QuaternionView" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

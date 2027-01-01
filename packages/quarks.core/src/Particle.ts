@@ -294,8 +294,6 @@ export abstract class StoreParticle {
     startColor!: Vector4;
     /** What the generators rolled for this particle. */
     memory = [];
-    /** Whether the behaviors have been told of its death, see `Behavior.particleDied`. @internal */
-    _told = false;
     /**
      * Parent matrix for transformation.
      * @type {Matrix4}
@@ -462,7 +460,7 @@ export abstract class StoreParticle {
     reset(): void {
         this.memory.length = 0;
         resetBirth(this.memory);
-        this._told = false;
+        this.store.told[this.storeIndex] = 0;
     }
 }
 

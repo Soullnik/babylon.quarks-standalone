@@ -1900,6 +1900,7 @@ export class ParticleStore {
     startSize: Float32Array;
     startSpeed: Float32Array;
     swapRows(a: number, b: number): void;
+    told: Uint8Array;
     useColorSnapshot(enabled: boolean): boolean;
     useSizeSnapshot(enabled: boolean): boolean;
     uvTile: Float32Array;
@@ -2701,7 +2702,6 @@ export abstract class StoreParticle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
-    _told: boolean;
     get uvTile(): number;
     set uvTile(value: number);
     velocity: Vector3;
@@ -3345,7 +3345,7 @@ export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
 
 // Warnings were encountered during analysis:
 //
-// dist/types/ParticleStore.d.ts:182:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
+// dist/types/ParticleStore.d.ts:184:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

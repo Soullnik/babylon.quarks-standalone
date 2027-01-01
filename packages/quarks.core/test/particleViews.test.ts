@@ -50,15 +50,21 @@ describe.each(KINDS)('the vectors of a %s particle', (_name, make) => {
         first.position.x = 1;
         second.position.x = 2;
         first.age = 3;
+        store.told[0] = 1;
+        store.ensureCapacity(3);
         store.swapRows(0, 1);
         first.setStoreIndex(1);
         second.setStoreIndex(0);
         expect([first.position.x, second.position.x, first.age]).toEqual([1, 2, 3]);
+        expect([...store.told.subarray(0, 2)]).toEqual([0, 1]);
         const other = new ParticleStore(5);
         other.copyRow(store, 1, 4);
         first.moveTo(other, 4);
         first.position.y = 9;
         expect([first.position.x, other.position[13], store.position[4], first.age]).toEqual([1, 9, 0, 3]);
+        expect(other.told[4]).toBe(1);
+        first.reset();
+        expect(other.told[4]).toBe(0);
     });
 });
 
