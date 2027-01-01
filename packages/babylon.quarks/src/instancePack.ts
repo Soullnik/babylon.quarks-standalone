@@ -45,6 +45,8 @@ export const CUSTOM_DATA_ATTRIBUTE: InstanceAttribute = [
 export class InstancePack {
     /** Instances copied out of the middle of a batch, for a draw of those alone; see {@link uploadFrom}. */
     private part?: Float32Array;
+    /** What was last uploaded. */
+    private uploaded?: Float32Array;
     private buffer?: Buffer;
     private readonly views = new PrefixViews();
     private capacity = 0;
@@ -63,7 +65,7 @@ export class InstancePack {
      */
     upload(source: Float32Array, layout: readonly InstanceAttribute[], count: number): void {
         this.reserve(count, layout);
-        this.buffer!.update(this.views.of(source, count * this.stride));
+        this.send(source, count);
     }
 
     /** The same for `count` instances of `source` from `first` on. */
@@ -72,7 +74,12 @@ export class InstancePack {
         const {stride} = this;
         const part = (this.part ??= new Float32Array(this.capacity * stride));
         copyRange(part, 0, source, first * stride, (first + count) * stride);
-        this.buffer!.update(this.views.of(part, count * stride));
+        this.send(part, count);
+    }
+
+    private send(instances: Float32Array, count: number): void {
+        this.uploaded = this.views.of(instances, count * this.stride);
+        this.buffer!.update(this.uploaded);
     }
 
     /**
@@ -106,7 +113,7 @@ export class InstancePack {
         return capacity;
     }
 
-    private build(capacity: number, layout: readonly InstanceAttribute[]): void {
+    private build(capacity: number, layout: readonly InstanceAttribute[], held?: Float32Array): void {
         const stride = instanceStride(layout);
         this.capacity = capacity;
         this.layout = layout;
@@ -114,7 +121,12 @@ export class InstancePack {
         this.part = undefined;
         // The views do not own the buffer they read, so the one replaced goes here.
         this.buffer?.dispose();
-        this.buffer = bindInstances(this.mesh, new Float32Array(capacity * stride), layout);
+        const instances = new Float32Array(capacity * stride);
+        if (held !== undefined) {
+            instances.set(held);
+        }
+        this.uploaded = held;
+        this.buffer = bindInstances(this.mesh, instances, layout);
     }
 
     /**
@@ -123,7 +135,7 @@ export class InstancePack {
      */
     restore(): void {
         if (this.buffer) {
-            this.build(this.capacity, this.layout);
+            this.build(this.capacity, this.layout, this.uploaded);
         }
     }
 
@@ -131,7 +143,7 @@ export class InstancePack {
     dispose(): void {
         this.buffer?.dispose();
         this.buffer = undefined;
-        this.part = undefined;
+        this.part = this.uploaded = undefined;
         this.capacity = 0;
         this.layout = [];
     }

@@ -7,6 +7,7 @@ import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ScalingMode} from '../src/ParticleSystem';
 import type {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * A mesh particle under a mirrored node, against Unity 6: one particle of size
@@ -89,10 +90,10 @@ function drawnAxes(c: Case): [number, number, number][] {
     renderer.update(STEP);
     const batch = renderer.batches[0] as SpriteBatch;
     expect(batch.mesh.forcedInstanceCount).toBe(1);
-    const r = batch['rotationBuffer'] as Float32Array;
-    const s = batch['sizeBuffer'] as Float32Array;
+    const r = instancesOf(batch).rotation;
+    const s = instancesOf(batch).size;
     // The stretch's three columns, applied after the turn (see meshStretch.test.ts).
-    const t = batch['stretchBuffer'] as Float32Array;
+    const t = instancesOf(batch).stretch!;
     const q = new Quaternion(r[0], r[1], r[2], r[3]);
     return [0, 1, 2].map((axis) => {
         const v = new Vector3(axis === 0 ? s[0] : 0, axis === 1 ? s[1] : 0, axis === 2 ? s[2] : 0).applyQuaternion(q);

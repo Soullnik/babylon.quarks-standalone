@@ -21,6 +21,7 @@ import type {ParticleSystemParameters} from '../src/ParticleSystem';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * An emitter whose rate times lifetime is a whole number holds that many
@@ -372,7 +373,7 @@ describe('a particle that follows the last', () => {
                 const batch = renderer.batches[0] as SpriteBatch;
                 if (ps.particleNum > 0) {
                     expect(ps.particleNum).toBe(1);
-                    seen.push(batch['sizeBuffer'][0]);
+                    seen.push(instancesOf(batch).size[0]);
                 }
             }
             renderer.dispose();

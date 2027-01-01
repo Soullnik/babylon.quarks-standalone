@@ -22,6 +22,7 @@ import stretched_bb_particle_vert from '../src/shaders/stretched_bb_particle_ver
 import stretched_bb_particle_vert_wgsl from '../src/shaders/stretched_bb_particle_vert.wgsl';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {notifyBind} from './internals';
 
 describe('SpriteBatch', () => {
@@ -101,7 +102,7 @@ describe('SpriteBatch', () => {
         expect(system.particleNum).toBe(0);
         const batch = getSpriteBatch(renderer);
         expect(batch.mesh.forcedInstanceCount).toBe(0);
-        const colorBuffer = batch['colorBuffer'] as Float32Array;
+        const colorBuffer = instancesOf(batch).color;
         expect(colorBuffer[3]).toBe(0);
 
         renderer.dispose();
@@ -157,7 +158,7 @@ describe('SpriteBatch', () => {
         }
 
         const batch = getSpriteBatch(renderer);
-        const sizeBuffer = batch['sizeBuffer'] as Float32Array;
+        const sizeBuffer = instancesOf(batch).size;
         expect(system.particleNum).toBeGreaterThan(0);
         expect(batch.mesh.forcedInstanceCount).toBe(system.particleNum);
         expect(sizeBuffer[0]).toBeGreaterThan(1);
@@ -209,7 +210,7 @@ describe('SpriteBatch', () => {
         renderer.update(1 / 60);
 
         const batch = getSpriteBatch(renderer);
-        const velocityBuffer = batch['velocityBuffer'] as Float32Array;
+        const velocityBuffer = instancesOf(batch).velocity!;
         const material = batch.mesh.material as ShaderMaterial;
         expect(velocityBuffer[0]).toBeCloseTo(0.0003, 7);
         expect(velocityBuffer[3]).toBe(3);
@@ -233,7 +234,7 @@ describe('SpriteBatch', () => {
 
         const batch = getSpriteBatch(renderer);
         const material = batch.mesh.material as ShaderMaterial;
-        const rotationBuffer = batch['rotationBuffer'] as Float32Array;
+        const rotationBuffer = instancesOf(batch).rotation;
         expect(rotationBuffer.length % 4).toBe(0);
         expect(material.alphaMode).toBe(Constants.ALPHA_DISABLE);
         expect(material.forceDepthWrite).toBe(true);
@@ -399,11 +400,11 @@ describe('SpriteBatch', () => {
         expect(system.particleNum).toBeGreaterThan(1);
         for (let i = 0; i < system.particleNum; i++) {
             const particle = system.particles[i];
-            expect(batch['offsetBuffer'][i * 3]).toBeCloseTo(particle.position.x, 5);
-            expect(batch['offsetBuffer'][i * 3 + 1]).toBeCloseTo(particle.position.y, 5);
-            expect(batch['offsetBuffer'][i * 3 + 2]).toBeCloseTo(particle.position.z, 5);
-            expect(batch['sizeBuffer'][i * 3]).toBeCloseTo(particle.size.x, 5);
-            expect(batch['colorBuffer'][i * 4 + 3]).toBeCloseTo(particle.color.w, 5);
+            expect(instancesOf(batch).offset[i * 3]).toBeCloseTo(particle.position.x, 5);
+            expect(instancesOf(batch).offset[i * 3 + 1]).toBeCloseTo(particle.position.y, 5);
+            expect(instancesOf(batch).offset[i * 3 + 2]).toBeCloseTo(particle.position.z, 5);
+            expect(instancesOf(batch).size[i * 3]).toBeCloseTo(particle.size.x, 5);
+            expect(instancesOf(batch).color[i * 4 + 3]).toBeCloseTo(particle.color.w, 5);
         }
 
         renderer.dispose();
@@ -462,9 +463,13 @@ describe('SpriteBatch', () => {
         const batch = renderer.batches.find((each) => each.drawnInstances() === count) as SpriteBatch;
         expect(batch.settings.renderMode).toBe(to);
         const width = unturned.length;
-        const rotations = batch['rotationBuffer'].subarray(0, count * width);
+        const rotations = instancesOf(batch).rotation.subarray(0, count * width);
         expect(Array.from(rotations)).toEqual(Array.from({length: count}, () => unturned).flat());
-        expect(batch['offsetBuffer'].subarray(0, count * 3).every(Number.isFinite)).toBe(true);
+        expect(
+            instancesOf(batch)
+                .offset.subarray(0, count * 3)
+                .every(Number.isFinite)
+        ).toBe(true);
         renderer.dispose();
     });
 
@@ -485,11 +490,11 @@ describe('SpriteBatch', () => {
         for (let i = 0; i < system.particleNum; i++) {
             const particle = system.particles[i];
             expected.copy(particle.position).applyMatrix4(system.emitter.matrixWorld);
-            expect(batch['offsetBuffer'][i * 3]).toBeCloseTo(expected.x, 4);
-            expect(batch['offsetBuffer'][i * 3 + 1]).toBeCloseTo(expected.y, 4);
-            expect(batch['offsetBuffer'][i * 3 + 2]).toBeCloseTo(expected.z, 4);
+            expect(instancesOf(batch).offset[i * 3]).toBeCloseTo(expected.x, 4);
+            expect(instancesOf(batch).offset[i * 3 + 1]).toBeCloseTo(expected.y, 4);
+            expect(instancesOf(batch).offset[i * 3 + 2]).toBeCloseTo(expected.z, 4);
             // local space multiplies size by the emitter scale
-            expect(batch['sizeBuffer'][i * 3]).toBeCloseTo(particle.size.x * 2, 4);
+            expect(instancesOf(batch).size[i * 3]).toBeCloseTo(particle.size.x * 2, 4);
         }
 
         renderer.dispose();

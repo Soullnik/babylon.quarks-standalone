@@ -33,6 +33,7 @@ import {
     normalizeUVDistortion,
     RenderMode,
 } from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {emptyMeta, forceSet, notifyBind, textureOf} from './internals';
 
 let engine: NullEngine;
@@ -586,7 +587,7 @@ describe('texture effects', () => {
         renderer.update(1 / 60);
         expect(renderer.systemToBatchIndex.get(tinted)).toBe(renderer.systemToBatchIndex.get(plain));
         const batch = renderer.batches[renderer.systemToBatchIndex.get(tinted)!] as SpriteBatch;
-        const colors = Array.from(batch['colorBuffer'].subarray(0, 8)).map((v) => Math.round(v * 1e4) / 1e4);
+        const colors = Array.from(instancesOf(batch).color.subarray(0, 8)).map((v) => Math.round(v * 1e4) / 1e4);
         // One particle each, in whichever order the batch draws them.
         expect([colors.slice(0, 4), colors.slice(4, 8)]).toEqual(
             expect.arrayContaining([

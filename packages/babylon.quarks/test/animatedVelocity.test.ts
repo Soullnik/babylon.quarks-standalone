@@ -16,6 +16,7 @@ import {
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 /**
  * A stretched billboard is drawn along the particle's velocity plus its animated velocity, the
@@ -64,7 +65,7 @@ const rising = () => new VelocityOverLife(new ConstantValue(0), new ConstantValu
 
 /** The velocity the batch hands the stretched shader for its first particle. */
 function drawnVelocity(renderer: BatchedRenderer): [number, number, number] {
-    const v = (renderer.batches[0] as unknown as {velocityBuffer: Float32Array}).velocityBuffer;
+    const v = instancesOf(renderer.batches[0]).velocity!;
     return [v[0], v[1], v[2]];
 }
 

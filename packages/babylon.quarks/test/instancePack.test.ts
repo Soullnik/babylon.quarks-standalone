@@ -188,7 +188,7 @@ describe('the instance pack', () => {
         const made = restoreContext(engine);
         const mesh = batch.mesh;
         // The three drawn went up as one chunk of 256 values; the buffer is made from all of them.
-        expect(made.get(mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(batch['pack']!['array']);
+        expect(made.get(mesh.getVertexBuffer('offset')!.getBuffer()!)).toHaveLength(1024 * batch['stride']);
         expect(mesh.getVertexBuffer('color')!.getBuffer()).toBe(mesh.getVertexBuffer('offset')!.getBuffer());
         expect(read(mesh, 'offset').map(([x]) => Math.round(x))).toEqual([0, 1, 2]);
         renderer.dispose();
@@ -203,7 +203,7 @@ describe('the instance pack', () => {
         const runs = (renderer.batches[0] as SpriteBatch)['runs'];
         expect(runs).toHaveLength(1);
         const made = restoreContext(engine);
-        expect(made.get(runs[0].mesh.getVertexBuffer('offset')!.getBuffer()!)).toBe(runs[0]['array']);
+        expect(made.get(runs[0].mesh.getVertexBuffer('offset')!.getBuffer()!)).toHaveLength(64 * runs[0]['stride']);
         // Drawn far to near, the run is the nearest system: two particles at x 0 and 1, z 0.
         expect(read(runs[0].mesh, 'offset').map(([x, , z]) => [Math.round(x), z])).toEqual([
             [0, 0],

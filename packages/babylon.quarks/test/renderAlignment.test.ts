@@ -27,6 +27,7 @@ import {shaderVariants} from '../src/shaderVariants';
 import type {SpriteBatch} from '../src/SpriteBatch';
 import {validRenderAlignment} from '../src/system/normalize';
 import {RenderAlignment, RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 import {emptyMeta} from './internals';
 
 const STEP = 1 / 60;
@@ -85,7 +86,7 @@ function emitterRotation(ps: ParticleSystem): Quaternion {
 /** The mesh rotations the batch drew this frame, one quaternion per particle. */
 function drawnRotations(renderer: BatchedRenderer): Quaternion[] {
     const batch = renderer.batches[0] as SpriteBatch;
-    const buffer = batch['rotationBuffer'] as Float32Array;
+    const buffer = instancesOf(batch).rotation;
     const out: Quaternion[] = [];
     for (let i = 0; i < batch.mesh.forcedInstanceCount; i++) {
         out.push(new Quaternion(buffer[i * 4], buffer[i * 4 + 1], buffer[i * 4 + 2], buffer[i * 4 + 3]));
@@ -336,9 +337,9 @@ describe('render alignment of billboards', () => {
     function drawnQuad(renderer: BatchedRenderer, pivot?: Vector3) {
         const batch = renderer.batches[0] as SpriteBatch;
         expect(batch.mesh.forcedInstanceCount).toBe(1);
-        const offset = batch['offsetBuffer'] as Float32Array;
-        const size = batch['sizeBuffer'] as Float32Array;
-        const turn = batch['rotationBuffer'] as Float32Array;
+        const offset = instancesOf(batch).offset;
+        const size = instancesOf(batch).size;
+        const turn = instancesOf(batch).rotation;
         const q = new Quaternion(turn[0], turn[1], turn[2], turn[3]);
         const corner = (x: number, y: number) => {
             const local = new Vector3(x * size[0], y * size[1], 0);
@@ -410,7 +411,7 @@ describe('render alignment of billboards', () => {
         ] as const) {
             const renderer = render(quad({renderAlignment}));
             const batch = renderer.batches[0] as SpriteBatch;
-            expect((batch['rotationBuffer'] as Float32Array).length).toBe(batch['maxParticles'] * stride);
+            expect(instancesOf(batch).rotation.length).toBe(batch['maxParticles'] * stride);
             renderer.dispose();
         }
     });
@@ -536,7 +537,7 @@ describe('render alignment of billboards', () => {
         renderer.update(STEP / 2);
         const residual = ps.simulationResidual ?? 0;
         expect(residual).toBeGreaterThan(0);
-        const turn = (renderer.batches[0] as SpriteBatch)['rotationBuffer'] as Float32Array;
+        const turn = instancesOf(renderer.batches[0]).rotation;
         const angle = 2 * Math.atan2(turn[2], turn[3]);
         expect(angle).toBeCloseTo((ps.particles[0].rotation as number) + 2 * residual, 5);
         renderer.dispose();
@@ -556,7 +557,7 @@ describe('render alignment of billboards', () => {
         for (let i = 0; i < 2; i++) renderer.update(STEP);
         expect(child.particleNum).toBeGreaterThan(0);
         const batch = renderer.batches[renderer.systemToBatchIndex.get(child)!] as SpriteBatch;
-        const turn = batch['rotationBuffer'] as Float32Array;
+        const turn = instancesOf(batch).rotation;
         const particle = child.particles[0];
         expect(particle.parentMatrix).toBeDefined();
         const frame = new Quaternion().setFromRotationMatrix(particle.parentMatrix!);

@@ -49,6 +49,7 @@ import {QuarksUtil} from '../src/QuarksUtil';
 import {type EffectPlay, SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 const FRAME = 1 / 60;
 
@@ -166,6 +167,7 @@ describe('SharedEffect', () => {
         for (const batch of renderer.batches) {
             const read = batch as unknown as Record<string, Float32Array | undefined>;
             const ribbon = batch.settings.renderMode === RenderMode.Trail;
+            const instances = ribbon ? undefined : instancesOf(batch);
             const sources: Array<[Float32Array | undefined, number]> = ribbon
                 ? [
                       [read.positionBuffer, 3],
@@ -173,12 +175,12 @@ describe('SharedEffect', () => {
                       [read.sideWidthBuffer, 2],
                   ]
                 : [
-                      [read.offsetBuffer, 3],
-                      [read.sizeBuffer, 3],
-                      [read.colorBuffer, 4],
-                      [read.velocityBuffer, 4],
-                      [read.stretchBuffer, 9],
-                      [read.rotationBuffer, batch.settings.renderMode === RenderMode.Mesh ? 4 : 1],
+                      [instances?.offset, 3],
+                      [instances?.size, 3],
+                      [instances?.color, 4],
+                      [instances?.velocity, 4],
+                      [instances?.stretch, 9],
+                      [instances?.rotation, batch.settings.renderMode === RenderMode.Mesh ? 4 : 1],
                   ];
             const count = ribbon
                 ? batch.mesh.subMeshes.reduce((n, s) => n + s.verticesCount, 0)

@@ -52,15 +52,6 @@ export class PrefixViews<T extends Float32Array | Uint32Array = Float32Array> {
 }
 
 /**
- * Copies the first `count` values of `source` into `target` from `offset`: what
- * `target.set(source.subarray(0, count), offset)` does, without making the view.
- * @internal
- */
-export function copyPrefix(target: Float32Array, offset: number, source: Float32Array, count: number): void {
-    copyRange(target, offset, source, 0, count);
-}
-
-/**
  * Copies the values of `source` from `begin` up to `end` into `target` from `offset`: what
  * `target.set(source.subarray(begin, end), offset)` does, without making the view.
  * @internal

@@ -58,4 +58,61 @@ describe('a store made without rows', () => {
         expect(store.previousColor).not.toBe(store.color);
         expect(store.previousColor).toHaveLength(store.capacity * 4);
     });
+
+    describe('snapshot', () => {
+        /** A store of 40 rows with every column there is, each value its place in the column. */
+        function filled(): ParticleStore {
+            const store = new ParticleStore(40);
+            store.useSizeSnapshot(true);
+            store.useColorSnapshot(true);
+            store.keepPreviousVelocity();
+            store.keepAnimatedVelocity();
+            store.keepCustomData();
+            for (const column of ['position', 'size', 'color', 'velocity', 'animatedVelocity', 'customData'] as const) {
+                store[column].forEach((_, i) => (store[column][i] = i + 1));
+            }
+            return store;
+        }
+
+        it.each([2, 30])('copies every column of %d rows, and no more', (rows) => {
+            const store = filled();
+            store.snapshot(rows);
+            for (const [column, previous, width] of [
+                ['position', 'previousPosition', 3],
+                ['size', 'previousSize', 3],
+                ['color', 'previousColor', 4],
+                ['velocity', 'previousVelocity', 3],
+                ['animatedVelocity', 'previousAnimatedVelocity', 3],
+                ['customData', 'previousCustomData', ParticleStore.CUSTOM_DATA_STRIDE],
+            ] as const) {
+                expect(store[previous].slice(0, rows * width)).toEqual(store[column].slice(0, rows * width));
+                expect(store[previous].subarray(rows * width).every((value) => value === 0)).toBe(true);
+                expect(store[column][width * 40 - 1]).toBe(width * 40);
+            }
+        });
+
+        it('keeps both halves of every column when the store grows', () => {
+            const store = filled();
+            store.snapshot(40);
+            store.position[0] = 77;
+            store.velocity[0] = 78;
+            store.ensureCapacity(41);
+            expect([store.position[0], store.previousPosition[0], store.previousPosition[119]]).toEqual([77, 1, 120]);
+            expect([store.velocity[0], store.previousVelocity[0]]).toEqual([78, 1]);
+            store.snapshot(1);
+            expect([store.previousPosition[0], store.previousVelocity[0]]).toEqual([77, 78]);
+        });
+
+        it('says when a snapshot replaced the column itself, which it does once', () => {
+            const store = new ParticleStore(4);
+            store.size[0] = 5;
+            expect([store.useSizeSnapshot(true), store.useSizeSnapshot(true)]).toEqual([true, false]);
+            expect([store.size[0], store.previousSize[0]]).toEqual([5, 5]);
+            expect(store.useSizeSnapshot(false)).toBe(false);
+            store.size[0] = 6;
+            // Apart again, from what the size is now.
+            expect(store.useSizeSnapshot(true)).toBe(false);
+            expect(store.previousSize[0]).toBe(6);
+        });
+    });
 });

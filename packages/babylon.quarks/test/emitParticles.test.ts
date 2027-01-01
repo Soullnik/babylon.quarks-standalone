@@ -26,6 +26,7 @@ import type {ParticleEmitter} from '../src/ParticleEmitter';
 import type {ParticleSystemParameters} from '../src/ParticleSystem';
 import {ParticleSystem} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
+import {instancesOf} from './instancesOf';
 
 let engine: NullEngine;
 let scene: Scene;
@@ -386,15 +387,12 @@ describe('emitParticles', () => {
     ])('on a display of %d Hz, at a playback speed of %d', (hz, playbackSpeed) => {
         /** What the batch draws of `ps`: each particle's place, size and alpha. */
         const drawn = (renderer: BatchedRenderer, ps: ParticleSystem) => {
-            const {offsetBuffer, sizeBuffer, colorBuffer} = renderer.batches[0] as unknown as Record<
-                string,
-                Float32Array
-            >;
+            const {offset, size, color} = instancesOf(renderer.batches[0]);
             return Array.from({length: ps.particleNum}, (_, i) => ({
                 particle: ps.particles[i],
-                at: Array.from(offsetBuffer.subarray(i * 3, i * 3 + 3)),
-                size: sizeBuffer[i * 3],
-                alpha: colorBuffer[i * 4 + 3],
+                at: Array.from(offset.subarray(i * 3, i * 3 + 3)),
+                size: size[i * 3],
+                alpha: color[i * 4 + 3],
             }));
         };
 
@@ -457,9 +455,9 @@ describe('emitParticles', () => {
                 renderer.update(1 / hz);
                 const batch = renderer.batches.find((each) => each.systems.has(splash));
                 if (batch === undefined) continue;
-                const {offsetBuffer} = batch as unknown as {offsetBuffer: Float32Array};
+                const {offset} = instancesOf(batch);
                 for (let i = 0; i < splash.particleNum; i++, seen++) {
-                    const [x, y, z] = offsetBuffer.subarray(i * 3, i * 3 + 3);
+                    const [x, y, z] = offset.subarray(i * 3, i * 3 + 3);
                     close(splash.particles[i].position, x, y, z);
                 }
             }
