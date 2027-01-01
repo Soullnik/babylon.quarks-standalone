@@ -679,11 +679,11 @@ export function moveTrails(
  * minimum vertex distance the newest sample follows the particle until it is that far from the
  * sample before; samples older than the trail's lifetime are dropped from the tail. A trail fades
  * from its tail from the step its particle dies in, at the pace it was laid: a sample a step, or by
- * the samples' age where a minimum distance has them several steps apart. In that first step it gets
- * a last sample only where something, a collision say, ended the particle elsewhere. One that dies of
- * age is partway through its step: what carried it, a VelocityOverLife or the emitter, did, and its
- * own velocity did not. One that dies with its particle has its history emptied instead, so the
- * removal pass takes it this same step.
+ * the samples' age where a minimum distance has them several steps apart, less the time the particle
+ * stood still at its end. In that first step it gets a last sample only where something, a collision
+ * say, ended the particle elsewhere. One that dies of age is partway through its step: what carried it,
+ * a VelocityOverLife or the emitter, did, and its own velocity did not. One that dies with its particle
+ * has its history emptied instead, so the removal pass takes it this same step.
  */
 export function recordTrailHistory(
     delta: number,
@@ -726,6 +726,9 @@ export function recordTrailHistory(
         if (recordWorldSpace && records) {
             newestToWorld(trail, emitterMatrix);
         }
+        if (minDistance > 0 && records) {
+            noteMove(trail, minDistance);
+        }
         if (!byAge && lifetime !== Infinity) {
             const ages = trail.historyAges;
             const age = trail._trailAge;
@@ -757,6 +760,7 @@ export function recordTrailHistory(
             if (trail._lasts > lifetime + slack) {
                 trail._lasts = lifetime + slack;
             }
+            endWhereItStopped(trail);
             if (dropExpired(trail)) {
                 cutLook(trail);
                 cutTail(trail);
@@ -767,18 +771,48 @@ export function recordTrailHistory(
 
 /**
  * How long the samples of `trail` last once its particle has died, in seconds: as long as they span
- * then, so its tail moves on at once; or the trail's lifetime where that has dropped samples, as the
- * oldest left is only the next one after the place the trail reaches back to.
+ * then, so its tail moves on at once; or the trail's lifetime where that dropped the sample before
+ * the oldest, which is then only the next one after the place the trail reaches back to.
  */
 function spanAtDeath(trail: TrailParticle, lifetime: number): number {
-    const count = trail.historyCount;
-    if (count === 0) {
+    if (trail.historyCount === 0) {
         return 0;
     }
+    const {historyAges: ages, _trailAge: now} = trail;
     const tail = trail.getHistoryIndex(0);
-    // The distances are counted from the particle's first sample, and a full history drops samples too.
-    const expired = lifetime !== Infinity && count < trail.historyCapacity && trail.historyDistances[tail] > 0;
-    return expired ? lifetime : trail._trailAge - trail.historyAges[tail];
+    // A sample that expired is still in its slot. One that a full history dropped is not: a newer one
+    // went there, which a collision may have taken back. The distances are counted from the first
+    // sample, before which there is none.
+    const before = ages[tail > 0 ? tail - 1 : trail.historyCapacity - 1];
+    const expired = trail.historyDistances[tail] > 0 && before < ages[tail];
+    return expired ? Math.min(lifetime, now - before) : now - ages[tail];
+}
+
+/**
+ * Notes when the newest sample of `trail` last went anywhere, by more than a 64th of `minDistance`
+ * since it was noted before: one that creeps on at a steady pace is never taken to have stopped
+ * sooner than by as little of the time its last piece took.
+ */
+function noteMove(trail: TrailParticle, minDistance: number): void {
+    const to = trail.historyDistances[trail.getHistoryIndex(trail.historyCount - 1)];
+    if (Math.abs(to - trail._movedTo) * 64 > minDistance) {
+        trail._movedTo = to;
+        trail._movedAt = trail._trailAge;
+    }
+}
+
+/**
+ * Has the newest sample of `trail`, whose particle is dead, be from when that particle stopped. It was
+ * recorded anew for as long as the particle stood there, and the ribbon would take that long to go.
+ */
+function endWhereItStopped(trail: TrailParticle): void {
+    const count = trail.historyCount;
+    if (count > 0) {
+        const newest = trail.getHistoryIndex(count - 1);
+        if (trail.historyAges[newest] > trail._movedAt) {
+            trail.historyAges[newest] = trail._movedAt;
+        }
+    }
 }
 
 // The samples of a trail that go by their age, by its `_lasts`. Numbers are read off the trail in
@@ -815,7 +849,9 @@ export function cutTail(trail: TrailParticle): void {
     for (let i = 0; i < 3; i++) {
         positions[tail * 3 + i] += (positions[next * 3 + i] - positions[tail * 3 + i]) * cut;
     }
-    distances[tail] += (distances[next] - distances[tail]) * cut;
+    const off = (distances[next] - distances[tail]) * cut;
+    distances[tail] += off;
+    trail._tailCut += off;
     ages[tail] = since;
 }
 

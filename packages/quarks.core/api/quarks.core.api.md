@@ -2790,6 +2790,8 @@ export class TrailParticle implements Particle {
     measureHeadDistance(): void;
     // (undocumented)
     memory: never[];
+    _movedAt: number;
+    _movedTo: number;
     moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
     play?: ParticlePlay;
@@ -2813,6 +2815,7 @@ export class TrailParticle implements Particle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    _tailCut: number;
     _told: boolean;
     _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;

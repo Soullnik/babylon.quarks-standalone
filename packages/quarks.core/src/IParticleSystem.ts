@@ -156,7 +156,8 @@ export interface TrailSettings {
     /**
      * Drop the trail the moment its particle dies, instead of letting it
      * run out from its tail at the pace it was laid, which takes as long as
-     * the samples it has span, whatever `minVertexDistance` is.
+     * the samples it has span, whatever `minVertexDistance` is. With one, the
+     * time the particle stood still at its very end does not count.
      * @type {boolean}
      */
     dieWithParticle?: boolean;

@@ -565,6 +565,14 @@ export class TrailBatch extends VFXBatch {
         positions[pi + 5] = z - sz * half;
     }
 
+    /** How much of its oldest segment a trail has lost to a cut at its tail (`cutTail`), from 0 to 1. */
+    private static goneOfTail(trail: TrailParticle): number {
+        const {historyDistances: distances, _tailCut: gone} = trail;
+        const left =
+            trail.historyCount > 1 ? distances[trail.getHistoryIndex(1)] - distances[trail.getHistoryIndex(0)] : 0;
+        return gone / (gone + Math.max(0, left));
+    }
+
     /**
      * Brings the emitter's world matrix up to date when its transform changed.
      *
@@ -828,7 +836,10 @@ export class TrailBatch extends VFXBatch {
                 // changes smoothly from frame to frame whichever way the residual falls. The others
                 // read each point's distance along the trail, tile mode in world units.
                 const spanFraction = tipAhead ? stepFraction : pullBack ? keep - 1 : 0;
-                const spanSamples = particleHistoryLength - 1 + spanFraction;
+                // Of a segment cut at the tail only the part that is left counts.
+                const tailGone = particle._tailCut > 0 ? TrailBatch.goneOfTail(particle) : 0;
+                const wholeSpan = particleHistoryLength - 1 + spanFraction;
+                const spanSamples = wholeSpan - Math.min(1, wholeSpan) * tailGone;
                 const invLength = 1 / Math.max(1e-3, spanSamples);
                 const lastSegment = (sampleCount - 2) * perSegment;
                 const dp = drawn.position;
@@ -909,11 +920,14 @@ export class TrailBatch extends VFXBatch {
                                 ? particleHistoryLength - 1 + stepFraction * into
                                 : particleHistoryLength - 2 + keep * into;
                         }
+                        // From the cut on, as the span is.
+                        at -= Math.min(1, at) * tailGone;
                         if (textureMode !== TextureMode.RepeatPerSegment) {
                             const along = Math.min(1, at * invLength);
                             u1 = (uvFromHead ? 1 - along : along) * textureScale;
                         } else {
-                            u1 = (uvFromHead ? spanSamples - at : at) * textureScale;
+                            // The whole segments keep their repeat while the one at the tail goes.
+                            u1 = (uvFromHead ? spanSamples - at : at + tailGone) * textureScale;
                         }
                     }
                     const u = (u1 + col) * tileWidth;
