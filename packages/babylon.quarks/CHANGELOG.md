@@ -13,6 +13,12 @@ and the package's version moves in lockstep with `quarks.core`.
   between 0.6 and 0.7 of the time it did and the whole frame about 0.85; for systems of a hundred
   particles the sort takes a third, and for those of twenty a ninth. A batch whose systems all lie in
   order already, as a burst of one age does, copies nothing.
+- **A behavior of your own runs faster in a large system on the CPU.** The vectors of the particles now lie
+  in memory in the order the system goes through them, where deaths used to scatter them. With 60,000
+  billboards in one system and one small behavior with an `update`, the whole frame takes between 0.75
+  and 0.85 of the time it did; systems of a thousand particles take what they took. A particle also takes
+  about a tenth less memory. As before, a behavior may keep a particle, and compare its `serial`, but not
+  its `position` or another of its vectors past the call: that one is soon another particle's.
 
 ## [1.6.0] — 2027-01-01
 

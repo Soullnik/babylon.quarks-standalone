@@ -2224,7 +2224,7 @@ export class ParticleStore {
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
-    keepColumnsOf(source: ParticleStore): boolean;
+    keepColumnsOf(source: ParticleStore): void;
     keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
@@ -2253,6 +2253,21 @@ export class ParticleStore {
     useSizeSnapshot(enabled: boolean): boolean;
     uvTile: Float32Array;
     velocity: Float32Array;
+    readonly views: {
+        position: RowViews<Vector3View>;
+        previousPosition: RowViews<Vector3View>;
+        velocity: RowViews<Vector3View>;
+        previousVelocity: RowViews<Vector3View>;
+        animatedVelocity: RowViews<Vector3View>;
+        size: RowViews<Vector3View>;
+        startSize: RowViews<Vector3View>;
+        color: RowViews<Vector4View>;
+        startColor: RowViews<Vector4View>;
+        rotationQuaternion: RowViews<QuaternionView>;
+        angularVelocityQuaternion: RowViews<QuaternionView>;
+        customData1: RowViews<Vector4View>;
+        customData2: RowViews<Vector4View>;
+    };
 }
 
 // @public (undocumented)
@@ -3799,52 +3814,18 @@ export interface SphereGeometryJSON {
     widthSegments?: number;
 }
 
+// Warning: (ae-forgotten-export) The symbol "StoreParticle" needs to be exported by the entry point index.d.ts
+//
 // @internal
-export class SpriteParticle implements Particle {
-    constructor(store?: ParticleStore, storeIndex?: number);
-    get age(): number;
-    set age(value: number);
+export class SpriteParticle extends StoreParticle implements Particle {
     get angularVelocity(): number | Quaternion;
     set angularVelocity(value: number | Quaternion | undefined);
-    animatedVelocity: Vector3 | undefined;
-    color: Vector4;
-    get customData1(): Vector4;
-    get customData2(): Vector4;
-    get died(): boolean;
+    get animatedVelocity(): Vector3 | undefined;
     get flip(): number;
     set flip(value: number);
-    get life(): number;
-    set life(value: number);
-    // (undocumented)
-    memory: never[];
-    moveTo(store: ParticleStore, index: number): void;
-    parentMatrix?: Matrix4;
-    play?: ParticlePlay;
-    position: Vector3;
-    previousPosition: Vector3;
-    previousVelocity: Vector3;
-    rebind(): void;
-    reset(): void;
     get rotation(): number | Quaternion;
     set rotation(value: number | Quaternion);
     rotationAxis: Vector3 | null;
-    protected scalarOffset: number;
-    protected scalars: Float64Array;
-    serial?: number;
-    setStoreIndex(index: number): void;
-    size: Vector3;
-    get speedModifier(): number;
-    set speedModifier(value: number);
-    startColor: Vector4;
-    startSize: Vector3;
-    get startSpeed(): number;
-    set startSpeed(value: number);
-    store: ParticleStore;
-    storeIndex: number;
-    _told: boolean;
-    get uvTile(): number;
-    set uvTile(value: number);
-    velocity: Vector3;
 }
 
 // @public
@@ -4137,14 +4118,7 @@ export function trailMinVertexDistance(settings: Partial<TrailOptions> | undefin
 export type TrailOptions = Omit<TrailSettings, 'startLength' | 'sideAxis'>;
 
 // @internal
-export class TrailParticle implements Particle {
-    constructor(store?: ParticleStore, storeIndex?: number);
-    get age(): number;
-    set age(value: number);
-    color: Vector4;
-    get customData1(): Vector4;
-    get customData2(): Vector4;
-    get died(): boolean;
+export class TrailParticle extends StoreParticle implements Particle {
     _dropNewest(): void;
     dropOldest(): void;
     _ended: boolean;
@@ -4168,41 +4142,13 @@ export class TrailParticle implements Particle {
     historySides: Float32Array;
     historySizes: Float32Array;
     length: number;
-    get life(): number;
-    set life(value: number);
     localPosition?: Vector3;
     measureHeadDistance(): void;
-    // (undocumented)
-    memory: never[];
-    moveTo(store: ParticleStore, index: number): void;
-    parentMatrix?: Matrix4;
-    play?: ParticlePlay;
-    position: Vector3;
-    previousPosition: Vector3;
-    previousVelocity: Vector3;
-    rebind(): void;
     record(replaceHead?: boolean, measureDistance?: boolean): void;
     reset(): void;
     resetHistory(): void;
-    protected scalarOffset: number;
-    protected scalars: Float64Array;
-    serial?: number;
-    setStoreIndex(index: number): void;
-    size: Vector3;
-    get speedModifier(): number;
-    set speedModifier(value: number);
-    startColor: Vector4;
-    startSize: Vector3;
-    get startSpeed(): number;
-    set startSpeed(value: number);
-    store: ParticleStore;
-    storeIndex: number;
-    _told: boolean;
     _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
-    get uvTile(): number;
-    set uvTile(value: number);
-    velocity: Vector3;
 }
 
 // @public
@@ -4730,6 +4676,10 @@ export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
 // Warnings were encountered during analysis:
 //
 // dist/types/index.d.ts:1204:1 - (ae-misplaced-package-tag) The @packageDocumentation comment must appear at the top of entry point *.d.ts file
+// dist/types/index.d.ts:2943:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2943:9 - (ae-forgotten-export) The symbol "Vector3View" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2950:9 - (ae-forgotten-export) The symbol "Vector4View" needs to be exported by the entry point index.d.ts
+// dist/types/index.d.ts:2952:9 - (ae-forgotten-export) The symbol "QuaternionView" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

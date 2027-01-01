@@ -1875,7 +1875,7 @@ export class ParticleStore {
     ensureQuaternionColumns(): boolean;
     flip: Uint8Array;
     keepAnimatedVelocity(): boolean;
-    keepColumnsOf(source: ParticleStore): boolean;
+    keepColumnsOf(source: ParticleStore): void;
     keepCustomData(): boolean;
     keepPreviousVelocity(): boolean;
     static readonly LIFE = 1;
@@ -1904,6 +1904,21 @@ export class ParticleStore {
     useSizeSnapshot(enabled: boolean): boolean;
     uvTile: Float32Array;
     velocity: Float32Array;
+    readonly views: {
+        position: RowViews<Vector3View>;
+        previousPosition: RowViews<Vector3View>;
+        velocity: RowViews<Vector3View>;
+        previousVelocity: RowViews<Vector3View>;
+        animatedVelocity: RowViews<Vector3View>;
+        size: RowViews<Vector3View>;
+        startSize: RowViews<Vector3View>;
+        color: RowViews<Vector4View>;
+        startColor: RowViews<Vector4View>;
+        rotationQuaternion: RowViews<QuaternionView>;
+        angularVelocityQuaternion: RowViews<QuaternionView>;
+        customData1: RowViews<Vector4View>;
+        customData2: RowViews<Vector4View>;
+    };
 }
 
 // @public
@@ -2634,36 +2649,47 @@ export interface SphereEmitterParameters {
 }
 
 // @internal
-export class SpriteParticle implements Particle {
+export class SpriteParticle extends StoreParticle implements Particle {
+    get angularVelocity(): number | Quaternion;
+    set angularVelocity(value: number | Quaternion | undefined);
+    get animatedVelocity(): Vector3 | undefined;
+    get flip(): number;
+    set flip(value: number);
+    get rotation(): number | Quaternion;
+    set rotation(value: number | Quaternion);
+    rotationAxis: Vector3 | null;
+}
+
+// @public
+export function stepEndAge(particle: Particle, delta: number): number;
+
+// @public
+export function stepEndLife(particle: Particle, delta: number): number;
+
+// @internal
+export function stockBehaviorType(behavior: Behavior): string | undefined;
+
+// @internal
+export abstract class StoreParticle {
     constructor(store?: ParticleStore, storeIndex?: number);
     get age(): number;
     set age(value: number);
-    get angularVelocity(): number | Quaternion;
-    set angularVelocity(value: number | Quaternion | undefined);
-    animatedVelocity: Vector3 | undefined;
     color: Vector4;
     get customData1(): Vector4;
     get customData2(): Vector4;
     get died(): boolean;
-    get flip(): number;
-    set flip(value: number);
     get life(): number;
     set life(value: number);
-    // (undocumented)
     memory: never[];
     moveTo(store: ParticleStore, index: number): void;
     parentMatrix?: Matrix4;
     play?: ParticlePlay;
     position: Vector3;
-    previousPosition: Vector3;
-    previousVelocity: Vector3;
-    rebind(): void;
+    get previousPosition(): Vector3;
+    set previousPosition(value: Vector3);
+    get previousVelocity(): Vector3;
+    set previousVelocity(value: Vector3);
     reset(): void;
-    get rotation(): number | Quaternion;
-    set rotation(value: number | Quaternion);
-    rotationAxis: Vector3 | null;
-    protected scalarOffset: number;
-    protected scalars: Float64Array;
     serial?: number;
     setStoreIndex(index: number): void;
     size: Vector3;
@@ -2680,15 +2706,6 @@ export class SpriteParticle implements Particle {
     set uvTile(value: number);
     velocity: Vector3;
 }
-
-// @public
-export function stepEndAge(particle: Particle, delta: number): number;
-
-// @public
-export function stepEndLife(particle: Particle, delta: number): number;
-
-// @internal
-export function stockBehaviorType(behavior: Behavior): string | undefined;
 
 // @public
 export interface StretchedBillBoardSettings {
@@ -2752,14 +2769,7 @@ export interface TileLoop {
 }
 
 // @internal
-export class TrailParticle implements Particle {
-    constructor(store?: ParticleStore, storeIndex?: number);
-    get age(): number;
-    set age(value: number);
-    color: Vector4;
-    get customData1(): Vector4;
-    get customData2(): Vector4;
-    get died(): boolean;
+export class TrailParticle extends StoreParticle implements Particle {
     _dropNewest(): void;
     dropOldest(): void;
     _ended: boolean;
@@ -2783,41 +2793,13 @@ export class TrailParticle implements Particle {
     historySides: Float32Array;
     historySizes: Float32Array;
     length: number;
-    get life(): number;
-    set life(value: number);
     localPosition?: Vector3;
     measureHeadDistance(): void;
-    // (undocumented)
-    memory: never[];
-    moveTo(store: ParticleStore, index: number): void;
-    parentMatrix?: Matrix4;
-    play?: ParticlePlay;
-    position: Vector3;
-    previousPosition: Vector3;
-    previousVelocity: Vector3;
-    rebind(): void;
     record(replaceHead?: boolean, measureDistance?: boolean): void;
     reset(): void;
     resetHistory(): void;
-    protected scalarOffset: number;
-    protected scalars: Float64Array;
-    serial?: number;
-    setStoreIndex(index: number): void;
-    size: Vector3;
-    get speedModifier(): number;
-    set speedModifier(value: number);
-    startColor: Vector4;
-    startSize: Vector3;
-    get startSpeed(): number;
-    set startSpeed(value: number);
-    store: ParticleStore;
-    storeIndex: number;
-    _told: boolean;
     _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
-    get uvTile(): number;
-    set uvTile(value: number);
-    velocity: Vector3;
 }
 
 // @public
@@ -3360,6 +3342,10 @@ export interface WidthOverLengthJSON extends BehaviorJSON {
 
 // @public
 export function withRandomSource<T>(generator: RandomSource, fn: () => T): T;
+
+// Warnings were encountered during analysis:
+//
+// dist/types/ParticleStore.d.ts:182:9 - (ae-forgotten-export) The symbol "RowViews" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

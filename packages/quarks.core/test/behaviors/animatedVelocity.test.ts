@@ -71,10 +71,9 @@ describe('animatedVelocity', () => {
         const kept = pool(true);
         expect(kept[0].animatedVelocity).toBeDefined();
         expect(kept[0].store.previousAnimatedVelocity.length).toBe(COUNT * 3);
-        // A particle made before the store kept it gets its view on rebind.
+        // So does a particle made before the store kept it.
         const late = pool(false);
         late[0].store.keepAnimatedVelocity();
-        late[0].rebind();
         expect(late[0].animatedVelocity).toBeDefined();
     });
 

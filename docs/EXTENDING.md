@@ -74,7 +74,9 @@ The hooks:
 `particle.position`, `velocity`, `size` and `color` (and the `start*` values) are the
 simulation's own vectors. Edit them in place: `x`, `y`, `z`, `w` on vectors; `r`, `g`, `b`, `a`
 or `x`, `y`, `z`, `w` on colours; and their methods, such as `multiplyScalar`, `add` and `set`.
-Don't keep references to them past the call, because the system reuses particles.
+Don't keep references to them past the call: a vector belongs to a place in the system that the
+next step may give to another particle. The particle itself you may keep. Compare its `serial` with
+the one you saw, because the system reuses the objects of dead particles.
 
 These classes are not exported. Type the parameters as `Particle` and let TypeScript infer the
 rest, or read and write fields through the `Vector3Like` and `Color4Like` shapes. Values your

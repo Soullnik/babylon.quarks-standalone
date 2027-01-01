@@ -49,10 +49,9 @@ const tempV = new Vector3();
  * produces on into the part of the frame that comes after it. Size and colour are only
  * snapshotted when some behavior can change them; otherwise the columns stay what spawn wrote
  * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it.
- * Only stretched billboards draw from velocity, and only they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
- * move a position directly add to (`keepAnimatedVelocity`), which starts each step at zero;
- * `rebind` is called when keeping one of these first allocates its column, since every particle then
- * has to be re-pointed at the store.
+ * Only stretched billboards draw from velocity, and only they pay for keeping the previous one, and
+ * for keeping the animated velocity the behaviors that move a position directly add to
+ * (`keepAnimatedVelocity`), which starts each step at zero.
  */
 export function snapshotPreviousState(
     store: ParticleStore,
@@ -60,15 +59,15 @@ export function snapshotPreviousState(
     snapshotSize: boolean,
     snapshotColor: boolean,
     keepVelocity: boolean,
-    keepAnimatedVelocity: boolean,
-    rebind: () => void
+    keepAnimatedVelocity: boolean
 ): void {
-    let moved = store.useSizeSnapshot(snapshotSize);
-    moved = store.useColorSnapshot(snapshotColor) || moved;
-    moved = (keepVelocity && store.keepPreviousVelocity()) || moved;
-    moved = (keepAnimatedVelocity && store.keepAnimatedVelocity()) || moved;
-    if (moved) {
-        rebind();
+    store.useSizeSnapshot(snapshotSize);
+    store.useColorSnapshot(snapshotColor);
+    if (keepVelocity) {
+        store.keepPreviousVelocity();
+    }
+    if (keepAnimatedVelocity) {
+        store.keepAnimatedVelocity();
     }
     store.snapshot(particleCount);
     // The last step's went to previousAnimatedVelocity for the renderer's smoothing; this step's
