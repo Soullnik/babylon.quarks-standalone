@@ -1271,6 +1271,25 @@ describe('SharedEffect', () => {
         expect(films[1]).toEqual(films[0].slice(0, 31));
     });
 
+    it('puts one node into the scene for each play, whatever there is under the effect', () => {
+        const effect = makeEffect(stage, spark({startLife: one}), spark({startLife: one, seed: 2}));
+        const shared = new SharedEffect(effect);
+        const before = stage.scene.transformNodes.length;
+        const plays = [0, 1, 2].map((i) => shared.play(at(i * 5)));
+        stage.run(1);
+        expect(stage.scene.transformNodes.length).toBe(before + 3);
+        expect(plays.every(({root}) => root.getChildren().length === 0)).toBe(true);
+        // What is under it goes along all the same, a parent of the root's included.
+        const [first] = places(stage);
+        const carrier = new TransformNode('carrier', stage.scene);
+        plays[0].root.parent = carrier;
+        carrier.position.set(-20, 3, 0);
+        stage.run(1);
+        const [moved] = places(stage);
+        // Less than the way it flies in one frame.
+        expect(Math.abs(moved[0] - first[0] + 20)).toBeLessThan(0.1);
+    });
+
     it('starts sub emissions where, and as fast as, their own play goes', () => {
         expectPlaysLikeCopies((scene) => {
             const ring = new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Burst});
