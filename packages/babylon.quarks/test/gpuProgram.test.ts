@@ -470,6 +470,61 @@ describe('the interpreter these tests run WGSL in', () => {
         '(a < b) == (c > b)',
         'bitcast<f32>(bitcast<u32>(a)) > b',
     ])('takes those it does not: %s', (condition) => expect(compile(condition)).not.toThrow());
+
+    it('builds a struct from its members, and hands it on by value', () => {
+        const module = new WgslModule(`alias Number = f32;
+struct Pair { one: vec3<f32>, two: Number, last: bool, }
+fn change(given: Pair) -> Pair {
+var pair = given;
+{
+pair.two *= 2.0;
+pair.one.x = pair.two;
+pair.last = !pair.last;
+}
+return pair;
+}
+fn f(a: f32) -> vec4f {
+    var mine = Pair(vec3f(1.0), a, true);
+    var kept = mine;
+    let next = change(mine);
+    kept = next;
+    kept.two = 9.0;
+    return vec4f(mine.one.r, next.one.x, next.two, select(1.0, 0.0, next.last) + select(0.0, 1.0, mine.last));
+}`);
+        expect(module.call('f', 3)).toEqual([1, 6, 6, 2]);
+        expect(() => new WgslModule('struct A { a: f32, } fn f() -> A { return A(1.0, 2.0); }').call('f')).toThrow(
+            'A of 2 members'
+        );
+    });
+
+    it('compares vectors component by component', () => {
+        const module = new WgslModule(`fn f(a: vec3f, b: f32) -> vec3f {
+    return select(vec3f(0.0), a, a > vec3f(0.0) | vec3<bool>(b < 0.0));
+}`);
+        expect(module.call('f', [1, -2, 3], 1)).toEqual([1, 0, 3]);
+        expect(module.call('f', [1, -2, 3], -1)).toEqual([1, -2, 3]);
+    });
+
+    it('has a private variable start at 0 in each invocation', () => {
+        const module = new WgslModule(`@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+var<private> count: u32;
+fn next() -> u32 { count += 1u; return count; }
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    out[id.x] = next() + next();
+}`);
+        const out = new Uint32Array(64);
+        module.bind(0, out);
+        module.run(64);
+        expect(new Set(out)).toEqual(new Set([3]));
+    });
+
+    it('refuses what a browser does: a local named like a parameter, a swizzle that is set, vec3b', () => {
+        expect(() => new WgslModule('fn f(a: f32) -> f32 { let a = 1.0; return a; }')).toThrow('a declared twice');
+        expect(() => new WgslModule('fn f(a: f32) -> f32 { { let a = 1.0; return a; } }')).not.toThrow();
+        const swizzle = new WgslModule('fn f(a: f32) -> f32 { var b = vec3f(a); b.xy = vec2f(1.0); return b.x; }');
+        expect(() => swizzle.call('f', 1)).toThrow('.xy cannot be assigned to');
+        expect(() => new WgslModule('fn f(a: vec3b) -> f32 { return 1.0; }')).toThrow('no type vec3b');
+    });
 });
 
 describe('the WGSL library', () => {
