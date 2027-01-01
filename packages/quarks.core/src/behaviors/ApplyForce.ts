@@ -146,6 +146,11 @@ export class ApplyForce implements Behavior {
         return EmitterFrame.forceGoesByFrame(space, system.worldSpace, scaleWithEmitter);
     }
 
+    followsScaleOnly(): boolean {
+        const worldSpace = this.ps?.worldSpace ?? false;
+        return !EmitterFrame.forceReadsFrame(this.space, worldSpace, this.scaleWithEmitter);
+    }
+
     toJSON(): ApplyForceJSON {
         return {
             type: this.type,

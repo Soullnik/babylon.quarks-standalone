@@ -241,6 +241,23 @@ describe('with a device', () => {
             ]);
         });
 
+        it('are of 1/60 s each, however long a step the renderer allows', () => {
+            const system = makeSystem({
+                simulationTarget: 'gpu',
+                emissionBursts: [{time: 0, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+            });
+            const renderer = new BatchedRenderer('renderer', scene);
+            renderer.maxSimulationStep = 0.1;
+            renderer.addSystem(system);
+            renderer.update(STEP);
+            renderer.update(5 * STEP);
+            engine.endFrame();
+            expect(ages(system)).toEqual([[0, 6]]);
+            expect(system.simulationStep).toBe(STEP);
+            renderer.dispose();
+            system.dispose();
+        });
+
         it('wait for the kernels to compile', () => {
             gpu.holdsCompiles = true;
             const simulation = simulate();

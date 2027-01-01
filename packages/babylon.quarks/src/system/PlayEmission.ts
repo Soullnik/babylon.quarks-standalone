@@ -39,8 +39,6 @@ export class PlayEmission implements EmissionState {
     readonly frame = new Matrix4();
     /** As `ParticleSystem.emitterVelocity`, of this play. */
     readonly velocity = new Vector3();
-    /** Its live particles, while a step's behaviors run; see {@link gatherParticles}. */
-    readonly particles: Particle[] = [];
     private readonly motion = new EmitterMotion();
     private readonly position = new Vector3();
     private stood = false;
@@ -148,21 +146,83 @@ export function isMotion(velocity: Vector3): boolean {
     return velocity.x !== 0 || velocity.y !== 0 || velocity.z !== 0;
 }
 
-/** Puts each of the first `count` of `particles` in the {@link PlayEmission.particles} of its play. */
-export function gatherParticles(plays: readonly PlayEmission[], particles: readonly Particle[], count: number): number {
-    for (let p = 0; p < plays.length; p++) {
-        plays[p].particles.length = 0;
-    }
-    let of = plays[0];
-    for (let i = 0; i < count; i++) {
-        const particle = particles[i];
-        // Those of a play are mostly born together and stay side by side.
-        for (let p = 0; of.play !== particle.play && p < plays.length; p++) {
-            of = plays[p];
+/** How far apart, in parts of one, two scales may be and count as the same: a turned matrix gives its own back not to the last digit. */
+const SAME_SCALE = 1e-6;
+
+/** Sorts a system's live particles by where the plays they are of are, for the behaviors that go by it. */
+export class PlaySorter {
+    /** The particles of each place, the first {@link count} of them in use; none are put in when there is one place. */
+    private readonly lists: Particle[][] = [];
+    /** The first play at each place. */
+    private readonly firsts: number[] = [];
+    private readonly scales: number[] = [];
+    /** The place of each play. */
+    private readonly placeOf: number[] = [];
+    private count = 0;
+
+    /**
+     * Sorts the first `count` of `particles`, and returns how many places there are: one for each
+     * play, or with `scaleOf` one for all the plays it returns the same for.
+     */
+    sort(
+        plays: readonly PlayEmission[],
+        particles: readonly Particle[],
+        count: number,
+        scaleOf?: (emission: PlayEmission) => number
+    ): number {
+        this.count = 0;
+        for (let p = 0; p < plays.length; p++) {
+            this.placeOf[p] = scaleOf === undefined ? this.open(p, 0) : this.withScale(p, scaleOf(plays[p]));
         }
-        of.particles.push(particle);
+        if (this.count > 1) {
+            this.fill(plays, particles, count);
+        }
+        return this.count;
     }
-    return plays.length;
+
+    /** The first play at place `index`. */
+    first(index: number): number {
+        return this.firsts[index];
+    }
+
+    /** The particles at place `index`, when there are several places. */
+    at(index: number): Particle[] {
+        return this.lists[index];
+    }
+
+    private open(play: number, scale: number): number {
+        const place = this.count++;
+        this.firsts[place] = play;
+        this.scales[place] = scale;
+        (this.lists[place] ??= []).length = 0;
+        return place;
+    }
+
+    private withScale(play: number, scale: number): number {
+        for (let place = 0; place < this.count; place++) {
+            if (Math.abs(this.scales[place] - scale) <= SAME_SCALE * scale) {
+                return place;
+            }
+        }
+        return this.open(play, scale);
+    }
+
+    private fill(plays: readonly PlayEmission[], particles: readonly Particle[], count: number): void {
+        for (let p = 0; p < plays.length; p++) {
+            const {play} = plays[p];
+            if (play !== undefined) {
+                play.place = p;
+            }
+        }
+        const latest = plays.length - 1;
+        for (let i = 0; i < count; i++) {
+            const particle = particles[i];
+            const {play} = particle;
+            // One that is of none of them, such as one emitted by hand, goes by the latest, where it was born.
+            const of = play?.place !== undefined && plays[play.place]?.play === play ? play.place : latest;
+            this.lists[this.placeOf[of]].push(particle);
+        }
+    }
 }
 
 /** A play as the systems it is emitted into know it. @internal */

@@ -1,6 +1,17 @@
 /** Length of one simulation step, in seconds: the simulation runs at a fixed 60 Hz. */
 export const SIMULATION_STEP = 1 / 60;
 
+/** `seconds` as the longest step a frame may run: no shorter than {@link SIMULATION_STEP}, which anything else becomes. */
+export function validLongestStep(seconds: number): number {
+    return seconds > SIMULATION_STEP ? Math.min(seconds, MAX_FRAME_SECONDS) : SIMULATION_STEP;
+}
+
+/** How many steps of one length, at most `longest` seconds, cover the time of `steps` of {@link SIMULATION_STEP}. */
+export function mergedSteps(steps: number, longest: number): number {
+    // Less a hair, which the division may leave over a whole number.
+    return Math.max(0, Math.ceil((steps * SIMULATION_STEP) / longest - 1e-6));
+}
+
 /** Most steps one host frame runs at playback speed 1; a faster speed raises the cap in proportion. */
 export const MAX_STEPS_PER_FRAME = 8;
 

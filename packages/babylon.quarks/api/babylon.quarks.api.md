@@ -13,6 +13,7 @@ import { DataBuffer } from '@babylonjs/core/Buffers/dataBuffer.js';
 import { DepthRenderer } from '@babylonjs/core/Rendering/depthRenderer.js';
 import { Effect } from '@babylonjs/core/Materials/effect.js';
 import { IImageProcessingConfigurationDefines } from '@babylonjs/core/Materials/imageProcessingConfiguration.defines.js';
+import { Matrix } from '@babylonjs/core/Maths/math.vector.js';
 import { Mesh } from '@babylonjs/core/Meshes/mesh.js';
 import { Node as Node_2 } from '@babylonjs/core/node.js';
 import { Observable } from '@babylonjs/core/Misc/observable.js';
@@ -125,6 +126,8 @@ export class ApplyForce implements Behavior {
     readonly _direction: Vector3;
     // (undocumented)
     followEmitter(): boolean;
+    // (undocumented)
+    followsScaleOnly(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
@@ -291,6 +294,8 @@ export class BatchedRenderer extends TransformNode {
     // @internal
     _invalidateUpdateOrder(system: IParticleSystem): void;
     get liveParticleCount(): number;
+    get maxSimulationStep(): number;
+    set maxSimulationStep(seconds: number);
     get onProgramCompiledObservable(): Observable<ProgramCompiledInfo>;
     refreshBatches(): void;
     releasePrograms(): void;
@@ -327,6 +332,7 @@ export type BeamEnd = {
 export interface Behavior {
     clone(): Behavior;
     followEmitter?(): boolean;
+    followsScaleOnly?(): boolean;
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     particleDied?(particle: Particle): void;
@@ -1280,6 +1286,8 @@ export class ForceOverLife implements Behavior {
     clone(): Behavior;
     // (undocumented)
     followEmitter(): boolean;
+    // (undocumented)
+    followsScaleOnly(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
@@ -2191,6 +2199,8 @@ export interface ParticleMaterialSource {
 export interface ParticlePlay {
     // @internal
     alive: number;
+    // @internal
+    place?: number;
 }
 
 // @internal
@@ -2507,7 +2517,7 @@ export class ParticleSystem implements IParticleSystem {
     // @internal
     _unshare(): void;
     // @internal
-    update(delta: number, stepDeadline?: number, catchUpDeadline?: number): void;
+    update(delta: number, stepDeadline?: number, catchUpDeadline?: number, longestStep?: number): void;
     get uTileCount(): number;
     set uTileCount(u: number);
     get uvDistortion(): ParticleUVDistortion | undefined;

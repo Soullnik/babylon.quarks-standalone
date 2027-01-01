@@ -72,6 +72,8 @@ export class ApplyForce implements Behavior {
     readonly _direction: Vector3;
     // (undocumented)
     followEmitter(): boolean;
+    // (undocumented)
+    followsScaleOnly(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
@@ -181,6 +183,7 @@ export interface AxisAngleJSON {
 export interface Behavior {
     clone(): Behavior;
     followEmitter?(): boolean;
+    followsScaleOnly?(): boolean;
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
     particleDied?(particle: Particle): void;
@@ -1021,6 +1024,8 @@ export class ForceOverLife implements Behavior {
     clone(): Behavior;
     // (undocumented)
     followEmitter(): boolean;
+    // (undocumented)
+    followsScaleOnly(): boolean;
     readonly _frame: EmitterFrame;
     // (undocumented)
     frameUpdate(delta: number, particleSystem?: IParticleSystem): void;
@@ -1852,6 +1857,8 @@ export interface Particle extends IParticle {
 export interface ParticlePlay {
     // @internal
     alive: number;
+    // @internal
+    place?: number;
 }
 
 // @internal

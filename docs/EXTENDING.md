@@ -90,7 +90,10 @@ the emitter can move, and take `system` from its second argument rather than onl
 An effect played by a `SharedEffect` has its emitter in many places in one step. For a behavior that
 reads the emitter's frame, define **`followEmitter()`** too: read the frame there, call it from
 `frameUpdate`, and return `true`. The system then calls it for each play before it updates the
-particles of that play. Without it, all of them go by the place of one play.
+particles of that play. Without it, all of them go by the place of one play. Each play takes a pass
+of its own over its particles, so return `false` while the settings read nothing of the emitter. If
+all they read is `system.motionScale`, return `true` from **`followsScaleOnly()`** as well, and plays
+of one size share a pass.
 
 ### Performance and the compiled pass
 

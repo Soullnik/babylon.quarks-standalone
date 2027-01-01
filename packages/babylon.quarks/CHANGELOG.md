@@ -6,6 +6,34 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **`BatchedRenderer.maxSimulationStep`**: the longest step of the simulation, in seconds. By default
+  it is 1/60, as before. A frame that took longer than that runs several steps, each of which costs as
+  much as a whole frame at 60 fps, so one late frame made the next one late too. With a longer step
+  allowed, up to 0.1, such a frame runs fewer and longer ones, as Unity's particles do up to
+  `Time.maximumParticleDeltaTime`. Nothing changes at 60 fps and above. Systems simulated on the GPU
+  keep steps of 1/60 s.
+- **`Behavior.followEmitter()` may return `'motionScale'`**: the behavior reads nothing of the emitter
+  but its system's `motionScale`, so the plays of a `SharedEffect` that are of one size are updated
+  in one pass. `ApplyForce` and `ForceOverLife` with a force in the world's space now do.
+
+### Changed
+
+- **An effect of a `SharedEffect` played in many places is cheaper to hold and to run.** A play puts
+  one node in the scene, its `EffectPlay.root`, where it had one for every node of the effect: fifty
+  plays of an effect of twenty nodes were a thousand `TransformNode`s. What was under the root is not
+  in the scene any more. Move, scale, disable or attach the root, as before; code that looked for the
+  children of `EffectPlay.root` finds none.
+- **Particles emitted along the way of a moving emitter are born together**, a whole step at a time,
+  rather than one by one. They are where and when they were.
+
+### Fixed
+
+- **A particle whose birth starts another emission leaves the rest of its burst in place.** When a
+  behavior emitted into some system as a particle was born, those born after it in the same burst took
+  the turn and scale of the other emission's emitter.
+
 ## [1.5.1] — 2026-12-30
 
 ### Changed

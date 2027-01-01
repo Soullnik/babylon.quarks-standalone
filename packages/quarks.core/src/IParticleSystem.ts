@@ -76,6 +76,11 @@ export interface ParticlePlay {
      * @internal
      */
     alive: number;
+    /**
+     * Which of the plays of the system that last sorted its particles by play it was, good for that sort alone.
+     * @internal
+     */
+    place?: number;
 }
 
 /** A texture or geometry a renderer stores in {@link JsonMetaData}; its shape is the renderer's. */

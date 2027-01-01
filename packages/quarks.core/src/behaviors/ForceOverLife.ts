@@ -210,6 +210,11 @@ export class ForceOverLife implements Behavior {
         return EmitterFrame.forceGoesByFrame(this.space, system.worldSpace, this.scaleWithEmitter);
     }
 
+    followsScaleOnly(): boolean {
+        const worldSpace = this.ps?.worldSpace ?? false;
+        return !EmitterFrame.forceReadsFrame(this.space, worldSpace, this.scaleWithEmitter);
+    }
+
     clone(): Behavior {
         return new ForceOverLife(
             this.x.clone(),

@@ -1,14 +1,17 @@
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Scene} from '@babylonjs/core/scene';
-import {ConstantValue, PointEmitter} from 'quarks.core';
+import {Bezier, ConstantValue, IntervalValue, PiecewiseBezier, PointEmitter, SizeOverLife} from 'quarks.core';
+import {BatchedRenderer} from '../src/BatchedRenderer';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
 import {
     MAX_CATCH_UP_SECONDS,
     MAX_FRAME_SECONDS,
     MAX_STEPS_PER_FRAME,
+    mergedSteps,
     SIMULATION_STEP,
     SimulationClock,
+    validLongestStep,
 } from '../src/system/SimulationClock';
 
 describe('SimulationClock', () => {
@@ -102,6 +105,24 @@ describe('SimulationClock', () => {
     });
 });
 
+describe('the longest step', () => {
+    it('is no shorter than a step and no longer than a frame, and a step for what is no time', () => {
+        expect(validLongestStep(0.05)).toBe(0.05);
+        expect(validLongestStep(5)).toBe(MAX_FRAME_SECONDS);
+        for (const wrong of [0, -1, 0.001, NaN, undefined as unknown as number]) {
+            expect(validLongestStep(wrong)).toBe(SIMULATION_STEP);
+        }
+    });
+
+    it('covers the time owed in as few steps as it allows', () => {
+        expect([0, 1, 2, 3, 8].map((owed) => mergedSteps(owed, SIMULATION_STEP))).toEqual([0, 1, 2, 3, 8]);
+        // Two of them in 1/30 s, though the division leaves a hair less.
+        expect([0, 1, 2, 3, 8].map((owed) => mergedSteps(owed, 1 / 30))).toEqual([0, 1, 1, 2, 4]);
+        expect([1, 3, 4, 8].map((owed) => mergedSteps(owed, 0.05))).toEqual([1, 1, 2, 3]);
+        expect(mergedSteps(6, MAX_FRAME_SECONDS)).toBe(1);
+    });
+});
+
 describe('the clock in a particle system', () => {
     let engine: NullEngine;
     let scene: Scene;
@@ -128,6 +149,71 @@ describe('the clock in a particle system', () => {
             ...parameters,
         });
     }
+
+    describe('with longer steps allowed', () => {
+        /** The ages and places of what a system has after `seconds`, and how many steps that took. */
+        function after(seconds: number, frame: number, maxSimulationStep?: number) {
+            const renderer = new BatchedRenderer('renderer', scene);
+            if (maxSimulationStep !== undefined) {
+                renderer.maxSimulationStep = maxSimulationStep;
+            }
+            const moving = system({
+                seed: 3,
+                duration: 10,
+                startLife: new ConstantValue(4),
+                startSpeed: new ConstantValue(2),
+                emissionOverTime: new ConstantValue(20),
+                emissionBursts: [{time: 0.2, count: new IntervalValue(3, 9), cycle: 1, interval: 0, probability: 1}],
+            });
+            moving.addBehavior(new SizeOverLife(new PiecewiseBezier([[new Bezier(2, 2, 2, 2), 0]])));
+            renderer.addSystem(moving);
+            let steps = 0;
+            const run = moving['simulateStep'];
+            moving['simulateStep'] = function (...args) {
+                steps++;
+                return run.apply(this, args);
+            };
+            for (let time = 0; time < seconds - 1e-9; time += frame) {
+                renderer.update(frame);
+            }
+            const live = moving.particles.slice(0, moving.particleNum);
+            const of = {
+                steps,
+                step: moving.simulationStep,
+                count: live.length,
+                // How far each has flown against how long it has lived.
+                speeds: live.map(({position, age}) => position.length() / age),
+                oldest: Math.max(...live.map(({age}) => age)),
+            };
+            renderer.dispose();
+            moving.dispose();
+            return of;
+        }
+
+        it('runs a late frame in one, and emits and moves as much', () => {
+            const short = after(1, 0.05);
+            const long = after(1, 0.05, 0.05);
+            expect([short.steps, long.steps]).toEqual([60, 20]);
+            expect(short.step).toBe(SIMULATION_STEP);
+            expect(long.step).toBeCloseTo(0.05, 12);
+            expect(long.count).toBe(short.count);
+            expect(long.oldest).toBeCloseTo(short.oldest, 1);
+            for (const speed of [...short.speeds, ...long.speeds]) {
+                expect(speed).toBeCloseTo(2, 5);
+            }
+        });
+
+        it('changes nothing at 60 frames a second, and nothing by default', () => {
+            expect(after(1, SIMULATION_STEP, 0.05)).toEqual(after(1, SIMULATION_STEP));
+            expect(new BatchedRenderer('renderer', scene).maxSimulationStep).toBe(SIMULATION_STEP);
+        });
+
+        it('runs as many as the frame needs when they do not cover it', () => {
+            // 6 steps of 1/60 s: two of 0.05 s.
+            expect(after(0.5, 0.1, 0.05).steps).toBe(10);
+            expect(after(0.5, 0.1, 1).steps).toBe(5);
+        });
+    });
 
     it('reads an invalid playback speed as 0, and an invalid duration as one step', () => {
         const ps = system({playbackSpeed: -1, duration: 0});
