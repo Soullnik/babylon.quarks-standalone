@@ -410,8 +410,8 @@ export class BatchedRenderer extends TransformNode {
      * than it is never seen, and a rate that changes, a force, a noise field and a collision are
      * taken once for the whole of it.
      *
-     * Trail systems, whose length is counted in steps, and systems simulated on the GPU keep steps
-     * of 1/60 s, and so does the time a culled system catches up on.
+     * Systems in the Trail render mode, whose length is counted in steps, and systems simulated on
+     * the GPU keep steps of 1/60 s, and so does the time a culled system catches up on.
      */
     get maxSimulationStep(): number {
         return this.longestStep;

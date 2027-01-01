@@ -19,6 +19,8 @@ Within 1.x:
 
 - **Nothing public is removed or renamed**, and no parameter, property or return type changes in a
   way that stops code that compiled against an earlier 1.x from compiling or running as before.
+  The one exception: since 1.6 the types of the parameter objects also admit plain values
+  (`startLife: 3`), so code that reads a generator back from such an object has to check or cast it.
 - **Additions are minors:** a new export, a new optional parameter or setting, a new member of a
   union or enum the caller passes in. A new member of a union or enum the library hands back, such
   as a new render mode, is an addition too: code that switches over one should have a default case.

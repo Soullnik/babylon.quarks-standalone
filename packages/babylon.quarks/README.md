@@ -29,7 +29,7 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
 - **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 177 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 187 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -256,9 +256,9 @@ sparks.trails = undefined; // none, at no cost
 ```
 
 Trails cost a point for each `minVertexDistance` a particle covers (0.2 units unless set, 0: one each step)
-within its trail's life, and a draw call for each batch of them. They are drawn just before their
-system's particles, so under them, are not in the Trail render mode, which is trails alone, and keep a
-system simulated on the CPU.
+within its trail's life, and draw calls: a transparent system's are drawn just before its particles, so
+under them, and systems that would share a call no longer do. They are not in the Trail render mode,
+which is trails alone, and keep a system simulated on the CPU.
 
 ### Many systems, few draw calls
 
