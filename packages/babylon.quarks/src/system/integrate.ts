@@ -12,7 +12,6 @@ import {
     Vector3,
 } from 'quarks.core';
 import type {VFXBatchSettings} from '../BatchedRenderer';
-import {copyPrefix} from '../prefixViews';
 import {trailLifetime, trailMinVertexDistance} from '../trailSettings';
 import type {BoundsTracker} from './BoundsTracker';
 import {leavePlay} from './PlayEmission';
@@ -49,10 +48,10 @@ const tempV = new Vector3();
  * Remembers where everything starts this step, so the renderer can carry the motion the step
  * produces on into the part of the frame that comes after it. Size and colour are only
  * snapshotted when some behavior can change them; otherwise the columns stay what spawn wrote
- * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it. Only stretched billboards draw from velocity, and only
- * they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
+ * and the renderer reads them as they are. Custom data is snapshotted while the store keeps it.
+ * Only stretched billboards draw from velocity, and only they pay for keeping the previous one, and for keeping the animated velocity the behaviors that
  * move a position directly add to (`keepAnimatedVelocity`), which starts each step at zero;
- * `rebind` is called when keeping either first allocates its column, since every particle then
+ * `rebind` is called when keeping one of these first allocates its column, since every particle then
  * has to be re-pointed at the store.
  */
 export function snapshotPreviousState(
@@ -64,34 +63,19 @@ export function snapshotPreviousState(
     keepAnimatedVelocity: boolean,
     rebind: () => void
 ): void {
-    const vector3Rows = particleCount * 3;
-    store.useSizeSnapshot(snapshotSize);
-    store.useColorSnapshot(snapshotColor);
-    copyPrefix(store.previousPosition, 0, store.position, vector3Rows);
-    if (snapshotSize) {
-        copyPrefix(store.previousSize, 0, store.size, vector3Rows);
-    }
-    if (keepVelocity) {
-        if (store.keepPreviousVelocity()) {
-            rebind();
-        }
-        copyPrefix(store.previousVelocity, 0, store.velocity, vector3Rows);
-    }
-    if (keepAnimatedVelocity && store.keepAnimatedVelocity()) {
+    let moved = store.useSizeSnapshot(snapshotSize);
+    moved = store.useColorSnapshot(snapshotColor) || moved;
+    moved = (keepVelocity && store.keepPreviousVelocity()) || moved;
+    moved = (keepAnimatedVelocity && store.keepAnimatedVelocity()) || moved;
+    if (moved) {
         rebind();
     }
-    // The last step's goes to previousAnimatedVelocity for the renderer's smoothing; this step's
+    store.snapshot(particleCount);
+    // The last step's went to previousAnimatedVelocity for the renderer's smoothing; this step's
     // starts at zero for the behaviors to add to. Zeroed once more when it stops being read, so no
     // stale motion is drawn.
     if (store.animatedVelocity.length > 0) {
-        copyPrefix(store.previousAnimatedVelocity, 0, store.animatedVelocity, vector3Rows);
-        store.animatedVelocity.fill(0, 0, vector3Rows);
-    }
-    if (snapshotColor) {
-        copyPrefix(store.previousColor, 0, store.color, particleCount * 4);
-    }
-    if (store.customData.length > 0) {
-        copyPrefix(store.previousCustomData, 0, store.customData, particleCount * ParticleStore.CUSTOM_DATA_STRIDE);
+        store.animatedVelocity.fill(0, 0, particleCount * 3);
     }
 }
 
