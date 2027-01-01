@@ -47,8 +47,9 @@ export class SimulationHost {
     /** `'auto'` chose before the play began, and does so again at its first frame if there are no particles. */
     private choosesAtFirst = false;
     /**
-     * The kernels of {@link rejected} did not compile. An edit alone does not have others tried: that
-     * takes a new start after it, or another target in between.
+     * The kernels of {@link rejected} did not compile, and no class of the user's is known to be to
+     * blame, which would be turned down by itself. An edit alone does not have others tried: that takes
+     * a new start after it, or another target in between.
      */
     private broken = false;
     /** The system had particles on the CPU, or was done, before it moved to {@link simulation}. */
@@ -147,8 +148,9 @@ export class SimulationHost {
     private fallBack(simulation: GpuSimulation): void {
         const {system, playedBefore, replaysFrom} = this;
         const loaded = !computeFailed(system.emitter.getScene().getEngine());
-        this.reject(simulation, loaded ? simulation.failure : [NOT_LOADED]);
-        this.broken = true;
+        const {reasons, blames} = loaded ? simulation.failure : {reasons: [NOT_LOADED], blames: false};
+        this.reject(simulation, reasons);
+        this.broken = !blames;
         if (simulation.started) {
             return;
         }

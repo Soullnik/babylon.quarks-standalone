@@ -353,8 +353,8 @@ class Own implements Behavior {
 
 /**
  * WGSL with all it may have: both hooks, every field, every type of input and of memory, each thing its
- * functions may declare, comments, early ends, and names that the kernel around it has as well or that
- * WGSL reserves.
+ * functions may declare, comments, early ends, and names that the kernel around it has as well, that WGSL
+ * reserves or has for members of its own, or that it does not allow.
  */
 class AllItMayHave extends Own {
     static readonly wgsl: BehaviorWGSL<AllItMayHave> = {
@@ -366,14 +366,16 @@ class AllItMayHave extends Own {
             value: {type: 'value', value: (behavior) => behavior.value},
             color: {type: 'color', value: (behavior) => behavior.color},
         },
-        memory: {number: 'f32', place: 'vec3f', shade: 'vec4f'},
+        memory: {number: 'f32', place: 'vec3f', shade: 'vec4f', _: 'f32', __last: 'f32'},
         functions: `
             const curve = 2.0; /* as the kernels' own; /* and a comment in a comment { */ */
             alias Place = vec3f;
             struct Ring { center: Place, radius: f32, }
             fn hashPair(ring: Ring, place: Place) -> f32 { return distance(ring.center, place) - ring.radius; }
+            fn fract(number: f32) -> f32 { return modf(number).fract; }
             fn any(size: f32) -> f32 { return random() * size * curve; }`,
         initialize: `
+            memory._ = fract(2.5) + frexp(8.0).fract;
             memory.place = particle.position;
             memory.shade = input.color(0.0) * particle.startColor;
             memory.number = input.value(any(0.5)) + input.from;
@@ -387,6 +389,7 @@ class AllItMayHave extends Own {
             let t = particle.age / particle.life;
             let random = any(1.0);
             let rand = random;
+            memory.__last = memory._ + modf(t).whole;
             var frame = 0;
             while (frame < 3) { frame++; }
             for (var i = 0; i < 2; i++) { memory.number += input.from * delta; }

@@ -148,14 +148,20 @@ function wgslOf(owner: object | undefined, name: string): object | string | unde
         return undefined;
     }
     const type = prototype.constructor;
-    const wgsl = ownWgsl(type);
-    if (wgsl === undefined) {
-        for (let base: unknown = Object.getPrototypeOf(type); base; base = Object.getPrototypeOf(base)) {
-            if (ownWgsl(base) !== undefined) {
-                return `${type.name}: inherits the WGSL of ${(base as {name: string}).name}, which may not hold for it`;
-            }
-        }
+    let base = type as {name: string} | null;
+    while (base && ownWgsl(base) === undefined) {
+        base = Object.getPrototypeOf(base) as typeof base;
+    }
+    if (!base) {
         return undefined;
+    }
+    if (base !== type) {
+        return `${type.name}: inherits the WGSL of ${base.name}, which may not hold for it`;
+    }
+    const wgsl = ownWgsl(type);
+    if (ownWgsl(type) !== wgsl) {
+        // A getter that makes one: the kernels would be written anew each frame.
+        return `${name}: its wgsl is another object each time`;
     }
     const set = Object.keys(owner).find(
         (key) =>
@@ -206,15 +212,14 @@ export function withCustomCode<W extends object, R>(
     return undefined;
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const messageOf = (error: unknown) => String((error as Error | undefined)?.message ?? error);
 
 /** What the text of a hook may name. `@` stands for the number of the text until that is known. */
 interface Names {
     /** Fields of `particle` it may set, and those it may only read. */
     readonly writable: readonly string[];
     readonly readable: readonly string[];
-    /** Its inputs: whether each is a generator. */
-    readonly inputs: ReadonlyMap<string, boolean>;
+    readonly inputs: NonNullable<Description['inputs']>;
     readonly memory: readonly string[];
     /** Names its `functions` declare. */
     readonly own: ReadonlySet<string>;
@@ -226,7 +231,8 @@ interface Rewritten {
     readonly used: ReadonlySet<string>;
 }
 
-const SWIZZLE = /^(?:[xyzw]{1,4}|[rgba]{1,4})$/;
+/** What the members of WGSL's own types go by: vectors, and what `modf` and `frexp` give. */
+const BUILT_IN = /^(?:[xyzw]{1,4}|[rgba]{1,4}|fract|whole|exp)$/;
 /** Names of the library that `functions` cannot take for its own. */
 const PUBLIC = ['particle', 'input', 'memory', 'random'];
 /** How the names begin that are written around the text. */
@@ -254,6 +260,12 @@ function withoutComments(text: string): string {
     }
 }
 
+/** `text` with `by` in place of each `pair` of brackets, those around others too. */
+function peel(text: string, pair: RegExp, by: string): string {
+    const peeled = text.replace(pair, by);
+    return peeled === text ? text : peel(peeled, pair, by);
+}
+
 /** The text without comments, which Babylon's preprocessor parts at a `;`, and safe to put into a kernel. */
 function cleanCode(text = ''): string {
     const code = withoutComments(text).trim();
@@ -263,17 +275,7 @@ function cleanCode(text = ''): string {
     if (code.endsWith('/*')) {
         throw new Error('has a comment without its end');
     }
-    const open: string[] = [];
-    for (const letter of code) {
-        const closes = ')]}'.indexOf(letter);
-        if ('([{'.includes(letter)) {
-            open.push(letter);
-        } else if (closes >= 0 && open.pop() !== '([{'[closes]) {
-            open.push(letter);
-            break;
-        }
-    }
-    if (open.length > 0) {
+    if (peel(code.replace(/[^()[\]{}]/g, ''), /\(\)|\[\]|\{\}/g, '')) {
         throw new Error('has a bracket without its pair');
     }
     return code;
@@ -281,13 +283,10 @@ function cleanCode(text = ''): string {
 
 /** The names `functions`, cleaned, declares; what stands within braces is no one else's. */
 function declaredNames(functions: string): Set<string> {
-    let outer = functions;
-    for (let before = ''; before !== outer;) {
-        before = outer;
-        outer = outer.replace(/\{[^{}]*\}/g, ';');
-    }
     const own = new Set<string>();
-    for (const declaration of outer.split(';').filter((part) => part.trim())) {
+    for (const declaration of peel(functions, /\{[^{}]*\}/g, ';')
+        .split(';')
+        .filter((part) => part.trim())) {
         const name = /^\s*(?:fn|const|struct|alias)\s+([A-Za-z_]\w*)/.exec(declaration)?.[1];
         if (name === undefined) {
             throw new Error('has something else than a fn, const, struct or alias among its functions');
@@ -300,7 +299,7 @@ function declaredNames(functions: string): Set<string> {
     // `.g` is left alone, as it reads a vector: then `g` cannot be both a name and a member.
     for (const [, members] of functions.matchAll(/\bstruct\s+\w+\s*\{([^{}]*)\}/g)) {
         for (const [, member] of members.matchAll(/(\w+)\s*:/g)) {
-            if (own.has(member) && SWIZZLE.test(member)) {
+            if (own.has(member) && BUILT_IN.test(member)) {
                 throw new Error(`has ${member} for a name and for a member of a struct`);
             }
         }
@@ -313,8 +312,7 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
     const used = new Set<string>();
     const rename = (name: string) =>
         names.own.has(name) || kernelNames.has(name) || GENERATED.test(name) ? `c@_${name}` : name;
-    const known = (space: string, list: Iterable<string>, name: string) => {
-        const all = Array.from(list);
+    const known = (space: string, all: readonly string[], name: string) => {
         if (!all.includes(name)) {
             throw new Error(`reads ${space}.${name}, which is none of ${all.join(', ') || 'its names'}`);
         }
@@ -322,7 +320,7 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
     };
     const replace = (all: string, dot = '', space?: string, member?: string, call = '', name?: string): string => {
         if (name !== undefined) {
-            return dot + (dot && SWIZZLE.test(name) ? name : rename(name));
+            return dot + (dot && BUILT_IN.test(name) ? name : rename(name));
         }
         if (space === undefined) {
             return all;
@@ -330,7 +328,7 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
         if (dot || helpers) {
             return member === undefined
                 ? all
-                : `${dot}${space}.${SWIZZLE.test(member) ? member : rename(member)}${call}`;
+                : `${dot}${space}.${BUILT_IN.test(member) ? member : rename(member)}${call}`;
         }
         if (member === undefined) {
             throw new Error(`uses ${space} as a whole, not ${space}.<name>`);
@@ -343,8 +341,8 @@ function rewrite(code: string, names: Names, helpers = false): Rewritten {
             known(space, names.memory, member);
             return `particle.memory_${member}${call}`;
         }
-        known(space, names.inputs.keys(), member);
-        const generator = names.inputs.get(member)!;
+        known(space, Object.keys(names.inputs), member);
+        const generator = isGenerator(names.inputs[member].type);
         if (generator !== (call !== '')) {
             throw new Error(generator ? `has to call input.${member}(t)` : `calls input.${member}, which is a value`);
         }
@@ -367,7 +365,7 @@ function readText(
         writable,
         readable,
         memory,
-        inputs: new Map(Object.entries(wgsl.inputs ?? {}).map(([key, {type}]) => [key, isGenerator(type)])),
+        inputs: wgsl.inputs ?? {},
         own: declaredNames(functions),
     };
     const {code, used} = rewrite(cleanCode(text), names);
@@ -615,7 +613,7 @@ export function customHook(
         if (!['f32', 'vec3f', 'vec4f'].includes(type)) {
             throw new Error(`has memory.${field} of type ${type}, and not f32, vec3f or vec4f`);
         }
-        carry(`memory_${field}`, {type, value: program.uniqueState(`${field}_`, type, owner)});
+        carry(`memory_${field}`, {type, value: program.uniqueState(`m_${field}_`, type, owner)});
     }
     if (stores.length === 0) {
         if (code === '') {
@@ -683,6 +681,12 @@ export function customGenerator(site: CustomSite, type: 'value' | 'color', rerol
     return written ?? (() => '');
 }
 
+/** Why kernels do not run, and whether that is known to be code of the user's own. @internal */
+export interface Failure {
+    readonly reasons: readonly string[];
+    readonly blames: boolean;
+}
+
 /** The general reason kernels do not run. */
 const NOT_COMPILED = 'the compute shaders could not be compiled';
 
@@ -696,22 +700,21 @@ export function whyNotCompiled(
     customs: ReadonlyMap<string, CustomText>,
     sources: string,
     error: CompileError | undefined
-): string[] {
+): Failure {
     const texts = Array.from(customs.values());
     // The last of the marks up to the line of the error says whose that is.
     const number = error && Array.from(error.upTo.matchAll(/\balias c(\d+)Text\b|\bfn main\b/g)).pop()?.[1];
-    if (error !== undefined && number !== undefined) {
+    if (error && number) {
         const why = `its WGSL does not compile: ${inAuthorsWords(error.message)}`;
-        return texts[Number(number)].owners.map(({wgsl, name}) => {
+        const reasons = texts[Number(number)].owners.map(({wgsl, name}) => {
             failures.set(wgsl, why);
             return `${name}: ${why}`;
         });
+        return {reasons, blames: true};
     }
     const inThem = texts.filter((_, i) => sources.includes(`alias c${i}Text`));
-    const names = new Set(inThem.flatMap(({owners}) => owners.map(({name}) => name)));
-    return [
-        names.size === 0 ? NOT_COMPILED : `${NOT_COMPILED}, with the WGSL of ${Array.from(names).join(', ')} in them`,
-    ];
+    const names = Array.from(new Set(inThem.flatMap(({owners}) => owners.map(({name}) => name)))).join(', ');
+    return {reasons: [NOT_COMPILED + (names && `, with the WGSL of ${names} in them`)], blames: false};
 }
 
 /** The compiler's message with the names as they are in the author's text. */

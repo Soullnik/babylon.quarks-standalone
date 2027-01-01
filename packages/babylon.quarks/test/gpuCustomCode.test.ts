@@ -244,6 +244,15 @@ describe('the text of custom code', () => {
         expect(kernels.particle(0).velocity).toEqual([4, 4, 4]);
     });
 
+    it('leaves the members of what modf and frexp give as they are, whatever its functions declare', () => {
+        const functions = 'fn fract(a: f32) -> f32 { return a; } fn exp(a: f32) -> f32 { return modf(a).whole; }';
+        const code =
+            'memory.heading = modf(2.5).fract + fract(1.0) + frexp(8.0).fract + f32(frexp(8.0).exp) + exp(1.0);';
+        expect(rewritten(code, {functions})).toBe(
+            'particle.memory_heading = modf(2.5).fract + c0_fract(1.0) + frexp(8.0).fract + f32(frexp(8.0).exp) + c0_exp(1.0);'
+        );
+    });
+
     it.each([
         [
             'particle.mass = 1.0;',
@@ -272,6 +281,7 @@ describe('the text of custom code', () => {
         ['fn random() -> f32 { return 0.5; }', 'declares random, a name of the library'],
         ['const input = 1.0;', 'declares input, a name of the library'],
         ['const g = 1.0; struct Mine { g: f32, }', 'has g for a name and for a member of a struct'],
+        ['const exp = 1.0; struct Mine { exp: f32, }', 'has exp for a name and for a member of a struct'],
     ])('refuses the functions %s', (functions, reason) =>
         expect(rewritten('memory.heading = 1.0;', {functions})).toBe(reason)
     );
@@ -286,9 +296,21 @@ describe('the text of custom code', () => {
         const ps = system({behaviors: [behavior]});
         const particle = new KernelRun(ps, 1).newborns(1).step(2).dispatch().particle(0);
         names.forEach((name, i) => {
-            const field = Object.keys(particle).find((key) => key.startsWith(`${name}_`))!;
+            const field = Object.keys(particle).find((key) => key.startsWith(`m_${name}_`))!;
             expect([name, particle[field]]).toEqual([name, [i * 2]]);
         });
+    });
+
+    it('takes a memory whose name WGSL has for no name of its own', () => {
+        const ps = system({
+            behaviors: [withWgsl({memory: {_: 'f32', __a: 'f32'}, update: 'memory._ = 1.0; memory.__a = 2.0;'})],
+        });
+        const {emitSource, updateSource} = programOf(ps);
+        // Neither `_` alone nor one that begins with two of them.
+        expect(`${emitSource}\n${updateSource}`).not.toMatch(/\b_(?:_\w*)?\b/);
+        const particle = new KernelRun(ps, 1).newborns(1).step().dispatch().particle(0);
+        const kept = Object.keys(particle).filter((key) => key.startsWith('m_'));
+        expect(kept.map((key) => particle[key])).toEqual([[1], [2]]);
     });
 
     it('is not there where it does nothing', () => {
@@ -355,7 +377,7 @@ describe('a custom behavior in the kernels', () => {
         const ps = system({behaviors: [seen]});
         const particle = new KernelRun(ps, 1).newborns(1).step(4).dispatch().particle(0);
         const [born, stepped, size] = ['born', 'stepped', 'size'].map(
-            (name) => particle[Object.keys(particle).find((key) => key.startsWith(`${name}_`))!]
+            (name) => particle[Object.keys(particle).find((key) => key.startsWith(`m_${name}_`))!]
         );
         // A life is kept in steps, a thousandth of one longer.
         expectNear(born, [0, 0.4, 0.5, 0.9], 1e-4);
@@ -720,7 +742,7 @@ describe('the inputs of custom code', () => {
             update: 'memory.got = select(0.0, select(-1.0, 1.0, input.given > 1e38), abs(input.given) > 1e38);',
         });
         const particle = new KernelRun(system({behaviors: [behavior]}), 1).newborns(1).step().dispatch().particle(0);
-        expect(Object.entries(particle).find(([name]) => name.startsWith('got_'))![1]).toEqual([sign]);
+        expect(Object.entries(particle).find(([name]) => name.startsWith('m_got_'))![1]).toEqual([sign]);
     });
 
     /** What `input.given(t)` gives each of `count` particles at a birth and after each of three steps. */
@@ -741,9 +763,9 @@ describe('the inputs of custom code', () => {
             kernels.all().map((particle) => Object.entries(particle).find(([key]) => key.startsWith(name))![1]);
         const got = [1, 2, 3].map(() => {
             kernels.step().dispatch();
-            return read('got_');
+            return read('m_got_');
         });
-        return [read('born_'), ...got];
+        return [read('m_born_'), ...got];
     }
 
     it('that are a random range keep the choice from the birth on', () => {
@@ -788,7 +810,7 @@ describe('the inputs of custom code', () => {
         behavior.strength = new IntervalValue(1, 2);
         expect(kernels.program.builder.current()).toBe(false);
         const particle = kernels.rewrite().step(3).dispatch().particle(0);
-        expect(Object.entries(particle).find(([name]) => name.startsWith('steps_'))![1]).toEqual([5]);
+        expect(Object.entries(particle).find(([name]) => name.startsWith('m_steps_'))![1]).toEqual([5]);
     });
 
     it('that are wrong keep the system on the CPU, until they are right', () => {
@@ -1093,7 +1115,7 @@ describe('random() in custom code', () => {
         update: 'memory.one = random(); memory.two = roll();',
     } as const;
     const values = (kernels: KernelRun, name: string) =>
-        kernels.all().map((particle) => Object.entries(particle).find(([key]) => key.startsWith(`${name}_`))![1][0]);
+        kernels.all().map((particle) => Object.entries(particle).find(([key]) => key.startsWith(`m_${name}_`))![1][0]);
 
     it('gives another number each call, particle, step and behavior, and the same ones with the seed', () => {
         const play = (seed: number) => {
@@ -1104,7 +1126,7 @@ describe('random() in custom code', () => {
                 kernels.step().dispatch();
                 for (const particle of kernels.all()) {
                     for (const [name, [value]] of Object.entries(particle)) {
-                        if (/^(one|two)_/.test(name)) {
+                        if (/^m_(one|two)_/.test(name)) {
                             seen.push(value);
                         }
                     }
@@ -1183,6 +1205,24 @@ describe('what keeps a class with WGSL on the CPU', () => {
             static readonly wgsl = undefined;
         }
         expect(reasons(new None())).toEqual(['a behavior of its own kind (Custom)']);
+    });
+
+    it('is a getter that makes it anew, and not one that gives the same', () => {
+        class Anew extends Drag {
+            static override get wgsl() {
+                return {...Drag.wgsl};
+            }
+        }
+        class Given extends Drag {
+            static override get wgsl() {
+                return Drag.wgsl;
+            }
+        }
+        const {builder} = programOf(system({behaviors: [new Anew()]}));
+        expect(builder.unsupported).toEqual(['Drag: its wgsl is another object each time']);
+        // Nothing is written again for it.
+        expect(builder.current()).toBe(true);
+        expect(reasons(new Given())).toEqual([]);
     });
 
     it('is a method set on the instance, and no other function', () => {

@@ -11,7 +11,7 @@ import {SIMULATION_STEP} from '../system/SimulationClock';
 import {ScalarGenerator, writeEnds} from './codecs/generators';
 import {shapeReach} from './codecs/shapes';
 import {ComputeBuffer, ComputeDevice, computeDevice, ComputeKernel} from './ComputeDevice';
-import {whyNotCompiled} from './customCode';
+import {Failure, whyNotCompiled} from './customCode';
 import {gpuHash, gpuRoll, LIFE_ROLL, RollBook} from './gpuRandom';
 import {ALL_PASSES, GpuSort, SHORT_PASSES} from './GpuSort';
 import {LifeLedger} from './LifeLedger';
@@ -280,8 +280,8 @@ export class GpuSimulation {
         return states.includes('compiling') ? 'loading' : 'ready';
     }
 
-    /** Why the kernels cannot run, once {@link poll} has said that they do not. */
-    get failure(): readonly string[] {
+    /** Why the kernels cannot run, once {@link poll} has said that they do not; see {@link whyNotCompiled}. */
+    get failure(): Failure {
         const {customs} = this.program.builder;
         const {emit, update} = this.resources ?? {};
         for (const [kernel, source] of [
@@ -785,11 +785,16 @@ export class GpuSimulation {
 
     /** Records a simulation step. */
     step(delta: number): void {
-        const {system, program} = this;
+        const {system} = this;
         const {behaviors} = system;
         for (let i = 0; i < behaviors.length; i++) {
             behaviors[i].frameUpdate(delta, system);
         }
+        // One that changed the system and then emitted has had other kernels written, or has sent it to the CPU.
+        if (this.disposed) {
+            return;
+        }
+        const {program} = this;
         if (program.builder.readsFrame) {
             program.frame.refresh(system);
         }

@@ -1305,6 +1305,96 @@ describe('custom WGSL', () => {
         expect([next.activeSimulationTarget, next.simulationFallbackReasons]).toEqual(['cpu', [reason]]);
     });
 
+    it('that does not compile keeps no system on the CPU that has it no more', () => {
+        breaks('drg', 'unresolved');
+        const broken = brake('particle.velocity *= drg;');
+        const first = play(onGpu({behaviors: [broken]}));
+        frames(3);
+        // Turned down for what the first has found.
+        const second = play(onGpu({behaviors: [broken]}));
+        frames(3);
+        const targets = () => [first.activeSimulationTarget, second.activeSimulationTarget];
+        expect(targets()).toEqual(['cpu', 'cpu']);
+        for (const ps of [first, second]) {
+            ps.behaviors = [broken, new ApplyForce(new Vector3(0, 1, 0), new ConstantValue(1))];
+        }
+        frames(3);
+        expect(targets()).toEqual(['cpu', 'cpu']);
+        expect(first.simulationFallbackReasons).toEqual(['Brake: its WGSL does not compile: unresolved']);
+        for (const ps of [first, second]) {
+            ps.behaviors = [new ApplyForce(new Vector3(0, 1, 0), new ConstantValue(1))];
+        }
+        frames(3);
+        expect(targets()).toEqual(['gpu', 'gpu']);
+        expect(first.simulationFallbackReasons).toEqual([]);
+    });
+
+    describe('whose frameUpdate emits after a change', () => {
+        /** Does `act` on its system, and emits a particle, in one of its steps. */
+        function acting(act: (ps: ParticleSystem) => void): Brake {
+            class Acting extends Brake {
+                static override readonly wgsl = Brake.wgsl;
+                private steps = 0;
+                override frameUpdate(...[, ps]: unknown[]): void {
+                    if (++this.steps === 6) {
+                        act(ps as ParticleSystem);
+                        (ps as ParticleSystem).emitParticles(1);
+                    }
+                }
+            }
+            const own = new Acting();
+            delete (own as Partial<Brake>).read;
+            return own;
+        }
+
+        it.each<[string, (ps: ParticleSystem) => void]>([
+            ['a listener', (ps) => listened(ps)],
+            ['a behavior without WGSL', (ps) => ps.behaviors.push(new Drag())],
+            ['an input that goes wrong', (ps) => ((ps.behaviors[0] as Brake).drag = undefined)],
+            ['another target', (ps) => (ps.simulationTarget = 'cpu')],
+        ])('goes on on the CPU after %s', (_, act) => {
+            const ps = play(onGpu({behaviors: [acting(act)]}));
+            frames(5);
+            expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['gpu', 5]);
+            frames(1);
+            // The particles on the GPU do not come along; the one emitted since is the CPU's.
+            expect([ps.activeSimulationTarget, ps.particleNum]).toEqual(['cpu', 1]);
+            frames(40);
+            expect(ps.particleNum).toBeGreaterThan(20);
+            expect(ps.particles.slice(0, ps.particleNum).every((particle) => particle.age < particle.life)).toBe(true);
+        });
+
+        it('leaves nothing of a system that it disposes of', () => {
+            const ps = play(onGpu({behaviors: [acting((one) => one.dispose())]}));
+            frames(8);
+            expect(ps.particleNum).toBe(0);
+        });
+
+        it('records the step for the kernels written since', () => {
+            const ps = play(
+                onGpu({
+                    behaviors: [
+                        acting(({behaviors}) => {
+                            (behaviors[0] as Brake).drag = 3;
+                            const other = new Brake();
+                            delete (other as Partial<Brake>).read;
+                            other.drag = 5;
+                            behaviors.push(other);
+                        }),
+                    ],
+                })
+            );
+            frames(5);
+            engine.gpu.holdsCompiles = true;
+            frames(1);
+            const simulation = ps._simulation.simulation!;
+            const {stepBlock} = simulation['program'].builder;
+            const {f32, length} = simulation['stepWords'];
+            expect([simulation['queuedSteps'], length]).toEqual([1, stepBlock.size]);
+            expect(Array.from(f32.subarray(0, length))).toEqual(expect.arrayContaining([3, 5]));
+        });
+    });
+
     it('is blamed by where the error is, in the words of its author', () => {
         const good = () => brake('particle.velocity *= 0.9;', 'Good');
         const blamed = (text: string, message: string, ...behaviors: Behavior[]) => {
