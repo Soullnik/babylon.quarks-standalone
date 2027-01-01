@@ -74,6 +74,12 @@ interface HeldParticles {
     readonly behaviors: ReadonlyArray<Behavior> | undefined;
 }
 
+/** The live particles of a play in a system, and those of them that die in the coming step. */
+interface PlayCount {
+    live: number;
+    ending: number;
+}
+
 const UP = new Vector3(0, 0, 1);
 const twistQ = new Quaternion();
 const IDENTITY_QUATERNION = new Quaternion();
@@ -112,6 +118,10 @@ export class ParticleSpawner {
     private memoryLayout: MemoryLayout;
     /** How many of the live particles die in the coming step, as {@link countEnding} last counted; -1 before it has. */
     private ending = -1;
+    /** The same by play, with how many it has: as {@link countOf} last counted, unless {@link countedFor} is NaN. */
+    private readonly playCounts = new Map<ParticlePlay, PlayCount>();
+    /** The length of the step {@link playCounts} tells who dies in; NaN before they were counted. */
+    private countedFor = NaN;
     /** How many times {@link spawn} was called, for one to tell that another ran within it. */
     private spawns = 0;
 
@@ -300,6 +310,7 @@ export class ParticleSpawner {
         plan.seeTo(behaviors, store, particles, particles.length);
         this.startRing();
         this.takeIn(store, particles, particles.length);
+        this.recount();
         this.system._ribbons?.resume(play);
         // One held at the end of its life goes in the next step, as it would have then; in a ring
         // buffer it stands there until it is replaced.
@@ -402,20 +413,18 @@ export class ParticleSpawner {
      */
     private roomFor(count: number, max: number, state: EmissionState): number {
         const {system} = this;
-        const {particles, liveCount} = system;
+        const {liveCount} = system;
         const {play} = state;
-        if (liveCount + count <= max) {
-            return max - liveCount;
+        // A play has no more particles here than in all the systems it is emitted into.
+        const most = play === undefined ? liveCount : Math.min(liveCount, play.alive);
+        if (most + count <= max) {
+            return max - most;
         }
         const makesRoom = system._endingMakeRoom(state) && system.rendererSettings.renderMode !== RenderMode.Trail;
         let taken = liveCount;
         if (play !== undefined) {
-            taken = 0;
-            for (let i = 0; i < liveCount; i++) {
-                if (particles[i].play === play && !(makesRoom && this.endsNext(i))) {
-                    taken++;
-                }
-            }
+            const counted = this.countOf(play);
+            taken = counted === undefined ? 0 : counted.live - (makesRoom ? counted.ending : 0);
         } else if (makesRoom) {
             taken -= this.countEnding();
         }
@@ -444,9 +453,51 @@ export class ParticleSpawner {
         return this.ending;
     }
 
-    /** Has the dying counted anew: a step has run, or particles were taken out. */
+    /**
+     * How many live particles `play` has, and how many of them {@link endsNext} is true of; undefined
+     * with none. All the plays are counted at one go and once a step, as {@link countEnding} does:
+     * each of hundreds going through the particles of all would take longer than all the rest.
+     */
+    private countOf(play: ParticlePlay): PlayCount | undefined {
+        const {particles, liveCount, simulationStep} = this.system;
+        const counts = this.playCounts;
+        if (this.countedFor !== simulationStep) {
+            this.countedFor = simulationStep;
+            for (const count of counts.values()) {
+                count.live = count.ending = 0;
+            }
+            for (let i = 0; i < liveCount; i++) {
+                const of = particles[i].play;
+                if (of !== undefined) {
+                    const count = this.countAnother(of);
+                    if (this.endsNext(i)) {
+                        count.ending++;
+                    }
+                }
+            }
+            for (const [of, {live}] of counts) {
+                if (live === 0) {
+                    counts.delete(of);
+                }
+            }
+        }
+        return counts.get(play);
+    }
+
+    private countAnother(play: ParticlePlay): PlayCount {
+        let count = this.playCounts.get(play);
+        if (count === undefined) {
+            count = {live: 0, ending: 0};
+            this.playCounts.set(play, count);
+        }
+        count.live++;
+        return count;
+    }
+
+    /** Has the dying, and the particles of the plays, counted anew: a step has run, or particles were taken out or in. */
     recount(): void {
         this.ending = -1;
+        this.countedFor = NaN;
     }
 
     /**
@@ -735,6 +786,9 @@ export class ParticleSpawner {
             if (countingPlay !== undefined) {
                 particle.play = countingPlay;
                 countingPlay.alive++;
+                if (!Number.isNaN(this.countedFor)) {
+                    this.countAnother(countingPlay);
+                }
             }
             if (worldSpace) {
                 particle.position.applyMatrix4(matrix);

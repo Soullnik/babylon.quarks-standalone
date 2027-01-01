@@ -48,6 +48,7 @@ import {ParticleSystem} from '../src/ParticleSystem';
 import {QuarksUtil} from '../src/QuarksUtil';
 import {type EffectPlay, SharedEffect} from '../src/SharedEffect';
 import {SpriteBatch} from '../src/SpriteBatch';
+import {ParticleSpawner} from '../src/system/ParticleSpawner';
 import {RenderMode} from '../src/VFXBatch';
 import {instancesOf} from './instancesOf';
 
@@ -1049,6 +1050,29 @@ describe('SharedEffect', () => {
         shared.play(at(10));
         stage.run(1);
         expect(places(stage).map(([x]) => x)).toEqual([0, 0, 10, 10]);
+    });
+
+    it('goes through the particles once a step to see what room the plays have, however many they are', () => {
+        const system = spark({
+            maxParticles: 2,
+            looping: true,
+            startLife: new ConstantValue(0.31),
+            startSpeed: new ConstantValue(0),
+            emissionOverTime: new ConstantValue(60),
+            emissionBursts: [],
+        });
+        const shared = share(system);
+        for (let i = 0; i < 20; i++) {
+            shared.play(at(i));
+        }
+        stage.run(10);
+        expect(system.particleNum).toBe(40);
+        const asked = jest.spyOn(ParticleSpawner.prototype as unknown as {endsNext(row: number): boolean}, 'endsNext');
+        stage.run(1);
+        const times = asked.mock.calls.length;
+        asked.mockRestore();
+        expect(times).toBeGreaterThan(0);
+        expect(times).toBeLessThanOrEqual(40);
     });
 
     it('has a birth take the place of a particle of its own play that dies in the same step', () => {
