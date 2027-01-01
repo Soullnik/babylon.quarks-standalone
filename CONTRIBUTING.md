@@ -100,10 +100,11 @@ installed browser there, as in `CHROMIUM_CHANNEL=msedge npm run validate:gpu`.
   setup. A stock behavior or shape that no system there has fails the check. Add a form of a behavior
   or a shape that writes other code to the lists in that file.
 - `validate:gpu` plays the effects of `examples/src/gpuParityCases.ts` on the CPU and on the GPU at
-  once and compares what each would draw. A change to what a behavior, a shape or a render mode does
-  goes into both simulations, with a case there. Run it on a real GPU, and with `--software` on
-  Chromium's software adapter, as CI does, whose trigonometry is coarser; every case holds on both,
-  but for those marked `precise`, which are left out there: they need a finer sine than WGSL promises.
+  once and compares what each would draw, in which order too where a case has a `sortMode`. A change to
+  what a behavior, a shape or a render mode does goes into both simulations, with a case there. Run it
+  on a real GPU, and with `--software` on Chromium's software adapter, as CI does, whose trigonometry
+  is coarser; every case holds on both, but for those marked `precise`, which are left out there: they
+  need a finer sine than WGSL promises.
   The software run draws only the frames it compares, and takes some five minutes. Since that adapter
   changes with the browser, up to 5% of its cases may be a little further off than allowed without
   failing it; they are listed. A case that is far off or does not end fails either run, as does an

@@ -1,10 +1,11 @@
 /**
  * The effects `gpuParity.ts` plays on the CPU and on the GPU. One that is compared particle by
  * particle takes nothing at random: its burst is spread evenly around a circle, and every number is
- * a constant or a curve. One that is compared as a whole may roll whatever it likes.
+ * a constant or a curve. One that is compared as a whole may roll whatever it likes. Those with a
+ * `sortMode` are compared in the order they are drawn in as well.
  */
 import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
-import {Quaternion} from '@babylonjs/core/Maths/math.vector';
+import {Vector3 as BVector3, Quaternion} from '@babylonjs/core/Maths/math.vector';
 import {CreateBox} from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import type {Scene} from '@babylonjs/core/scene';
 import {
@@ -1016,5 +1017,124 @@ spread('Noise taken out and put back', noisy, {
         }
     },
 });
+
+// The order a `sortMode` has the particles drawn in. They are born one after another, as a burst has one
+// age and no order by it, and turn at a steady speed, by which the page tells how old each is.
+const queue = (): Partial<ParticleSystemParameters> => ({
+    looping: true,
+    emissionBursts: [],
+    emissionOverTime: constant(75),
+    shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)}),
+    behaviors: [new ApplyForce(v(0, -2, 1), constant(1)), new RotationOverLife(constant(2))],
+});
+const byAge = ['oldestInFront', 'youngestInFront'] as const;
+for (const [name, make] of Object.entries<Make>({...modes, Beam: () => ({renderMode: RenderMode.Beam})})) {
+    for (const worldSpace of [false, true]) {
+        each(
+            `sortMode distance, ${name}, ${worldSpace ? 'world' : 'local'} space`,
+            (scene) => ({...queue(), ...make(scene), worldSpace, sortMode: 'distance'}),
+            {drive: tilted, at: [13, 45, 110]}
+        );
+    }
+}
+for (const sortMode of byAge) {
+    for (const worldSpace of [false, true]) {
+        each(
+            `sortMode ${sortMode}, ${worldSpace ? 'world' : 'local'} space`,
+            () => ({...queue(), worldSpace, sortMode}),
+            {drive: tilted, at: [13, 45, 110]}
+        );
+    }
+}
+// With nothing done to them while they play, so that a warm-up has to have made all it takes.
+for (const sortMode of ['distance', ...byAge] as const) {
+    each(
+        `sortMode ${sortMode}, left alone`,
+        () => {
+            const shape = new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.Loop, speed: constant(0.7)});
+            shape.transform = new ShapeTransform(v(3, 1, 2), {x: 0.5, y: 0.5, z: -0.5, w: 0.5}, v(1, 1, 1));
+            return {...queue(), shape, sortMode};
+        },
+        {at: [13, 45, 110]}
+    );
+}
+each('sortMode distance, cameraOffset', () => ({...queue(), cameraOffset: 4, sortMode: 'distance'}), {
+    drive: tilted,
+    at: [13, 45, 110],
+});
+each('sortMode distance, from a camera that moves', () => ({...queue(), sortMode: 'distance'}), {
+    at: [13, 45, 80, 110],
+    start: (system) => {
+        const camera = system.emitter.getScene().activeCamera!;
+        const position = camera.position.clone();
+        return () => camera.position.copyFrom(position);
+    },
+    drive: (system, time) => {
+        // To the other side and back.
+        const around = new BVector3(Math.sin(time * 4), 0.3, Math.cos(time * 4));
+        system.emitter.getScene().activeCamera!.position.copyFrom(around.scaleInPlace(-20));
+    },
+});
+for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+    each(
+        `sortMode distance, ringBufferMode ${ringBufferMode}`,
+        () => ({
+            ...queue(),
+            startLife: constant(0.5),
+            maxParticles: 60,
+            ringBufferMode,
+            ringBufferLoopRange: {x: 0.25, y: 0.75},
+            sortMode: 'distance',
+        }),
+        {drive: tilted, at: [10, 40, 70, 120], tolerance: 0.05}
+    );
+}
+each(
+    'sortMode distance, ApplyCollision lifetimeLoss',
+    () => ({
+        ...queue(),
+        behaviors: behaviors['ApplyCollision lifetimeLoss'](),
+        sortMode: 'distance',
+    }),
+    {drive: tilted, at: [13, 45, 110], tolerance: 0.02}
+);
+each('sortMode, another while it plays', () => ({...queue(), sortMode: 'distance'}), {
+    at: [20, 45, 70, 110],
+    drive: (system, time) => {
+        tilted(system);
+        system.sortMode = time < 0.5 ? 'distance' : time < 0.9 ? 'youngestInFront' : time < 1.4 ? 'none' : 'distance';
+    },
+});
+each('sortMode of far more particles than its own emission has', () => ({...queue(), sortMode: 'distance'}), {
+    at: [10, 40],
+    drive: (system, time) => {
+        tilted(system);
+        const nth = Math.round(time * 60);
+        if (nth > 1 && nth < 8) {
+            for (let i = 0; i < 60; i++) {
+                system.emitParticles(1, {position: v(i / 30, nth, i / 20), velocity: v(0, i / 30, 1)});
+            }
+        }
+    },
+});
+// Enough for several blocks of keys, and for more of those than a workgroup of the sort takes.
+for (const sortMode of ['distance', ...byAge] as const) {
+    for (const count of [5000, 20000]) {
+        spread(
+            `sortMode ${sortMode}, ${count} particles`,
+            () => ({
+                looping: true,
+                prewarm: true,
+                duration: 2,
+                emissionBursts: [],
+                emissionOverTime: constant(count / 1.6),
+                shape: new SphereEmitter({radius: 3, thickness: 1}),
+                behaviors: [new RotationOverLife(constant(2))],
+                sortMode,
+            }),
+            {at: [1, 20]}
+        );
+    }
+}
 
 export const PARITY_CASES: readonly ParityCase[] = cases;
