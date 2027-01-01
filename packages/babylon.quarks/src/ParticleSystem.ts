@@ -3399,6 +3399,11 @@ export class ParticleSystem implements IParticleSystem {
         }
     }
 
+    /** Keeps the particles of `plays`, which no longer wait for them, as particles of none. @internal */
+    _leavePlays(plays: readonly ParticlePlay[]): void {
+        this.spawner.leavePlays(plays);
+    }
+
     /**
      * Removes the particles the last step held for the births of this one, before any of these: they
      * find the rows, the room and the random numbers they would have found without.

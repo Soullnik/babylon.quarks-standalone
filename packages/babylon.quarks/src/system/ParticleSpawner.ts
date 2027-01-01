@@ -78,6 +78,8 @@ interface HeldParticles {
 interface PlayCount {
     live: number;
     ending: number;
+    /** Which time of counting it is of. */
+    counting: number;
 }
 
 const UP = new Vector3(0, 0, 1);
@@ -118,8 +120,10 @@ export class ParticleSpawner {
     private memoryLayout: MemoryLayout;
     /** How many of the live particles die in the coming step, as {@link countEnding} last counted; -1 before it has. */
     private ending = -1;
-    /** The same by play, with how many it has: as {@link countOf} last counted, unless {@link countedFor} is NaN. */
-    private readonly playCounts = new Map<ParticlePlay, PlayCount>();
+    /** The same by play, with how many it has: those of {@link countings} as {@link countOf} last counted. */
+    private readonly playCounts = new WeakMap<ParticlePlay, PlayCount>();
+    /** How many times the plays were counted: a count of an earlier time holds no more. */
+    private countings = 0;
     /** The length of the step {@link playCounts} tells who dies in; NaN before they were counted. */
     private countedFor = NaN;
     /** How many times {@link spawn} was called, for one to tell that another ran within it. */
@@ -203,6 +207,18 @@ export class ParticleSpawner {
         this.startRing();
         this.dropAfter(this.putLast(new Set([play])));
         this.system._ribbons?.dropPlay(play);
+    }
+
+    /** Keeps the particles of `plays` as particles of none. */
+    leavePlays(plays: readonly ParticlePlay[]): void {
+        const {particles, liveCount} = this.system;
+        for (let i = 0; i < liveCount; i++) {
+            const {play} = particles[i];
+            if (play !== undefined && plays.includes(play)) {
+                leavePlay(particles[i]);
+            }
+        }
+        this.recount();
     }
 
     private dropHeld(play: ParticlePlay): void {
@@ -460,12 +476,9 @@ export class ParticleSpawner {
      */
     private countOf(play: ParticlePlay): PlayCount | undefined {
         const {particles, liveCount, simulationStep} = this.system;
-        const counts = this.playCounts;
         if (this.countedFor !== simulationStep) {
             this.countedFor = simulationStep;
-            for (const count of counts.values()) {
-                count.live = count.ending = 0;
-            }
+            this.countings++;
             for (let i = 0; i < liveCount; i++) {
                 const of = particles[i].play;
                 if (of !== undefined) {
@@ -475,20 +488,20 @@ export class ParticleSpawner {
                     }
                 }
             }
-            for (const [of, {live}] of counts) {
-                if (live === 0) {
-                    counts.delete(of);
-                }
-            }
         }
-        return counts.get(play);
+        const count = this.playCounts.get(play);
+        return count?.counting === this.countings ? count : undefined;
     }
 
+    /** Adds a live particle to those of `play`. */
     private countAnother(play: ParticlePlay): PlayCount {
         let count = this.playCounts.get(play);
         if (count === undefined) {
-            count = {live: 0, ending: 0};
+            count = {live: 0, ending: 0, counting: this.countings};
             this.playCounts.set(play, count);
+        } else if (count.counting !== this.countings) {
+            count.live = count.ending = 0;
+            count.counting = this.countings;
         }
         count.live++;
         return count;
@@ -638,6 +651,7 @@ export class ParticleSpawner {
                 particle = particles[this.ringCursor];
                 this.ringCursor = (this.ringCursor + 1) % system.particleNum;
                 leavePlay(particle);
+                this.recount();
             } else {
                 if (ring && this.ringCursor !== 0) {
                     // A ring that wrapped and was given room (a higher limit): put its oldest at

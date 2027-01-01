@@ -66,8 +66,9 @@ import {
 } from 'quarks.core';
 import {BatchedRenderer} from '../packages/babylon.quarks/src/BatchedRenderer';
 import {ParticleSystem} from '../packages/babylon.quarks/src/ParticleSystem';
-import type {SpriteBatch} from '../packages/babylon.quarks/src/SpriteBatch';
+import {SpriteBatch} from '../packages/babylon.quarks/src/SpriteBatch';
 import {RenderMode} from '../packages/babylon.quarks/src/VFXBatch';
+import {instancesOf} from '../packages/babylon.quarks/test/instancesOf';
 
 /** Attributes the sprite batch uploads, by the buffer they land in. */
 type Attribute = 'position' | 'size' | 'colour' | 'rotation' | 'uvTile' | 'velocity' | 'customData' | 'ribbon';
@@ -208,7 +209,6 @@ function build(scene: Scene, testCase: Case) {
 
 /** Everything the batch uploaded for the first particle, as flat numbers. */
 function sample(renderer: BatchedRenderer, renderMode: RenderMode, particle?: Particle): Map<Attribute, number[]> {
-    const batch = renderer.batches[0] as unknown as Record<string, Float32Array | undefined>;
     const out = new Map<Attribute, number[]>();
     // The trails behind a system's particles are a batch of their own.
     const ribbons = renderer.batches.find(({settings}) => settings.renderMode === RenderMode.Trail);
@@ -228,17 +228,21 @@ function sample(renderer: BatchedRenderer, renderMode: RenderMode, particle?: Pa
         out.set('ribbon', positions ? Array.from(positions.subarray(head, head + 3)) : []);
         if (renderMode === RenderMode.Trail) return out;
     }
-    const take = (name: string, count: number) => {
-        const buffer = batch[name];
-        return buffer ? Array.from(buffer.subarray(0, count)) : [];
+    const drawn = instancesOf(renderer.batches.find((batch) => batch instanceof SpriteBatch));
+    const take = (values: Float32Array | undefined, count: number) => {
+        if (values === undefined || values.length < count) {
+            // Nothing to compare would pass for an attribute that never moves.
+            throw new Error('the batch does not hold an attribute the sweep compares');
+        }
+        return Array.from(values.subarray(0, count));
     };
-    out.set('position', take('offsetBuffer', 3));
-    out.set('size', take('sizeBuffer', 3));
-    out.set('colour', take('colorBuffer', 4));
-    out.set('rotation', take('rotationBuffer', renderMode === RenderMode.Mesh ? 4 : 1));
-    out.set('uvTile', take('uvTileBuffer', 1));
-    if (renderMode === RenderMode.StretchedBillBoard) out.set('velocity', take('velocityBuffer', 4));
-    if (batch.customDataBuffer) out.set('customData', take('customDataBuffer', 8));
+    out.set('position', take(drawn.offset, 3));
+    out.set('size', take(drawn.size, 3));
+    out.set('colour', take(drawn.color, 4));
+    out.set('rotation', take(drawn.rotation, renderMode === RenderMode.Mesh ? 4 : 1));
+    out.set('uvTile', take(drawn.uvTile, 1));
+    if (renderMode === RenderMode.StretchedBillBoard) out.set('velocity', take(drawn.velocity, 4));
+    if (drawn.customData) out.set('customData', take(drawn.customData, 8));
     return out;
 }
 

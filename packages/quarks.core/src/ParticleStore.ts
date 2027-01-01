@@ -398,6 +398,7 @@ export class ParticleStore {
     /**
      * Copies what rows `[0, count)` hold now to the columns of the step before: the position always,
      * the size and the colour where they have a snapshot of their own, and the rest while it is kept.
+     * @internal
      */
     snapshot(count: number): void {
         keep(this.positions, count * 3);
@@ -446,6 +447,8 @@ export class ParticleStore {
             source.animatedVelocity !== ParticleStore.EMPTY && this.keepAnimatedVelocity(),
             source.rotationQuaternion !== ParticleStore.EMPTY && this.ensureQuaternionColumns(),
             source.customData !== ParticleStore.EMPTY && this.keepCustomData(),
+            source.previousSize !== source.size && this.useSizeSnapshot(true),
+            source.previousColor !== source.color && this.useColorSnapshot(true),
         ];
         return kept.includes(true);
     }

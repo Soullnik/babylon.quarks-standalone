@@ -9,6 +9,7 @@ import {
     type Behavior,
     Bezier,
     CircleEmitter,
+    ColorOverLife,
     ConeEmitter,
     ConstantValue,
     Vector3 as CoreVector3,
@@ -18,6 +19,7 @@ import {
     type EmitterShape,
     EulerGenerator,
     ForceOverLife,
+    Gradient,
     GridEmitter,
     GridSampling,
     InheritVelocity,
@@ -39,6 +41,7 @@ import {
     type TrailParticle,
     TurbulenceField,
     Vector3Function,
+    Vector4,
     VelocityOverLife,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
@@ -1050,6 +1053,94 @@ describe('SharedEffect', () => {
         shared.play(at(10));
         stage.run(1);
         expect(places(stage).map(([x]) => x)).toEqual([0, 0, 10, 10]);
+    });
+
+    it('counts those born earlier in the same step against the maxParticles of their play', () => {
+        const system = spark({
+            maxParticles: 3,
+            looping: true,
+            startLife: new ConstantValue(5),
+            emissionOverTime: new ConstantValue(60),
+            emissionBursts: [{time: 0, count: new ConstantValue(5), cycle: 1, interval: 0, probability: 1}],
+        });
+        const shared = share(system);
+        shared.play(at(0));
+        shared.play(at(10));
+        stage.run(5);
+        expect(places(stage).map(([x]) => Math.round(x / 10))).toEqual([0, 0, 0, 1, 1, 1]);
+    });
+
+    it('has room again for a play whose particles a ring buffer took', () => {
+        const smoke = spark({
+            maxParticles: 3,
+            startLife: new ConstantValue(5),
+            emissionBursts: [],
+            onlyUsedByOther: true,
+        });
+        const rocket = spark({
+            looping: true,
+            duration: 10,
+            startLife: new ConstantValue(10),
+            behaviors: [],
+        });
+        const burst = {time: 0, count: new ConstantValue(3), cycle: 50, interval: 0.05, probability: 1};
+        smoke.emissionBursts = [burst];
+        rocket.addBehavior(new EmitSubParticleSystem(rocket, false, smoke.emitter, SubParticleEmitMode.Frame));
+        stage.renderer.addSystem(smoke);
+        const shared = share(rocket);
+        shared.play(at(0));
+        stage.run(2);
+        expect(smoke.particleNum).toBe(3);
+        smoke.pause();
+        stage.run(20);
+        smoke.ringBufferMode = 'pauseUntilReplaced';
+        stage.run(1, 0.0001);
+        smoke.ringBufferMode = 'disabled';
+        stage.run(20);
+        expect(smoke.particleNum).toBe(6);
+    });
+
+    it.each(['resumed', 'prewarmed'])('draws a play that is %s between the steps, size and colour included', (how) => {
+        const system = spark({
+            looping: true,
+            duration: 1,
+            prewarm: how === 'prewarmed',
+            worldSpace: true,
+            startLife: new ConstantValue(1),
+            startSpeed: new ConstantValue(0),
+            emissionBursts: [{time: 0.5, count: new ConstantValue(1), cycle: 1, interval: 0, probability: 1}],
+            behaviors: [
+                new SizeOverLife(new PiecewiseBezier([[new Bezier(1, 2, 3, 4), 0]])),
+                new ColorOverLife(
+                    new Gradient([
+                        [new Vector4(0, 0, 0, 1), 0],
+                        [new Vector4(1, 1, 1, 1), 1],
+                    ])
+                ),
+            ],
+        });
+        const shared = share(system);
+        const play = shared.play(at(0));
+        if (how === 'resumed') {
+            stage.run(40);
+            play.root.setEnabled(false);
+            stage.run(2);
+            play.root.setEnabled(true);
+        }
+        const look = (): number[] => {
+            const {size, color} = instancesOf(stage.renderer.batches[0]);
+            return [size[0], color[0]];
+        };
+        stage.run(1, FRAME / 5);
+        const first = look();
+        stage.run(1, FRAME / 5);
+        const second = look();
+        stage.run(1, FRAME / 5);
+        const third = look();
+        for (const k of [0, 1]) {
+            expect(second[k]).toBeGreaterThan(first[k]);
+            expect(third[k] - second[k]).toBeCloseTo(second[k] - first[k], 3);
+        }
     });
 
     it('goes through the particles once a step to see what room the plays have, however many they are', () => {

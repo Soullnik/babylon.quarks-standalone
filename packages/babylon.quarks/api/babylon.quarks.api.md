@@ -1396,7 +1396,7 @@ export class FrameOverLife implements Behavior {
     // (undocumented)
     updateAll(particles: Array<Particle>, count: number, delta: number): void;
     // @internal
-    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined, mayDiffer?: boolean): void;
+    _writeTileSteps(tiles: Float32Array, at: number, particles: ArrayLike<IParticle>, count: number, system?: IParticleSystem | undefined, mayDiffer?: boolean, stride?: number): void;
 }
 
 // @public
@@ -2243,13 +2243,14 @@ export class ParticleStore {
     static readonly SCALAR_STRIDE = 3;
     scalars: Float64Array;
     size: Float32Array;
+    snapshot(count: number): void;
     static readonly SPEED_MODIFIER = 2;
     startColor: Float32Array;
     startSize: Float32Array;
     startSpeed: Float32Array;
     swapRows(a: number, b: number): void;
-    useColorSnapshot(enabled: boolean): void;
-    useSizeSnapshot(enabled: boolean): void;
+    useColorSnapshot(enabled: boolean): boolean;
+    useSizeSnapshot(enabled: boolean): boolean;
     uvTile: Float32Array;
     velocity: Float32Array;
 }
@@ -2400,6 +2401,8 @@ export class ParticleSystem implements IParticleSystem {
     get layers(): {
         mask: number;
     };
+    // @internal
+    _leavePlays(plays: readonly ParticlePlay[]): void;
     get lighting(): MeshLighting;
     set lighting(lighting: MeshLighting);
     // @internal

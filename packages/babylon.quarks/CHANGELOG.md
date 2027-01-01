@@ -82,7 +82,36 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Changed
 
+- **Systems simulated on the CPU take about a third less time**, in every render mode but Trail.
+  Particles are written once, straight into the buffer the GPU gets, where each attribute had an array
+  of its own that was then packed into that; what they were a step before is copied in bulk; and those
+  that only move and age have a loop of their own. 60,000 billboards took 2.9 ms a frame on a desktop,
+  after 4.3. Nothing moves or looks different. Many systems of a few particles each gain next to
+  nothing, as their time goes into the systems: play them with a `SharedEffect`.
+- **A `SharedEffect` with a `maxParticles` takes no more time than its particles do.** Each play that
+  was near its limit went through the particles of all the others, so many plays took time by their
+  square: 500 of 100 particles each took over 130 ms a frame, and now 8.
+- **An effect of a `SharedEffect` played in many places is cheaper to hold and to run.** A play puts
+  one node in the scene, its `EffectPlay.root`, where it had one for every node of the effect: fifty
+  plays of an effect of twenty nodes were a thousand `TransformNode`s. What was under the root is not
+  in the scene any more. Move, scale, disable or attach the root, as before; code that looked for the
+  children of `EffectPlay.root` finds none.
+- **Particles emitted along the way of a moving emitter are born together**, a whole step at a time,
+  rather than one by one. They are where and when they were.
+- **Random values are drawn in another order** by a `ForceOverLife` with `randomized` in a
+  `SharedEffect` with a `seed`: particle by particle over all plays of one size, where it was play by
+  play. Such an effect plays differently from 1.5, with the same distribution.
+
 ### Fixed
+
+- **A burst in the last 1/60 s of a looping system goes off.** One at 0.99 s of a loop of 1 s never did:
+  the loop started over before its time came. Where an effect has such a burst, it is seen now. One at
+  the very end of the duration is as before.
+- **A ring buffer on a fast emitter simulated on the GPU keeps the newest end of the way.** When one
+  step emitted more than `maxParticles`, the marks were left at the start of it.
+- **A particle whose birth starts another emission leaves the rest of its burst in place.** When a
+  behavior emitted into some system as a particle was born, those born after it in the same burst took
+  the turn and scale of the other emission's emitter.
 
 ## [1.5.1] — 2026-12-30
 

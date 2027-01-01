@@ -6,7 +6,7 @@ import type {BatchedRenderer, FramePart} from './BatchedRenderer';
 import {type EffectPlacement, type RestTransform, restTransformOf} from './effectPlacement';
 import {ParticleSystem} from './ParticleSystem';
 import {QuarksUtil} from './QuarksUtil';
-import {type HostedPlay, leavePlay, type PlayEmission} from './system/PlayEmission';
+import {type HostedPlay, type PlayEmission} from './system/PlayEmission';
 import {PlayStand} from './system/PlayStand';
 
 /** One play of a {@link SharedEffect}, from {@link SharedEffect.play}. */
@@ -248,17 +248,11 @@ export class SharedEffect {
             if (!system.ringBufferActive) {
                 continue;
             }
-            const {particles, particleNum, behaviors} = system;
-            for (let i = 0; i < particleNum; i++) {
-                const {play} = particles[i];
-                if (play !== undefined && this.playing.includes(play as SharedPlay)) {
-                    leavePlay(particles[i]);
-                }
-            }
+            system._leavePlays(this.playing);
             for (const play of this.playing) {
                 system._ribbons?.leave(play);
             }
-            for (const behavior of behaviors) {
+            for (const behavior of system.behaviors) {
                 if (behavior instanceof EmitSubParticleSystem) {
                     for (const play of this.playing) {
                         behavior._leavePlay(play);
