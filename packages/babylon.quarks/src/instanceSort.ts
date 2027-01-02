@@ -112,6 +112,9 @@ function startsOf(counts: Uint32Array, from: number, end: number): void {
     }
 }
 
+/** Up to this many keys {@link settle} is the faster however they crowd: a radix sort goes through thousands of counters. */
+const SETTLES_ANY = 128;
+
 /**
  * Sorts what {@link spreadByKey} left nearly in order, by insertion. False when the keys crowd
  * into few buckets, where that would take longer than a radix sort.
@@ -132,7 +135,7 @@ function settle(scratch: SortScratch, count: number): boolean {
             keys[j] = key;
             order[j] = index;
             moves += i - j;
-            if (moves > 4 * i + 1024) {
+            if (moves > 4 * i + 1024 && count > SETTLES_ANY) {
                 return false;
             }
         }

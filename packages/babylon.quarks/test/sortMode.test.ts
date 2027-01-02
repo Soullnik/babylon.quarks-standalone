@@ -48,7 +48,7 @@ describe('instance sorting', () => {
     it.each(Object.keys(spreads))('sorts %s, equal keys in their own order', (spread) => {
         // One scratch for all, as the systems of a batch share theirs.
         const scratch = new SortScratch(4);
-        for (const count of [2, 3, 9, 64, 100, 700, 5000]) {
+        for (const count of [2, 3, 9, 64, 128, 129, 700, 5000]) {
             const keys = Float32Array.from({length: count}, (_, i) => spreads[spread](i, count));
             expect(sortedOrder(keys, scratch)).toEqual(expectedOrder(keys));
         }
