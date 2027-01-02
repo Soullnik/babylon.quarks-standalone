@@ -2702,6 +2702,7 @@ export abstract class StoreParticle {
     set startSpeed(value: number);
     store: ParticleStore;
     storeIndex: number;
+    tradeRows(other: StoreParticle): void;
     get uvTile(): number;
     set uvTile(value: number);
     velocity: Vector3;

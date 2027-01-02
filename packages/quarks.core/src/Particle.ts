@@ -337,6 +337,25 @@ export abstract class StoreParticle {
         this.startColor = views.startColor.at(row);
     }
 
+    /** Trades rows with `other`, of the same store, the values in which the caller has swapped. */
+    tradeRows(other: StoreParticle): void {
+        const {storeIndex, position, velocity, size, color, startSize, startColor} = this;
+        this.storeIndex = other.storeIndex;
+        this.position = other.position;
+        this.velocity = other.velocity;
+        this.size = other.size;
+        this.color = other.color;
+        this.startSize = other.startSize;
+        this.startColor = other.startColor;
+        other.storeIndex = storeIndex;
+        other.position = position;
+        other.velocity = velocity;
+        other.size = size;
+        other.color = color;
+        other.startSize = startSize;
+        other.startColor = startColor;
+    }
+
     /** Moves this particle to row `index` of `store`, which the caller has filled. */
     moveTo(store: ParticleStore, index: number): void {
         this.store = store;

@@ -22,7 +22,7 @@ import {leavePlay} from './PlayEmission';
 // Plain functions over the store and the particle array, so the hot loops stay monomorphic.
 
 /** Particle backed by a {@link ParticleStore} row, as a system always creates. */
-type StoreBackedParticle = Particle & {storeIndex: number; setStoreIndex(index: number): void};
+type StoreBackedParticle = SpriteParticle | TrailParticle;
 
 /** Called with each particle that died this step, when the system has `particleDied` listeners. */
 export type DeathListener = (particle: Particle) => void;
@@ -256,8 +256,7 @@ function retire(particles: Particle[], store: ParticleStore, i: number, last: nu
     particles[last] = particle;
     if (i !== last) {
         store.swapRows(i, last);
-        survivor.setStoreIndex(i);
-        (particle as StoreBackedParticle).setStoreIndex(last);
+        survivor.tradeRows(particle as StoreBackedParticle);
     }
     leavePlay(particle);
     return particle;
@@ -361,7 +360,7 @@ export function integrateSprites(
     ring?: RingBufferStep,
     staysOn?: StaysOn
 ): number {
-    const {scalars, told} = store;
+    const scalars = store.scalars;
     const pause = ring !== undefined && ring.pause;
     const stride = ParticleStore.SCALAR_STRIDE;
     const positions = store.position;
@@ -540,7 +539,7 @@ export function integrateSprites(
                     collapseCustomData(prevCustom, curCustom, i);
                 }
             }
-        } else if (age >= life && (!tells || told[i] !== 0)) {
+        } else if (age >= life && (!tells || store.told[i] !== 0)) {
             // One that was ended before its time goes at once.
             if (staysOn !== undefined && !still && staysOn(particles[i])) {
                 continue;

@@ -115,7 +115,8 @@ no method set on the instance, is compiled:
 
 The renderer treats a custom behavior as able to change any particle value, including size and
 colour. So it copies those values for the renderer every step while the behavior is on the system.
-That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
+That is correct but costs a little. Write `updateAll` where the particles share work, such as a value
+computed once for all of them. Without that, it is no faster than `update`.
 
 ### Flipbook frames
 

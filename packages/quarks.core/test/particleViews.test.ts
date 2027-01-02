@@ -53,8 +53,8 @@ describe.each(KINDS)('the vectors of a %s particle', (_name, make) => {
         store.told[0] = 1;
         store.ensureCapacity(3);
         store.swapRows(0, 1);
-        first.setStoreIndex(1);
-        second.setStoreIndex(0);
+        first.tradeRows(second);
+        expect([first.storeIndex, second.storeIndex]).toEqual([1, 0]);
         expect([first.position.x, second.position.x, first.age]).toEqual([1, 2, 3]);
         expect([...store.told.subarray(0, 2)]).toEqual([0, 1]);
         const other = new ParticleStore(5);

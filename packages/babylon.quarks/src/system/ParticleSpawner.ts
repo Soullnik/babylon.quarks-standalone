@@ -60,11 +60,7 @@ export interface SpawnOverrides {
 }
 
 /** Particle backed by a `ParticleStore` row, as a system always creates. */
-type StoreBackedParticle = Particle & {
-    storeIndex: number;
-    setStoreIndex(index: number): void;
-    moveTo(store: ParticleStore, index: number): void;
-};
+type StoreBackedParticle = SpriteParticle | TrailParticle;
 
 /** The particles of a play that stands still, each in the row of its place in the list. */
 interface HeldParticles {
@@ -137,8 +133,7 @@ export class ParticleSpawner {
         particles[a] = second;
         particles[b] = first;
         this.system.store.swapRows(a, b);
-        second.setStoreIndex(a);
-        first.setStoreIndex(b);
+        first.tradeRows(second);
     }
 
     /** Reverses rows `from` to `to`, inclusive. */

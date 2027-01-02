@@ -16,9 +16,9 @@ and the package's version moves in lockstep with `quarks.core`.
 - **A behavior of your own runs faster in a large system on the CPU.** The vectors of the particles now lie
   in memory in the order the system goes through them, where deaths used to scatter them, and the
   particles themselves are read a block ahead of the `update`. With 60,000 billboards in one system and
-  one small behavior, the whole frame takes about 0.62 of the time it did, and about 0.7 with one that
+  one small behavior, the whole frame takes about two thirds of the time it did, as with one that
   only has a `particleDied`; systems of a thousand particles take what they took. A particle also takes
-  about a tenth less memory. As before, a behavior may keep a particle, and compare its `serial`, but not
+  about a tenth less memory, and births and deaths by the thousand a frame cost less. As before, a behavior may keep a particle, and compare its `serial`, but not
   its `position` or another of its vectors past the call: that one is soon another particle's.
 
 ## [1.6.0] — 2027-01-01
