@@ -4,6 +4,12 @@ All notable changes to the Unity Quarks Exporter are documented here.
 
 ## [Unreleased]
 
+## [1.7.0] — 2027-01-02
+
+### Changed
+
+- The exporter's version follows babylon.quarks 1.7.0. It writes the same files as 1.6.0.
+
 ## [1.6.0] — 2027-01-01
 
 ### Added

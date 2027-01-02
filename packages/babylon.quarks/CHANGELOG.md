@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.7.0] — 2027-01-02
+
 ### Added
 
 - **Systems with a `sortMode` run on the GPU** (`simulationTarget`): `'distance'`, `'oldestInFront'` and
