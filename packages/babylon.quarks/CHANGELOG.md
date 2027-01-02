@@ -6,6 +6,8 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+## [1.7.0] — 2027-01-02
+
 ### Added
 
 - **Systems with a `sortMode` run on the GPU** (`simulationTarget`): `'distance'`, `'oldestInFront'` and
@@ -114,9 +116,9 @@ and the package's version moves in lockstep with `quarks.core`.
   - Sub emitters in world space and systems that are not sub emitters move as they did.
 - **In the Trail render mode the ribbon a dead particle leaves runs out at the pace it was laid, also with
   a `minVertexDistance`.** It lost a point every step, however many steps apart they were, so it vanished
-  several times too fast, the sooner the further apart its points: of a particle that lived for a second,
-  in 22 steps at a distance of 0.2 and in 7 at 1, where it takes about 60 without one. Its points now go
-  by their age, as those of `ParticleSystem.trails` and of Unity's trails do.
+  several times too fast, the sooner the further apart its points: of a particle that lived for a second
+  at a speed of 5, in about 20 steps at a distance of 0.2 and in 4 at 1, where it takes about 60 without
+  one. Its points now go by their age, as those of `ParticleSystem.trails` and of Unity's trails do.
   - On screen such a ribbon stays longer after its particle has died, as long as its points span in time,
     or the trail's `lifetime` where that is shorter, and its tail draws in smoothly instead of jumping from
     point to point.
