@@ -5,10 +5,12 @@ import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    ApplyCollision,
     ApplyForce,
     Behavior,
     CircleEmitter,
     ColorOverLife,
+    ConstantColor,
     EmitSubParticleSystem,
     EmitterMode,
     Gradient,
@@ -20,14 +22,15 @@ import {
     SubParticleEmitMode,
     TurbulenceField,
     Vector3Function,
+    Vector4,
 } from 'quarks.core';
 import {BatchedRenderer} from '../src/BatchedRenderer';
 import {HEADER, RECORD} from '../src/gpu/ProgramBuilder';
 import {MeshSurfaceEmitter} from '../src/MeshSurfaceEmitter';
 import {ParticleSystem, ParticleSystemParameters} from '../src/ParticleSystem';
 import {RenderMode} from '../src/VFXBatch';
-import {FakeComputeEngine, loadCompute, updatesOf} from './fakeCompute';
-import {burstSystem, constant, curve, drawnInstances, runSource, spread, tilt, v} from './gpuTestUtils';
+import {drawnFrom, FakeComputeEngine, loadCompute, updatesOf} from './fakeCompute';
+import {burstSystem, constant, curve, drawnInstances, expectNear, runSource, spread, tilt, v} from './gpuTestUtils';
 
 /**
  * The kernels' own source, run on the records, steps and tables `GpuSimulation` writes for them:
@@ -35,11 +38,18 @@ import {burstSystem, constant, curve, drawnInstances, runSource, spread, tilt, v
  */
 let cpu: NullEngine;
 let gpu: FakeComputeEngine;
+/** Whether the sort's kernels are run. What they leave of a frame, no later one reads, and they take long here. */
+let sorts = true;
+const SORTING = ['histogram', 'scan', 'scatter', 'gather'];
 
 beforeEach(async () => {
     cpu = new NullEngine();
     gpu = new FakeComputeEngine();
-    gpu.gpu.interpret = runSource;
+    gpu.gpu.interpret = (dispatch) => {
+        if (sorts || !SORTING.includes(dispatch.kernel.kind)) {
+            runSource(dispatch);
+        }
+    };
     await loadCompute(gpu);
 });
 
@@ -78,6 +88,7 @@ class Pair {
 
     play({frames, delta = 1 / 40, drive = tilt}: Play): this {
         for (let frame = 0; frame < frames; frame++) {
+            sorts = frame === frames - 1;
             for (const system of this.systems) {
                 drive(system, frame);
                 system.emitter.computeWorldMatrix(true);
@@ -91,20 +102,25 @@ class Pair {
     }
 
     drawn(): [onCpu: number[][], onGpu: number[][]] {
-        const [, onGpu] = this.systems;
+        const [onCpu, onGpu] = this.systems;
+        const [renderer] = this.renderers;
         const simulation = onGpu._simulation.simulation!;
         const {layout} = simulation;
-        const updates = updatesOf(onGpu);
-        const {f32} = updates[updates.length - 1].buffers.instances;
+        const {f32} = drawnFrom(onGpu);
         const stride = layout.reduce((sum, [, size]) => sum + size, 0);
         const rows = Array.from({length: simulation['drawnSlots']}, (_, i) => [
             ...f32.subarray(i * stride, (i + 1) * stride),
         ]);
         const sizeAt = layout[0][1];
+        const isDrawn = (row: number[]) => row.slice(sizeAt, sizeAt + 3).some((size) => size !== 0);
+        if (onGpu.sortMode !== 'none') {
+            // Those of the dead come after all others.
+            expect(rows.map(isDrawn)).toEqual(rows.map((_, i) => i < rows.filter(isDrawn).length));
+        }
         expect(layout.slice(0, 2).map(([kind]) => kind)).toEqual(['offset', 'size']);
         return [
-            drawnInstances(this.renderers[0].batches[0].mesh, layout),
-            rows.filter((row) => row.slice(sizeAt, sizeAt + 3).some((size) => size !== 0)),
+            drawnInstances(renderer.batches[renderer.systemToBatchIndex.get(onCpu)!].mesh, layout),
+            rows.filter(isDrawn),
         ];
     }
 
@@ -112,23 +128,54 @@ class Pair {
     expectSame(tolerance = 2e-3): this {
         const [onCpu, onGpu] = this.drawn();
         expect(onCpu.length).toBeGreaterThan(0);
+        expectSameSet(onGpu, onCpu, tolerance);
+        return this;
+    }
+
+    /**
+     * Expects the same instances of both in the same order, by `keyOf` an instance. Those whose keys
+     * are as good as equal, to either of the two, have no order among them.
+     */
+    expectSameOrder(keyOf: (row: number[]) => number, tolerance = 2e-3): this {
+        const [onCpu, onGpu] = this.drawn();
         expect(onGpu).toHaveLength(onCpu.length);
-        const off = (a: number[], b: number[]) =>
-            Math.max(...a.map((x, i) => Math.abs(x - b[i]) / Math.max(1, Math.abs(x))));
-        for (const row of onCpu) {
-            const distances = onGpu.map((other) => off(row, other));
-            const nearest = distances.indexOf(Math.min(...distances));
-            if (!(distances[nearest] <= tolerance)) {
-                throw new Error(`${distances[nearest]} off:\n${row}\n${onGpu[nearest]}`);
+        const [theirs, ours] = [onCpu, onGpu].map((rows) => rows.map(keyOf));
+        const near = (a: number, b: number) => Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(a));
+        let groups = 0;
+        for (let i = 0, first = 0; i < onCpu.length; i++) {
+            if (!near(theirs[i], ours[i])) {
+                throw new Error(`row ${i} has the key ${ours[i]}, not ${theirs[i]}:\n${theirs}\n${ours}`);
             }
-            onGpu.splice(nearest, 1);
+            if (i + 1 === onCpu.length || !near(theirs[i], theirs[i + 1])) {
+                expectSameSet(onGpu.slice(first, i + 1), onCpu.slice(first, i + 1), tolerance);
+                first = i + 1;
+                groups++;
+            }
         }
+        // Else there was no order to tell.
+        expect(groups).toBeGreaterThan(5);
         return this;
     }
 
     dispose(): void {
         this.renderers.forEach((renderer) => renderer.dispose());
         this.systems.forEach((system) => system.dispose());
+    }
+}
+
+/** Expects the rows of `actual` to be those of `expected`, in whatever order. */
+function expectSameSet(actual: number[][], expected: number[][], tolerance: number): void {
+    const left = actual.slice();
+    expect(left).toHaveLength(expected.length);
+    const off = (a: number[], b: number[]) =>
+        Math.max(...a.map((x, i) => Math.abs(x - b[i]) / Math.max(1, Math.abs(x))));
+    for (const row of expected) {
+        const distances = left.map((other) => off(row, other));
+        const nearest = distances.indexOf(Math.min(...distances));
+        if (!(distances[nearest] <= tolerance)) {
+            throw new Error(`${distances[nearest]} off:\n${row}\n${left[nearest]}`);
+        }
+        left.splice(nearest, 1);
     }
 }
 
@@ -456,36 +503,38 @@ describe('the kernels, run on what the engine writes for them', () => {
     });
 });
 
+const {PERSPECTIVE_CAMERA, ORTHOGRAPHIC_CAMERA} = Camera;
+const look = (scene: Scene, mode: number, rightHanded = false): void => {
+    scene.useRightHandedSystem = rightHanded;
+    const camera = new FreeCamera('eye', new Vector3(3, 4, -9), scene);
+    camera.setTarget(Vector3.Zero());
+    camera.mode = mode;
+};
+/** Moves the camera of every scene before each frame, as a player looking round. */
+const followed = (system: ParticleSystem, frame: number): void => {
+    tilt(system);
+    const scene = system.emitter.getScene();
+    const camera = scene.activeCamera as FreeCamera;
+    camera.position.x = 3 + frame / 4;
+    scene.incrementRenderId();
+    camera.computeWorldMatrix();
+    camera.getViewMatrix(true);
+};
+const LOOKS = {
+    BillBoard: {renderMode: RenderMode.BillBoard},
+    StretchedBillBoard: {
+        renderMode: RenderMode.StretchedBillBoard,
+        rendererEmitterSettings: {speedFactor: 0.2, lengthFactor: 1.5},
+    },
+    Mesh: {renderMode: RenderMode.Mesh},
+    Beam: {renderMode: RenderMode.Beam, beamEnd: {x: 6, y: -1, z: 2}},
+};
+
 describe('cameraOffset in the kernels', () => {
-    const look = (scene: Scene, mode: number, rightHanded = false): void => {
-        scene.useRightHandedSystem = rightHanded;
-        const camera = new FreeCamera('eye', new Vector3(3, 4, -9), scene);
-        camera.setTarget(Vector3.Zero());
-        camera.mode = mode;
-    };
-    /** Moves the camera of every scene before each frame, as a player looking round. */
-    const drive = (system: ParticleSystem, frame: number): void => {
-        tilt(system);
-        const scene = system.emitter.getScene();
-        const camera = scene.activeCamera as FreeCamera;
-        camera.position.x = 3 + frame / 4;
-        scene.incrementRenderId();
-        camera.computeWorldMatrix();
-        camera.getViewMatrix(true);
-    };
-    const looks = {
-        BillBoard: {renderMode: RenderMode.BillBoard},
-        StretchedBillBoard: {
-            renderMode: RenderMode.StretchedBillBoard,
-            rendererEmitterSettings: {speedFactor: 0.2, lengthFactor: 1.5},
-        },
-        Mesh: {renderMode: RenderMode.Mesh},
-        Beam: {renderMode: RenderMode.Beam, beamEnd: {x: 6, y: -1, z: 2}},
-    };
-    const {PERSPECTIVE_CAMERA, ORTHOGRAPHIC_CAMERA} = Camera;
+    const drive = followed;
 
     it.each(
-        Object.entries(looks).flatMap(([name, settings]) =>
+        Object.entries(LOOKS).flatMap(([name, settings]) =>
             [false, true].flatMap((worldSpace) => [
                 [name, 'perspective', worldSpace, settings, PERSPECTIVE_CAMERA] as const,
                 [name, 'orthographic', worldSpace, settings, ORTHOGRAPHIC_CAMERA] as const,
@@ -543,6 +592,241 @@ describe('cameraOffset in the kernels', () => {
         pair.play({frames: 3, drive}).expectSame();
         expect(source()).toContain('pull(');
         expect(dispatches()).toBe(still + 3);
+        pair.dispose();
+    });
+});
+
+describe('sortMode in the kernels', () => {
+    /** Red goes up with the age: what the keys of an age are told by here. */
+    const reddens = () =>
+        new ColorOverLife(
+            new Gradient(
+                [
+                    [{r: 0, g: 1, b: 1}, 0],
+                    [{r: 1, g: 1, b: 1}, 1],
+                ],
+                [
+                    [1, 0],
+                    [1, 1],
+                ]
+            )
+        );
+    /** One particle at a time, never two in a step, around a circle. */
+    const following = (parameters: Parameters = {}): Parameters => ({
+        looping: true,
+        startLife: constant(0.7),
+        startColor: new ConstantColor(new Vector4(1, 1, 1, 1)),
+        emissionBursts: [],
+        emissionOverTime: constant(31),
+        shape: new CircleEmitter({radius: 1, thickness: 0, mode: EmitterMode.PingPong}),
+        behaviors: [reddens()],
+        ...parameters,
+    });
+    const red = (row: number[]) => row[6];
+    const awayFrom =
+        ({x, y, z}: Vector3) =>
+        (row: number[]) =>
+            Math.hypot(row[0] - x, row[1] - y, row[2] - z);
+    const keyOf = (pair: Pair) => {
+        const [{sortMode, emitter}] = pair.systems;
+        const scene = emitter.getScene();
+        return sortMode === 'distance'
+            ? awayFrom((scene.activeCameras?.[0] ?? scene.activeCamera)!.globalPosition)
+            : red;
+    };
+    /** Whole steps, two a frame: between two, one of the targets has a newborn's color a little later. */
+    const delta = 1 / 30;
+    const expectOrder = (pair: Pair, tolerance?: number) => pair.expectSameOrder(keyOf(pair), tolerance);
+    const passes = () => gpu.gpu.ran('scan').length / gpu.gpu.ran('gather').length;
+    const MODES = ['distance', 'oldestInFront', 'youngestInFront'] as const;
+
+    it.each(
+        MODES.flatMap((sortMode) =>
+            Object.entries(LOOKS).flatMap(([name, settings]) =>
+                [false, true].map((worldSpace) => [sortMode, name, worldSpace, settings] as const)
+            )
+        )
+    )('draws by %s as the CPU does: %s, in world space: %s', (sortMode, _name, worldSpace, settings) => {
+        const {beamEnd, ...parameters} = settings as Parameters & {beamEnd?: ParticleSystem['beamEnd']};
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            return following({...parameters, worldSpace, sortMode});
+        });
+        pair.systems.forEach((system) => (system.beamEnd = beamEnd));
+        // Past the first deaths, whose slots others have taken since.
+        expectOrder(pair.play({frames: 20, delta, drive: followed}));
+        expectOrder(pair.play({frames: 23, delta, drive: followed}));
+        expect(passes()).toBe(sortMode === 'distance' ? 8 : 4);
+        pair.dispose();
+    });
+
+    it.each(MODES)('draws by %s between two steps, and nearer to the camera', (sortMode) => {
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            // A step is less of this life than the tolerance, and the next birth much farther off.
+            return following({
+                sortMode,
+                cameraOffset: 3,
+                startLife: constant(2.1),
+                emissionOverTime: constant(11),
+            });
+        });
+        pair.play({frames: 50, delta: 1 / 20, drive: followed});
+        for (let i = 0; i < 5; i++) {
+            expectOrder(pair.play({frames: 1, delta: 1 / 150, drive: followed}), 1e-2);
+        }
+        pair.dispose();
+    });
+
+    it('draws by the distance from a camera that moves while the system is paused, and only then anew', () => {
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            return following({sortMode: 'distance'});
+        });
+        expectOrder(pair.play({frames: 24, delta, drive: followed}));
+        const [before] = pair.drawn();
+        pair.systems.forEach((system) => system.pause());
+        expectOrder(pair.play({frames: 1, delta, drive: (system) => followed(system, -90)}));
+        expect(pair.drawn()[0]).not.toEqual(before);
+        const dispatches = gpu.gpu.executed.length;
+        pair.play({frames: 3, delta, drive: (system) => followed(system, -90)});
+        expect(gpu.gpu.executed).toHaveLength(dispatches);
+        pair.dispose();
+    });
+
+    it.each(
+        MODES.flatMap((sortMode) =>
+            (['pauseUntilReplaced', 'loopUntilReplaced'] as const).map((ring) => [sortMode, ring] as const)
+        )
+    )('draws by %s a ring buffer (%s), whose ages are fractions', (sortMode, ringBufferMode) => {
+        const loops = ringBufferMode === 'loopUntilReplaced';
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            return following({
+                sortMode,
+                ringBufferMode,
+                ringBufferLoopRange: {x: 0.21, y: 0.83},
+                maxParticles: 27,
+                startLife: constant(0.51),
+                // In the step a particle is sent back in, the CPU has its color from before that.
+                behaviors: loops ? [] : [reddens()],
+            });
+        });
+        for (let i = 0; i < 4; i++) {
+            pair.play({frames: 17, delta, drive: followed});
+            if (loops && sortMode !== 'distance') {
+                const [onCpu, onGpu] = pair.drawn();
+                expect(onCpu.length).toBeGreaterThan(10);
+                onCpu.forEach((row, at) => expectNear(onGpu[at], row));
+            } else {
+                expectOrder(pair, 4e-3);
+            }
+        }
+        expect(passes()).toBe(8);
+        pair.dispose();
+    });
+
+    it('goes by ages that a collision has added to, and still does once the collision is taken out', () => {
+        const pair = new Pair(() =>
+            following({
+                sortMode: 'youngestInFront',
+                startSpeed: constant(3),
+                startLife: constant(1.1),
+                // Left and right of the circle, for some to meet one and others none.
+                behaviors: [
+                    new ApplyCollision(undefined, 0.4, {
+                        planes: [
+                            {position: v(1.6, 0, 0), normal: v(-1, 0.2, 0)},
+                            {position: v(-2, 0, 0), normal: v(1, 0.1, 0)},
+                        ],
+                        lifetimeLoss: 0.237,
+                    }),
+                    reddens(),
+                ],
+            })
+        );
+        expectOrder(pair.play({frames: 30, delta}));
+        const aged = () => pair.systems[0].particles.slice(0, pair.systems[0].particleNum).map(({age}) => age * 60);
+        expect(aged().filter((age) => Math.abs(age - Math.round(age)) > 0.05).length).toBeGreaterThan(3);
+        for (const system of pair.systems) {
+            system.behaviors = system.behaviors.slice(1);
+        }
+        expectOrder(pair.play({frames: 9, delta}));
+        expect(aged().filter((age) => Math.abs(age - Math.round(age)) > 0.05).length).toBeGreaterThan(3);
+        expect(passes()).toBe(8);
+
+        // Nothing of that is left once there are others.
+        pair.systems.forEach((system) => system.restart());
+        gpu.gpu.executed.length = 0;
+        expectOrder(pair.play({frames: 20, delta}));
+        expect(passes()).toBe(4);
+        pair.dispose();
+    });
+
+    it('goes by the distance from an orthographic camera too', () => {
+        const pair = new Pair((scene) => {
+            look(scene, ORTHOGRAPHIC_CAMERA);
+            return following({sortMode: 'distance'});
+        });
+        expectOrder(pair.play({frames: 24, delta, drive: followed}));
+        pair.dispose();
+    });
+
+    it('goes by the first of several cameras', () => {
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            const other = new FreeCamera('other', new Vector3(-20, 3, 30), scene);
+            scene.activeCameras = [scene.activeCamera!, other];
+            return following({sortMode: 'distance'});
+        });
+        expectOrder(pair.play({frames: 24, delta}));
+        pair.dispose();
+    });
+
+    it('leaves the particles in the order of their slots in a scene without a camera', () => {
+        const pair = new Pair(() => following({sortMode: 'distance'}));
+        pair.play({frames: 24, delta}).expectSame();
+        const [, onGpu] = pair.drawn();
+        expect(onGpu.length).toBeGreaterThan(15);
+        const {f32} = updatesOf(pair.systems[1]).pop()!.buffers.instances;
+        const stride = onGpu[0].length;
+        const inSlots = Array.from({length: f32.length / stride}, (_, i) => [
+            ...f32.subarray(i * stride, (i + 1) * stride),
+        ]);
+        expect(onGpu).toEqual(inSlots.filter((row) => row[3] !== 0));
+        pair.dispose();
+    });
+
+    it.each(['oldestInFront', 'youngestInFront'] as const)(
+        'leaves a burst in the order it was born in by %s',
+        (sortMode) => {
+            const pair = new Pair(() => ({
+                sortMode,
+                emissionBursts: [{...bursts().emissionBursts![0], count: constant(9)}],
+            }));
+            pair.play({frames: 5});
+            const [onCpu, onGpu] = pair.drawn();
+            expect(onCpu).toHaveLength(9);
+            onCpu.forEach((row, i) => expectNear(onGpu[i], row));
+            pair.dispose();
+        }
+    );
+
+    it('takes up another order in the middle of a play, and none', () => {
+        const pair = new Pair((scene) => {
+            look(scene, PERSPECTIVE_CAMERA);
+            return following();
+        });
+        pair.play({frames: 20, delta, drive: followed}).expectSame();
+        for (const sortMode of ['distance', 'youngestInFront', 'none', 'oldestInFront'] as const) {
+            pair.systems.forEach((system) => (system.sortMode = sortMode));
+            pair.play({frames: 2, delta, drive: followed});
+            if (sortMode === 'none') {
+                pair.expectSame();
+            } else {
+                expectOrder(pair);
+            }
+        }
         pair.dispose();
     });
 });

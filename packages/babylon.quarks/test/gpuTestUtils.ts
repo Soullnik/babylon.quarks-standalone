@@ -132,7 +132,7 @@ function fit(value: Value, like: Value): Value {
     return value;
 }
 
-/** A variable's value: a literal becomes a 32-bit number. */
+/** A variable's value: a literal becomes a 32-bit number, a struct one of its own. */
 function concrete(value: Value): Value {
     if (value instanceof Struct) {
         return new Struct({...value.fields});
@@ -183,8 +183,15 @@ interface Layout {
 
 const roundUp = (value: number, to: number) => Math.ceil(value / to) * to;
 
-function vectorLayout(kind: 'f32' | 'u32' | 'i32', size: number): Layout {
+/** Of numbers, or of truths, which no buffer may hold: those are only for the zero of a variable. */
+function vectorLayout(kind: 'f32' | 'u32' | 'i32' | 'bool', size: number): Layout {
     const zero = new Vec(kind, new Array<number>(size).fill(0));
+    if (kind === 'bool') {
+        const noStore = () => {
+            throw new TypeError('WGSL: a bool in a buffer');
+        };
+        return {size, align: size === 3 ? 4 : size, load: () => zero, store: noStore};
+    }
     return {
         size,
         align: size === 3 ? 4 : size,
@@ -268,11 +275,31 @@ const number =
     (...args: Value[]) =>
         componentwise(f, args.map(vec), false);
 
+/** An atomic operation, which gives back what was there before. */
+const atomic =
+    (f: (x: number, y: number) => number) =>
+    (at: Value, value: Value): Value => {
+        const {memory, index} = at as Pointer;
+        const before = memory.load(index);
+        memory.store(index, componentwise(f, [vec(before), vec(value)], false));
+        return before;
+    };
+
+/** How many of the 32 bits of `x` are set. */
+function bitsSet(x: number): number {
+    let count = 0;
+    for (let bits = x >>> 0; bits !== 0; bits &= bits - 1) {
+        count++;
+    }
+    return count;
+}
+
 /** The functions of the language the kernels use. */
 const BUILTINS: Record<string, (...args: Value[]) => Value> = {
     abs: number(Math.abs),
     asin: number(Math.asin),
     atan2: number(Math.atan2),
+    countOneBits: number(bitsSet),
     clamp: number((x, low, high) => min(max(x, low), high)),
     cos: number(Math.cos),
     floor: number(floor),
@@ -316,14 +343,9 @@ const BUILTINS: Record<string, (...args: Value[]) => Value> = {
         (at as Pointer).memory.store((at as Pointer).index, value);
         return value;
     },
-    atomicMax: (at, value) => {
-        const {memory, index} = at as Pointer;
-        memory.store(
-            index,
-            componentwise((x, y) => max(x, y), [vec(memory.load(index)), vec(value)], false)
-        );
-        return value;
-    },
+    atomicAdd: atomic((x, y) => x + y),
+    atomicMax: atomic((x, y) => max(x, y)),
+    atomicOr: atomic((x, y) => x | y),
 };
 
 const ARITHMETIC: Record<string, (a: number, b: number) => number> = {
@@ -415,7 +437,8 @@ interface Type {
     readonly parameters: readonly Type[];
 }
 
-const SCALARS: Record<string, 'f32' | 'u32' | 'i32'> = {f: 'f32', u: 'u32', i: 'i32'};
+/** By the letter a vector's name ends in; `vec3<bool>` has no such name, and goes by one of ours. */
+const SCALARS: Record<string, 'f32' | 'u32' | 'i32' | 'bool'> = {f: 'f32', u: 'u32', i: 'i32', b: 'bool'};
 const TOKENS =
     /\s+|(0x[0-9a-fA-F]+u?|\d+\.\d+(?:e[+-]?\d+)?|\d+(?:e[+-]?\d+|u)?|[A-Za-z_]\w*|&&|\|\||<<|>>|[<>=!+\-*/%]=|\+\+|->|.)/gy;
 
@@ -472,6 +495,9 @@ function templateLists(tokens: readonly string[]): Set<number> {
 export class WgslModule {
     private readonly functions = new Map<string, (...args: Value[]) => Value>();
     private readonly structs = new Map<string, Layout>();
+    private readonly aliases = new Map<string, Type>();
+    /** What gives each `var<private>` back the 0 an invocation starts with. */
+    private readonly privates: Array<() => void> = [];
     private readonly globals = new Map<string, Memory>();
     private readonly bindings = new Map<number, {name: string; element: Layout}>();
     private readonly workgroup = new Map<string, {element: Layout; count: number}>();
@@ -491,12 +517,18 @@ export class WgslModule {
                 if (RESERVED.has(token)) {
                     throw new Error(`'${token}' is a reserved word of WGSL`);
                 }
+                if (/^vec[234]b$/.test(token)) {
+                    throw new ReferenceError(`WGSL: no type ${token}`);
+                }
                 this.tokens.push(token);
             }
         }
         this.templateLists = templateLists(this.tokens);
         while (this.at < this.tokens.length) {
             this.declaration();
+        }
+        if (this.privates.length > 0 && this.phases.length > 1) {
+            throw new Error('a private variable is not kept apart from one barrier to the next');
         }
     }
 
@@ -530,9 +562,13 @@ export class WgslModule {
         return Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, [...vec(value).v]]));
     }
 
-    /** Runs the entry point for `count` invocations, in whole workgroups as a dispatch does. */
-    run(count: number): void {
-        for (let group = 0; group * WORKGROUP_SIZE < count; group++) {
+    /**
+     * Runs the entry point for `count` invocations, in whole workgroups as a dispatch does: one after
+     * another from the first, or with `backwards` from the last, where a GPU keeps to no order.
+     */
+    run(count: number, backwards = false): void {
+        const groups = Array.from({length: Math.ceil(count / WORKGROUP_SIZE)}, (_, group) => group);
+        for (const group of backwards ? groups.reverse() : groups) {
             for (const [name, {element, count: size}] of this.workgroup) {
                 this.globals.set(name, new Memory(new Uint32Array(size * element.size), element));
             }
@@ -543,9 +579,13 @@ export class WgslModule {
                 };
                 return {slots: this.inputs.map((input) => values[input])};
             });
+            if (backwards) {
+                frames.reverse();
+            }
             const done = new Set<Frame>();
             for (const phase of this.phases) {
                 for (const frame of frames) {
+                    this.privates.forEach((clear) => clear());
                     if (!done.has(frame) && runAll(phase, frame) === 'return') {
                         done.add(frame);
                     }
@@ -590,7 +630,15 @@ export class WgslModule {
     }
 
     private type(): Type {
-        const name = this.next();
+        return this.typeNamed(this.next());
+    }
+
+    /** A type whose name was read; `vec3<f32>` is given back as `vec3f`. */
+    private typeNamed(name: string): Type {
+        const alias = this.aliases.get(name);
+        if (alias !== undefined) {
+            return alias;
+        }
         const parameters: Type[] = [];
         if (this.accept('<')) {
             do {
@@ -603,18 +651,21 @@ export class WgslModule {
                 this.expect('>');
             }
         }
+        if (/^vec[234]$/.test(name)) {
+            return {name: name + parameters[0].name[0], parameters: []};
+        }
         return {name, parameters};
     }
 
     private layout({name, parameters}: Type): Layout {
-        const vector = /^vec([234])([fui])$/.exec(name);
+        const vector = /^vec([234])([fuib])$/.exec(name);
         if (vector) {
             return vectorLayout(SCALARS[vector[2]], Number(vector[1]));
         }
         if (name === 'atomic') {
             return this.layout(parameters[0]);
         }
-        if (/^[fui]32$/.test(name)) {
+        if (/^([fui]32|bool)$/.test(name)) {
             // Not the token itself: a string cut out of the source is slow to compare.
             return vectorLayout(SCALARS[name[0]], 1);
         }
@@ -647,17 +698,43 @@ export class WgslModule {
                 return [member, this.layout(this.type())] as const;
             });
             this.structs.set(name, structLayout(members));
-        } else if (keyword === 'const') {
+            const zeros = members.map(([member, layout]) => [member, this.zero(layout)] as const);
+            this.functions.set(name, (...args) => {
+                if (args.length !== 0 && args.length !== zeros.length) {
+                    throw new TypeError(`WGSL: ${name} of ${args.length} members`);
+                }
+                return new Struct(
+                    Object.fromEntries(
+                        zeros.map(([member, zero], i) => [member, concrete(args.length ? fit(args[i], zero) : zero)])
+                    )
+                );
+            });
+        } else if (keyword === 'alias') {
             const name = this.next();
             this.expect('=');
-            const value = this.expression().read({slots: []});
+            this.aliases.set(name, this.type());
+            this.expect(';');
+        } else if (keyword === 'const') {
+            const name = this.next();
+            const zero = this.accept(':') ? this.zero(this.layout(this.type())) : undefined;
+            this.expect('=');
+            const given = this.expression().read({slots: []});
+            const value = zero ? fit(given, zero) : given;
             this.expect(';');
             this.declare(name, {read: () => value});
         } else if (keyword === 'var') {
             this.expect('<');
-            this.list('>', () => this.next());
+            const space = this.list('>', () => this.next())[0];
             const name = this.next();
             this.expect(':');
+            if (space === 'private') {
+                const layout = this.layout(this.type());
+                this.expect(';');
+                let value = this.zero(layout);
+                this.privates.push(() => (value = this.zero(layout)));
+                this.declare(name, {read: () => value, write: (_, given) => (value = concrete(given))});
+                return;
+            }
             const [element, count] = this.type().parameters;
             this.expect(';');
             if (attributes.has('binding')) {
@@ -681,6 +758,10 @@ export class WgslModule {
         }
     }
 
+    private zero(layout: Layout): Value {
+        return layout.load(emptyWords(layout.size), 0);
+    }
+
     private function(isEntry: boolean): void {
         const name = this.next();
         this.slots = 0;
@@ -692,7 +773,7 @@ export class WgslModule {
             this.expect(':');
             const layout = this.layout(this.type());
             this.local(parameter, false);
-            return layout.load(emptyWords(layout.size), 0);
+            return this.zero(layout);
         });
         if (isEntry) {
             this.expect('{');
@@ -708,9 +789,9 @@ export class WgslModule {
             }
         } else {
             this.expect('->');
-            const layout = this.layout(this.type());
-            const result = layout.load(emptyWords(layout.size), 0);
-            const body = this.block();
+            const result = this.zero(this.layout(this.type()));
+            // In one scope with the parameters, as WGSL has it: a local of their name is an error.
+            const body = this.statements();
             this.functions.set(name, (...args) => {
                 if (args.length !== zeros.length) {
                     throw new TypeError(`WGSL: ${name} called with ${args.length} arguments`);
@@ -736,19 +817,25 @@ export class WgslModule {
         const slot = this.slots++;
         this.declare(name, {
             read: ({slots}) => slots[slot],
-            write: mutable ? ({slots}, value) => (slots[slot] = value) : undefined,
+            write: mutable ? ({slots}, value) => (slots[slot] = concrete(value)) : undefined,
         });
         return slot;
     }
 
     private block(): Statement {
-        this.expect('{');
         this.scopes.push(new Map());
+        const run = this.statements();
+        this.scopes.pop();
+        return run;
+    }
+
+    /** The statements between two braces, in the scope there is. */
+    private statements(): Statement {
+        this.expect('{');
         const statements: Statement[] = [];
         while (!this.accept('}')) {
             statements.push(this.statement());
         }
-        this.scopes.pop();
         return (frame) => runAll(statements, frame);
     }
 
@@ -823,7 +910,7 @@ export class WgslModule {
         if (this.accept('break')) {
             return () => 'break';
         }
-        if (this.peek('let') || this.peek('var')) {
+        if (this.peek('let') || this.peek('var') || this.peek('const')) {
             return this.variable(this.next() === 'var');
         }
         const target = this.unary();
@@ -849,8 +936,8 @@ export class WgslModule {
 
     private variable(mutable: boolean): Statement {
         const name = this.next();
-        if (this.accept(':')) {
-            const layout = this.layout(this.type());
+        const layout = this.accept(':') ? this.layout(this.type()) : undefined;
+        if (layout !== undefined && this.peek(';')) {
             const slot = this.local(name, mutable);
             const zero = emptyWords(layout.size);
             return ({slots}) => {
@@ -858,11 +945,13 @@ export class WgslModule {
                 return undefined;
             };
         }
+        const like = layout && this.zero(layout);
         this.expect('=');
         const value = this.expression();
         const slot = this.local(name, mutable);
         return (frame) => {
-            frame.slots[slot] = concrete(value.read(frame));
+            const given = value.read(frame);
+            frame.slots[slot] = concrete(like ? fit(given, like) : given);
             return undefined;
         };
     }
@@ -958,11 +1047,13 @@ export class WgslModule {
             result = this.type();
             this.expect('>');
         }
+        const known = this.functions.get(token);
+        const name = result || known ? token : this.typeNamed(token).name;
         if (!this.accept('(')) {
             throw new ReferenceError(`WGSL: ${token} is not declared`);
         }
         const args = this.list(')', () => this.expression());
-        const call = result ? bitcast(this.layout(result)) : (this.functions.get(token) ?? constructorOf(token));
+        const call = result ? bitcast(this.layout(result)) : (known ?? this.functions.get(name) ?? constructorOf(name));
         return {read: (frame) => call(...args.map((arg) => arg.read(frame)))};
     }
 }
@@ -995,7 +1086,8 @@ function loop(condition: Expression, body: Statement, after?: Statement): Statem
 
 /** A field of a struct, or components of a vector. */
 function member(of: Expression, name: string): Expression {
-    const components = [...name].map((letter) => 'xyzw'.indexOf(letter));
+    const letters = /^[rgba]+$/.test(name) ? 'rgba' : 'xyzw';
+    const components = [...name].map((letter) => letters.indexOf(letter));
     return {
         read: (frame) => {
             const value = of.read(frame);
@@ -1019,9 +1111,11 @@ function member(of: Expression, name: string): Expression {
             ((frame, given) => {
                 const value = of.read(frame);
                 if (value instanceof Struct) {
-                    value.fields[name] = given;
+                    value.fields[name] = concrete(given);
                     // One read out of a buffer is a copy.
                     of.write!(frame, value);
+                } else if (components.length > 1) {
+                    throw new TypeError(`WGSL: .${name} cannot be assigned to`);
                 } else {
                     of.write!(frame, withComponent(vec(value), components[0], given));
                 }
@@ -1101,7 +1195,7 @@ function constructorOf(name: string): (...args: Value[]) => Value {
             return new Mat(args.map(vec));
         };
     }
-    const vector = /^vec([234])([fui])$/.exec(name);
+    const vector = /^vec([234])([fuib])$/.exec(name);
     const kind = vector ? SCALARS[vector[2]] : SCALARS[name[0]];
     if (kind === undefined || (!vector && name !== kind)) {
         throw new ReferenceError(`WGSL: ${name} is not declared`);
@@ -1170,6 +1264,8 @@ export class KernelRun {
     update!: WgslModule;
     particles!: Uint32Array;
     instances!: Uint32Array;
+    /** The sort key and the slot of each, for a system with a `sortMode`. */
+    pairs!: Uint32Array;
     private readonly spawn: SpawnSource;
     private readonly records: Array<{
         count: number;
@@ -1204,6 +1300,7 @@ export class KernelRun {
         this.update = new WgslModule(updateSource);
         this.particles = new Uint32Array(capacity * particleWords);
         this.instances = new Uint32Array(capacity * instanceWords);
+        this.pairs = new Uint32Array(capacity * 2);
     }
 
     /**
@@ -1295,6 +1392,9 @@ export class KernelRun {
             }
         }
         this.update.bind(BINDINGS.instances, this.instances);
+        if (this.program.sort !== undefined) {
+            this.update.bind(BINDINGS.pairs, this.pairs);
+        }
         this.emit.run(spawned);
         this.update.run(this.serial);
         return this;

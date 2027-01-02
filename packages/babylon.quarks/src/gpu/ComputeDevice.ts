@@ -17,6 +17,17 @@ interface ComputeModules {
 /** Whether a kernel can be dispatched. @internal */
 export type KernelState = 'compiling' | 'ready' | 'failed';
 
+/** Why a source did not compile. @internal */
+export interface CompileError {
+    /** What the compiler says. */
+    readonly message: string;
+    /** The source as it was compiled, up to the line that is about and with it. */
+    readonly upTo: string;
+}
+
+/** The first error among the messages of `ComputeEffect.getCompilationError`, and its line. */
+const ERROR = /^Line (\d+),(?: \w+ \d+,)* error: (.*)$/m;
+
 /** What Babylon makes the pipeline of a compute effect of, and where it looks for one at a dispatch. */
 interface PipelineContext {
     readonly stage: GPUProgrammableStage;
@@ -77,6 +88,8 @@ export class ComputeBuffer {
 class ComputePrograms {
     /** What became of each source: Babylon keeps the effect, a failed one too, and tells only the first shader. */
     private readonly outcomes = new Map<string, ComputeEffect | 'failed'>();
+    /** What the compiler says of those that failed, if that can be told. */
+    private readonly errors = new Map<string, CompileError>();
     /** How far the pipelines are, by where they go. */
     private readonly pipelines = new WeakMap<PipelineContext, KernelState>();
 
@@ -84,6 +97,20 @@ class ComputePrograms {
 
     settle(source: string, outcome: ComputeEffect | 'failed'): void {
         this.outcomes.set(source, outcome);
+    }
+
+    /** Notes that `source` did not compile, and the first of the `messages` of its `effect`. */
+    fail(source: string, effect: ComputeEffect, messages: string): void {
+        this.settle(source, 'failed');
+        const [, line, message] = ERROR.exec(messages) ?? [];
+        if (message !== undefined) {
+            const upTo = effect.computeSourceCode.split('\n', Number(line)).join('\n');
+            this.errors.set(source, {message, upTo});
+        }
+    }
+
+    errorOf(source: string): CompileError | undefined {
+        return this.errors.get(source);
     }
 
     failed(source: string): boolean {
@@ -189,7 +216,12 @@ export class ComputeKernel {
         }
         this.shader = new modules.ComputeShader(name, engine, {computeSource: source}, {bindingsMapping});
         this.shader.onCompiled = (effect) => programs.settle(source, effect);
-        this.shader.onError = () => programs.settle(source, 'failed');
+        this.shader.onError = (effect, messages) => programs.fail(source, effect, messages);
+    }
+
+    /** Why its source did not compile, if it did not and the compiler gave a reason that could be read. */
+    get error(): CompileError | undefined {
+        return this.programs.errorOf(this.source);
     }
 
     /**

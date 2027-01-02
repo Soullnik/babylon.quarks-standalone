@@ -9,6 +9,16 @@ import {computeDevice, ComputeDevice, WORKGROUP_SIZE} from '../src/gpu/ComputeDe
 import {gpuHash, gpuRoll, LIFE_ROLL} from '../src/gpu/gpuRandom';
 import {GpuSimulation} from '../src/gpu/GpuSimulation';
 import {HEADER, RECORD} from '../src/gpu/ProgramBuilder';
+import {
+    BLOCK,
+    DEAD_KEY,
+    DIGITS,
+    GATHER_SOURCE,
+    HISTOGRAM_SOURCE,
+    KEYS_EACH,
+    SCAN_SOURCE,
+    SCATTER_SOURCE,
+} from '../src/gpu/sortKernels';
 import {COPY, COPY_SOURCE, MEASURE_SOURCE, MEASURED, NOT_MEASURED} from '../src/gpu/utilityKernels';
 import type {ParticleSystem} from '../src/ParticleSystem';
 
@@ -45,8 +55,8 @@ import type {ParticleSystem} from '../src/ParticleSystem';
  *
  * The kernels of the simulation are played by TypeScript that reads the same records: a newborn gets
  * its seed, its birth and its life as the shader gives them, and the update ages it, moves it and
- * ends it. The behaviors' own code is not run, unless a test has {@link FakeGpu.interpret} run the
- * kernels' source instead.
+ * ends it. The behaviors' own code is not run, and the instances of a `sortMode` stay in the order of
+ * their slots, unless a test has {@link FakeGpu.interpret} run the kernels' source instead.
  */
 export class FakeComputeEngine extends NullEngine {
     readonly gpu: FakeGpu;
@@ -227,7 +237,18 @@ export class FakeBuffer extends DataBuffer {
 }
 
 /** Which of the simulation's kernels a source is; `'other'` for one of a test's own. */
-export type FakeKernelKind = 'emit' | 'update' | 'measure' | 'copy' | 'other';
+export type FakeKernelKind =
+    'emit' | 'update' | 'measure' | 'copy' | 'histogram' | 'scan' | 'scatter' | 'gather' | 'other';
+
+/** The kernels whose source is the same for every system. */
+const FIXED: ReadonlyMap<string, FakeKernelKind> = new Map([
+    [COPY_SOURCE, 'copy'],
+    [MEASURE_SOURCE, 'measure'],
+    [HISTOGRAM_SOURCE, 'histogram'],
+    [SCAN_SOURCE, 'scan'],
+    [SCATTER_SOURCE, 'scatter'],
+    [GATHER_SOURCE, 'gather'],
+]);
 
 /** What a kernel's source says of its bindings and of how the rows it reads are laid out. */
 export class FakeKernel {
@@ -269,16 +290,7 @@ export class FakeKernel {
         this.unread = unread;
         this.written = written;
         const struct = /struct Particle \{\n([^}]*)\}/.exec(source);
-        this.kind =
-            source === COPY_SOURCE
-                ? 'copy'
-                : source === MEASURE_SOURCE
-                  ? 'measure'
-                  : struct === null
-                    ? 'other'
-                    : 'instances' in bindings
-                      ? 'update'
-                      : 'emit';
+        this.kind = FIXED.get(source) ?? (struct === null ? 'other' : 'instances' in bindings ? 'update' : 'emit');
         const fields: Record<string, number> = {};
         let words = 0;
         for (const [, name, type] of (struct?.[1] ?? '').matchAll(/(\w+): (\w+),/g)) {
@@ -327,6 +339,11 @@ export class FakeEffect {
 
     getPipelineContext(): object {
         return this.context;
+    }
+
+    /** What the driver was given: Babylon puts a line of its own first. */
+    get computeSourceCode(): string {
+        return `//#define SHADER_NAME compute:[object Object]\n${this.kernel.source}`;
     }
 }
 
@@ -383,6 +400,8 @@ export class FakeGpu {
     holdsCompiles = false;
     /** Whether a kernel does not compile; it fails at the end of the frame, or in {@link finishCompiles}. */
     failing: (kernel: FakeKernel) => boolean = () => false;
+    /** What Babylon tells of one that does not. */
+    messages: (effect: FakeEffect) => string = ({kernel}) => `error in the ${kernel.kind} kernel`;
     /** Effects compile without a pipeline, and one asked for waits for {@link finishPipelines}. */
     holdsPipelines = false;
     /** Every pipeline that was asked for ahead of a dispatch, by the kernel it is of. */
@@ -472,7 +491,7 @@ export class FakeGpu {
     private finish(effect: FakeEffect): void {
         effect.state = this.failing(effect.kernel) ? 'failed' : 'ready';
         if (effect.state === 'failed') {
-            effect.onError?.(effect as unknown as ComputeEffect, `error in the ${effect.kernel.kind} kernel`);
+            effect.onError?.(effect as unknown as ComputeEffect, this.messages(effect));
             return;
         }
         if (!this.holdsPipelines) {
@@ -710,6 +729,14 @@ export class FakeGpu {
             case 'copy':
                 this.runCopy(dispatch);
                 break;
+            case 'histogram':
+            case 'scan':
+            case 'scatter':
+                this.checkSort(dispatch);
+                break;
+            case 'gather':
+                this.runGather(dispatch);
+                break;
             default:
                 this.runOther(dispatch);
         }
@@ -781,7 +808,7 @@ export class FakeGpu {
     /** Ages, moves and ends the particles and draws them, as `updateSource` does but for the behaviors. */
     private runUpdate(dispatch: FakeDispatch): void {
         const {kernel, buffers} = dispatch;
-        const {particles, frame, instances} = buffers;
+        const {particles, frame, instances, pairs} = buffers;
         const {fields, particleWords, instanceWords, stepWords, ring, heldWord} = kernel;
         const {f32, u32} = particles;
         const head = frame.u32;
@@ -795,6 +822,9 @@ export class FakeGpu {
         if (slots * particleWords > u32.length || slots * instanceWords > instances.u32.length) {
             this.problems.push(`update: ${slots} slots run past the end of the buffers`);
         }
+        if (pairs !== undefined && slots * 2 > pairs.u32.length) {
+            this.problems.push(`update: ${slots} slots run past the end of the pairs`);
+        }
         if (!ring) {
             for (const slot of this.replaced.get(particles) ?? []) {
                 this.problems.push(`emit: slot ${slot} was given away while its particle lives`);
@@ -804,6 +834,7 @@ export class FakeGpu {
         for (let slot = 0; slot < this.invocations(dispatch, slots); slot++) {
             const at = slot * particleWords;
             const life = f32[at + fields.life];
+            pairs?.u32.set([DEAD_KEY, slot], slot * 2);
             if (!(life > 0)) {
                 continue;
             }
@@ -825,6 +856,7 @@ export class FakeGpu {
             const drawnAt = slot * instanceWords;
             instances.u32.fill(0, drawnAt, drawnAt + instanceWords);
             if (f32[at + fields.life] > 0) {
+                pairs?.u32.set([0, slot], slot * 2);
                 for (let axis = 0; axis < 3; axis++) {
                     const place = f32[at + fields.position + axis];
                     const moved = place - f32[at + fields.previousPosition + axis];
@@ -881,6 +913,41 @@ export class FakeGpu {
         }
     }
 
+    /** Whether a pass of the sort has room and workgroups for what it does; the pairs stay as they are. */
+    private checkSort(dispatch: FakeDispatch): void {
+        const {kind} = dispatch.kernel;
+        const {older, newer, counts, sums, frame, digit} = dispatch.buffers;
+        const count = frame.u32[HEADER.slots];
+        const blocks = Math.ceil(count / BLOCK);
+        const section = Math.ceil(blocks / WORKGROUP_SIZE);
+        this.invocations(dispatch, kind === 'scan' ? blocks : Math.ceil(count / KEYS_EACH));
+        const needed: Array<[FakeBuffer | undefined, number]> = [
+            [older, count * 2],
+            [newer, count * 2],
+            [counts, blocks * DIGITS],
+            [sums, (digit.u32[0] / 4 + 1) * section],
+        ];
+        for (const [buffer, words] of needed) {
+            if (buffer !== undefined && buffer.u32.length < words) {
+                this.problems.push(`${kind}: ${words} words of '${buffer.label}', which has ${buffer.u32.length}`);
+            }
+        }
+    }
+
+    /** `GATHER_SOURCE`, line by line. */
+    private runGather(dispatch: FakeDispatch): void {
+        const {pairs, instances, sorted, frame, stride} = dispatch.buffers;
+        const [words] = stride.u32;
+        for (let id = 0; id < this.invocations(dispatch, frame.u32[HEADER.slots]); id++) {
+            const row = pairs.u32[id * 2 + 1] * words;
+            if (row + words > instances.u32.length || (id + 1) * words > sorted.u32.length) {
+                this.problems.push(`gather: row ${id} is past the end of a buffer`);
+                return;
+            }
+            sorted.u32.set(instances.u32.subarray(row, row + words), id * words);
+        }
+    }
+
     /** The particles in the first `slots` slots of `buffer`, whose kernel is `kernel`. */
     particlesIn(buffer: FakeBuffer, {fields, particleWords}: FakeKernel, slots: number): FakeParticle[] {
         const found: FakeParticle[] = [];
@@ -931,10 +998,20 @@ function gpuOf(simulation: GpuSimulation): FakeGpu {
     return (simulation['system'].emitter.getScene().getEngine() as FakeComputeEngine).gpu;
 }
 
-/** The dispatches of the update kernel that wrote what a system is drawn from, the last one last. */
+/** The instances of a simulation in the order of its slots, as its update kernel writes them. */
+function slotsOf(simulation: GpuSimulation | undefined): DataBuffer | undefined {
+    return simulation?.['resources']?.instances.data;
+}
+
+/** The buffer a system is drawn from: that of the sorted instances, for one with a `sortMode`. */
+export function drawnFrom(of: ParticleSystem | GpuSimulation): FakeBuffer {
+    return simulationOf(of)!.instances as FakeBuffer;
+}
+
+/** The dispatches of the update kernel that wrote the instances a system has now, the last one last. */
 export function updatesOf(of: ParticleSystem | GpuSimulation): FakeDispatch[] {
     const simulation = simulationOf(of);
-    const instances = simulation?.instances;
+    const instances = slotsOf(simulation);
     if (instances === undefined) {
         return [];
     }
@@ -949,7 +1026,7 @@ export function updatesOf(of: ParticleSystem | GpuSimulation): FakeDispatch[] {
  */
 export function particlesOf(of: ParticleSystem | GpuSimulation): FakeParticle[] {
     const simulation = simulationOf(of);
-    const instances = simulation?.instances;
+    const instances = slotsOf(simulation);
     if (instances === undefined) {
         return [];
     }

@@ -80,6 +80,8 @@ export class ApplyForce implements Behavior {
     static fromJSON(json: ApplyForceJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     magnitude: ValueGenerator;
     ps?: IParticleSystem;
     // (undocumented)
@@ -89,6 +91,8 @@ export class ApplyForce implements Behavior {
     _step(delta: number): number;
     // (undocumented)
     toJSON(): ApplyForceJSON;
+    // @internal
+    _turnFor(particle: Particle): void;
     // (undocumented)
     type: string;
     // (undocumented)
@@ -1036,6 +1040,8 @@ export class ForceOverLife implements Behavior {
     static fromJSON(json: ForceOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     ps?: IParticleSystem;
     randomized: boolean;
     // @internal
@@ -1049,6 +1055,8 @@ export class ForceOverLife implements Behavior {
     _temp: Vector3;
     // (undocumented)
     toJSON(): ForceOverLifeJSON;
+    // @internal
+    _turnFor(particle: Particle): void;
     // (undocumented)
     type: string;
     // (undocumented)
@@ -1390,6 +1398,8 @@ export class InheritVelocity implements Behavior {
     static fromJSON(json: InheritVelocityJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     // (undocumented)
     mode: InheritVelocityMode;
     multiplier: FunctionValueGenerator | ValueGenerator;
@@ -1406,6 +1416,8 @@ export class InheritVelocity implements Behavior {
     _tempScaleInv: Vector3;
     // (undocumented)
     toJSON(): InheritVelocityJSON;
+    // @internal
+    _turnFor(particle: Particle): void;
     // (undocumented)
     type: string;
     // (undocumented)
@@ -1553,6 +1565,8 @@ export class LimitSpeedOverLife implements Behavior {
     static fromJSON(json: LimitSpeedOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem?: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     // @internal
     _limit: Vector3;
     // @internal
@@ -1785,6 +1799,8 @@ export class OrbitOverLife implements Behavior {
     orbitSpeed: ValueInput,
     axis?: Vector3Like,
     space?: BehaviorSpace);
+    // @internal
+    _angle: number;
     get axis(): Vector3;
     set axis(value: Vector3Like);
     readonly _axis: Vector3;
@@ -1799,6 +1815,8 @@ export class OrbitOverLife implements Behavior {
     static fromJSON(json: OrbitOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     orbitSpeed: FunctionValueGenerator | ValueGenerator;
     ps?: IParticleSystem;
     // (undocumented)
@@ -1810,6 +1828,8 @@ export class OrbitOverLife implements Behavior {
     temp: Vector3;
     // (undocumented)
     toJSON(): OrbitOverLifeJSON;
+    // @internal
+    _turnFor(particle: Particle): void;
     // (undocumented)
     type: string;
     // (undocumented)
@@ -2794,12 +2814,16 @@ export class TrailParticle extends StoreParticle implements Particle {
     historyPositions: Float32Array;
     historySides: Float32Array;
     historySizes: Float32Array;
+    _lasts: number;
     length: number;
     localPosition?: Vector3;
     measureHeadDistance(): void;
+    _movedAt: number;
+    _movedTo: number;
     record(replaceHead?: boolean, measureDistance?: boolean): void;
     reset(): void;
     resetHistory(): void;
+    _tailCut: number;
     _trailAge: number;
     update(replaceHead?: boolean, measureDistance?: boolean): void;
 }
@@ -3251,6 +3275,8 @@ export class VelocityOverLife implements Behavior {
     static fromJSON(json: VelocityOverLifeJSON): Behavior;
     // (undocumented)
     initialize(particle: Particle, particleSystem: IParticleSystem): void;
+    // @internal
+    _inParents: boolean;
     linearX: FunctionValueGenerator | ValueGenerator;
     linearY: FunctionValueGenerator | ValueGenerator;
     linearZ: FunctionValueGenerator | ValueGenerator;
@@ -3281,6 +3307,8 @@ export class VelocityOverLife implements Behavior {
     _tempScaleInv: Vector3;
     // (undocumented)
     toJSON(): VelocityOverLifeJSON;
+    // @internal
+    _turnFor(particle: Particle): void;
     // (undocumented)
     type: string;
     // (undocumented)

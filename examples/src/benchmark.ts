@@ -16,6 +16,7 @@ import {
     IntervalValue,
     ParticleSystem,
     RenderMode,
+    type SortMode,
 } from 'babylon.quarks';
 import {SHARED_ASSETS, createColorOverLifeGradient, createSharedTexture} from './shared/common';
 import {createEngineFromQuery} from './shared/engineFactory';
@@ -25,7 +26,16 @@ const EMITTER_RING_RADIUS = 3;
 const CONE_RADIUS = 0.2;
 const CONE_ANGLE = 0.5;
 const PARTICLE_COUNT_OPTIONS = [2000, 5000, 10000, 20000, 50000, 100000, 200000, 300000, 500000, 1000000];
+const EMITTER_COUNT_OPTIONS = [1, 4, 10, 16, 50];
 const DEFAULT_SWEEP_COUNTS = [2000, 10000, 30000];
+const SORT_LABELS: Record<SortMode, string> = {
+    none: 'not sorted',
+    distance: 'sorted by distance',
+    oldestInFront: 'sorted, oldest in front',
+    youngestInFront: 'sorted, youngest in front',
+};
+type Blending = 'additive' | 'alpha';
+const BLENDING_LABELS: Record<Blending, string> = {additive: 'additive', alpha: 'alpha blended'};
 
 const query = new URLSearchParams(window.location.search);
 const numberList = (raw: string | null, fallback: number[]): number[] => {
@@ -41,6 +51,12 @@ const WARMUP_FRAMES = numberList(query.get('warmup'), [90])[0];
 const FILL_FRAMES = 1200;
 const MEASURE_FRAMES = numberList(query.get('frames'), [240])[0];
 const SWEEP_COUNTS = numberList(query.get('counts'), DEFAULT_SWEEP_COUNTS);
+const EMITTER_COUNT = numberList(query.get('emitters'), [4])[0];
+/** The query's value of `name` if it is one of the keys of `labels`, else the first of those. */
+const oneOf = <T extends string>(name: string, labels: Record<T, string>): T => {
+    const keys = Object.keys(labels) as T[];
+    return keys.find((key) => key === query.get(name)) ?? keys[0];
+};
 
 const COLOR_START = {r: 1, g: 0.7, b: 0.3, a: 1};
 const COLOR_END = {r: 0.6, g: 0.2, b: 0.05, a: 0};
@@ -48,6 +64,9 @@ const COLOR_END = {r: 0.6, g: 0.2, b: 0.05, a: 0};
 interface BenchConfig {
     totalParticles: number;
     emitterCount: number;
+    /** Of babylon.quarks alone: Babylon's own systems have no such setting. */
+    sortMode: SortMode;
+    blending: Blending;
 }
 
 interface Backend {
@@ -61,10 +80,8 @@ interface Backend {
     getActiveCount(): number;
 }
 
-interface RunResult {
+interface RunResult extends BenchConfig {
     backend: string;
-    totalParticles: number;
-    emitterCount: number;
     avgCpuMs: number;
     avgFps: number;
     drawCalls: number;
@@ -117,7 +134,8 @@ const quarksBackend = (simulationTarget: 'cpu' | 'gpu') => (): Backend => {
                     renderMode: RenderMode.BillBoard,
                     texture,
                     transparent: true,
-                    blendMode: Constants.ALPHA_ADD,
+                    blendMode: config.blending === 'alpha' ? Constants.ALPHA_COMBINE : Constants.ALPHA_ADD,
+                    sortMode: config.sortMode,
                 });
                 // A gradient over the particle's life, the same the native systems get from
                 // addColorGradient; a ColorRange would pick one fixed colour per particle.
@@ -146,19 +164,20 @@ const quarksBackend = (simulationTarget: 'cpu' | 'gpu') => (): Backend => {
 function configureNativeSystem(
     system: NativeParticleSystem | GPUParticleSystem,
     position: BVector3,
-    rate: number
+    config: BenchConfig
 ): void {
     system.emitter = position;
     system.minLifeTime = LIFETIME;
     system.maxLifeTime = LIFETIME;
-    system.emitRate = rate;
+    system.emitRate = perEmitterRate(config);
     system.minEmitPower = 3;
     system.maxEmitPower = 5;
     system.minSize = 0.2;
     system.maxSize = 0.4;
     // updateSpeed is in "time units per frame at 60fps"; 1/60 makes lifetimes/rates second-based.
     system.updateSpeed = 1 / 60;
-    system.blendMode = NativeParticleSystem.BLENDMODE_ADD;
+    system.blendMode =
+        config.blending === 'alpha' ? NativeParticleSystem.BLENDMODE_STANDARD : NativeParticleSystem.BLENDMODE_ADD;
     system.createConeEmitter(CONE_RADIUS, CONE_ANGLE);
     system.addColorGradient(0, new Color4(COLOR_START.r, COLOR_START.g, COLOR_START.b, COLOR_START.a));
     system.addColorGradient(1, new Color4(COLOR_END.r, COLOR_END.g, COLOR_END.b, COLOR_END.a));
@@ -173,12 +192,11 @@ const nativeCpuBackend: () => Backend = () => {
         isSupported: () => true,
         start(scene, config) {
             systems = [];
-            const rate = perEmitterRate(config);
             const capacity = Math.ceil((config.totalParticles / config.emitterCount) * 1.25);
             for (const position of emitterPositions(config.emitterCount)) {
                 const system = new NativeParticleSystem(`bench-cpu-${systems.length}`, capacity, scene);
                 system.particleTexture = createSharedTexture(scene, SHARED_ASSETS.defaultParticle);
-                configureNativeSystem(system, position, rate);
+                configureNativeSystem(system, position, config);
                 systems.push(system);
             }
         },
@@ -197,13 +215,12 @@ const nativeGpuBackend: () => Backend = () => {
         isSupported: () => GPUParticleSystem.IsSupported,
         start(scene, config) {
             systems = [];
-            const rate = perEmitterRate(config);
             // It starts a particle again the moment it dies, so it ends up with its capacity alive.
             const capacity = Math.ceil(config.totalParticles / config.emitterCount);
             for (const position of emitterPositions(config.emitterCount)) {
                 const system = new GPUParticleSystem(`bench-gpu-${systems.length}`, {capacity}, scene);
                 system.particleTexture = createSharedTexture(scene, SHARED_ASSETS.defaultParticle);
-                configureNativeSystem(system, position, rate);
+                configureNativeSystem(system, position, config);
                 systems.push(system);
             }
         },
@@ -236,6 +253,8 @@ const canvas = document.getElementById('renderer-canvas') as HTMLCanvasElement;
 const backendSelect = document.getElementById('backend-select') as HTMLSelectElement;
 const countSelect = document.getElementById('count-select') as HTMLSelectElement;
 const emittersSelect = document.getElementById('emitters-select') as HTMLSelectElement;
+const sortSelect = document.getElementById('sort-select') as HTMLSelectElement;
+const blendSelect = document.getElementById('blend-select') as HTMLSelectElement;
 const runSweepButton = document.getElementById('run-sweep') as HTMLButtonElement;
 const copyResultsButton = document.getElementById('copy-results') as HTMLButtonElement;
 const switchEngineButton = document.getElementById('switch-engine') as HTMLButtonElement;
@@ -280,7 +299,15 @@ function currentConfig(): BenchConfig {
     return {
         totalParticles: parseInt(countSelect.value, 10),
         emitterCount: parseInt(emittersSelect.value, 10),
+        sortMode: sortSelect.value as SortMode,
+        blending: blendSelect.value as Blending,
     };
+}
+
+/** What the runs of a sweep have in common. */
+function describe({emitterCount, sortMode, blending}: BenchConfig): string {
+    const sorted = sortMode === 'none' ? '' : `, babylon.quarks ${SORT_LABELS[sortMode]}`;
+    return `${emitterCount} emitter(s) each, ${BLENDING_LABELS[blending]}${sorted}`;
 }
 
 /** Tears down the previous run and builds a fresh scene for the given backend. */
@@ -384,7 +411,7 @@ function resultsToMarkdown(results: RunResult[]): string {
         (r) =>
             `| ${r.backend} | ${r.totalParticles} | ${r.emitterCount} | ${r.avgCpuMs.toFixed(2)} | ${r.avgFps.toFixed(0)} | ${r.drawCalls} |`
     );
-    return [header, divider, ...rows].join('\n');
+    return [`${describe(results[0])}:`, '', header, divider, ...rows].join('\n');
 }
 
 function renderResultsTable(results: RunResult[]) {
@@ -413,7 +440,7 @@ async function runSweep() {
     copyResultsButton.disabled = true;
     sweepResults = [];
 
-    const emitterCount = parseInt(emittersSelect.value, 10);
+    const config = currentConfig();
     const backendIds = Object.keys(backendFactories).filter((id) => backendFactories[id]().isSupported());
     const totalRuns = backendIds.length * SWEEP_COUNTS.length;
     let runIndex = 0;
@@ -422,19 +449,14 @@ async function runSweep() {
         for (const totalParticles of SWEEP_COUNTS) {
             runIndex++;
             progressEl.textContent = `Running ${runIndex}/${totalRuns}: ${backendLabels[backendId]}, ${totalParticles} particles...`;
-            startRun(backendId, {totalParticles, emitterCount});
+            startRun(backendId, {...config, totalParticles});
             const measured = await measureCurrentRun(totalParticles);
-            sweepResults.push({
-                backend: backendLabels[backendId],
-                totalParticles,
-                emitterCount,
-                ...measured,
-            });
+            sweepResults.push({...config, totalParticles, backend: backendLabels[backendId], ...measured});
             renderResultsTable(sweepResults);
         }
     }
 
-    progressEl.textContent = `Done: ${totalRuns} runs, ${emitterCount} emitter(s) each.`;
+    progressEl.textContent = `Done: ${totalRuns} runs, ${describe(config)}.`;
     runSweepButton.disabled = false;
     copyResultsButton.disabled = false;
     sweepRunning = false;
@@ -478,13 +500,27 @@ fillSelect(
 countSelect.value = '10000';
 fillSelect(
     emittersSelect,
-    [1, 4, 16].map((count) => ({value: String(count), label: String(count)}))
+    [...new Set([...EMITTER_COUNT_OPTIONS, EMITTER_COUNT])]
+        .sort((a, b) => a - b)
+        .map((count) => ({value: String(count), label: String(count)}))
 );
-emittersSelect.value = String(numberList(query.get('emitters'), [4])[0]);
+emittersSelect.value = String(EMITTER_COUNT);
+fillSelect(
+    sortSelect,
+    Object.entries(SORT_LABELS).map(([value, label]) => ({value, label}))
+);
+sortSelect.value = oneOf('sort', SORT_LABELS);
+fillSelect(
+    blendSelect,
+    Object.entries(BLENDING_LABELS).map(([value, label]) => ({value, label}))
+);
+blendSelect.value = oneOf('blend', BLENDING_LABELS);
 
 backendSelect.addEventListener('change', applySelection);
 countSelect.addEventListener('change', applySelection);
 emittersSelect.addEventListener('change', applySelection);
+sortSelect.addEventListener('change', applySelection);
+blendSelect.addEventListener('change', applySelection);
 runSweepButton.addEventListener('click', () => void runSweep());
 copyResultsButton.addEventListener('click', () => {
     void navigator.clipboard.writeText(resultsToMarkdown(sweepResults));
@@ -509,7 +545,8 @@ applySelection();
 /**
  * Headless hook: `?autorun=1` runs the sweep on load and publishes the results
  * on `window`, so browser automation can read the same numbers the panel shows.
- * `counts`, `emitters`, `warmup` and `frames` override the sweep parameters.
+ * `counts`, `emitters`, `warmup` and `frames` override the sweep parameters, `sort` takes a
+ * `SortMode` and `blend` `additive` or `alpha`, as the panel does: `?sort=distance&blend=alpha`.
  * Runs last so the controls it reads are already populated.
  */
 if (query.get('autorun') !== null) {

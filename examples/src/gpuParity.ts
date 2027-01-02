@@ -1,7 +1,8 @@
 /**
  * Plays each effect of `gpuParityCases.ts` twice at once, on the CPU and in compute shaders, and
  * compares the instances the two would draw: what the library promises is that an effect looks the
- * same on either. Needs WebGPU.
+ * same on either. Of a system with a `sortMode` it compares the order they are drawn in too. Needs
+ * WebGPU.
  *
  * `?only=text` runs the cases whose name has the text in it, `&software` leaves out those that need
  * a finer sine than a software adapter has, and draws only the frames compared, as such an adapter
@@ -34,6 +35,7 @@ const report: ParityReport = {done: false, total: 0, skipped: 0, cases: []};
 /** The instance attributes, with their words; whatever else an instance has follows them. */
 type Layout = ReadonlyArray<readonly [kind: string, size: number, ...unknown[]]>;
 type Instances = {layout: Layout; stride: number; count: number; words: Float32Array};
+type Readable = {read(): Promise<ArrayBufferView>};
 
 /** What the page reads of the library's insides. */
 type SystemInside = {
@@ -43,7 +45,7 @@ type SystemInside = {
             live: number;
             measuring: boolean;
             layout: Layout;
-            resources?: {instances: {read(): Promise<ArrayBufferView>}};
+            resources?: {instances: Readable; sort?: {sorted?: Readable}};
         };
         reasons: readonly string[];
     };
@@ -95,11 +97,12 @@ function cpuInstances(system: ParticleSystem, renderer: BatchedRenderer): Instan
     return {layout, stride, count, words: batch.instances.slice(0, count * stride)};
 }
 
-async function gpuInstances(system: ParticleSystem, renderer: BatchedRenderer): Promise<Instances> {
+/** The instances in the order they are drawn in, and whether slots without a particle lie between them. */
+async function gpuInstances(system: ParticleSystem, renderer: BatchedRenderer): Promise<Instances & {parted: boolean}> {
     const {layout, resources} = (system as unknown as SystemInside)._simulation.simulation!;
     const stride = strideOf(layout);
     const drawn = batchOf(system, renderer).drawnInstances();
-    const reading = resources!.instances.read();
+    const reading = (resources!.sort?.sorted ?? resources!.instances).read();
     // The copy goes out with the frame's commands.
     engine.beginFrame();
     engine.endFrame();
@@ -107,13 +110,54 @@ async function gpuInstances(system: ParticleSystem, renderer: BatchedRenderer): 
     const all = new Float32Array(view.buffer, view.byteOffset, drawn * stride);
     // Slots with no particle in them are left as zeros.
     const kept: number[] = [];
+    let end = 0;
     for (let i = 0; i < drawn; i++) {
         const instance = all.subarray(i * stride, (i + 1) * stride);
         if (instance.some((word) => word !== 0)) {
             kept.push(...instance);
+            end = i + 1;
         }
     }
-    return {layout, stride, count: kept.length / stride, words: new Float32Array(kept)};
+    const count = kept.length / stride;
+    return {layout, stride, count, words: new Float32Array(kept), parted: end > count};
+}
+
+/**
+ * What a system's `sortMode` has its instances drawn by, from the lowest to the highest. An instance does
+ * not carry its age: that is read off its angle, which the cases sorted by age turn at a steady speed.
+ */
+function orderOf(system: ParticleSystem, {layout, stride, count, words}: Instances): Column {
+    if (system.sortMode === 'distance') {
+        const {x, y, z} = scene.activeCamera!.globalPosition;
+        return Float64Array.from({length: count}, (_, i) => {
+            const at = i * stride;
+            return -Math.hypot(words[at] - x, words[at + 1] - y, words[at + 2] - z);
+        });
+    }
+    const before = layout.findIndex(([kind]) => kind === 'rotation');
+    const at = strideOf(layout.slice(0, before));
+    const sign = system.sortMode === 'oldestInFront' ? 1 : -1;
+    return Float64Array.from({length: count}, (_, i) => sign * words[i * stride + at]);
+}
+
+/**
+ * Counts the places the instances are parted by what they are sorted by, or tells the first that
+ * comes too late. Those closer together than rounding puts them have no order of their own.
+ */
+function checkOrder(order: Column): {places: number} | {late: number} {
+    let last = -Infinity;
+    let places = 0;
+    for (let i = 0; i < order.length; i++) {
+        const rounding = 1e-5 * Math.max(1, Math.abs(order[i]));
+        if (!(order[i] >= last - rounding)) {
+            return {late: i};
+        }
+        if (order[i] > last + rounding) {
+            places++;
+        }
+        last = Math.max(last, order[i]);
+    }
+    return {places};
 }
 
 /** The size of the numbers an attribute holds, which its differences are a share of. */
@@ -445,6 +489,7 @@ async function run(test: ParityCase): Promise<CaseReport> {
         systems.forEach((system, i) => undo.push(test.start?.(system, renderers[i])));
         const at = test.at ?? [1, 2, 13, 45, 90];
         let worst: Difference = {kind: 'nothing', size: 0};
+        let places = 0;
         let bounded = false;
         let near: CaseReport | undefined;
         for (const {name: pace, deltas, prompt} of PACES) {
@@ -490,6 +535,23 @@ async function run(test: ParityCase): Promise<CaseReport> {
                     continue;
                 }
                 result.particles = Math.max(result.particles, cpu.count);
+                if (systems[1].sortMode !== 'none') {
+                    if (gpu.parted) {
+                        return fail(`${pace}, frame ${n}: slots without a particle come before one with one`);
+                    }
+                    for (const [i, instances] of [cpu, gpu].entries()) {
+                        const order = orderOf(systems[i], instances);
+                        const found = checkOrder(order);
+                        if ('late' in found) {
+                            const {late} = found;
+                            return fail(
+                                `${pace}, frame ${n}: on the ${i === 0 ? 'CPU' : 'GPU'} number ${late} is drawn too late, ` +
+                                    `by ${order[late]} after ${Math.max(...order.slice(0, late))} (${numbers})`
+                            );
+                        }
+                        places = Math.max(places, found.places);
+                    }
+                }
                 const betweenSteps = pace === 'odd frames';
                 const found = (spread ? compareSpread : compareEach)(cpu, gpu, betweenSteps);
                 const allowed = test.tolerance ?? (spread ? 0.05 : 0.002);
@@ -533,6 +595,9 @@ async function run(test: ParityCase): Promise<CaseReport> {
         }
         if (!bounded) {
             return fail('its bounds were never measured');
+        }
+        if (systems[1].sortMode !== 'none' && places < 10) {
+            return fail(`the particles were sorted by ${places} different numbers at most, which tells no order`);
         }
         if (near !== undefined) {
             return near;

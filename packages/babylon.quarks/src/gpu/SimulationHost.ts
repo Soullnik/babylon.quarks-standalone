@@ -11,6 +11,12 @@ import {GpuSimulation} from './GpuSimulation';
  * benchmark page on a desktop; the rest is a margin for weaker GPUs.
  */
 const AUTO_PARTICLES = 1000;
+/**
+ * The same for a system with a `sortMode`, which adds up to some two dozen dispatches a frame, however
+ * few its particles are. Measured likewise, they cost as much as the CPU takes to sort and move some
+ * 2,500 to 3,000 particles; the rest is the margin.
+ */
+const AUTO_SORTED_PARTICLES = 5000;
 
 const NONE: readonly string[] = [];
 const NOT_LOADED = "Babylon.js's compute shaders could not be loaded";
@@ -41,8 +47,9 @@ export class SimulationHost {
     /** `'auto'` chose before the play began, and does so again at its first frame if there are no particles. */
     private choosesAtFirst = false;
     /**
-     * The kernels of {@link rejected} did not compile. An edit alone does not have others tried: that
-     * takes a new start after it, or another target in between.
+     * The kernels of {@link rejected} did not compile, and no class of the user's is known to be to
+     * blame, which would be turned down by itself. An edit alone does not have others tried: that takes
+     * a new start after it, or another target in between.
      */
     private broken = false;
     /** The system had particles on the CPU, or was done, before it moved to {@link simulation}. */
@@ -141,8 +148,9 @@ export class SimulationHost {
     private fallBack(simulation: GpuSimulation): void {
         const {system, playedBefore, replaysFrom} = this;
         const loaded = !computeFailed(system.emitter.getScene().getEngine());
-        this.reject(simulation, [loaded ? 'the compute shaders could not be compiled' : NOT_LOADED]);
-        this.broken = true;
+        const {reasons, blames} = loaded ? simulation.failure : {reasons: [NOT_LOADED], blames: false};
+        this.reject(simulation, reasons);
+        this.broken = !blames;
         if (simulation.started) {
             return;
         }
@@ -272,7 +280,8 @@ export class SimulationHost {
             return;
         }
         const expected = system._expectedParticles();
-        if (wanted === 'auto' && expected < AUTO_PARTICLES) {
+        const enough = system.sortMode === 'none' ? AUTO_PARTICLES : AUTO_SORTED_PARTICLES;
+        if (wanted === 'auto' && expected < enough) {
             this.leave([`about ${Math.round(expected)} particles at a time, too few for the GPU to be faster`]);
             return;
         }

@@ -34,7 +34,7 @@ import type {DemoContext} from '../types';
  * the option off on the left and on on the right, each side labelled.
  *
  * - Sort mode: overlapping puffs of light and dark smoke drawn in emission order, then sorted back
- *   to front so the nearest is always on top.
+ *   to front so the nearest is always on top, on the CPU or, with the panel's switch, on the GPU.
  * - Align to direction: ice shards all pointing the emitter's +Z, then each turned along the way
  *   its cone sends it (Unity's Align To Direction).
  * - Screen size limits: sizes from a pinprick to a boulder, then held on screen between 2 % and
@@ -49,8 +49,11 @@ import type {DemoContext} from '../types';
  *   them to the camera, `'local'` lays them in the emitter's plane, flat on the ground.
  * - Flip: tongues of one flame sheet curling the same way; with `flip` half are mirrored and curl
  *   the other way.
+ *
+ * On WebGPU a switch has all of them simulated in compute shaders (`simulationTarget`), where each
+ * option does the same.
  */
-export function init({scene, camera, add, controls}: DemoContext) {
+export function init({scene, camera, batchRenderer, add, controls}: DemoContext) {
     camera.setPosition(new BVector3(0, 3.5, 15));
     camera.setTarget(new BVector3(0, 0.5, 0));
     addGround(scene, -3.2);
@@ -395,6 +398,15 @@ export function init({scene, camera, add, controls}: DemoContext) {
         options[0].name,
         show
     );
+    if (scene.getEngine().isWebGPU) {
+        controls.toggle('Simulate on the GPU', batchRenderer.simulationTarget === 'gpu', (on) => {
+            batchRenderer.simulationTarget = on ? 'gpu' : 'cpu';
+        });
+    } else if ('gpu' in navigator) {
+        controls.button('Run on WebGPU, to simulate on the GPU', () => {
+            window.location.search = '?engine=webgpu';
+        });
+    }
 }
 
 /**

@@ -282,6 +282,7 @@ export {
     ensureEnvAtlasFromCube,
     getCachedEnvAtlas,
 } from './envAtlas';
+export type {BehaviorWGSL, EmitterShapeWGSL, GeneratorWGSL, WGSLInput} from './gpu/customCode';
 export {MeshSurfaceEmitter, MeshSurfaceEmitterPlugin} from './MeshSurfaceEmitter';
 export {quarksNodeId} from './nodeId';
 export {ParticleEmitter} from './ParticleEmitter';

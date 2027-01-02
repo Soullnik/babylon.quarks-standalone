@@ -48,6 +48,10 @@ function rotationOfFlattened(matrix: Matrix4, target: Quaternion): Quaternion {
  *   scales with the emitter;
  * - `'world'`: the world's axes, however the emitter is placed.
  *
+ * In a sub emitter simulated in local space each particle lives in the frame of its own parent
+ * particle, and not in the emitter's: there `'local'` means that parent's axes, and `'world'` still
+ * the world's, for each particle as its parent is turned at the time.
+ *
  * The behavior converts the vector into the space the system simulates in
  * (`IParticleSystem.worldSpace`), so a setting means the same thing in a local
  * and in a world-space system.
@@ -74,6 +78,9 @@ function inverseOf(scale: number): number {
  * emitter's matrix as the host set it for the frame; a host that runs several
  * simulation steps per frame interpolates the emitter's motion for emission,
  * but the behaviors see the frame's end position.
+ *
+ * It is one frame for all the particles. Those of a sub emitter simulated in local space each have
+ * their own, `Particle.parentMatrix`, which the built-in behaviors convert by instead.
  */
 export class EmitterFrame {
     /** The emitter's world position. */
