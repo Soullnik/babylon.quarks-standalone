@@ -43,7 +43,6 @@ describe('custom data columns', () => {
             a.customData2.set(1, 2, 3, 4);
             store.previousCustomData[4] = 9;
             expect(store.ensureCapacity(3)).toBe(true);
-            a.rebind();
             expect(store.customData.length).toBe(4 * ParticleStore.CUSTOM_DATA_STRIDE);
             expect(store.previousCustomData[4]).toBe(9);
             expect(a.customData2.w).toBe(4);

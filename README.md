@@ -15,7 +15,7 @@ This monorepo holds the `babylon.quarks` npm package, an in-house visual effect 
 ## Features
 
 - **GPU-batched rendering** — systems that share a material are drawn together, instanced, in Unity's back-to-front order, with adaptive performance scaling
-- **GPU simulation** — on WebGPU, run a system in compute shaders with one setting (`simulationTarget`): hundreds of thousands of particles, the same behaviors, shapes and render modes, and the CPU for what a GPU cannot do
+- **GPU simulation** — on WebGPU, run a system in compute shaders with one setting (`simulationTarget`): hundreds of thousands of particles, the same behaviors, shapes and render modes, your own ones too [once they have WGSL](docs/EXTENDING.md#gpu-simulation), and the CPU for what a GPU cannot do
 - **Full behavior stack** — color / size / rotation over life, noise, turbulence, forces, collision, velocity, by-speed modifiers, and sub-emitters
 - **Trails, beams, stretched billboards & mesh particles** — plus emission from mesh surfaces, and smoothed trails with curve tension
 - **Texture effects** — per-texture UV layout (channel, tiling, offset, scroll), texture masks, gradient maps, alpha erosion, UV distortion, per-particle parameters from Custom Data, flip, soft particles, rim lighting on meshes

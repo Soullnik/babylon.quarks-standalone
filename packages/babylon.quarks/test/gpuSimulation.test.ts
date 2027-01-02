@@ -3,7 +3,9 @@ import {Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {Scene} from '@babylonjs/core/scene';
 import {
+    ApplyCollision,
     ApplyForce,
+    Behavior,
     Bezier,
     ColorOverLife,
     ConeEmitter,
@@ -43,6 +45,7 @@ import type {SpawnOverrides} from '../src/system/ParticleSpawner';
 import {RenderMode} from '../src/VFXBatch';
 import {
     computeModules,
+    drawnFrom,
     FakeBuffer,
     FakeComputeEngine,
     FakeGpu,
@@ -1112,10 +1115,10 @@ describe('with a device', () => {
         it('are none when the GPU cannot run the system as it is', () => {
             const simulation = simulate();
             expect(simulation.unsupported).toEqual([]);
-            simulation['system'].sortMode = 'distance';
+            simulation['system'].trails = {};
             expect(simulation.refresh()).toBe(false);
-            expect(simulation.unsupported).toEqual(["sortMode 'distance'"]);
-            simulation['system'].sortMode = 'none';
+            expect(simulation.unsupported).toEqual(['trails behind the particles']);
+            simulation['system'].trails = undefined;
             expect(simulation.refresh()).toBe(true);
             expect(simulation.unsupported).toEqual([]);
         });
@@ -2035,6 +2038,72 @@ describe('with a device', () => {
             expect(bounds.padding).toBeCloseTo(padding, 5);
         });
 
+        class Scatter implements Behavior {
+            static readonly wgsl = {initialize: 'particle.position *= 100.0;'};
+            type = 'Scatter';
+            initialize(): void {}
+            update(): void {}
+            frameUpdate(): void {}
+            reset(): void {}
+            toJSON() {
+                return {type: this.type};
+            }
+            clone(): Behavior {
+                return new Scatter();
+            }
+        }
+        class Far extends PointEmitter {
+            static readonly wgsl = {initialize: 'particle.position = vec3f(100.0);'};
+        }
+
+        it.each([
+            ['behavior', () => ({behaviors: [new Scatter()]})],
+            ['shape', () => ({shape: new Far()})],
+        ])('are open while a custom %s starts particles, until those are measured', async (_, custom) => {
+            const measurements = () => gpu.ran('measure').length;
+            gpu.newborn = ({position}) => (position[0] = 100);
+            const simulation = simulate({...custom(), startLife: new ConstantValue(100)});
+            const {bounds} = simulation['system'];
+            spawn(simulation, 1);
+            let asked = measurements();
+            for (let i = 1; i <= 8; i++) {
+                expect(bounds.valid).toBe(false);
+                await measure(simulation);
+                // Not each frame, though the bounds are not valid.
+                expect(measurements() - asked).toBe(i === 8 ? 1 : 0);
+            }
+            expect(bounds.valid).toBe(true);
+            expect(bounds.max.x).toBe(100);
+
+            // One born while a measurement is under way is not in it.
+            step(simulation, 7);
+            draw(simulation);
+            asked = measurements();
+            step(simulation);
+            draw(simulation);
+            expect(measurements() - asked).toBe(1);
+            spawn(simulation, 1);
+            expect(bounds.valid).toBe(false);
+            await gpu.settleReads();
+            expect(bounds.valid).toBe(false);
+            step(simulation);
+            expect(bounds.valid).toBe(false);
+            // The draw order goes by where the others were.
+            expect(bounds.known).toBe(true);
+            step(simulation, 7);
+            await measure(simulation);
+            expect(bounds.valid).toBe(true);
+
+            // With no particles there is nothing open.
+            simulation.restart();
+            simulation['system'].behaviors = [];
+            simulation['system'].emitterShape = new PointEmitter();
+            simulation.refresh();
+            spawn(simulation, 1);
+            await measure(simulation);
+            expect(bounds.valid).toBe(true);
+        });
+
         it('are none of particles that are all dead, or that have no end', async () => {
             const simulation = simulate({startLife: new ConstantValue(0.04)});
             const {bounds} = simulation['system'];
@@ -2220,6 +2289,349 @@ describe('with a device', () => {
                 speeds.push(Math.sqrt(bounds.maxSpeedSq));
             }
             expect(speeds).toEqual([0, 10, 5, 0]);
+        });
+    });
+
+    describe('a sortMode', () => {
+        const PASS = ['histogram', 'scan', 'scatter'];
+        const sorting = (passes: number) => [...Array.from({length: passes}, () => PASS).flat(), 'gather'];
+        /** The dispatches that `run` makes, but for those that measure. */
+        function dispatched(run: () => void): string[] {
+            const {length} = gpu.executed;
+            run();
+            return gpu.executed
+                .slice(length)
+                .map(({kernel}) => kernel.kind)
+                .filter((kind) => kind !== 'measure');
+        }
+        const labels = () => gpu.liveBuffers.map(({label}) => label).sort();
+        const SORT_BUFFERS = [
+            'quarks sort counts',
+            'quarks sort pairs',
+            'quarks sort pairs',
+            'quarks sort sums',
+            'quarks sorted instances',
+        ];
+        const BUFFERS = ['quarks frame', 'quarks instances', 'quarks measured', 'quarks particles'];
+        /** As many parameters as a sorter of so many passes has: a digit each, and the stride. */
+        const withSort = (passes: number) =>
+            [...BUFFERS, ...SORT_BUFFERS, ...new Array<string>(passes + 1).fill('quarks sort parameter')].sort();
+
+        it('has the instances sorted once they are written, and drawn from there', () => {
+            gpu.newborn = ({serial, position}) => (position[0] = serial + 1);
+            const simulation = simulate({sortMode: 'distance'});
+            spawn(simulation, 3);
+            step(simulation);
+            expect(dispatched(() => expect(draw(simulation)).toBe(3))).toEqual(['emit', 'update', ...sorting(8)]);
+            const drawn = drawnFrom(simulation);
+            expect([drawn.label, drawn.vertex]).toEqual(['quarks sorted instances', true]);
+            const {instanceWords} = gpu.ran('update')[0].kernel;
+            expect([0, 1, 2].map((i) => drawn.f32[i * instanceWords])).toEqual([1, 2, 3]);
+            expect(labels()).toEqual(withSort(8));
+        });
+
+        it('costs a system without one nothing', () => {
+            const simulation = simulate();
+            spawn(simulation, 3);
+            step(simulation);
+            expect(dispatched(() => draw(simulation))).toEqual(['emit', 'update']);
+            expect(simulation.instances).toBe(bufferOf(simulation, 'instances'));
+            expect(gpu.ran('update')[0].kernel.bindings).not.toHaveProperty('pairs');
+            expect(labels()).toEqual(BUFFERS);
+        });
+
+        it('sorts nothing while the frame is the same', () => {
+            const simulation = simulate({sortMode: 'oldestInFront'});
+            spawn(simulation, 3);
+            step(simulation);
+            draw(simulation);
+            expect(dispatched(() => expect(draw(simulation)).toBe(3))).toEqual([]);
+            expect(dispatched(() => expect(draw(simulation, 0.5)).toBe(3))).toEqual(['update', ...sorting(4)]);
+        });
+
+        it('takes half the passes for ages in whole steps, as long as none gets too old', () => {
+            const passes = (simulation: GpuSimulation) => {
+                step(simulation);
+                return dispatched(() => draw(simulation)).filter((kind) => kind === 'scan').length;
+            };
+            const byAge = {sortMode: 'youngestInFront'} as const;
+            const simulation = simulate({...byAge, startLife: new ConstantValue(1000)});
+            spawn(simulation, 1);
+            expect(passes(simulation)).toBe(4);
+            // 72000 steps, and what never dies.
+            spawn(simulation, 1, {life: 1200});
+            expect(passes(simulation)).toBe(8);
+            simulation.clear();
+            spawn(simulation, 1, {life: 0.1});
+            expect(passes(simulation)).toBe(4);
+            spawn(simulation, 1, {life: Infinity});
+            expect(passes(simulation)).toBe(8);
+            const ring = simulate({...byAge, ringBufferMode: 'pauseUntilReplaced', maxParticles: 5});
+            spawn(ring, 1);
+            expect(passes(ring)).toBe(8);
+            // A collision may have made some older by less than a step, also once it is taken out.
+            const plane = {position: {x: 0, y: -9, z: 0}, normal: {x: 0, y: 1, z: 0}};
+            const hit = simulate({
+                ...byAge,
+                behaviors: [new ApplyCollision(undefined, 1, {planes: [plane], lifetimeLoss: 0.01})],
+            });
+            spawn(hit, 1);
+            expect(passes(hit)).toBe(8);
+            hit['system'].behaviors = [];
+            hit.refresh();
+            expect(passes(hit)).toBe(8);
+            step(hit, 60);
+            expect(hit.live).toBe(0);
+            spawn(hit, 1);
+            expect(passes(hit)).toBe(4);
+        });
+
+        it('has room for as many as there are, and lets go of what was drawn before', () => {
+            const gone: unknown[] = [];
+            const simulation = simulate({sortMode: 'distance', startLife: new ConstantValue(2)}, 200);
+            simulation.onInstancesGone = (instances) => gone.push(instances);
+            spawn(simulation, 200);
+            step(simulation);
+            draw(simulation);
+            const before = drawnFrom(simulation);
+            expect(gone).toEqual([]);
+            // So many that the upload outgrows its buffer, too.
+            for (let i = 0; i < 300; i++) {
+                spawn(simulation, 20);
+            }
+            step(simulation);
+            expect(draw(simulation)).toBe(6200);
+            expect(gone).toContain(before);
+            expect(drawnFrom(simulation)).not.toBe(before);
+            const {kernel, buffers} = gpu.ran('gather').pop()!;
+            expect(kernel.kind).toBe('gather');
+            expect(buffers.sorted).toBe(drawnFrom(simulation));
+            expect(buffers.instances).toBe(bufferOf(simulation, 'instances'));
+            expect(buffers.pairs.u32).toHaveLength(simulation['slots'].size * 2);
+            expect(labels()).toEqual(withSort(8));
+        });
+
+        it('sorts both times when drawn twice in a frame, each of its own', () => {
+            const simulation = simulate({sortMode: 'oldestInFront'});
+            spawn(simulation, 3);
+            step(simulation);
+            const kinds = dispatched(() => {
+                simulation.commit();
+                spawn(simulation, 2);
+                step(simulation);
+                expect(draw(simulation)).toBe(5);
+            });
+            expect(kinds).toEqual(['emit', 'update', ...sorting(4), 'emit', 'update', ...sorting(4)]);
+            expect(gpu.ran('update').map(({upload}) => upload[HEADER.slots])).toEqual([3, 5]);
+        });
+
+        it('sorts nothing of what nobody sees: the steps sent for others to have room', () => {
+            const simulation = simulate({sortMode: 'distance', startLife: new ConstantValue(4)});
+            spawn(simulation, 3);
+            step(simulation);
+            draw(simulation);
+            const before = drawnFrom(simulation);
+            const kinds = dispatched(() => {
+                step(simulation, 64);
+                expect(simulation.makeRoom()).toBe(true);
+                engine.endFrame();
+            });
+            expect(kinds).toEqual(['update']);
+            // As many of the instances sorted before are there to be drawn, should the kernels be others now.
+            expect(simulation['lastDrawn']).toBe(3);
+            expect(drawnFrom(simulation)).toBe(before);
+            // With no step since: the instances are still to be sorted.
+            expect(dispatched(() => expect(draw(simulation)).toBe(3))).toEqual(['update', ...sorting(8)]);
+
+            step(simulation, 300);
+            expect(simulation.makeRoom()).toBe(true);
+            expect(simulation['lastDrawn']).toBe(0);
+            expect(draw(simulation)).toBe(0);
+        });
+
+        it('sorts once what a prewarm of many steps comes to', () => {
+            const renderer = new BatchedRenderer('play', scene);
+            const system = makeSystem({
+                simulationTarget: 'gpu',
+                sortMode: 'youngestInFront',
+                prewarm: true,
+                duration: 6,
+                emissionOverTime: new ConstantValue(60),
+            });
+            renderer.addSystem(system);
+            renderer.update(STEP);
+            engine.endFrame();
+            expect(gpu.ran('update').length).toBeGreaterThan(4);
+            expect(gpu.ran('gather')).toHaveLength(1);
+            expect(particlesOf(system)).toHaveLength(system.particleNum);
+            expect(renderer.batches[0].drawnInstances()).toBeGreaterThanOrEqual(system.particleNum);
+        });
+
+        it('comes back with a lost device', async () => {
+            const simulation = simulate({sortMode: 'distance'});
+            spawn(simulation, 3);
+            step(simulation);
+            draw(simulation);
+            const before = drawnFrom(simulation);
+            restoreContext(engine);
+            await settled();
+            simulation.poll();
+            expect(drawnFrom(simulation)).not.toBe(before);
+            engine.endFrame();
+            spawn(simulation, 2);
+            step(simulation);
+            expect(dispatched(() => expect(draw(simulation)).toBe(2))).toEqual(['emit', 'update', ...sorting(8)]);
+            expect(labels()).toEqual(withSort(8));
+        });
+
+        it('leaves nothing behind when an edit drops the particles the buffers have no more room for', async () => {
+            // 350 particles of 24 words, or 300 of 28.
+            await reopen({maxStorageBufferBindingSize: 300 * 28 * 4});
+            const noise = () =>
+                new Noise(new ConstantValue(1), new ConstantValue(1), new ConstantValue(1), new ConstantValue(0));
+            for (const count of [260, 310]) {
+                const simulation = simulate({
+                    sortMode: 'distance',
+                    startLife: new ConstantValue(100),
+                    shape: new SphereEmitter({radius: 1}),
+                });
+                // In two goes: what the buffers start out with has to be too little.
+                spawn(simulation, 200);
+                step(simulation);
+                draw(simulation);
+                spawn(simulation, count - 200);
+                step(simulation);
+                draw(simulation);
+                expect(simulation['slots'].size).toBe(350);
+                simulation['system'].behaviors.push(noise());
+                expect(simulation.refresh()).toBe(true);
+                spawn(simulation, 1);
+                step(simulation);
+                const kept = count === 260 ? 260 : 0;
+                expect(dispatched(() => expect(draw(simulation)).toBe(kept + 1)).slice(-25)).toEqual(sorting(8));
+                expect(gpu.ran('gather').pop()!.buffers.sorted).toBe(drawnFrom(simulation));
+                expect(drawnFrom(simulation).u32.length).toBe(
+                    (kept === 0 ? 256 : 300) * simulation['program'].instanceWords
+                );
+                simulation.dispose();
+                expect(gpu.liveBuffers).toEqual([]);
+            }
+        });
+
+        describe('that is edited', () => {
+            let renderer: BatchedRenderer;
+
+            beforeEach(() => {
+                renderer = new BatchedRenderer('play', scene);
+            });
+
+            function frame(): void {
+                renderer.update(STEP);
+                engine.endFrame();
+            }
+
+            function add(sortMode: ParticleSystem['sortMode']): ParticleSystem {
+                const system = makeSystem({
+                    simulationTarget: 'gpu',
+                    emissionOverTime: new ConstantValue(60),
+                    startLife: new ConstantValue(5),
+                    sortMode,
+                });
+                renderer.addSystem(system);
+                for (let i = 0; i < 5; i++) {
+                    frame();
+                }
+                return system;
+            }
+
+            /** How many instances the system's mesh draws, and the buffer it has them from. */
+            function drawing(system: ParticleSystem): [count: number, from: FakeBuffer | undefined] {
+                const {mesh} = renderer.batches[renderer.systemToBatchIndex.get(system)!];
+                const buffer = mesh.getVertexBuffer('offset')?.getBuffer() as FakeBuffer | undefined;
+                expect(buffer?.released ?? false).toBe(false);
+                return mesh.isVisible ? [mesh.forcedInstanceCount, buffer] : [0, undefined];
+            }
+
+            it.each([
+                ['distance', 'oldestInFront'],
+                ['oldestInFront', 'youngestInFront'],
+            ] as const)('draws the order of before until the kernels have compiled: %s to %s', (before, after) => {
+                const system = add(before);
+                const [, from] = drawing(system);
+                const all = labels();
+                expect(from!.label).toBe('quarks sorted instances');
+                gpu.holdsCompiles = true;
+                system.sortMode = after;
+                for (let i = 0; i < 3; i++) {
+                    frame();
+                    expect(drawing(system)).toEqual([5, from]);
+                }
+                gpu.finishCompiles();
+                frame();
+                expect(drawing(system)).toEqual([9, from]);
+                expect(labels()).toEqual(all);
+            });
+
+            it('draws the same particles as they lie in the buffer once they are not sorted any more', () => {
+                const system = add('distance');
+                const unsorted = bufferOf(system._simulation.simulation!, 'instances');
+                expect(drawing(system)[1]).not.toBe(unsorted);
+                gpu.holdsCompiles = true;
+                system.sortMode = 'none';
+                frame();
+                expect(drawing(system)).toEqual([5, unsorted]);
+                expect(labels()).toEqual(BUFFERS);
+                gpu.finishCompiles();
+                frame();
+                expect(drawing(system)).toEqual([7, unsorted]);
+            });
+
+            it('draws them as they lie there until they are sorted for the first time', () => {
+                const system = add('none');
+                const unsorted = bufferOf(system._simulation.simulation!, 'instances');
+                gpu.holdsCompiles = true;
+                system.sortMode = 'distance';
+                frame();
+                expect(drawing(system)).toEqual([5, unsorted]);
+                gpu.finishCompiles();
+                frame();
+                expect(drawing(system)).toEqual([7, drawnFrom(system)]);
+                expect(drawnFrom(system)).not.toBe(unsorted);
+                expect(labels()).toEqual(withSort(8));
+            });
+
+            it.each([
+                ['distance', 'distance'],
+                ['distance', 'none'],
+                ['none', 'distance'],
+            ] as const)('draws nothing of instances that are laid out otherwise: %s to %s', (before, after) => {
+                const system = add(before);
+                gpu.holdsCompiles = true;
+                system.sortMode = after;
+                system.renderMode = RenderMode.StretchedBillBoard;
+                frame();
+                expect(drawing(system)).toEqual([0, undefined]);
+                gpu.finishCompiles();
+                frame();
+                expect(drawing(system)).toEqual([7, drawnFrom(system)]);
+                expect(drawnFrom(system).label).toBe(`quarks ${after === 'none' ? '' : 'sorted '}instances`);
+                expect(gpu.ran('gather').pop()?.buffers.stride.u32[0] ?? 16).toBe(after === 'none' ? 12 : 16);
+                expect(labels()).toEqual(after === 'none' ? BUFFERS : withSort(8));
+            });
+
+            it('draws on as the system grows, starts over and ends', () => {
+                const system = add('youngestInFront');
+                system.emitParticles(1000);
+                frame();
+                expect(drawing(system)).toEqual([system.particleNum, drawnFrom(system)]);
+                system.restart();
+                frame();
+                frame();
+                expect(drawing(system)).toEqual([system.particleNum, drawnFrom(system)]);
+                system.simulationTarget = 'cpu';
+                frame();
+                expect(gpu.liveBuffers).toEqual([]);
+            });
         });
     });
 
@@ -2425,7 +2837,7 @@ describe('with a device', () => {
             frame();
             expect(system._simulation.simulation!.isCurrent()).toBe(true);
             expect([batch.mesh.isVisible, batch.drawnInstances()]).toEqual([true, 1]);
-            system.sortMode = 'distance';
+            system.trails = {};
             frame();
             expect(system.activeSimulationTarget).toBe('cpu');
             expect([batch.mesh.isVisible, batch.systems.size]).toEqual([false, 0]);

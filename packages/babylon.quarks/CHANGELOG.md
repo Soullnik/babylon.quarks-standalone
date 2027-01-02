@@ -6,6 +6,46 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Systems with a `sortMode` run on the GPU** (`simulationTarget`): `'distance'`, `'oldestInFront'` and
+  `'youngestInFront'`, in every render mode that runs there, ring buffers and `cameraOffset` included.
+  Compute shaders sort the particles, which never come back to the CPU, and draw them in the order the
+  CPU does, so that alpha-blended smoke covers itself alike on either.
+  - Particles equally old, as those of one burst are, or equally far away have no promised order among
+    themselves. On the GPU they keep the one they have for as long as they live.
+  - Each such system takes 13 to 25 dispatches more a frame, however few its particles are, and about 64
+    bytes more for each place a billboard has in its buffers. `'auto'` therefore has it on the GPU from
+    about 5,000 particles at a time, not 1,000; many small sorted systems are better left on the CPU.
+  - While a system is paused and the camera stands still, nothing is sorted. Systems without a
+    `sortMode` run as they did.
+  - The Renderer Options demo sorts its smoke on either target, and the benchmark page has a draw order
+    and alpha blending to choose.
+- **Behaviors, emitter shapes and value generators of your own run on the GPU** (`simulationTarget`) once
+  their class has its work in WGSL too, in a static field `wgsl`, as VFX Graph's Custom HLSL block and
+  operator and Niagara's Custom HLSL do. Until now one of them kept its whole system on the CPU.
+  - The code is the statements of `initialize` and `update`, or of a generator's value, and goes by the
+    names JavaScript has: `particle.velocity *= max(0.0, 1.0 - input.drag * delta);`. It reads settings of
+    the class as typed `inputs`, curves, random ranges and gradients among them, which an edit changes at once
+    without compiling anything; keeps what it likes in each particle's `memory`; rolls with `random()`; reads and sets
+    position, velocity, size and colour; and ends a particle with `particle.alive = false`, which on the GPU
+    counts towards `maxParticles` until its full life is over.
+  - It works in every render mode that runs on the GPU, in both spaces, with a `sortMode` and in ring
+    buffers, and next to the library's own behaviors in the order of the list. A generator of your own
+    serves wherever a behavior takes one, but not as a start value. A shape's code cannot tell one
+    newborn from the next but by `random()`, so one that spreads a burst evenly stays on the CPU.
+  - The JavaScript stays required, as WebGL and the CPU run it, and nothing checks that the two do the
+    same. A subclass does not inherit the WGSL. Code that is wrong or does not compile leaves the system on
+    the CPU, and `simulationFallbackReasons` names the class and what the compiler says.
+  - A system with a shape of your own is not culled while it emits, nor is one with a behavior whose WGSL
+    places, moves or sizes its newborns. WGSL that names the size or the colour has each particle keep it, in 24
+    to 32 bytes.
+  - New types: `BehaviorWGSL`, `EmitterShapeWGSL`, `GeneratorWGSL` and `WGSLInput`. How to write it, every
+    name it can use and how to check it against the CPU:
+    [Extending babylon.quarks](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/EXTENDING.md#gpu-simulation).
+  - Systems without such code run the same shaders as before. The Custom Plugin demo plays its wave on
+    either target.
+
 ### Changed
 
 - **A batch with nothing to draw costs no draw call**, from the frame its last particle dies to the frame
@@ -19,12 +59,74 @@ and the package's version moves in lockstep with `quarks.core`.
 - **Less work for each draw of a batch.** Babylon's `ShaderMaterial` writes out the defines of its shader
   and compares them as one long string before every draw. A batch now does so only after something the
   shader depends on has changed.
+- **Sorting particles on the CPU takes less time**, by `sortMode` `'distance'`, `'oldestInFront'` or
+  `'youngestInFront'`, and gives the same order. For 60,000 billboards in one system the sort takes
+  between 0.6 and 0.7 of the time it did and the whole frame about 0.85; for systems of a hundred
+  particles the sort takes a third, and for those of twenty a ninth. It takes up to about 1.15 times as
+  long as before in a system of some hundreds whose particles lie very unevenly, as with one far away
+  from all the others. A batch whose systems all lie in order already, as a burst of one age does,
+  copies nothing.
+- **A behavior of your own runs faster in a large system on the CPU.** The vectors of the particles now
+  lie in memory in the order the system goes through them, where deaths used to scatter them, and the
+  particles themselves are read a block ahead of the `update`. With 60,000 billboards in one system and
+  one small behavior, the whole frame takes about two thirds of the time it did, as with one that only
+  has a `particleDied`; systems of a thousand particles take what they took, and so do those without
+  such a behavior, to within about a hundredth. Births and deaths by the thousand a frame cost less. A
+  sprite or mesh particle takes about a tenth less memory in systems of some hundreds and more; each
+  system takes about 1.5 kB more, which a system of five particles does not win back. As before, a
+  behavior may keep a particle, which is still the same one while its `serial` is and its `age` is less
+  than its `life`, until the system is cleared, restarted or moved to the GPU. It may not keep its
+  `position` or another of its vectors past the call: that one is soon another particle's. It may be so
+  within the call already, after something that emits into the system, stops it or clears it: read the
+  vector from the particle again.
+- **A system with a `sortMode` whose target is `'gpu'` leaves the CPU**, and so does a large one on
+  `'auto'`. As for every system on the GPU, its `particles` are empty then, it takes a draw call of its
+  own and plays other random numbers. Give it `simulationTarget: 'cpu'` where your code reads its
+  particles. The default target is still `'cpu'`.
+- The bundle grows by about 10 kB gzipped, to about 198 kB: by 3.4 kB for the sort on the GPU, by 4.7 kB
+  for WGSL of your own, and by the rest for the other changes.
 
 ### Fixed
 
 - **A render target with no `renderList` of its own draws an effect from its first frame.** It was a frame
   late for billboards simulated on the GPU, for systems of one batch that are drawn apart because another
   lies between them, and for any effect after a pause of half a second.
+- **World gravity pulls the particles of a local-space sub emitter down, however their parent is turned.**
+  With `worldSpace: false` each particle of a sub emitter lives in the frame of its parent particle, but what
+  a behavior has in world space was turned into the sub emitter's own axes, and so acted along the parent's:
+  sparks of a parent turned by 90° fell sideways. It is now converted by the frame of each particle, at each
+  step, for any turn and scale of the parent and its emitter, mirrored or stretched ones included.
+  - What changes on screen: in such a system, where the parent particles or their emitter are turned or
+    scaled, the sub emitter's own node is, or the sub emitter is turned along the parent's velocity
+    (`useVelocityAsBasis`, or a parent drawn as a trail), particles go another way under `ApplyForce` and
+    `ForceOverLife` in world space (their default), `VelocityOverLife`, `LimitSpeedOverLife` with a limit
+    for each axis and `OrbitOverLife` with `space: 'world'`, and `InheritVelocity`. `OrbitOverLife` goes
+    around the world's origin, and not around a place that was carried along with the parent: in a circle,
+    in a stretched frame too.
+  - A force scales with the frame as it does with an emitter: a world force as much as the frame stretches
+    the world, and with `scaleWithEmitter: false`, one in local space too, not at all. That took the sub
+    emitter's own scale before, which its particles do not have.
+  - To have a force turn with the parent, as it looked before, give it `space: 'local'`.
+  - Sub emitters in world space and systems that are not sub emitters move as they did.
+- **In the Trail render mode the ribbon a dead particle leaves runs out at the pace it was laid, also with
+  a `minVertexDistance`.** It lost a point every step, however many steps apart they were, so it vanished
+  several times too fast, the sooner the further apart its points: of a particle that lived for a second,
+  in 22 steps at a distance of 0.2 and in 7 at 1, where it takes about 60 without one. Its points now go
+  by their age, as those of `ParticleSystem.trails` and of Unity's trails do.
+  - On screen such a ribbon stays longer after its particle has died, as long as its points span in time,
+    or the trail's `lifetime` where that is shorter, and its tail draws in smoothly instead of jumping from
+    point to point.
+  - `particleDied`, `finished` and the stop action wait for the ribbon, as before, so they come later, and
+    the particle counts towards `maxParticles` until then. The time a particle stood still at its very end
+    does not count: its ribbon is gone once the tail has come to where it stopped. A stop on the way does,
+    as part of the pace. Where a ribbon is to go sooner, set the trail's `lifetime`.
+  - Trails without a `minVertexDistance`, those with `dieWithParticle` and those of living particles are as
+    they were.
+- **The texture of a ribbon is cut at the tail with its oldest segment** in the `'repeatPerSegment'` and
+  `'distributePerSegment'` texture modes, on `ParticleSystem.trails` and on the ribbons above. The segment
+  counted as a whole one until it was gone, so the texture was squeezed into what was left of it and then
+  jumped. On screen `'repeatPerSegment'` now keeps its density up to the tail, and `'distributePerSegment'`
+  slides evenly over the ribbon as it gets shorter. The other texture modes are as they were.
 
 ## [1.6.0] — 2027-01-01
 

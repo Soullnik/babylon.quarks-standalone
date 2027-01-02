@@ -486,15 +486,16 @@ export class ParticleSystem implements IParticleSystem {
      * `'auto'` goes by how many particles the rate and the bursts keep alive at once. It chooses when
      * the system starts and at each {@link restart}, and stays with that in between. Particles that
      * come by distance, from {@link emitParticles} or from a parent system are not known beforehand
-     * and count as none: tell a system that lives on those `'gpu'`. How many it takes may change
-     * between versions of the library.
+     * and count as none: tell a system that lives on those `'gpu'`. How many it takes, more for a
+     * system with a {@link sortMode}, may change between versions of the library.
      *
      * The effect looks the same on either: the same behaviors, shapes, generators and render modes
      * run on the GPU, on Babylon's WebGPU engine. What cannot run there is simulated on the CPU
      * whatever this says; {@link activeSimulationTarget} tells which it is and
      * {@link simulationFallbackReasons} why. Those are the engines without compute shaders, the
-     * Trail render mode, {@link trails} behind the particles, a `sortMode`, a `particleDied` listener, and behaviors, shapes and
-     * generators from outside the library; also an `ApplyCollision` that asks a physics resolver
+     * Trail render mode, {@link trails} behind the particles, a `particleDied` listener, and behaviors, shapes and
+     * generators from outside the library whose class has no WGSL (see {@link BehaviorWGSL}) or, for a
+     * generator, that give a start value; also an `ApplyCollision` that asks a physics resolver
      * (its planes run on the GPU), a system that starts sub emitters or moves its particles onto
      * points (`ApplySequences`), a sub emitter simulated in local space, and the systems of an
      * effect a `SharedEffect` holds, or that such an effect emits into unless they are ring
@@ -505,10 +506,11 @@ export class ParticleSystem implements IParticleSystem {
      * it has no particles or starts over. One on `'auto'` moves when it next starts.
      *
      * On the GPU, {@link particles} is empty: the particles are never read back. {@link particleNum}
-     * counts them all the same, exactly, except that one a collision's `lifetimeLoss` ends early is
-     * counted to the end of its full life. The bounds culling reads are measured on the GPU and a
-     * few frames old. Particles are drawn in no particular order within the system. A {@link seed}
-     * replays the same effect there each time, though not the one it plays on the CPU.
+     * counts them all the same, exactly, except that one a collision's `lifetimeLoss` or a custom
+     * behavior's WGSL ends early is counted to the end of its full life. The bounds culling reads are measured on the GPU and a
+     * few frames old. Without a {@link sortMode}, particles are drawn in no particular order within
+     * the system. A {@link seed} replays the same effect there each time, though not the one it plays
+     * on the CPU.
      *
      * Can be changed at any time; the particles alive when the system moves are dropped. Behaviors,
      * shapes and generators can be swapped and edited there as on the CPU, and the particles alive
@@ -813,10 +815,10 @@ export class ParticleSystem implements IParticleSystem {
     }
 
     /**
-     * The order this system's batch draws its particles in (Unity's Sort
-     * Mode), `'none'` by default. Alpha blended smoke wants `'distance'`;
-     * additive effects need nothing. Sorting covers the whole batch, so systems
-     * with different modes are batched apart. See {@link SortMode}.
+     * The order this system's particles are drawn in (Unity's Sort Mode), `'none'` by default. Alpha
+     * blended smoke wants `'distance'`; additive effects need nothing. Each system's particles are
+     * sorted among themselves, on the CPU or on the GPU, wherever they are simulated. Systems with
+     * different modes are batched apart. See {@link SortMode}.
      */
     get sortMode(): SortMode {
         return this.rendererSettings.sortMode ?? 'none';
@@ -3291,8 +3293,7 @@ export class ParticleSystem implements IParticleSystem {
             snapshotSize,
             snapshotColor,
             renderMode === RenderMode.StretchedBillBoard,
-            renderMode === RenderMode.StretchedBillBoard && this.behaviorPlan.animatesVelocity,
-            this.rebindParticles
+            renderMode === RenderMode.StretchedBillBoard && this.behaviorPlan.animatesVelocity
         );
 
         this.updateShape(delta);
@@ -3480,9 +3481,6 @@ export class ParticleSystem implements IParticleSystem {
         );
     }
 
-    /** Re-points every particle at the store, for {@link snapshotPreviousState}. */
-    private readonly rebindParticles = (): void => this.spawner.rebind();
-
     /** The one `particleDied` event, filled in for each death so a death allocates nothing. */
     private readonly particleDiedEvent: ParticleSystemEvent = {type: 'particleDied', particleSystem: this};
 
@@ -3638,8 +3636,8 @@ export class ParticleSystem implements IParticleSystem {
      *
      * A `'particleDied'` event and the particle on it are reused: read what you need inside the
      * callback and keep neither, since the particle's slot goes to the next one spawned. In trail
-     * mode a particle dies when its trail is gone, so with a trail lifetime the event comes after
-     * the head stopped, once the last sample has faded. A particle that dies of age while nothing is
+     * mode the event comes when the particle's trail is gone: after the head stopped, once the last
+     * sample has run out (see `TrailSettings.dieWithParticle`). A particle that dies of age while nothing is
      * born and the next one is due a step later is drawn until then, at the end of its life, and the
      * event comes in that step, before the birth.
      *

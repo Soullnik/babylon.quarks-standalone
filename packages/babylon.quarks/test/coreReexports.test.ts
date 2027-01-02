@@ -57,6 +57,8 @@ const INTERNAL_MATH = new Set([
     'logClaims',
     // Internal to the readers: a part of a JSON, its path the one a warning names.
     'readPart',
+    // Internal to the particles: what a sprite and a trail have in common.
+    'StoreParticle',
 ]);
 
 describe('quarks.core re-exports', () => {

@@ -1,3 +1,4 @@
+import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
 import {Quaternion as BQuaternion, Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
@@ -469,6 +470,61 @@ describe('the interpreter these tests run WGSL in', () => {
         '(a < b) == (c > b)',
         'bitcast<f32>(bitcast<u32>(a)) > b',
     ])('takes those it does not: %s', (condition) => expect(compile(condition)).not.toThrow());
+
+    it('builds a struct from its members, and hands it on by value', () => {
+        const module = new WgslModule(`alias Number = f32;
+struct Pair { one: vec3<f32>, two: Number, last: bool, }
+fn change(given: Pair) -> Pair {
+var pair = given;
+{
+pair.two *= 2.0;
+pair.one.x = pair.two;
+pair.last = !pair.last;
+}
+return pair;
+}
+fn f(a: f32) -> vec4f {
+    var mine = Pair(vec3f(1.0), a, true);
+    var kept = mine;
+    let next = change(mine);
+    kept = next;
+    kept.two = 9.0;
+    return vec4f(mine.one.r, next.one.x, next.two, select(1.0, 0.0, next.last) + select(0.0, 1.0, mine.last));
+}`);
+        expect(module.call('f', 3)).toEqual([1, 6, 6, 2]);
+        expect(() => new WgslModule('struct A { a: f32, } fn f() -> A { return A(1.0, 2.0); }').call('f')).toThrow(
+            'A of 2 members'
+        );
+    });
+
+    it('compares vectors component by component', () => {
+        const module = new WgslModule(`fn f(a: vec3f, b: f32) -> vec3f {
+    return select(vec3f(0.0), a, a > vec3f(0.0) | vec3<bool>(b < 0.0));
+}`);
+        expect(module.call('f', [1, -2, 3], 1)).toEqual([1, 0, 3]);
+        expect(module.call('f', [1, -2, 3], -1)).toEqual([1, -2, 3]);
+    });
+
+    it('has a private variable start at 0 in each invocation', () => {
+        const module = new WgslModule(`@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+var<private> count: u32;
+fn next() -> u32 { count += 1u; return count; }
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    out[id.x] = next() + next();
+}`);
+        const out = new Uint32Array(64);
+        module.bind(0, out);
+        module.run(64);
+        expect(new Set(out)).toEqual(new Set([3]));
+    });
+
+    it('refuses what a browser does: a local named like a parameter, a swizzle that is set, vec3b', () => {
+        expect(() => new WgslModule('fn f(a: f32) -> f32 { let a = 1.0; return a; }')).toThrow('a declared twice');
+        expect(() => new WgslModule('fn f(a: f32) -> f32 { { let a = 1.0; return a; } }')).not.toThrow();
+        const swizzle = new WgslModule('fn f(a: f32) -> f32 { var b = vec3f(a); b.xy = vec2f(1.0); return b.x; }');
+        expect(() => swizzle.call('f', 1)).toThrow('.xy cannot be assigned to');
+        expect(() => new WgslModule('fn f(a: vec3b) -> f32 { return 1.0; }')).toThrow('no type vec3b');
+    });
 });
 
 describe('the WGSL library', () => {
@@ -925,6 +981,69 @@ describe('what the kernels draw', () => {
     });
 });
 
+describe('the keys of a sortMode', () => {
+    const LAST = 0xfffffffe;
+    const DEAD = 0xffffffff;
+    /** Three particles, the second gone when those after it are one and two steps old, and the keys of four slots. */
+    function keysOf(sortMode: ParticleSystem['sortMode'], shortAges = false): [kernels: KernelRun, keys: number[]] {
+        const ps = system({sortMode, startLife: constant(1), startSpeed: constant(0), behaviors: []});
+        const kernels = new KernelRun(ps);
+        kernels.program.sort!.shortAges = shortAges;
+        kernels.pairs.fill(7);
+        const life = (value: number) => ({overrides: {life: value} as SpawnOverrides});
+        kernels.newborns(1).newborns(1, life(0.02)).step().newborns(1).step().dispatch();
+        expect([1, 3, 5, 6, 7].map((i) => kernels.pairs[i])).toEqual([0, 1, 2, 7, 7]);
+        const keys = [0, 1, 2].map((slot) => kernels.pairs[slot * 2]);
+        // Once it is gone it takes another way there.
+        kernels.step().dispatch();
+        expect(kernels.pairs[2]).toBe(DEAD);
+        return [kernels, keys];
+    }
+
+    it('are the bits of the age, or the age itself while it is short', () => {
+        const [one, two] = bitsOf([1, 2]);
+        expect(keysOf('oldestInFront')[1]).toEqual([two, DEAD, one]);
+        expect(keysOf('youngestInFront')[1]).toEqual([LAST - two, DEAD, LAST - one]);
+        expect(keysOf('oldestInFront', true)[1]).toEqual([2, DEAD, 1]);
+        expect(keysOf('youngestInFront', true)[1]).toEqual([LAST - 2, DEAD, LAST - 1]);
+    });
+
+    it('are those of the distance from the camera, the farthest first, and all the same without one', () => {
+        expect(keysOf('distance')[1]).toEqual([LAST, DEAD, LAST]);
+        scene.activeCamera = new FreeCamera('eye', new BVector3(3, 4, -9), scene);
+        scene.activeCamera.computeWorldMatrix();
+        const [kernels, keys] = keysOf('distance');
+        for (const slot of [0, 2]) {
+            const [x, y, z] = kernels.instance(slot).offset;
+            const away = (x - 3) ** 2 + (y - 4) ** 2 + (z + 9) ** 2;
+            expect(Math.abs(LAST - keys[slot] - bitsOf([away])[0])).toBeLessThan(64);
+        }
+        scene.activeCamera.dispose();
+        scene.activeCamera = null;
+    });
+
+    it('are all that a sortMode adds to the kernels', () => {
+        const plain = programOf(system());
+        expect([plain.sort, plain.updateSource.includes('pairs')]).toEqual([undefined, false]);
+        for (const sortMode of ['distance', 'oldestInFront'] as const) {
+            const {emitSource, updateSource, sort, builder} = programOf(system({sortMode}));
+            expect(sort).toEqual({byAge: sortMode !== 'distance', shortAges: false});
+            expect(builder.unsupported).toEqual([]);
+            expect(emitSource).toBe(plain.emitSource);
+            expect(updateSource.match(/\bpairs\[slot\] = /g)).toHaveLength(3);
+        }
+    });
+
+    it('are of whole ages unless a ring buffer or a collision makes fractions of them', () => {
+        const planes = [{position: v(0, -1, 0), normal: v(0, 1, 0)}];
+        const whole = (parameters: Parameters) => programOf(system(parameters)).wholeAges;
+        expect(whole({behaviors: [new SizeOverLife(curve(0, 4, 8, 12))]})).toBe(true);
+        expect(whole({ringBufferMode: 'pauseUntilReplaced', maxParticles: 9})).toBe(false);
+        expect(whole({behaviors: [new ApplyCollision(undefined, 1, {planes})]})).toBe(false);
+        expect(whole({behaviors: [new ApplyCollision(undefined, 1)]})).toBe(true);
+    });
+});
+
 describe('a ring buffer that loops over no length', () => {
     it('holds its particles from their first step at the start of their life', () => {
         const start = {
@@ -1340,8 +1459,7 @@ describe('buildSimulationProgram', () => {
             'a sub emitter simulated in local space, whose particles follow their parents',
             {onlyUsedByOther: true, worldSpace: false},
         ],
-        ["sortMode 'distance'", {sortMode: 'distance'}],
-        ["sortMode 'oldestInFront'", {sortMode: 'oldestInFront'}],
+        ['trails behind the particles', {trails: {}}],
         ['a particleDied listener', (ps) => ps.addEventListener('particleDied', () => {})],
     ])('leaves on the CPU: %s', (reason, setup) => {
         const ps = system(typeof setup === 'function' ? {} : setup);
@@ -1355,21 +1473,21 @@ describe('buildSimulationProgram', () => {
     });
 
     it('gives every reason there is', () => {
-        const parameters = {worldSpace: false, onlyUsedByOther: true, sortMode: 'youngestInFront' as const};
+        const parameters = {worldSpace: false, onlyUsedByOther: true, trails: {}};
         expect(programOf(system(parameters)).builder.unsupported).toHaveLength(2);
         expect(programOf(system({onlyUsedByOther: true, worldSpace: true})).builder.unsupported).toEqual([]);
         expect(programOf(system()).builder.unsupported).toEqual([]);
     });
 
     it('notices that what kept a system on the CPU is gone', () => {
-        const ps = system({sortMode: 'distance'});
+        const ps = system({trails: {}});
         const listener = () => {};
         ps.addEventListener('particleDied', listener);
         const {builder} = programOf(ps);
         expect(builder.unsupported).toHaveLength(2);
-        ps.sortMode = 'none';
+        ps.trails = undefined;
         expect(builder.current()).toBe(false);
-        ps.sortMode = 'distance';
+        ps.trails = {};
         expect(builder.current()).toBe(true);
         ps.removeEventListener('particleDied', listener);
         expect(builder.current()).toBe(false);

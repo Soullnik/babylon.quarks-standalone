@@ -455,6 +455,35 @@ describe('the look along the trail', () => {
         run(30);
         expect(ribbonsOf(system).particles[0].color.x).toBeCloseTo(system.particles[0].age, 4);
     });
+
+    test.each([0, 2])('a texture per segment is cut with the tail, not squeezed, tessellation %d', (tessellation) => {
+        const system = make({
+            textureMode: 'repeatPerSegment',
+            minVertexDistance: 0.35,
+            lifetime: new ConstantValue(0.5),
+            tessellation,
+            dieWithParticles: false,
+        });
+        run(35);
+        const per = tessellation + 1;
+        const cuts: number[] = [];
+        // While its particle is alive, and after.
+        for (let ribbon = points(ribbonsOf(system).particles[0]); ribbon.length > 2;) {
+            const {positionBuffer: at, uvBuffer: uv} = trailBatch() as unknown as Record<string, Float32Array>;
+            for (let k = 1; k < ribbon.length; k++) expect(uv[k * per * 4]).toBeCloseTo(ribbon.length - 1 - k, 4);
+            const left = uv[0] - uv[per * 4];
+            expect(left).toBeGreaterThanOrEqual(0);
+            expect(left).toBeLessThanOrEqual(1.0001);
+            // Four steps to a segment.
+            expect(at[per * 6] - at[0]).toBeCloseTo(left * 4 * SPEED * STEP, 3);
+            cuts.push(left);
+            run(1);
+            ribbon = points(ribbonsOf(system).particles[0]);
+        }
+        expect(system.particleNum).toBe(0);
+        expect(cuts.length).toBeGreaterThan(40);
+        expect(Math.min(...cuts)).toBeLessThan(0.3);
+    });
 });
 
 /** Red as much as it is read at. */

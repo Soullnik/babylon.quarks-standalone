@@ -166,7 +166,7 @@ export interface VFXBatchSettings extends SurfaceLayerSettings {
      * y across, and z is unused. Absent or zero: no offset. Meshes ignore it.
      */
     pivot?: Vector3Like;
-    /** Draw order within the batch, see {@link SortMode}. Unset is `'none'`. Systems that differ are batched apart. */
+    /** Draw order within each system, see {@link SortMode}. Unset is `'none'`. Systems that differ are batched apart. */
     sortMode?: SortMode;
     /**
      * Which faces a mesh particle draws, see {@link RenderFace}. Unset is `'both'`. Mesh systems

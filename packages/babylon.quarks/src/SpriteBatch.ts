@@ -533,75 +533,86 @@ export class SpriteBatch extends VFXBatch {
         if (count < 2) {
             return;
         }
-        const mode = this.settings.sortMode;
-        let ex = 0;
-        let ey = 0;
-        let ez = 0;
-        if (mode === 'distance') {
-            const camera = firstCamera(this.scene);
-            if (!camera) {
-                return;
-            }
-            const eye = camera.globalPosition;
-            ex = eye.x;
-            ey = eye.y;
-            ez = eye.z;
+        const byDistance = this.settings.sortMode === 'distance';
+        const camera = byDistance ? firstCamera(this.scene) : undefined;
+        if (byDistance && !camera) {
+            return;
         }
         const scratch = (this.sortScratch ??= new SortScratch(this.maxParticles));
         scratch.ensure(count);
-        const keys = scratch.keys;
-        const {instances, stride} = this;
-        const target = (this.sorted ??= new Float32Array(instances.length));
-        const starts = this.systemStarts;
+        const {instances, stride, systemStarts: starts} = this;
+        let target: Float32Array | undefined;
         for (let s = 0; s < systems.length; s++) {
             const first = starts[s];
             const n = starts[s + 1] - first;
             if (n === 0) {
                 continue;
             }
-            let sorted = n > 1;
-            if (sorted && mode === 'distance') {
-                // Farthest first: the nearer particle is drawn last and covers.
-                for (let i = 0, o = first * stride; i < n; i++, o += stride) {
-                    const dx = instances[o] - ex;
-                    const dy = instances[o + 1] - ey;
-                    const dz = instances[o + 2] - ez;
-                    keys[i] = scratch.floatKey(dx * dx + dy * dy + dz * dz, true);
+            let order: Uint32Array | undefined;
+            if (n > 1) {
+                if (camera) {
+                    this.distanceKeys(camera.globalPosition, first, n, scratch.keys);
+                    order = sortByKey(scratch, n);
+                } else if (this.ageKeys(systems[s], n, scratch.keys)) {
+                    order = sortByKey(scratch, n);
                 }
-            } else if (sorted) {
-                sorted = this.ageKeys(systems[s], n, scratch, mode === 'youngestInFront');
             }
-            if (sorted) {
-                gather(instances, target, sortByKey(scratch, n), n, stride, first);
-            } else {
+            if (order !== undefined) {
+                if (target === undefined) {
+                    target = this.sorted ??= new Float32Array(instances.length);
+                    copyRange(target, 0, instances, 0, first * stride);
+                }
+                gather(instances, target, order, n, stride, first);
+            } else if (target !== undefined) {
                 copyRange(target, first * stride, instances, first * stride, (first + n) * stride);
             }
         }
-        this.instances = target;
-        this.sorted = instances;
+        // With every system in order already, the instances stay where they are.
+        if (target !== undefined) {
+            this.instances = target;
+            this.sorted = instances;
+        }
+    }
+
+    /**
+     * Writes the sort keys of the `n` instances from `first` on by their distance from `eye`, the
+     * farthest first: the nearer particle is drawn last and covers.
+     */
+    private distanceKeys(eye: BVector3, first: number, n: number, keys: Float32Array): void {
+        const {instances, stride} = this;
+        const ex = eye.x;
+        const ey = eye.y;
+        const ez = eye.z;
+        for (let i = 0, o = first * stride; i < n; i++, o += stride) {
+            const dx = instances[o] - ex;
+            const dy = instances[o + 1] - ey;
+            const dz = instances[o + 2] - ez;
+            keys[i] = -(dx * dx + dy * dy + dz * dz);
+        }
     }
 
     /**
      * Writes the sort keys of `system`'s `n` particles by age, in the order the fill wrote them,
      * which is the store's. False when the fill wrote a different count, which leaves them as is.
      */
-    private ageKeys(system: IParticleSystem, n: number, scratch: SortScratch, youngestInFront: boolean): boolean {
+    private ageKeys(system: IParticleSystem, n: number, keys: Float32Array): boolean {
         if (system.particleNum !== n) {
             return false;
         }
-        const keys = scratch.keys;
+        // The last drawn is in front.
+        const sign = this.settings.sortMode === 'youngestInFront' ? -1 : 1;
         const store = system.store;
         if (store === undefined) {
             const particles = system.particles;
             for (let j = 0; j < n; j++) {
-                keys[j] = scratch.floatKey(particles[j].age, youngestInFront);
+                keys[j] = sign * particles[j].age;
             }
             return true;
         }
         const scalars = store.scalars;
         const stride = ParticleStore.SCALAR_STRIDE;
         for (let j = 0, a = ParticleStore.AGE; j < n; j++, a += stride) {
-            keys[j] = scratch.floatKey(scalars[a], youngestInFront);
+            keys[j] = sign * scalars[a];
         }
         return true;
     }

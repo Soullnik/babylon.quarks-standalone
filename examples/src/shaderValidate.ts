@@ -13,6 +13,8 @@
  * systems that has every piece of code a kernel is put together from. A kernel is written from a
  * system's settings, so there is no list of them to read: a behavior or a shape no system here has
  * is reported as a failure. No engine runs them, and the runner compiles them as it does the WGSL.
+ * WGSL of an author's own is among them, and once it is given an error on a real engine: which class
+ * the error is in is read from what Babylon reports of it.
  *
  * Reports into window.__shaderSources for the runner to read.
  */
@@ -30,8 +32,10 @@ import {
     ApplyCollision,
     ApplyForce,
     AxisAngleGenerator,
+    BatchedRenderer,
     type Behavior,
     BehaviorTypes,
+    type BehaviorWGSL,
     Bezier,
     BoxEmitFrom,
     BoxEmitter,
@@ -97,7 +101,14 @@ import {
     VelocityOverLife,
     WidthOverLength,
 } from 'babylon.quarks';
+import {
+    GATHER_SOURCE,
+    HISTOGRAM_SOURCE,
+    SCAN_SOURCE,
+    SCATTER_SOURCE,
+} from '../../packages/babylon.quarks/src/gpu/sortKernels';
 import {COPY_SOURCE, MEASURE_SOURCE} from '../../packages/babylon.quarks/src/gpu/utilityKernels';
+import {Dim, Drag, Nozzle, Pulse, Strip, Updraft} from './gpuCustomCode';
 import {PARITY_CASES} from './gpuParityCases';
 
 type Report = {
@@ -238,10 +249,16 @@ const TURNS: ReadonlyArray<(value: () => AnyValue) => RotationGenerator> = [
     ),
 ];
 
+/** Generators of an author's own, with every kind of stock one for an input somewhere. */
+const ownValue = () => new Pulse(0.5, new Pulse(1, new RandomBetweenCurves(curve(), curve())));
+const ownColor = () => new Dim(new Dim(new RandomColor(WHITE, WHITE), new IntervalValue(0, 1)), ownValue());
+
 /** Every behavior in each form its code takes, its generators the ones `kind` comes round to. */
-function everyBehavior(kind: number): Behavior[] {
-    const value = VALUES[kind % VALUES.length];
-    const color = COLORS[kind % COLORS.length];
+function everyBehavior(
+    kind: number,
+    value = VALUES[kind % VALUES.length],
+    color = COLORS[kind % COLORS.length]
+): Behavior[] {
     const turn = () => TURNS[kind % TURNS.length](value);
     const axes = () => new Vector3Function(value(), value(), value());
     const none = () => new ConstantValue(0);
@@ -314,6 +331,110 @@ const drawnBehaviors = (): Behavior[] => [
     new FrameOverLife(curve()),
     new CustomData({custom1: {x: curve()}, custom2: {w: curve()}}),
 ];
+
+/** A behavior of an author's own that does nothing, whose WGSL is only compiled. */
+class Own implements Behavior {
+    type = 'Own';
+    constructor(
+        readonly value: AnyValue = new ConstantValue(1),
+        readonly color: AnyColor = new ConstantColor(WHITE)
+    ) {}
+    initialize(): void {}
+    update(): void {}
+    frameUpdate(): void {}
+    toJSON() {
+        return {type: this.type};
+    }
+    clone(): Behavior {
+        return this;
+    }
+    reset(): void {}
+}
+
+/**
+ * WGSL with all it may have: both hooks, every field, every type of input and of memory, each thing its
+ * functions may declare, comments, early ends, and names that the kernel around it has as well, that WGSL
+ * reserves or has for members of its own, or that it does not allow.
+ */
+class AllItMayHave extends Own {
+    static readonly wgsl: BehaviorWGSL<AllItMayHave> = {
+        inputs: {
+            from: {type: 'f32', value: () => 1},
+            target: {type: 'vec2f', value: () => ({x: 1, y: 2})},
+            axis: {type: 'vec3f', value: () => UP},
+            shade: {type: 'vec4f', value: () => WHITE},
+            value: {type: 'value', value: (behavior) => behavior.value},
+            color: {type: 'color', value: (behavior) => behavior.color},
+        },
+        memory: {number: 'f32', place: 'vec3f', shade: 'vec4f', _: 'f32', __last: 'f32'},
+        functions: `
+            const curve = 2.0; /* as the kernels' own; /* and a comment in a comment { */ */
+            alias Place = vec3f;
+            struct Ring { center: Place, radius: f32, }
+            fn hashPair(ring: Ring, place: Place) -> f32 { return distance(ring.center, place) - ring.radius; }
+            fn fract(number: f32) -> f32 { return modf(number).fract; }
+            fn any(size: f32) -> f32 { return random() * size * curve; }`,
+        initialize: `
+            memory._ = fract(2.5) + frexp(8.0).fract;
+            memory.place = particle.position;
+            memory.shade = input.color(0.0) * particle.startColor;
+            memory.number = input.value(any(0.5)) + input.from;
+            if (particle.life < 0.1) { return; }
+            particle.position += input.axis * particle.age;
+            particle.velocity = particle.velocity.zxy + vec3f(input.target, any(1.0));
+            particle.size = particle.startSize * random();
+            particle.color *= input.shade;`,
+        update: `
+            let delta = min(delta, 0.02); // a local; it hides the step
+            let t = particle.age / particle.life;
+            let random = any(1.0);
+            let rand = random;
+            memory.__last = memory._ + modf(t).whole;
+            var frame = 0;
+            while (frame < 3) { frame++; }
+            for (var i = 0; i < 2; i++) { memory.number += input.from * delta; }
+            if (hashPair(Ring(input.axis, input.from), particle.position) < 0.0) { return; }
+            memory.place = mix(memory.place, particle.position, delta);
+            memory.shade = input.color(t) * input.shade;
+            particle.position += input.axis * input.value(t) * delta;
+            particle.velocity = vec3f(input.target * rand, f32(frame)) + particle.velocity * input.value(0.5);
+            particle.size = max(particle.size - delta, particle.startSize * 0.1);
+            particle.color = vec4f(memory.shade.rgb, particle.color.a * particle.startColor.a);
+            particle.alive = particle.size.x > 0.01 && memory.number < 1e6;`,
+    };
+}
+
+/** One with a word the compiler does not know, between two that are right. */
+class Mistaken extends Own {
+    static readonly wgsl: BehaviorWGSL<Mistaken> = {update: '\n\nparticle.velocity *= mistake;'};
+    type = 'Mistaken';
+}
+
+/**
+ * Has Babylon compile WGSL with an error in it, and tells what is wrong with the reason the system then
+ * gives for being on the CPU: that is made from the message and the source Babylon hands on, which are
+ * no part of its API, so that an update of it may change them.
+ */
+async function whatMistakenSays(): Promise<string | undefined> {
+    const engine = new WebGPUEngine(document.getElementById('c') as HTMLCanvasElement);
+    await engine.initAsync();
+    const scene = new Scene(engine);
+    const renderer = new BatchedRenderer('mistaken', scene);
+    const system = new ParticleSystem({
+        scene,
+        simulationTarget: 'gpu',
+        behaviors: [new Drag(), new Mistaken(), new Updraft(curve())],
+    });
+    renderer.addSystem(system);
+    // No frame is drawn: on a software adapter the canvas may not survive one.
+    await renderer.warmUp([system]);
+    const reasons = system.simulationFallbackReasons;
+    renderer.dispose();
+    system.dispose();
+    engine.dispose();
+    const told = reasons.length === 1 && /^Mistaken: its WGSL does not compile: .*'mistake'/.test(reasons[0]);
+    return told ? undefined : `the reason should name Mistaken and its 'mistake', and is: ${reasons.join('; ')}`;
+}
 
 /** Every shape in each form its code takes. */
 function everyShape(scene: Scene): Array<[name: string, shape: EmitterShape]> {
@@ -432,6 +553,37 @@ function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settin
         }
     }
 
+    // What an author's own classes write, with every kind of generator for their inputs, and what the
+    // stock behaviors write around generators of his.
+    for (const renderMode of valuesOf(RenderMode)) {
+        for (const worldSpace of spaces) {
+            if (renderMode === RenderMode.Trail) {
+                continue;
+            }
+            const place = placeOf(renderMode, worldSpace);
+            const own = new AllItMayHave(VALUES[kind % VALUES.length](), COLORS[kind % COLORS.length]());
+            const shape = worldSpace ? new Nozzle(undefined, ownValue()) : new Strip();
+            yield [`custom code alone, ${place}`, {renderMode, worldSpace, shape, behaviors: [own]}];
+            yield [
+                `custom code among others, ${place}`,
+                {
+                    renderMode,
+                    worldSpace,
+                    shape,
+                    behaviors: [new AllItMayHave(ownValue(), ownColor()), ...drawnBehaviors(), own, new Drag()],
+                },
+            ];
+            kind++;
+        }
+    }
+    for (const [i, behavior] of everyBehavior(0, ownValue, ownColor).entries()) {
+        yield [
+            `${behavior.type} (${i}), custom generators`,
+            {renderMode: RenderMode.Mesh, worldSpace: true, behaviors: [behavior]},
+        ];
+    }
+    yield ['every behavior, custom generators', {behaviors: everyBehavior(0, ownValue, ownColor)}];
+
     // What a newborn starts as.
     for (const [name, shape] of everyShape(scene)) {
         yield [`shape ${name}`, {shape}];
@@ -458,6 +610,20 @@ function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settin
             ];
         }
     }
+
+    // The keys a `sortMode` has written: for the living, and for those that die in the same step.
+    for (const sortMode of ['distance', 'oldestInFront', 'youngestInFront'] as const) {
+        const looks = {sortMode, cameraOffset: 1, maxParticles: 100, behaviors: drawnBehaviors()};
+        for (const renderMode of valuesOf(RenderMode)) {
+            if (renderMode !== RenderMode.Trail) {
+                yield [`sortMode ${sortMode}, ${RenderMode[renderMode]}`, {...looks, renderMode}];
+            }
+        }
+        for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+            yield [`sortMode ${sortMode}, ringBufferMode ${ringBufferMode}`, {...looks, ringBufferMode}];
+        }
+        yield [`sortMode ${sortMode}, every behavior`, {...looks, behaviors: everyBehavior(0)}];
+    }
     yield ['sub emitter', {onlyUsedByOther: true, worldSpace: true}];
 }
 
@@ -469,7 +635,8 @@ type SystemInside = {
     };
 };
 
-function computeKernels(): Report[] {
+async function computeKernels(): Promise<Report[]> {
+    const mistaken = await whatMistakenSays();
     const engine = new NullEngine();
     const scene = new Scene(engine);
     // A system writes its kernels for an engine with compute shaders; nothing here is dispatched on it.
@@ -482,8 +649,15 @@ function computeKernels(): Report[] {
     for (const [name, source] of Object.entries(BROKEN_KERNELS)) {
         add(name, source);
     }
+    if (mistaken !== undefined) {
+        fail('custom code that does not compile', mistaken);
+    }
     add('copy', COPY_SOURCE);
     add('measure', MEASURE_SOURCE);
+    add('histogram of the sort', HISTOGRAM_SOURCE);
+    add('scan of the sort', SCAN_SOURCE);
+    add('scatter of the sort', SCATTER_SOURCE);
+    add('gather of the sort', GATHER_SOURCE);
 
     const seen = new Set<string>();
     const covered = new Set<string>();
@@ -520,5 +694,5 @@ function computeKernels(): Report[] {
 
 const asked = new URLSearchParams(location.search).get('lang');
 const language = asked === 'glsl' || asked === 'compute' ? asked : 'wgsl';
-const cases = language === 'compute' ? computeKernels() : await renderPrograms(language);
+const cases = await (language === 'compute' ? computeKernels() : renderPrograms(language));
 (window as unknown as {__shaderSources: {language: string; cases: Report[]}}).__shaderSources = {language, cases};

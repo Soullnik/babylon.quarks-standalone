@@ -48,7 +48,9 @@ export default [
             },
         ],
         external: babylonExternal,
-        plugins: [resolve(), commonjs(), typescriptPlugin(), production && terser()].filter(Boolean),
+        plugins: [resolve(), commonjs(), typescriptPlugin(), production && terser({compress: {passes: 2}})].filter(
+            Boolean
+        ),
     },
     // Browser/CDN build for the Babylon.js Playground and <script> usage.
     // quarks.core is bundled in; @babylonjs/core resolves to the global BABYLON.
@@ -62,7 +64,7 @@ export default [
             globals: (id) => (id.startsWith('@babylonjs/core') ? 'BABYLON' : id),
         },
         external: babylonExternal,
-        plugins: [resolve(), commonjs(), typescriptPlugin(), dynamicBabylonGlobal, terser()],
+        plugins: [resolve(), commonjs(), typescriptPlugin(), dynamicBabylonGlobal, terser({compress: {passes: 2}})],
     },
     // Roll the tsc output (dist-types/, includes quarks.core via symlink) into a
     // single self-contained public declaration bundle.

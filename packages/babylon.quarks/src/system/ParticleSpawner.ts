@@ -60,11 +60,7 @@ export interface SpawnOverrides {
 }
 
 /** Particle backed by a `ParticleStore` row, as a system always creates. */
-type StoreBackedParticle = Particle & {
-    storeIndex: number;
-    setStoreIndex(index: number): void;
-    moveTo(store: ParticleStore, index: number): void;
-};
+type StoreBackedParticle = SpriteParticle | TrailParticle;
 
 /** The particles of a play that stands still, each in the row of its place in the list. */
 interface HeldParticles {
@@ -137,8 +133,7 @@ export class ParticleSpawner {
         particles[a] = second;
         particles[b] = first;
         this.system.store.swapRows(a, b);
-        second.setStoreIndex(a);
-        first.setStoreIndex(b);
+        first.tradeRows(second);
     }
 
     /** Reverses rows `from` to `to`, inclusive. */
@@ -376,17 +371,13 @@ export class ParticleSpawner {
     private takeIn(from: ParticleStore, particles: readonly Particle[], count: number): void {
         const system = this.system;
         const {store} = system;
-        if (store.keepColumnsOf(from)) {
-            this.rebind();
-        }
+        store.keepColumnsOf(from);
         // Or a row would keep what the dead particle it had left in them.
         from.keepColumnsOf(store);
         for (let i = 0; i < count; i++) {
             const particle = particles[i];
             const row = system.liveCount++;
-            if (store.ensureCapacity(row + 1)) {
-                this.rebind();
-            }
+            store.ensureCapacity(row + 1);
             store.copyRow(from, i, row);
             store.recordMemory(row, particle.memory);
             (particle as SpriteParticle | TrailParticle).moveTo(store, row);
@@ -399,24 +390,11 @@ export class ParticleSpawner {
         }
     }
 
-    /** Points every particle at the store's columns again, after any were replaced. */
-    rebind(): void {
-        const particles = this.system.particles;
-        for (let i = 0; i < particles.length; i++) {
-            (particles[i] as SpriteParticle | TrailParticle).rebind();
-        }
-    }
-
-    /**
-     * Appends one particle to the pool, giving it the next row of the store. Growing the store
-     * replaces its arrays, so every particle already bound to it is re-pointed at the new ones.
-     */
+    /** Appends one particle to the pool, giving it the next row of the store. */
     private grow(isTrailMode: boolean): void {
         const system = this.system;
         const index = system.particles.length;
-        if (system.store.ensureCapacity(index + 1)) {
-            this.rebind();
-        }
+        system.store.ensureCapacity(index + 1);
         system.particles.push(
             isTrailMode ? new TrailParticle(system.store, index) : new SpriteParticle(system.store, index)
         );

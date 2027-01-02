@@ -192,8 +192,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Rendering',
         description:
-            'Eight pairs, option off on the left and on on the right: sort mode on light and dark smoke, align to direction on ice shards, min/max on-screen particle size, shape vs hierarchy scaling under a scaled parent, render face on tumbling leaves, render alignment on magic circles, billboard rings laid on the ground by render alignment, and flame tongues mirrored at random by flip.',
-        tags: ['sortMode', 'renderAlignment', 'scalingMode', 'flip'],
+            'Eight pairs, option off on the left and on on the right: sort mode on light and dark smoke, align to direction on ice shards, min/max on-screen particle size, shape vs hierarchy scaling under a scaled parent, render face on tumbling leaves, render alignment on magic circles, billboard rings laid on the ground by render alignment, and flame tongues mirrored at random by flip. On WebGPU (?engine=webgpu, or the button in the panel) a switch simulates them all in compute shaders, sorted smoke included.',
+        tags: ['sortMode', 'simulationTarget', 'renderAlignment', 'scalingMode', 'flip'],
         captureAt: 3,
     },
     {
@@ -408,8 +408,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Extending',
         description:
-            'A behaviour of your own, registered with loadPlugin as docs/EXTENDING.md describes: a travelling wave that lifts and colours a grid of sparks; it shows in the editor and saves with the effect.',
-        tags: ['loadPlugin', 'Behavior'],
+            'A behaviour of your own, registered with loadPlugin as docs/EXTENDING.md describes: a travelling wave that lifts and colours a grid of sparks; it shows in the editor and saves with the effect. On WebGPU (?engine=webgpu, or the button in the panel) a switch simulates it in compute shaders, by the WGSL the behaviour has beside its JavaScript.',
+        tags: ['loadPlugin', 'Behavior', 'BehaviorWGSL', 'simulationTarget'],
         captureAt: 3,
     },
     {
