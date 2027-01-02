@@ -21,7 +21,7 @@ import type {VFXBatchSettings} from '../BatchedRenderer';
 import type {ParticleSystem} from '../ParticleSystem';
 import {RenderMode, type VFXBatch} from '../VFXBatch';
 import {BoundsTracker} from './BoundsTracker';
-import {endsAtHead, followsParticle, newestToWorld} from './integrate';
+import {cutTail, dropExpired, endsAtHead, followsParticle, newestToWorld} from './integrate';
 import {isDefaultTrailGenerator, TRAIL_GENERATORS, trailMaterialSettings} from './particleTrails';
 import {leavePlay} from './PlayEmission';
 import type {ParticleTrails} from './types';
@@ -43,8 +43,6 @@ interface Ribbon {
     readonly color: Vector4;
     /** The width of the whole ribbon, before the width over the trail. */
     width: number;
-    /** How long each point lives, in seconds. */
-    lasts: number;
 }
 
 const tempColor = new Vector4();
@@ -85,7 +83,19 @@ function timeAll(ribbons: readonly Ribbon[], over: FunctionValueGenerator, bySiz
         if (source !== undefined) {
             const {age, life} = source;
             const share = over.genValue(ribbon.trail.memory, life > 0 ? Math.min(1, age / life) : 1);
-            ribbon.lasts = share > 0 ? share * life * (bySize ? source.size.x : 1) : 0;
+            ribbon.trail._lasts = share > 0 ? share * life * (bySize ? source.size.x : 1) : 0;
+        }
+    }
+}
+
+/** Drops the points that have lived for as long as they last, and cuts the oldest piece of each ribbon where it has. */
+function expireAll(ribbons: readonly Ribbon[]): void {
+    for (let i = 0; i < ribbons.length; i++) {
+        const {trail} = ribbons[i];
+        if (!(trail._lasts > 0)) {
+            trail.resetHistory();
+        } else if (dropExpired(trail)) {
+            cutTail(trail);
         }
     }
 }
@@ -405,10 +415,10 @@ export class ParticleRibbons {
         } else {
             colorAll(live, colorOverLifetime as FunctionColorGenerator, inheritParticleColor);
         }
+        expireAll(live);
         let kept = 0;
         for (let i = 0; i < live.length; i++) {
             const ribbon = live[i];
-            this.expire(ribbon);
             const {source, trail} = ribbon;
             if (source !== undefined || (trail.historyCount > 0 && !settings.dieWithParticles)) {
                 live[kept] = ribbon;
@@ -468,7 +478,7 @@ export class ParticleRibbons {
         }
         const trail = new TrailParticle(store, row);
         trail.ensureHistoryCapacity(FIRST_POINTS);
-        const ribbon = {trail, source: undefined, life: 0, color: new Vector4(), width: 0, lasts: 0};
+        const ribbon = {trail, source: undefined, life: 0, color: new Vector4(), width: 0};
         made.push(ribbon);
         return ribbon;
     }
@@ -546,37 +556,6 @@ export class ParticleRibbons {
         if (toWorld) {
             newestToWorld(trail, emitterMatrix);
         }
-    }
-
-    /**
-     * Drops the points that have lived for as long as they last. The oldest piece is cut where it
-     * reaches that age, not dropped once its younger end does: with points far apart, the tail would jump.
-     */
-    private expire({trail, lasts}: Ribbon): void {
-        if (!(lasts > 0)) {
-            trail.resetHistory();
-            return;
-        }
-        const {historyAges: ages, historyPositions: positions, historyDistances: distances} = trail;
-        const since = trail._trailAge - lasts;
-        while (trail.historyCount > 1 && ages[trail.getHistoryIndex(1)] <= since) {
-            trail.dropOldest();
-        }
-        const tail = trail.getHistoryIndex(0);
-        if (trail.historyCount === 0 || ages[tail] >= since) {
-            return;
-        }
-        if (trail.historyCount === 1) {
-            trail.dropOldest();
-            return;
-        }
-        const next = trail.getHistoryIndex(1);
-        const cut = (since - ages[tail]) / (ages[next] - ages[tail]);
-        for (let i = 0; i < 3; i++) {
-            positions[tail * 3 + i] += (positions[next * 3 + i] - positions[tail * 3 + i]) * cut;
-        }
-        distances[tail] += (distances[next] - distances[tail]) * cut;
-        ages[tail] = since;
     }
 
     private release(ribbon: Ribbon): void {

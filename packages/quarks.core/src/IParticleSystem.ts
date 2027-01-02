@@ -155,7 +155,9 @@ export interface TrailSettings {
     colorFromParticle?: boolean;
     /**
      * Drop the trail the moment its particle dies, instead of letting it
-     * shrink away one sample per step.
+     * run out from its tail at the pace it was laid, which takes as long as
+     * the samples it has span, whatever `minVertexDistance` is. With one, the
+     * time the particle stood still at its very end does not count.
      * @type {boolean}
      */
     dieWithParticle?: boolean;
@@ -226,7 +228,9 @@ export interface TrailSettings {
      * the space the trail is recorded in; until then the last sample follows the particle
      * (Unity's Min Vertex Distance). Keeps a slow or standing particle from filling its history
      * with points on one spot, so the trail keeps its length in distance rather than in steps.
-     * 0, the default: a sample every simulation step.
+     * `startLength` samples then reach further back in time, and the trail of a dead particle takes
+     * that much longer to run out; `lifetime` limits both. 0, the default: a sample every simulation
+     * step.
      * @type {number}
      */
     minVertexDistance?: number;
