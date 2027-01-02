@@ -120,6 +120,17 @@ describe('the material of a batch', () => {
         expect(definesOf(batch)).toContain('#define MULTIVIEW');
     });
 
+    it('follows what changed while the materials of the scene were frozen', () => {
+        const {batch, frame} = mount();
+        scene.freezeMaterials();
+        frame();
+        scene.imageProcessingConfiguration.toneMappingEnabled = true;
+        frame();
+        scene.unfreezeMaterials();
+        frame();
+        expect(definesOf(batch)).toMatch(/#define TONEMAPPING [1-9]/);
+    });
+
     it('is not ready while a texture set on it loads', () => {
         const {batch, frame, material} = mount();
         const loading = new Texture(null, scene);

@@ -532,6 +532,31 @@ it.each<Freeze>(['not at all', ...FREEZES])(
     }
 );
 
+it.each<Freeze>(['not at all', ...FREEZES])(
+    'a map of what is active misses no frame of an effect, in a scene that froze %s',
+    (freeze) => {
+        const stage = new Stage(freeze);
+        stage.map(null);
+        stage.run(2);
+        stage.freeze();
+        // Each particle is gone before the next is born.
+        const sparse = {emissionOverTime: new ConstantValue(4)};
+        for (const kind of KINDS) stage.play(kind, sparse, 8);
+        stage.play('sprites', {}, 4);
+        stage.play('sprites', {}, 0);
+        const fire = stage.play('sprites', {blendMode: 2}, 6);
+        stage.run(60);
+        // Two draws of the batch it was behind, from now on.
+        fire.emitter.position.z = 2;
+        stage.run(60);
+        for (const drawn of stage.frames) {
+            const inMap = drawn.slice(0, drawn.length / 2);
+            expect(drawn.slice(drawn.length / 2).sort()).toEqual(inMap.sort());
+        }
+        stage.scene.dispose();
+    }
+);
+
 describe('a scene that froze its active meshes', () => {
     it('before it had any still finds the level that comes with an effect', () => {
         const stage = new Stage('its active meshes');

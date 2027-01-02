@@ -15,7 +15,7 @@ import {VFXBatchSettings} from './BatchedRenderer';
 import type {ParticleSystem} from './ParticleSystem';
 import {storedBatchSettings} from './batchKey';
 import {MeshLightingSettings, readsUV1, StoredBatchSettings} from './batchSettings';
-import {disposeDrawMesh, neverFreeze} from './frozenScene';
+import {disposeDrawMesh, joinActiveMeshes, neverFreeze} from './frozenScene';
 import {distance} from './lineOfSight';
 import {OrderedSubset} from './orderedSubset';
 import type {ProgramCache, ProgramRequest, WarmUpReport} from './programCache';
@@ -78,7 +78,19 @@ export abstract class VFXBatch {
      */
     protected drawsWhile(filled: boolean): void {
         this.filledEmpty = !filled;
-        this.mesh.isVisible = filled;
+        if (filled) {
+            this.show(this.mesh);
+        } else {
+            this.hide();
+        }
+    }
+
+    /** Draws `mesh`, the batch mesh or that of a later run, from this frame on. @internal */
+    protected show(mesh: Mesh): void {
+        if (!mesh.isVisible) {
+            joinActiveMeshes(mesh);
+            mesh.isVisible = true;
+        }
     }
 
     /** Takes the mesh out of the frame now: the batch has no system left to fill it. @internal */
@@ -128,6 +140,11 @@ export abstract class VFXBatch {
     protected configureDrawMesh(mesh: Mesh): void {
         // Until a fill has something for it to draw.
         mesh.isVisible = false;
+        if (this.drawsInstanced()) {
+            // Babylon reads it off the count, which is 0 in an empty batch: a scene asked whether it is
+            // ready, as by whenReadyAsync, would compile a program that nothing is drawn with.
+            Object.defineProperty(mesh, 'hasThinInstances', {value: true});
+        }
         // Until the first fill measures the particles, the batch has no bounds
         // to cull by and is drawn regardless. The instance data is already in
         // world space, so the bounds never need the mesh's own matrix.
@@ -970,8 +987,6 @@ export abstract class VFXBatch {
             return [];
         }
         const mesh = this.mesh;
-        const instanced = this.drawsInstanced();
-        const count = mesh.forcedInstanceCount;
         // A sub mesh of its own: the draw's sub mesh remembers the defines it was last drawn with and
         // would skip asking for a program it already has.
         const probe = new SubMesh(
@@ -987,16 +1002,9 @@ export abstract class VFXBatch {
         );
         this.warmUps.push(request);
         try {
-            if (instanced) {
-                // Babylon reads "has instances" off the count, as a draw does.
-                mesh.forcedInstanceCount = Math.max(1, count);
-            }
-            material.isReadyForSubMesh(mesh, probe, instanced);
+            material.isReadyForSubMesh(mesh, probe, this.drawsInstanced());
         } finally {
             this.warmUps.splice(this.warmUps.lastIndexOf(request), 1);
-            if (instanced) {
-                mesh.forcedInstanceCount = count;
-            }
         }
         const effect = probe.effect;
         if (effect) {

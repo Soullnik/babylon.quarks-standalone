@@ -1,5 +1,6 @@
 import {FreeCamera} from '@babylonjs/core/Cameras/freeCamera';
 import {NullEngine} from '@babylonjs/core/Engines/nullEngine';
+import {RenderTargetTexture} from '@babylonjs/core/Materials/Textures/renderTargetTexture';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {Scene} from '@babylonjs/core/scene';
 import {ConstantColor, ConstantValue, PointEmitter, Vector4} from 'quarks.core';
@@ -114,6 +115,35 @@ describe('a batch with nothing to draw', () => {
             expect(drawn(batch)).toBe(true);
         }
     );
+
+    it.each(MODES)('draws the first frame of a %s in a texture of what is active too', (_name, mode, history) => {
+        const map = new RenderTargetTexture('map', 16, scene);
+        map.renderList = null;
+        scene.customRenderTargets.push(map);
+        const played = system(mode, 0.2);
+        const renderer = new BatchedRenderer('mapped', scene);
+        renderer.addSystem(played);
+        played.play();
+        const batch = renderer.batches[0];
+        const draws = jest.spyOn(engine, 'drawElementsType');
+        const drawsOfNextFrame = (): number => {
+            renderer.update(FRAME);
+            draws.mockClear();
+            scene.render();
+            return draws.mock.calls.length;
+        };
+        for (let round = 0; round < 2; round++) {
+            let first = 0;
+            for (let i = 0; i < 20 + history && first === 0; i++) first = drawsOfNextFrame();
+            expect(first).toBe(2);
+            expect(drawsOfNextFrame()).toBe(2);
+            park(played);
+            expect(drawsOfNextFrame()).toBe(0);
+            played.emitter.setEnabled(true);
+            played.play();
+        }
+        expect(batch.mesh.isVisible).toBe(false);
+    });
 
     it('stops drawing a batch at once when no system is left in it', () => {
         const {system: played, renderer, batch} = mount(RenderMode.BillBoard);

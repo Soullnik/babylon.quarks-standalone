@@ -142,6 +142,17 @@ describe('BatchedRenderer.warmUp', () => {
         expect(added(before)).toEqual([]);
     });
 
+    it.each(MODES)('leaves a scene that waits to be ready nothing to compile for a %s', async (_, renderMode) => {
+        // As in a browser. The null engine has none, and would ask for the plain program of every mesh.
+        engine.getCaps().instancedArrays = true;
+        const renderer = new BatchedRenderer('ready', scene);
+        renderer.addSystem(system({renderMode}));
+        await renderer.warmUp();
+        const before = programs();
+        await scene.whenReadyAsync();
+        expect(added(before)).toEqual([]);
+    });
+
     it('counts what was compiled already as cached', async () => {
         const renderer = new BatchedRenderer('twice', scene);
         await renderer.warmUp([system()]);

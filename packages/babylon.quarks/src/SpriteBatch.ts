@@ -1352,7 +1352,7 @@ export class SpriteBatch extends VFXBatch {
                 mesh.forcedInstanceCount = end - first;
                 run.uploadFrom(this.instances, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
-                mesh.isVisible = true;
+                this.show(mesh);
             }
             this.placeDraw(mesh, r, runFrom, toSystem);
             draws++;

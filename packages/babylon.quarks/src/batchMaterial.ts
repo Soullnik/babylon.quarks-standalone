@@ -33,12 +33,15 @@ export class BatchMaterial extends ShaderMaterial {
     private readonly textures: BaseTexture[] = [];
 
     override isReady(mesh?: AbstractMesh, useInstances?: boolean, subMesh?: SubMesh): boolean {
+        if (this.isFrozen) {
+            // Babylon says at once that it is ready, whatever has changed since it was frozen.
+            return super.isReady(mesh, useInstances, subMesh);
+        }
         const wrapper = subMesh?._drawWrapper ?? this._drawWrapper;
         const defines = this.options.defines as readonly string[];
         const drawnWith = this.drawnWith(mesh, useInstances);
         const made = this.madeFor.get(wrapper);
         if (
-            !this.isFrozen &&
             made?.effect.isReady() &&
             made.effect === wrapper.effect &&
             made.drawnWith === drawnWith &&

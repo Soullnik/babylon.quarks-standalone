@@ -77,6 +77,20 @@ export function joinFrozenDraws(mesh: Mesh, subMesh: SubMesh): void {
 }
 
 /**
+ * Lists `mesh`, hidden until now, among the active meshes of the last frame: a render target with no
+ * list of its own draws those before the scene looks for them again, and would miss the first frame
+ * of an effect. {@link joinFrozenDraws} sees to a frozen scene.
+ * @internal
+ */
+export function joinActiveMeshes(mesh: Mesh): void {
+    const scene = mesh.getScene();
+    const active = scene.getActiveMeshes();
+    if (!scene._activeMeshesFrozen && !active.contains(mesh)) {
+        active.push(mesh);
+    }
+}
+
+/**
  * Disposes `mesh` of a batch, taking it out of the lists of its scene. Babylon empties them for
  * every mesh that goes. A frozen scene would fill them for good with what is in view just then, the
  * rest of the level gone; under the Aggressive priority the scene would list nothing that a texture
