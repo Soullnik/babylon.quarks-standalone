@@ -92,6 +92,18 @@ function timeAll(ribbons: readonly Ribbon[], over: FunctionValueGenerator, bySiz
     }
 }
 
+/** Drops the points that have lived for as long as they last, and cuts the oldest piece of each ribbon where it has. */
+function expireAll(ribbons: readonly Ribbon[]): void {
+    for (let i = 0; i < ribbons.length; i++) {
+        const {trail} = ribbons[i];
+        if (!(trail._lasts > 0)) {
+            trail.resetHistory();
+        } else if (dropExpired(trail)) {
+            cutTail(trail);
+        }
+    }
+}
+
 // Of a mix of two gradients each is read by itself, the second laid over what the first left (`mix`),
 // for the same reason: the mix is a function around two calls.
 
@@ -410,11 +422,11 @@ export class ParticleRibbons {
         } else {
             colorAll(live, colorOverLifetime as FunctionColorGenerator, inheritParticleColor);
         }
+        expireAll(live);
         let kept = 0;
         for (let i = 0; i < live.length; i++) {
             const ribbon = live[i];
             const {source, trail} = ribbon;
-            this.expire(trail);
             if (source !== undefined || (trail.historyCount > 0 && !settings.dieWithParticles)) {
                 live[kept] = ribbon;
                 particles[kept++] = trail;
@@ -555,15 +567,6 @@ export class ParticleRibbons {
         trail.record(follows, !toWorld);
         if (toWorld) {
             newestToWorld(trail, emitterMatrix);
-        }
-    }
-
-    /** Drops the points that have lived for as long as they last, and cuts the oldest piece where it has. */
-    private expire(trail: TrailParticle): void {
-        if (!(trail._lasts > 0)) {
-            trail.resetHistory();
-        } else if (dropExpired(trail)) {
-            cutTail(trail);
         }
     }
 
