@@ -49,8 +49,9 @@ and the package's version moves in lockstep with `quarks.core`.
 ### Changed
 
 - **A batch with nothing to draw costs no draw call**, from the frame its last particle dies to the frame
-  the next is born, in every render mode. It was drawn on for 30 frames, as one invisible particle or an
-  empty triangle, so a pool of short effects spent most of its draw calls on batches with nothing in them.
+  the next is born, in every render mode. It was drawn on for 30 frames, as one particle that its own
+  shader left invisible or an empty triangle, so a pool of short effects spent most of its draw calls on
+  batches with nothing in them.
   - A new batch is not drawn before its first particle either. A trail batch that waited for one, as with
     `startDelay`, had its program compiled by those empty draws; `warmUp` is what compiles ahead.
   - Billboards, meshes and beams took two shader programs, one of them only for the empty draw, and now
@@ -89,8 +90,11 @@ and the package's version moves in lockstep with `quarks.core`.
 ### Fixed
 
 - **A render target with no `renderList` of its own draws an effect from its first frame.** It was a frame
-  late for billboards simulated on the GPU, for systems of one batch that are drawn apart because another
-  lies between them, and for any effect after a pause of half a second.
+  late for systems simulated on the GPU, for systems of one batch that are drawn apart because another
+  lies between them, and for any effect after a pause of half a second. It still is for one the camera
+  could not see the frame before, as it is for any mesh of Babylon's.
+- **A glow layer, a highlight layer or a depth map no longer shows a particle at the world's origin** for
+  half a second after the last one of a batch has died, where it draws batches with a shader of its own.
 - **World gravity pulls the particles of a local-space sub emitter down, however their parent is turned.**
   With `worldSpace: false` each particle of a sub emitter lives in the frame of its parent particle, but what
   a behavior has in world space was turned into the sub emitter's own axes, and so acted along the parent's:

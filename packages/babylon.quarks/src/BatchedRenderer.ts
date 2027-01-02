@@ -1318,13 +1318,12 @@ export class BatchedRenderer extends TransformNode {
             }
             const framesEmpty = ++batch._emptyFrames;
             if (framesEmpty === 1) {
-                // One last update clears the instance data left on screen.
+                // One last update hides all of its meshes and lets go of the systems.
                 batch.update();
                 batch.hide();
             } else if (framesEmpty > BatchedRenderer.EMPTY_BATCH_GRACE_FRAMES && !batch.isWarmingUp()) {
                 // Nothing has used these settings for a while: give the mesh,
-                // material and GPU buffers back instead of re-uploading empty
-                // instance data forever.
+                // material and GPU buffers back.
                 this.removeBatch(batch);
             }
         }
