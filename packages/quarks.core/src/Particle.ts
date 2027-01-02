@@ -491,11 +491,18 @@ export abstract class StoreParticle {
 export class SpriteParticle extends StoreParticle implements Particle {
     /**
      * The velocity of this step's direct moves; see {@link Particle.animatedVelocity}. A view of
-     * the store's column while the store keeps it, undefined otherwise.
+     * the store's column while the store keeps it, undefined otherwise. What is assigned is copied
+     * into the column, or dropped while there is none.
      */
     get animatedVelocity(): Vector3 | undefined {
         const {animatedVelocity, views} = this.store;
         return animatedVelocity.length > 0 ? views.animatedVelocity.at(this.storeIndex) : undefined;
+    }
+
+    set animatedVelocity(value: Vector3 | undefined) {
+        if (value !== undefined) {
+            this.animatedVelocity?.copy(value);
+        }
     }
 
     /**

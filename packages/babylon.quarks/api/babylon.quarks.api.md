@@ -3822,6 +3822,7 @@ export class SpriteParticle extends StoreParticle implements Particle {
     get angularVelocity(): number | Quaternion;
     set angularVelocity(value: number | Quaternion | undefined);
     get animatedVelocity(): Vector3 | undefined;
+    set animatedVelocity(value: Vector3 | undefined);
     get flip(): number;
     set flip(value: number);
     get rotation(): number | Quaternion;
