@@ -43,6 +43,7 @@ import {
     ConstantColor,
     ConstantValue,
     CustomData,
+    EmitSubParticleSystem,
     EmitterShape,
     EulerGenerator,
     ForceOverLife,
@@ -67,6 +68,7 @@ import {
     SizeOverLife,
     SpeedOverLife,
     SphereEmitter,
+    SubParticleEmitMode,
     TurbulenceField,
     Vector3,
     Vector4,
@@ -129,6 +131,8 @@ interface Case {
     trails?: () => ParticleSystemParameters['trails'];
     /** Sorts the system and another of its batch among this many panes of glass between them. */
     panes?: number;
+    /** Gives each particle a parent particle of its own, turned its own way, in whose frame it lives. */
+    parents?: boolean;
 }
 
 /** Behaviors measured elsewhere, with the reason. */
@@ -342,6 +346,19 @@ function cases(): Case[] {
             behaviors: () => [new SizeOverLife(curve())],
             trails: randomTrails(0.1, LONG),
         },
+        {
+            // What is authored in world space is taken into each parent's frame.
+            name: 'BillBoard, in parents',
+            renderMode: RenderMode.BillBoard,
+            behaviors: () => [
+                new ApplyForce(new Vector3(0, -1, 0), new IntervalValue(1, 5)),
+                new ForceOverLife(curve(), 0, 1, 'world', false, false),
+                new InheritVelocity(1, 'current'),
+                new OrbitOverLife(0.5, new Vector3(0, 1, 0), 'world'),
+                new VelocityOverLife(0.5, 1, 0, 0, 0, 0, 'world'),
+            ],
+            parents: true,
+        },
     ];
 }
 
@@ -384,6 +401,19 @@ function build(testCase: Case, count: number, emitting: boolean) {
     });
     const system = new ParticleSystem(parameters());
     const renderer = new BatchedRenderer('allocations', scene);
+    if (testCase.parents) {
+        const parent = new ParticleSystem({
+            ...parameters(),
+            behaviors: [],
+            startRotation: new IntervalValue(0, 6),
+        });
+        parent.addBehavior(new EmitSubParticleSystem(parent, false, system.emitter, SubParticleEmitMode.Birth));
+        system.worldSpace = false;
+        system.looping = false;
+        system.emissionBursts[0].count = new ConstantValue(1);
+        renderer.addSystem(parent);
+        parent.play();
+    }
     renderer.addSystem(system);
     system.play();
     return {

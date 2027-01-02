@@ -8,6 +8,23 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Fixed
 
+- **World gravity pulls the particles of a local-space sub emitter down, however their parent is turned.**
+  With `worldSpace: false` each particle of a sub emitter lives in the frame of its parent particle, but what
+  a behavior has in world space was turned into the sub emitter's own axes, and so acted along the parent's:
+  sparks of a parent turned by 90° fell sideways. It is now converted by the frame of each particle, at each
+  step, for any turn and scale of the parent and its emitter, mirrored or stretched ones included.
+  - What changes on screen: in such a system, where the parent particles or their emitter are turned or
+    scaled, the sub emitter's own node is, or the sub emitter is turned along the parent's velocity
+    (`useVelocityAsBasis`, or a parent drawn as a trail), particles go another way under `ApplyForce` and
+    `ForceOverLife` in world space (their default), `VelocityOverLife`, `LimitSpeedOverLife` with a limit
+    for each axis and `OrbitOverLife` with `space: 'world'`, and `InheritVelocity`. `OrbitOverLife` goes
+    around the world's origin, and not around a place that was carried along with the parent: in a circle,
+    in a stretched frame too.
+  - A force scales with the frame as it does with an emitter: a world force as much as the frame stretches
+    the world, and with `scaleWithEmitter: false`, one in local space too, not at all. That took the sub
+    emitter's own scale before, which its particles do not have.
+  - To have a force turn with the parent, as it looked before, give it `space: 'local'`.
+  - Sub emitters in world space and systems that are not sub emitters move as they did.
 - **In the Trail render mode the ribbon a dead particle leaves runs out at the pace it was laid, also with
   a `minVertexDistance`.** It lost a point every step, however many steps apart they were, so it vanished
   several times too fast, the sooner the further apart its points: of a particle that lived for a second,
