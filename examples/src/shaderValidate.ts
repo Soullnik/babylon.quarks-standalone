@@ -426,9 +426,12 @@ async function whatMistakenSays(): Promise<string | undefined> {
         behaviors: [new Drag(), new Mistaken(), new Updraft(curve())],
     });
     renderer.addSystem(system);
-    // No frame is drawn: on a software adapter the canvas may not survive one.
-    await renderer.warmUp([system]);
-    const reasons = system.simulationFallbackReasons;
+    // A lost device compiles nothing, and the warm-up would wait for it for ever.
+    const lost = new Promise<string>((resolve) => {
+        engine.onContextLostObservable.addOnce(() => resolve('the device was lost'));
+    });
+    const wrong = await Promise.race([renderer.warmUp([system]), lost]);
+    const reasons = typeof wrong === 'string' ? [wrong] : system.simulationFallbackReasons;
     renderer.dispose();
     system.dispose();
     engine.dispose();
