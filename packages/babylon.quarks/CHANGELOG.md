@@ -14,11 +14,17 @@ and the package's version moves in lockstep with `quarks.core`.
   - A new batch is not drawn before its first particle either. A trail batch that waited for one, as with
     `startDelay`, had its program compiled by those empty draws; `warmUp` is what compiles ahead.
   - Billboards, meshes and beams took two shader programs, one of them only for the empty draw, and now
-    take one. `warmUp` reports one a batch, and a program let go by `releasePrograms` is freed with its
-    batch.
+    take one. `warmUp` reports one a batch, a scene that waits to be ready (`whenReadyAsync`) compiles no
+    other, and a program let go by `releasePrograms` is freed with its batch.
 - **Less work for each draw of a batch.** Babylon's `ShaderMaterial` writes out the defines of its shader
   and compares them as one long string before every draw. A batch now does so only after something the
   shader depends on has changed.
+
+### Fixed
+
+- **A render target with no `renderList` of its own draws an effect from its first frame.** It was a frame
+  late for billboards simulated on the GPU, for systems of one batch that are drawn apart because another
+  lies between them, and for any effect after a pause of half a second.
 
 ## [1.6.0] — 2027-01-01
 

@@ -557,6 +557,34 @@ it.each<Freeze>(['not at all', ...FREEZES])(
     }
 );
 
+it.each<[string, (stage: Stage) => Partial<ParticleSystemParameters>]>([
+    [
+        'out of its view',
+        (stage) => {
+            stage.camera.setTarget(new BVector3(0, 0, -30));
+            return {};
+        },
+    ],
+    ['on a layer it does not see', () => ({layerMask: INTERFACE})],
+    [
+        'that the application keeps from it',
+        (stage) => {
+            stage.scene.getActiveMeshCandidates = () => ({data: [stage.level], length: 1});
+            return {};
+        },
+    ],
+])('a map of what is active to the scene never shows an effect %s', (_what, arrange) => {
+    const stage = new Stage('not at all');
+    const map = stage.map(null);
+    map.activeCamera = stage.view(0xffffffff);
+    const parameters = {emissionOverTime: new ConstantValue(4), ...arrange(stage)};
+    // Not on the GPU: what is not measured yet is drawn wherever it is.
+    for (const kind of ['sprites', 'trails'] as const) stage.play(kind, parameters);
+    stage.run(120);
+    expect(stage.frames.flat()).toEqual([]);
+    stage.scene.dispose();
+});
+
 describe('a scene that froze its active meshes', () => {
     it('before it had any still finds the level that comes with an effect', () => {
         const stage = new Stage('its active meshes');

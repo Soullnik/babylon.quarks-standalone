@@ -1309,8 +1309,8 @@ export class SpriteBatch extends VFXBatch {
             this.measureGeometryCentres(visibleSystems);
         }
 
-        this.drawsWhile(index > 0);
         if (index === 0) {
+            this.drawsWhile(false);
             this.mesh.forcedInstanceCount = 0;
             this.hideRunsFrom(0);
             return;
@@ -1320,6 +1320,7 @@ export class SpriteBatch extends VFXBatch {
             this.sortInstances(visibleSystems, index);
         }
         this.drawRuns();
+        this.drawsWhile(true);
     }
 
     /**
@@ -1352,9 +1353,9 @@ export class SpriteBatch extends VFXBatch {
                 mesh.forcedInstanceCount = end - first;
                 run.uploadFrom(this.instances, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
-                this.show(mesh);
             }
             this.placeDraw(mesh, r, runFrom, toSystem);
+            this.show(mesh);
             draws++;
         }
         this.hideRunsFrom(Math.max(0, draws - 1));

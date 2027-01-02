@@ -77,17 +77,35 @@ export function joinFrozenDraws(mesh: Mesh, subMesh: SubMesh): void {
 }
 
 /**
- * Lists `mesh`, hidden until now, among the active meshes of the last frame: a render target with no
- * list of its own draws those before the scene looks for them again, and would miss the first frame
- * of an effect. {@link joinFrozenDraws} sees to a frozen scene.
+ * Lists `mesh`, hidden until now, among the active meshes of the last frame, if it would have been
+ * there: a render target with no list of its own draws those before the scene looks for them again,
+ * and would miss the first frame of an effect. {@link joinFrozenDraws} sees to a frozen scene.
  * @internal
  */
 export function joinActiveMeshes(mesh: Mesh): void {
     const scene = mesh.getScene();
     const active = scene.getActiveMeshes();
-    if (!scene._activeMeshesFrozen && !active.contains(mesh)) {
+    if (!scene._activeMeshesFrozen && !active.contains(mesh) && isActive(mesh)) {
         active.push(mesh);
     }
+}
+
+/** What Babylon asks of a mesh that is shown before it lists it as active, by the last camera drawn for. */
+function isActive(mesh: Mesh): boolean {
+    const scene = mesh.getScene();
+    const camera = scene.activeCamera;
+    // None before the first frame.
+    const planes = scene.frustumPlanes as typeof scene.frustumPlanes | undefined;
+    if (!camera || !planes || (mesh.layerMask & camera.layerMask) === 0) {
+        return false;
+    }
+    if (!scene.skipFrustumClipping && !mesh.alwaysSelectAsActiveMesh && !mesh.isInFrustum(planes)) {
+        return false;
+    }
+    // Those of an octree, or of the application.
+    const {data, length} = scene.getActiveMeshCandidates();
+    const index = data.indexOf(mesh);
+    return index >= 0 && index < length;
 }
 
 /**

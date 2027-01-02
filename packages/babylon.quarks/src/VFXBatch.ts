@@ -85,7 +85,11 @@ export abstract class VFXBatch {
         }
     }
 
-    /** Draws `mesh`, the batch mesh or that of a later run, from this frame on. @internal */
+    /**
+     * Draws `mesh`, the batch mesh or that of a later run, from this frame on. Called once its bounds
+     * are those of this frame: by them it joins the active meshes, or not.
+     * @internal
+     */
     protected show(mesh: Mesh): void {
         if (!mesh.isVisible) {
             joinActiveMeshes(mesh);
