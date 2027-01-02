@@ -10,6 +10,7 @@ import {readPart} from '../util/JSONUtil';
 import {addAnimatedVelocity} from './animatedVelocity';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace} from './EmitterFrame';
+import {livesInParents, parentFrame} from './ParentFrame';
 import {stepEndLife} from './stepAge';
 
 /** The space a `VelocityOverLife` is authored in; the same choice as {@link BehaviorSpace}. */
@@ -96,8 +97,9 @@ export class VelocityOverLife implements Behavior {
      *   second.
      * @param orbitalY - Angular speed around the y axis.
      * @param orbitalZ - Angular speed around the z axis.
-     * @param space - The space the velocities and axes are authored in: `'local'` (the emitter's,
-     *   the default) or `'world'`.
+     * @param space - The space the linear velocity is authored in, as Unity's Space: `'local'` (the
+     *   emitter's, the default) or `'world'`. The orbits and the radial speed are the emitter's in
+     *   either, or the parent particle's in a sub emitter simulated in local space.
      * @param radial - Speed away from the orbit centre (Unity's Radial).
      * @param orbitalOffset - Where the orbital speeds turn around, relative to the emitter (Unity's
      *   Orbital Offset).
@@ -178,6 +180,12 @@ export class VelocityOverLife implements Behavior {
     _axisZ = new Vector3(0, 0, 1);
     /** The orbit centre in the simulation space, refreshed with the axes. */
     _center = new Vector3();
+    /**
+     * Whether the linear velocity is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by the emitter's; refreshed with the axes.
+     * @internal
+     */
+    _inParents = false;
 
     initialize(particle: Particle, particleSystem: IParticleSystem): void {
         this.ps = particleSystem;
@@ -213,7 +221,21 @@ export class VelocityOverLife implements Behavior {
                 this._center.multiply(this._tempScale).applyQuaternion(this._tempQ).add(this._tempEmitterPos);
             }
         }
+        this._inParents = this.space === 'world' && livesInParents(this.ps);
+        if (this._inParents) {
+            parentFrame.forget();
+            return false;
+        }
         return this.ps !== undefined && (this.ps.worldSpace || this.space === 'world');
+    }
+
+    /**
+     * Takes {@link _temp} into the frame of the particle's parent.
+     * @internal
+     */
+    _turnFor(particle: Particle): void {
+        parentFrame.enter(particle, this.ps!);
+        this._temp.applyMatrix3(parentFrame.inverse);
     }
 
     update(particle: Particle, delta: number): void {
@@ -233,6 +255,8 @@ export class VelocityOverLife implements Behavior {
         // Convert the authored space into the particle simulation space.
         if (worldSpace && this.space === 'local') {
             this._temp.multiply(this._tempScale).applyQuaternion(this._tempQ);
+        } else if (this._inParents) {
+            this._turnFor(particle);
         } else if (!worldSpace && this.space === 'world') {
             this._temp.multiply(this._tempScaleInv).applyQuaternion(this._tempQInv);
         }
