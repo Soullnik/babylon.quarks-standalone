@@ -85,7 +85,7 @@ describe('SpriteBatch', () => {
         system.dispose();
     });
 
-    it('clears instance buffers after all particles die', () => {
+    it('draws nothing after all particles die', () => {
         const renderer = new BatchedRenderer('sprite-empty', scene);
         const system = createSpriteSystem({
             looping: false,
@@ -102,14 +102,13 @@ describe('SpriteBatch', () => {
         expect(system.particleNum).toBe(0);
         const batch = getSpriteBatch(renderer);
         expect(batch.mesh.forcedInstanceCount).toBe(0);
-        const colorBuffer = instancesOf(batch).color;
-        expect(colorBuffer[3]).toBe(0);
+        expect(batch.mesh.isVisible).toBe(false);
 
         renderer.dispose();
         system.dispose();
     });
 
-    it('uploads the cleared instance once per empty stretch, not every frame', () => {
+    it('uploads nothing while it is empty', () => {
         const renderer = new BatchedRenderer('sprite-empty-once', scene);
         const system = createSpriteSystem({
             looping: false,
@@ -130,18 +129,12 @@ describe('SpriteBatch', () => {
         }
         expect(colorUploads).not.toHaveBeenCalled();
 
-        // Particles again, then empty again: one more clearing upload is due.
         system.restart();
         for (let i = 0; i < 2; i++) {
             renderer.update(1 / 60);
         }
         expect(system.particleNum).toBeGreaterThan(0);
-        colorUploads.mockClear();
-        for (let i = 0; i < 20; i++) {
-            renderer.update(1 / 60);
-        }
-        expect(system.particleNum).toBe(0);
-        expect(colorUploads).toHaveBeenCalledTimes(1);
+        expect(colorUploads).toHaveBeenCalled();
 
         renderer.dispose();
         system.dispose();

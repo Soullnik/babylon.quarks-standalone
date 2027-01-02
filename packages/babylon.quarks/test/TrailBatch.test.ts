@@ -46,7 +46,7 @@ describe('TrailBatch', () => {
 
     const getTrailBatch = (renderer: BatchedRenderer): TrailBatch => renderer.batches[0] as TrailBatch;
 
-    it('keeps trail mesh disabled when emitter is hidden', () => {
+    it('does not draw the trail mesh while the emitter is hidden', () => {
         const renderer = new BatchedRenderer('trail-hidden', scene);
         const system = createTrailSystem();
         renderer.addSystem(system);
@@ -57,12 +57,7 @@ describe('TrailBatch', () => {
         }
 
         const batch = getTrailBatch(renderer);
-        expect(batch.mesh.isEnabled()).toBe(true);
-        // Nothing reaches the screen, but the draw is not submitted with zero
-        // indices — WebGPU warns about that once per frame. The batch parks on a
-        // triangle whose corners are all the same vertex instead.
-        expect(batch.mesh.subMeshes[0].indexCount).toBeGreaterThan(0);
-        expect(Array.from(batch.mesh.getIndices()!.slice(0, 6))).toEqual([0, 0, 0, 0, 0, 0]);
+        expect(batch.mesh.isVisible).toBe(false);
 
         renderer.dispose();
         system.dispose();

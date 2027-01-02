@@ -56,9 +56,9 @@ export class GpuSpriteBatch extends SpriteBatch {
                 }
             };
         }
-        this.mesh.isVisible = true;
         this.mesh.forcedInstanceCount = this.drawn;
         this.placeDraw(this.mesh, 0, 0, 1);
+        this.show(this.mesh);
     }
 
     override drawnInstances(): number {

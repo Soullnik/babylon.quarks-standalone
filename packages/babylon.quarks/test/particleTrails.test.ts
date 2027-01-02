@@ -137,12 +137,9 @@ function points(trail: TrailParticle) {
 function drawn(): number[][] {
     const batch = trailBatch() as unknown as {positionBuffer: Float32Array; indexBuffer: Uint32Array | Uint16Array};
     const mesh = trailBatch().mesh;
-    const count = mesh.subMeshes?.[0]?.indexCount ?? 0;
+    const count = mesh.isVisible ? mesh.subMeshes[0].indexCount : 0;
     const vertices = [...new Set(Array.from(batch.indexBuffer.slice(0, count)))];
-    // An empty batch draws a triangle of one vertex.
-    return (vertices.length > 1 ? vertices : [])
-        .sort((a, b) => a - b)
-        .map((i) => Array.from(batch.positionBuffer.slice(i * 3, i * 3 + 3)));
+    return vertices.sort((a, b) => a - b).map((i) => Array.from(batch.positionBuffer.slice(i * 3, i * 3 + 3)));
 }
 
 describe('trails behind particles', () => {

@@ -103,8 +103,9 @@ describe('trail draws when it has nothing to show', () => {
         let sawEmpty = false;
         for (let i = 0; i < 240; i++) {
             renderer.update(1 / 60);
-            const submesh = batch.mesh.subMeshes[0];
-            expect(submesh.indexCount).toBeGreaterThan(0);
+            if (batch.mesh.isVisible) {
+                expect(batch.mesh.subMeshes[0].indexCount).toBeGreaterThan(0);
+            }
             if (system.particleNum > 0) sawGeometry = true;
             else if (sawGeometry) sawEmpty = true;
         }
@@ -113,9 +114,8 @@ describe('trail draws when it has nothing to show', () => {
         expect(sawGeometry).toBe(true);
         expect(sawEmpty).toBe(true);
 
-        // ...and what it draws while empty collapses to a single point.
-        const indices = batch.mesh.getIndices()!;
-        expect(Array.from(indices.slice(0, 6))).toEqual([0, 0, 0, 0, 0, 0]);
+        // ...and while empty it is not drawn at all.
+        expect(batch.mesh.isVisible).toBe(false);
 
         renderer.dispose();
     });

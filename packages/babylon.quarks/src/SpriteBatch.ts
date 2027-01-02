@@ -1,7 +1,7 @@
 import {Buffer, VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {Constants} from '@babylonjs/core/Engines/constants';
 import type {Effect} from '@babylonjs/core/Materials/effect';
-import {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
+import type {ShaderMaterial} from '@babylonjs/core/Materials/shaderMaterial';
 import {RawTexture} from '@babylonjs/core/Materials/Textures/rawTexture';
 import {Vector2 as BVector2, Vector3 as BVector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
@@ -19,6 +19,7 @@ import {
 } from 'quarks.core';
 import {VFXBatchSettings} from './BatchedRenderer';
 import {alignsBillboards, blendsTiles, hasSizeLimits, takesPivotAndSizeLimits, tilesSheet} from './batchKey';
+import {BatchMaterial} from './batchMaterial';
 import {STRETCHED_LENGTH_FACTOR} from './batchSettings';
 import {disposeDrawMesh, joinFrozenDraws} from './frozenScene';
 import {
@@ -647,7 +648,7 @@ export class SpriteBatch extends VFXBatch {
         const shaderLanguage = shaderLanguageFor(this.scene.getEngine());
         registerShaders(shaderName, program.vertex, program.fragment, shaderLanguage);
 
-        const mat = new ShaderMaterial(
+        const mat = new BatchMaterial(
             shaderName,
             this.scene,
             {vertex: shaderName, fragment: shaderName},
@@ -834,8 +835,6 @@ export class SpriteBatch extends VFXBatch {
     private rotationMat_ = new Matrix3();
     private rotationMat2_ = new Matrix3();
     private readonly lineOfSight_ = new LineOfSight();
-    /** Slot 0 holds the zero-alpha instance since the batch last went empty. */
-    private clearedInstanceUploaded = false;
     /** The stretch of the system being filled, three columns; see {@link meshStretch}. */
     private readonly stretch_ = new Float64Array(9);
     /**
@@ -1321,24 +1320,18 @@ export class SpriteBatch extends VFXBatch {
             this.measureGeometryCentres(visibleSystems);
         }
 
-        this.drawsWhile(index > 0);
         if (index === 0) {
+            this.drawsWhile(false);
             this.mesh.forcedInstanceCount = 0;
             this.hideRunsFrom(0);
-            // Slot 0 only needs clearing once per stretch of empty frames; re-uploading it every
-            // frame cost five buffer uploads per idle batch per frame.
-            if (!this.clearedInstanceUploaded) {
-                this.uploadClearedInstance();
-                this.clearedInstanceUploaded = true;
-            }
             return;
         }
-        this.clearedInstanceUploaded = false;
 
         if (this.settings.sortMode !== 'none') {
             this.sortInstances(visibleSystems, index);
         }
         this.drawRuns();
+        this.drawsWhile(true);
     }
 
     /**
@@ -1371,9 +1364,9 @@ export class SpriteBatch extends VFXBatch {
                 mesh.forcedInstanceCount = end - first;
                 run.uploadFrom(this.instances, this.instanceLayout, first, end - first);
                 this.syncDrawMesh(mesh);
-                mesh.isVisible = true;
             }
             this.placeDraw(mesh, r, runFrom, toSystem);
+            this.show(mesh);
             draws++;
         }
         this.hideRunsFrom(Math.max(0, draws - 1));
@@ -2021,12 +2014,6 @@ export class SpriteBatch extends VFXBatch {
             target[t + 1] = y + (y - previous[o + 1]) * fraction;
             target[t + 2] = z + (z - previous[o + 2]) * fraction;
         }
-    }
-
-    /** Pushes a zero-alpha instance so stale instancing data cannot linger on screen. */
-    private uploadClearedInstance(): void {
-        this.instances.fill(0, SIZE_AT, TILE_AT);
-        this.pack!.upload(this.instances, this.instanceLayout, 1);
     }
 
     /** @internal */

@@ -728,9 +728,8 @@ export class BatchedRenderer extends TransformNode {
 
     /**
      * Compiles every shader program the given systems will draw with in this renderer, before
-     * they draw: each one's batch with particles and without (Babylon compiles a batch's material
-     * once for each), under the depth texture and the scene's image processing set now, so call
-     * it once the scene is set up. The systems are not added, and a batch made for them is not
+     * they draw, under the depth texture and the scene's image processing set now, so call it once
+     * the scene is set up. The systems are not added, and a batch made for them is not
      * drawn until a system is; an effect can be loaded, warmed up and disposed, and played later.
      * Without systems, it warms up the batches the renderer has now. Unity's
      * `ShaderVariantCollection.WarmUp` does the same for its shaders.
@@ -1319,13 +1318,12 @@ export class BatchedRenderer extends TransformNode {
             }
             const framesEmpty = ++batch._emptyFrames;
             if (framesEmpty === 1) {
-                // One last update clears the instance data left on screen.
+                // One last update hides all of its meshes and lets go of the systems.
                 batch.update();
                 batch.hide();
             } else if (framesEmpty > BatchedRenderer.EMPTY_BATCH_GRACE_FRAMES && !batch.isWarmingUp()) {
                 // Nothing has used these settings for a while: give the mesh,
-                // material and GPU buffers back instead of re-uploading empty
-                // instance data forever.
+                // material and GPU buffers back.
                 this.removeBatch(batch);
             }
         }

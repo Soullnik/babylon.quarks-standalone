@@ -4564,8 +4564,6 @@ export abstract class VFXBatch {
     // @internal
     hide(): void;
     // @internal
-    static readonly IDLE_FRAMES_BEFORE_HIDING = 30;
-    // @internal
     protected imageProcessing(): ShaderImageProcessing | null;
     // @internal
     protected abstract readonly initialCapacity: number;
@@ -4612,6 +4610,8 @@ export abstract class VFXBatch {
     settleLoads(): void;
     // @internal (undocumented)
     abstract setupBuffers(): void;
+    // @internal
+    protected show(mesh: Mesh): void;
     static readonly SHRINK_AFTER_FILLS = 300;
     // @internal
     protected sortCentre(system: ParticleSystem, out: Vector3): Vector3;
