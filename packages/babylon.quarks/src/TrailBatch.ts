@@ -565,14 +565,6 @@ export class TrailBatch extends VFXBatch {
         positions[pi + 5] = z - sz * half;
     }
 
-    /** How much of its oldest segment a trail has lost to a cut at its tail (`cutTail`), from 0 to 1. */
-    private static goneOfTail(trail: TrailParticle): number {
-        const {historyDistances: distances, _tailCut: gone} = trail;
-        const left =
-            trail.historyCount > 1 ? distances[trail.getHistoryIndex(1)] - distances[trail.getHistoryIndex(0)] : 0;
-        return gone / (gone + Math.max(0, left));
-    }
-
     /**
      * Brings the emitter's world matrix up to date when its transform changed.
      *
@@ -836,8 +828,17 @@ export class TrailBatch extends VFXBatch {
                 // changes smoothly from frame to frame whichever way the residual falls. The others
                 // read each point's distance along the trail, tile mode in world units.
                 const spanFraction = tipAhead ? stepFraction : pullBack ? keep - 1 : 0;
-                // Of a segment cut at the tail only the part that is left counts.
-                const tailGone = particle._tailCut > 0 ? TrailBatch.goneOfTail(particle) : 0;
+                // Of a segment cut at the tail (`cutTail`) only the part that is left counts. Worked out
+                // here: a function that returns the share allocates the number for every trail.
+                let tailGone = 0;
+                if (particle._tailCut > 0) {
+                    const distances = particle.historyDistances;
+                    const left =
+                        particle.historyCount > 1
+                            ? distances[particle.getHistoryIndex(1)] - distances[particle.getHistoryIndex(0)]
+                            : 0;
+                    tailGone = particle._tailCut / (particle._tailCut + Math.max(0, left));
+                }
                 const wholeSpan = particleHistoryLength - 1 + spanFraction;
                 const spanSamples = wholeSpan - Math.min(1, wholeSpan) * tailGone;
                 const invLength = 1 / Math.max(1e-3, spanSamples);
