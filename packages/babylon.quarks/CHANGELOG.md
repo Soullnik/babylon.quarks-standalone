@@ -64,14 +64,15 @@ and the package's version moves in lockstep with `quarks.core`.
   sprite or mesh particle takes about a tenth less memory in systems of some hundreds and more; each
   system takes about 1.5 kB more, which a system of five particles does not win back. As before, a
   behavior may keep a particle, which is still the same one while its `serial` is and its `age` is less
-  than its `life`, but not its `position` or another of its vectors past the call: that one is soon
+  than its `life`, until the system is cleared, restarted or moved to the GPU, but not its `position` or another of its vectors past the call: that one is soon
   another particle's. It may be so within the call already, after something that emits into the system,
   stops it or clears it: read the vector from the particle again.
 - **A system with a `sortMode` whose target is `'gpu'` leaves the CPU**, and so does a large one on
   `'auto'`. As for every system on the GPU, its `particles` are empty then, it takes a draw call of its
   own and plays other random numbers. Give it `simulationTarget: 'cpu'` where your code reads its
   particles. The default target is still `'cpu'`.
-- The bundle grows by about 3.4 kB gzipped for the sort, and by 4.7 kB for WGSL of your own.
+- The bundle grows by about 10 kB gzipped, to about 198 kB: by 3.4 kB for the sort on the GPU, by 4.7 kB
+  for WGSL of your own, and by the rest for the other changes.
 
 ### Fixed
 

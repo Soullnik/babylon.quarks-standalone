@@ -88,7 +88,8 @@ next step may give to another particle. Within the call, read the vector from th
 after anything that emits into the system, stops it or clears it, which may move the particles too.
 The particle itself you may keep. It is still the one you saw while its `serial` is the same and its
 `age` is less than its `life`: a dead one keeps its serial until the system uses the object for a
-newborn.
+newborn. Forget those you keep when the system is cleared or restarted, or moves to the GPU: that
+drops its particles as they are, and no `particleDied` tells of it.
 
 These classes are not exported. Type the parameters as `Particle` and let TypeScript infer the
 rest, or read and write fields through the `Vector3Like` and `Color4Like` shapes. Values your
