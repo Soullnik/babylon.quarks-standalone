@@ -1275,7 +1275,8 @@ export class BatchedRenderer extends TransformNode {
 
     /**
      * Fills the batches again from the particles as they are, without advancing the simulation: for a
-     * paused scene whose camera moves, which sorting and {@link ParticleSystem.cameraOffset} go by.
+     * paused scene whose camera moves, which sorting and {@link ParticleSystem.cameraOffset} go by, or
+     * whose systems had render settings changed.
      */
     refreshBatches(): void {
         for (const part of this.frameParts) {
@@ -1284,14 +1285,28 @@ export class BatchedRenderer extends TransformNode {
         this.fillBatches();
     }
 
-    private fillBatches(): void {
+    /**
+     * Has the systems about to be drawn take up render settings that no update of theirs has: a
+     * paused one runs none, and a listener may change one that has had its own. New particles are made
+     * for the settings of now, which another batch may have to draw.
+     */
+    private applyRenderSettings(): void {
         const running = this.runningBatches;
         for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
-            if (batch instanceof GpuSpriteBatch) {
-                // Before any batch is filled, as the system may go to another one.
-                batch.edited?._applyRenderSettings();
+            // A list of its own, which stays as it is while systems go to other batches.
+            const systems = batch.getVisibleSystems() as ParticleSystem[];
+            for (let i = 0; i < systems.length; i++) {
+                if (systems[i].neededToUpdateRender) {
+                    systems[i]._applyRenderSettings();
+                }
             }
         }
+    }
+
+    private fillBatches(): void {
+        // Before any batch is filled, as a system may go to one that comes earlier.
+        this.applyRenderSettings();
+        const running = this.runningBatches;
         // Unity's order of transparent systems, from the camera the scene draws first; see DrawOrder.
         const camera = firstCamera(this.getScene());
         if (camera) {

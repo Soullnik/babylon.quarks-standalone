@@ -430,7 +430,8 @@ export class ParticleSystem implements IParticleSystem {
     /** What the renderer batches on; read it with {@link getRendererSettings}. @internal */
     rendererSettings: VFXBatchSettings;
     /**
-     * Set when a render setting changed, so the renderer moves the system to a matching batch.
+     * Set when a render setting changed, so the renderer moves the system to a matching batch at its
+     * next update or `refreshBatches`, whether the system plays or is paused.
      * The system's setters set it; set it yourself after changing {@link getRendererSettings} directly.
      */
     neededToUpdateRender: boolean;

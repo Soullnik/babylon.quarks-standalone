@@ -6,6 +6,19 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Render settings changed on a paused system show at once.** Blending, texture, render mode, sort mode, trails
+  and every other render setting took effect only when the system played on, unless it was simulated on
+  the GPU. They are now taken up at the next `BatchedRenderer.update` or `refreshBatches`, and the
+  system stays paused with its particles where they are. An editor or a pause menu no longer has to play an effect
+  to show a change.
+- **Leaving `RenderMode.Trail` no longer makes `BatchedRenderer.update` throw**
+  (`getHistoryIndex is not a function`) when the system is paused and given particles, nor when
+  `refreshBatches` comes before the next update, or a listener makes the change after the system has had its
+  update of the frame. The batches that come after it were not filled either. `RenderMode.Mesh` to `RenderMode.Trail` threw as well
+  on a paused system that had never had a particle.
+
 ## [1.7.0] — 2027-01-02
 
 ### Added
