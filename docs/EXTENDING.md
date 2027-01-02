@@ -83,7 +83,13 @@ simulated on the CPU. [GPU simulation](#gpu-simulation) says how to write one. T
 `particle.position`, `velocity`, `size` and `color` (and the `start*` values) are the
 simulation's own vectors. Edit them in place: `x`, `y`, `z`, `w` on vectors; `r`, `g`, `b`, `a`
 or `x`, `y`, `z`, `w` on colours; and their methods, such as `multiplyScalar`, `add` and `set`.
-Don't keep references to them past the call, because the system reuses particles.
+Don't keep references to them past the call: a vector belongs to a place in the system that the
+next step may give to another particle. Within the call, read the vector from the particle again
+after anything that emits into the system, stops it or clears it, which may move the particles too.
+The particle itself you may keep. It is still the one you saw while its `serial` is the same and its
+`age` is less than its `life`: a dead one keeps its serial until the system uses the object for a
+newborn. Forget those you keep when the system is cleared or restarted, or moves to the GPU: that
+drops its particles as they are, and no `particleDied` tells of it.
 
 These classes are not exported. Type the parameters as `Particle` and let TypeScript infer the
 rest, or read and write fields through the `Vector3Like` and `Color4Like` shapes. Values your
@@ -127,7 +133,15 @@ no method set on the instance, is compiled:
 
 The renderer treats a custom behavior as able to change any particle value, including size and
 colour. So it copies those values for the renderer every step while the behavior is on the system.
-That is correct but costs a little. Prefer `updateAll` for behaviors that run on many particles.
+That is correct but costs a little.
+
+Write `updateAll` where the particles share work, such as a value computed once for all of them, or
+where several kinds of custom behavior run in the same scene. All of those are updated from one place
+in the library, which the JavaScript engine optimises well for a single kind only: with five small
+ones, frames took about 15 to 20% less time with `updateAll`, in systems of a thousand and of ten
+thousand particles. With a single kind and no shared work, `update` is as fast. In systems of tens of
+thousands it gains on `updateAll`, as the system then reads the particles ahead for it: with a single
+kind it was about 10% faster at 60,000.
 
 ### Flipbook frames
 

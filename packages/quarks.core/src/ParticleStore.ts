@@ -1,4 +1,43 @@
 import {endBirth} from './functions/rolls';
+import {QuaternionView, Vector3View, Vector4View} from './math';
+
+/**
+ * The views of one column's rows, which the particles in those rows hand out as their vectors. Made
+ * in the order of the rows, up to the last one asked for, and then kept: a view never leaves its row.
+ */
+class RowViews<View extends Vector3View | Vector4View | QuaternionView> {
+    private readonly views: View[] = [];
+
+    /** @param offset - Where in a row of `width` values the view starts. */
+    constructor(
+        private readonly Type: new (data: Float32Array, offset: number) => View,
+        private data: Float32Array,
+        private readonly width: number,
+        private readonly offset = 0
+    ) {}
+
+    at(row: number): View {
+        return row < this.views.length ? this.views[row] : this.make(row);
+    }
+
+    private make(row: number): View {
+        const {views, width} = this;
+        for (let i = views.length; i <= row; i++) {
+            views.push(new this.Type(this.data, i * width + this.offset));
+        }
+        return views[row];
+    }
+
+    /** Has the views show `data`, when the column was replaced by it. */
+    bind(data: Float32Array): void {
+        if (data !== this.data) {
+            this.data = data;
+            for (const view of this.views) {
+                view.data = data;
+            }
+        }
+    }
+}
 
 /**
  * Column storage for the vector-valued particle attributes.
@@ -8,7 +47,7 @@ import {endBirth} from './functions/rolls';
  * The three-component and four-component fields of a particle used to be six
  * separate objects per particle, so walking a system meant chasing pointers
  * across the heap. Here each attribute is one flat `Float32Array` shared by
- * every particle in a system, and a particle holds views into its own row. The
+ * every particle in a system, and a particle hands out views of its own row. The
  * numbers a simulation step touches are then contiguous and prefetchable, while
  * `particle.position.x` keeps working exactly as before.
  *
@@ -111,6 +150,8 @@ export class ParticleStore {
     startSpeed: Float32Array;
     /** Bit 1 mirrors along U, bit 2 along V. */
     flip: Uint8Array;
+    /** 1 where the behaviors have been told of the particle's death, see `Behavior.particleDied`. @internal */
+    told: Uint8Array;
     /**
      * Quaternion rotation and one step's quaternion turn, 4 per row, for
      * particles that rotate by quaternion (mesh render mode). Empty until
@@ -170,6 +211,9 @@ export class ParticleStore {
     private animatedVelocities: Float32Array | null = null;
     private customDatas: Float32Array | null = null;
 
+    /** What a particle's vectors are, by its row: see {@link RowViews}. @internal */
+    readonly views;
+
     /** @param capacity - Rows to start with; 0 takes no memory until the first particle. */
     constructor(capacity = 64) {
         this.capacity = Math.max(0, capacity);
@@ -187,14 +231,40 @@ export class ParticleStore {
         this.uvTile = new Float32Array(this.capacity);
         this.startSpeed = new Float32Array(this.capacity);
         this.flip = new Uint8Array(this.capacity);
+        this.told = new Uint8Array(this.capacity);
+        const none = ParticleStore.EMPTY;
+        this.views = {
+            position: new RowViews(Vector3View, this.position, 3),
+            previousPosition: new RowViews(Vector3View, this.previousPosition, 3),
+            velocity: new RowViews(Vector3View, this.velocity, 3),
+            previousVelocity: new RowViews(Vector3View, none, 3),
+            animatedVelocity: new RowViews(Vector3View, none, 3),
+            size: new RowViews(Vector3View, this.size, 3),
+            startSize: new RowViews(Vector3View, this.startSize, 3),
+            color: new RowViews(Vector4View, this.color, 4),
+            startColor: new RowViews(Vector4View, this.startColor, 4),
+            rotationQuaternion: new RowViews(QuaternionView, none, 4),
+            angularVelocityQuaternion: new RowViews(QuaternionView, none, 4),
+            customData1: new RowViews(Vector4View, none, ParticleStore.CUSTOM_DATA_STRIDE),
+            customData2: new RowViews(Vector4View, none, ParticleStore.CUSTOM_DATA_STRIDE, 4),
+        };
+    }
+
+    /** Points the views of the rows at the columns again, after any was replaced. */
+    private bindViews(): void {
+        const {views} = this;
+        views.customData1.bind(this.customData);
+        views.customData2.bind(this.customData);
+        for (const name of VIEWED) {
+            views[name].bind(this[name]);
+        }
     }
 
     /**
      * Grows the arrays so `count` rows fit, preserving the existing contents.
      *
      * @param count - Number of rows that must be addressable.
-     * @returns `true` when the arrays were replaced, meaning every particle
-     * bound to this store has to be re-bound.
+     * @returns `true` when the arrays were replaced.
      */
     ensureCapacity(count: number): boolean {
         if (count <= this.capacity) {
@@ -263,17 +333,16 @@ export class ParticleStore {
         this.angularVelocity = ParticleStore.grow(this.angularVelocity, capacity);
         this.uvTile = ParticleStore.grow(this.uvTile, capacity);
         this.startSpeed = ParticleStore.grow(this.startSpeed, capacity);
-        const flip = new Uint8Array(capacity);
-        flip.set(this.flip);
-        this.flip = flip;
+        this.flip = ParticleStore.growBytes(this.flip, capacity);
+        this.told = ParticleStore.growBytes(this.told, capacity);
         this.capacity = capacity;
+        this.bindViews();
         return true;
     }
 
     /**
      * Starts keeping {@link previousVelocity}. Harmless to call every step;
-     * returns true on the call that allocated, which replaces it and {@link velocity} and so
-     * leaves every particle's views of them pointing at the old ones.
+     * returns true on the call that allocated, which replaces it and {@link velocity}.
      */
     keepPreviousVelocity(): boolean {
         if (this.velocities !== null) {
@@ -282,13 +351,13 @@ export class ParticleStore {
         this.velocities = pairOf(this.velocity, ParticleStore.EMPTY, this.capacity * 3);
         this.velocity = firstHalf(this.velocities);
         this.previousVelocity = secondHalf(this.velocities);
+        this.bindViews();
         return true;
     }
 
     /**
      * Starts keeping {@link animatedVelocity} and {@link previousAnimatedVelocity}. Harmless to
-     * call every step; returns true on the call that allocated, which leaves every particle without
-     * its view of it until rebound.
+     * call every step; returns true on the call that allocated.
      */
     keepAnimatedVelocity(): boolean {
         if (this.animatedVelocities !== null) {
@@ -297,13 +366,13 @@ export class ParticleStore {
         this.animatedVelocities = new Float32Array(this.capacity * 6);
         this.animatedVelocity = firstHalf(this.animatedVelocities);
         this.previousAnimatedVelocity = secondHalf(this.animatedVelocities);
+        this.bindViews();
         return true;
     }
 
     /**
      * Starts keeping {@link customData} and {@link previousCustomData}, every row zero. Harmless to
-     * call every step; returns true on the call that allocated, which leaves every particle without
-     * its view of them until rebound.
+     * call every step; returns true on the call that allocated.
      */
     keepCustomData(): boolean {
         if (this.customDatas !== null) {
@@ -312,6 +381,7 @@ export class ParticleStore {
         this.customDatas = new Float32Array(this.capacity * ParticleStore.CUSTOM_DATA_STRIDE * 2);
         this.customData = firstHalf(this.customDatas);
         this.previousCustomData = secondHalf(this.customDatas);
+        this.bindViews();
         return true;
     }
 
@@ -354,7 +424,7 @@ export class ParticleStore {
      * two saves the copy a step would otherwise make; readers that interpolate
      * from previous to current then get the current value unchanged.
      *
-     * Returns true when it replaced {@link size}, which leaves every particle's view of it to be rebound.
+     * Returns true when it replaced {@link size}.
      */
     useSizeSnapshot(enabled: boolean): boolean {
         if (!enabled) {
@@ -368,6 +438,7 @@ export class ParticleStore {
         const sizes = (this.sizes ??= pairOf(this.size, this.size, this.size.length));
         if (replaces) {
             this.size = firstHalf(sizes);
+            this.bindViews();
         } else {
             sizes.copyWithin(this.size.length, 0);
         }
@@ -388,6 +459,7 @@ export class ParticleStore {
         const colors = (this.colors ??= pairOf(this.color, this.color, this.color.length));
         if (replaces) {
             this.color = firstHalf(colors);
+            this.bindViews();
         } else {
             colors.copyWithin(this.color.length, 0);
         }
@@ -420,8 +492,7 @@ export class ParticleStore {
     }
 
     /**
-     * Allocates the quaternion columns. Returns true on the call that did,
-     * which means views already bound to the store need re-binding.
+     * Allocates the quaternion columns. Returns true on the call that did.
      */
     ensureQuaternionColumns(): boolean {
         if (this.rotationQuaternion !== ParticleStore.EMPTY) {
@@ -434,23 +505,30 @@ export class ParticleStore {
             this.rotationQuaternion[i] = 1;
             this.angularVelocityQuaternion[i] = 1;
         }
+        this.bindViews();
         return true;
     }
 
-    /**
-     * Starts keeping the columns `source` keeps. Returns true when it added one, which leaves every
-     * particle's view of it to be rebound.
-     */
-    keepColumnsOf(source: ParticleStore): boolean {
-        const kept = [
-            source.previousVelocity !== ParticleStore.EMPTY && this.keepPreviousVelocity(),
-            source.animatedVelocity !== ParticleStore.EMPTY && this.keepAnimatedVelocity(),
-            source.rotationQuaternion !== ParticleStore.EMPTY && this.ensureQuaternionColumns(),
-            source.customData !== ParticleStore.EMPTY && this.keepCustomData(),
-            source.previousSize !== source.size && this.useSizeSnapshot(true),
-            source.previousColor !== source.color && this.useColorSnapshot(true),
-        ];
-        return kept.includes(true);
+    /** Starts keeping the columns `source` keeps. */
+    keepColumnsOf(source: ParticleStore): void {
+        if (source.previousVelocity !== ParticleStore.EMPTY) {
+            this.keepPreviousVelocity();
+        }
+        if (source.animatedVelocity !== ParticleStore.EMPTY) {
+            this.keepAnimatedVelocity();
+        }
+        if (source.rotationQuaternion !== ParticleStore.EMPTY) {
+            this.ensureQuaternionColumns();
+        }
+        if (source.customData !== ParticleStore.EMPTY) {
+            this.keepCustomData();
+        }
+        if (source.previousSize !== source.size) {
+            this.useSizeSnapshot(true);
+        }
+        if (source.previousColor !== source.color) {
+            this.useColorSnapshot(true);
+        }
     }
 
     /**
@@ -488,6 +566,7 @@ export class ParticleStore {
         copy(this.uvTile, source.uvTile, 1);
         copy(this.startSpeed, source.startSpeed, 1);
         copy(this.flip, source.flip, 1);
+        copy(this.told, source.told, 1);
     }
 
     /** Swaps every column's rows `a` and `b`. */
@@ -546,12 +625,19 @@ export class ParticleStore {
         ParticleStore.swap1(this.uvTile, a, b);
         ParticleStore.swap1(this.startSpeed, a, b);
         ParticleStore.swap1(this.flip, a, b);
+        ParticleStore.swap1(this.told, a, b);
     }
 
     private static swap1(data: Float32Array | Uint8Array, a: number, b: number): void {
         const temp = data[a];
         data[a] = data[b];
         data[b] = temp;
+    }
+
+    private static growBytes(source: Uint8Array, length: number): Uint8Array {
+        const grown = new Uint8Array(length);
+        grown.set(source);
+        return grown;
     }
 
     private static growDouble(source: Float64Array, length: number): Float64Array {
@@ -585,6 +671,21 @@ export class ParticleStore {
         return grown;
     }
 }
+
+/** The columns whose rows are viewed whole. */
+const VIEWED = [
+    'position',
+    'previousPosition',
+    'velocity',
+    'previousVelocity',
+    'animatedVelocity',
+    'size',
+    'startSize',
+    'color',
+    'startColor',
+    'rotationQuaternion',
+    'angularVelocityQuaternion',
+] as const;
 
 /** The column of a pair, see `ParticleStore.positions`. */
 function firstHalf(pair: Float32Array): Float32Array {

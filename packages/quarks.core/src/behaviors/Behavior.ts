@@ -94,6 +94,10 @@ export interface Behavior {
      * monomorphic. Implementations must skip dead particles (`age >= life`)
      * exactly as the per-particle path does, and must produce identical results.
      *
+     * With a single kind of behavior that has no bulk form, the call site is not megamorphic, and
+     * `update` is as fast. In a system of tens of thousands of particles it can be the faster one:
+     * babylon.quarks reads the particles ahead for it, which a loop of the behavior's own goes without.
+     *
      * Behaviors that do not implement it keep working unchanged. A subclass that overrides
      * `update` but not `updateAll` has its `update` called, not the inherited `updateAll`.
      */

@@ -3293,8 +3293,7 @@ export class ParticleSystem implements IParticleSystem {
             snapshotSize,
             snapshotColor,
             renderMode === RenderMode.StretchedBillBoard,
-            renderMode === RenderMode.StretchedBillBoard && this.behaviorPlan.animatesVelocity,
-            this.rebindParticles
+            renderMode === RenderMode.StretchedBillBoard && this.behaviorPlan.animatesVelocity
         );
 
         this.updateShape(delta);
@@ -3481,9 +3480,6 @@ export class ParticleSystem implements IParticleSystem {
             this.rendererSettings.renderMode !== RenderMode.Trail
         );
     }
-
-    /** Re-points every particle at the store, for {@link snapshotPreviousState}. */
-    private readonly rebindParticles = (): void => this.spawner.rebind();
 
     /** The one `particleDied` event, filled in for each death so a death allocates nothing. */
     private readonly particleDiedEvent: ParticleSystemEvent = {type: 'particleDied', particleSystem: this};

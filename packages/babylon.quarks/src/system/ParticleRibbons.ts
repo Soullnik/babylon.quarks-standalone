@@ -480,9 +480,7 @@ export class ParticleRibbons {
     private make(): Ribbon {
         const {made, store} = this;
         const row = made.length;
-        if (store.ensureCapacity(row + 1)) {
-            made.forEach(({trail}) => trail.rebind());
-        }
+        store.ensureCapacity(row + 1);
         const trail = new TrailParticle(store, row);
         trail.ensureHistoryCapacity(FIRST_POINTS);
         const ribbon = {trail, source: undefined, life: 0, color: new Vector4(), width: 0};

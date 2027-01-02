@@ -71,11 +71,30 @@ describe('animatedVelocity', () => {
         const kept = pool(true);
         expect(kept[0].animatedVelocity).toBeDefined();
         expect(kept[0].store.previousAnimatedVelocity.length).toBe(COUNT * 3);
-        // A particle made before the store kept it gets its view on rebind.
+        // So does a particle made before the store kept it.
         const late = pool(false);
         late[0].store.keepAnimatedVelocity();
-        late[0].rebind();
         expect(late[0].animatedVelocity).toBeDefined();
+    });
+
+    it('takes a vector assigned to it as its value, and drops it while the store keeps none', () => {
+        const [particle, other] = pool(true);
+        const view = particle.animatedVelocity!;
+        const given = new Vector3(1, 2, 3);
+        particle.animatedVelocity = given;
+        given.x = 9;
+        // As `add` returns the vector itself.
+        particle.animatedVelocity = particle.animatedVelocity.add(new Vector3(1, 1, 1));
+        particle.animatedVelocity = undefined;
+        expect(particle.animatedVelocity).toBe(view);
+        expect([...particle.store.animatedVelocity.subarray(0, 3)]).toEqual([2, 3, 4]);
+        expect(other.animatedVelocity!.length()).toBe(0);
+
+        const [plain] = pool(false);
+        plain.animatedVelocity = given;
+        (plain.animatedVelocity ??= given).x += 1;
+        expect(plain.animatedVelocity).toBeUndefined();
+        expect(plain.store.animatedVelocity).toHaveLength(0);
     });
 
     it.each([

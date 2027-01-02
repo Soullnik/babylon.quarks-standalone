@@ -48,11 +48,32 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ### Changed
 
+- **Sorting particles on the CPU takes less time**, by `sortMode` `'distance'`, `'oldestInFront'` or
+  `'youngestInFront'`, and gives the same order. For 60,000 billboards in one system the sort takes
+  between 0.6 and 0.7 of the time it did and the whole frame about 0.85; for systems of a hundred
+  particles the sort takes a third, and for those of twenty a ninth. It takes up to about 1.15 times as
+  long as before in a system of some hundreds whose particles lie very unevenly, as with one far away
+  from all the others. A batch whose systems all lie in order already, as a burst of one age does,
+  copies nothing.
+- **A behavior of your own runs faster in a large system on the CPU.** The vectors of the particles now
+  lie in memory in the order the system goes through them, where deaths used to scatter them, and the
+  particles themselves are read a block ahead of the `update`. With 60,000 billboards in one system and
+  one small behavior, the whole frame takes about two thirds of the time it did, as with one that only
+  has a `particleDied`; systems of a thousand particles take what they took, and so do those without
+  such a behavior, to within about a hundredth. Births and deaths by the thousand a frame cost less. A
+  sprite or mesh particle takes about a tenth less memory in systems of some hundreds and more; each
+  system takes about 1.5 kB more, which a system of five particles does not win back. As before, a
+  behavior may keep a particle, which is still the same one while its `serial` is and its `age` is less
+  than its `life`, until the system is cleared, restarted or moved to the GPU. It may not keep its
+  `position` or another of its vectors past the call: that one is soon another particle's. It may be so
+  within the call already, after something that emits into the system, stops it or clears it: read the
+  vector from the particle again.
 - **A system with a `sortMode` whose target is `'gpu'` leaves the CPU**, and so does a large one on
   `'auto'`. As for every system on the GPU, its `particles` are empty then, it takes a draw call of its
   own and plays other random numbers. Give it `simulationTarget: 'cpu'` where your code reads its
   particles. The default target is still `'cpu'`.
-- The bundle grows by about 3.4 kB gzipped for the sort, and by 4.7 kB for WGSL of your own.
+- The bundle grows by about 10 kB gzipped, to about 198 kB: by 3.4 kB for the sort on the GPU, by 4.7 kB
+  for WGSL of your own, and by the rest for the other changes.
 
 ### Fixed
 
