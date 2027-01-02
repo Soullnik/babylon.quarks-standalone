@@ -678,10 +678,12 @@ export function moveTrails(
  * trail, the side axis as the emitter holds it, in the space the positions are recorded in. With a
  * minimum vertex distance the newest sample follows the particle until it is that far from the
  * sample before; samples older than the trail's lifetime are dropped from the tail. A trail fades
- * from its tail from the step its particle dies in; then it gets a last sample only where something,
- * a collision say, ended the particle elsewhere. One that dies of age is partway through its step:
- * what carried it, a VelocityOverLife or the emitter, did, and its own velocity did not. One that dies
- * with its particle has its history emptied instead, so the removal pass takes it this same step.
+ * from its tail from the step its particle dies in, at the pace it was laid: a sample a step, or by
+ * the samples' age where a minimum distance has them several steps apart, less the time the particle
+ * stood still at its end. In that first step it gets a last sample only where something, a collision
+ * say, ended the particle elsewhere. One that dies of age is partway through its step: what carried it,
+ * a VelocityOverLife or the emitter, did, and its own velocity did not. One that dies with its particle
+ * has its history emptied instead, so the removal pass takes it this same step.
  */
 export function recordTrailHistory(
     delta: number,
@@ -698,11 +700,16 @@ export function recordTrailHistory(
     const sidesInWorld = worldSpace || recordWorldSpace;
     const minDistance = trailMinVertexDistance(trailSettings);
     const lifetime = trailLifetime(trailSettings);
+    // A hair more than the samples are apart: a sum of steps may be off by a rounding either way.
+    const slack = delta / 256;
     for (let i = 0; i < particleCount; i++) {
         const trail = particles[i] as TrailParticle;
         const {died} = trail;
         const records =
             !died || (trail._ended && !trail._fading && !endsAtHead(trail, recordWorldSpace, emitterMatrix));
+        if (died && !trail._fading) {
+            trail._lasts = spanAtDeath(trail, lifetime) + slack;
+        }
         trail._fading = died;
         trail._trailAge += delta;
         if (dieWithParticle && died) {
@@ -712,13 +719,17 @@ export function recordTrailHistory(
         if (records) {
             trail.record(followsParticle(trail, minDistance), !recordWorldSpace);
         }
-        if (died) {
+        const byAge = died && minDistance > 0;
+        if (died && !byAge) {
             trail.dropOldest();
         }
         if (recordWorldSpace && records) {
             newestToWorld(trail, emitterMatrix);
         }
-        if (lifetime !== Infinity) {
+        if (minDistance > 0 && records) {
+            noteMove(trail, minDistance);
+        }
+        if (!byAge && lifetime !== Infinity) {
             const ages = trail.historyAges;
             const age = trail._trailAge;
             while (trail.historyCount > 0 && age - ages[trail.getHistoryIndex(0)] > lifetime) {
@@ -743,6 +754,124 @@ export function recordTrailHistory(
             sides[offset] = x;
             sides[offset + 1] = y;
             sides[offset + 2] = z;
+        }
+        // Last, as the piece it cuts may end at the sample just recorded.
+        if (byAge) {
+            if (trail._lasts > lifetime + slack) {
+                trail._lasts = lifetime + slack;
+            }
+            endWhereItStopped(trail);
+            if (dropExpired(trail)) {
+                cutLook(trail);
+                cutTail(trail);
+            }
+        }
+    }
+}
+
+/**
+ * How long the samples of `trail` last once its particle has died, in seconds: as long as they span
+ * then, so its tail moves on at once; or the trail's lifetime where that dropped the sample before
+ * the oldest, which is then only the next one after the place the trail reaches back to.
+ */
+function spanAtDeath(trail: TrailParticle, lifetime: number): number {
+    if (trail.historyCount === 0) {
+        return 0;
+    }
+    const {historyAges: ages, _trailAge: now} = trail;
+    const tail = trail.getHistoryIndex(0);
+    // A sample that expired is still in its slot. One that a full history dropped is not: a newer one
+    // went there, which a collision may have taken back. The distances are counted from the first
+    // sample, before which there is none.
+    const before = ages[tail > 0 ? tail - 1 : trail.historyCapacity - 1];
+    const expired = trail.historyDistances[tail] > 0 && before < ages[tail];
+    return expired ? Math.min(lifetime, now - before) : now - ages[tail];
+}
+
+/**
+ * Notes when the newest sample of `trail` last went anywhere, by more than a 64th of `minDistance`
+ * since it was noted before: one that creeps on at a steady pace is never taken to have stopped
+ * sooner than by as little of the time its last piece took.
+ */
+function noteMove(trail: TrailParticle, minDistance: number): void {
+    const to = trail.historyDistances[trail.getHistoryIndex(trail.historyCount - 1)];
+    if (Math.abs(to - trail._movedTo) * 64 > minDistance) {
+        trail._movedTo = to;
+        trail._movedAt = trail._trailAge;
+    }
+}
+
+/**
+ * Has the newest sample of `trail`, whose particle is dead, be from when that particle stopped. It was
+ * recorded anew for as long as the particle stood there, and the ribbon would take that long to go.
+ */
+function endWhereItStopped(trail: TrailParticle): void {
+    const count = trail.historyCount;
+    if (count > 0) {
+        const newest = trail.getHistoryIndex(count - 1);
+        if (trail.historyAges[newest] > trail._movedAt) {
+            trail.historyAges[newest] = trail._movedAt;
+        }
+    }
+}
+
+// The samples of a trail that go by their age, by its `_lasts`. Numbers are read off the trail in
+// each of these rather than handed from one to the next, which would allocate them.
+
+/**
+ * Drops the samples of `trail` whose whole piece of the ribbon has lasted its time. Returns whether
+ * the oldest piece left has in part, and is to be cut there ({@link cutTail}) rather than dropped once
+ * its younger end goes too: with samples far apart, the tail would jump.
+ */
+export function dropExpired(trail: TrailParticle): boolean {
+    const ages = trail.historyAges;
+    const since = trail._trailAge - trail._lasts;
+    while (trail.historyCount > 1 && ages[trail.getHistoryIndex(1)] <= since) {
+        trail.dropOldest();
+    }
+    if (trail.historyCount === 0 || ages[trail.getHistoryIndex(0)] >= since) {
+        return false;
+    }
+    if (trail.historyCount === 1) {
+        trail.dropOldest();
+        return false;
+    }
+    return true;
+}
+
+/** Moves the oldest sample of `trail` to where the ribbon is as old as its samples last. */
+export function cutTail(trail: TrailParticle): void {
+    const {historyAges: ages, historyPositions: positions, historyDistances: distances} = trail;
+    const tail = trail.getHistoryIndex(0);
+    const next = trail.getHistoryIndex(1);
+    const since = trail._trailAge - trail._lasts;
+    const cut = (since - ages[tail]) / (ages[next] - ages[tail]);
+    for (let i = 0; i < 3; i++) {
+        positions[tail * 3 + i] += (positions[next * 3 + i] - positions[tail * 3 + i]) * cut;
+    }
+    const off = (distances[next] - distances[tail]) * cut;
+    distances[tail] += off;
+    trail._tailCut += off;
+    ages[tail] = since;
+}
+
+/**
+ * Gives the oldest sample of `trail` the width, colour and side that the ribbon has where
+ * {@link cutTail}, which comes after it, moves that sample. Only for a trail whose particle is dead:
+ * behaviors have shaped it for the last time.
+ */
+function cutLook(trail: TrailParticle): void {
+    const {historyAges: ages, historySizes: sizes, historyColors: colors, historySides: sides} = trail;
+    const tail = trail.getHistoryIndex(0);
+    const next = trail.getHistoryIndex(1);
+    const cut = (trail._trailAge - trail._lasts - ages[tail]) / (ages[next] - ages[tail]);
+    sizes[tail] += (sizes[next] - sizes[tail]) * cut;
+    for (let i = 0; i < 4; i++) {
+        colors[tail * 4 + i] += (colors[next * 4 + i] - colors[tail * 4 + i]) * cut;
+    }
+    if (sides.length > 0) {
+        for (let i = 0; i < 3; i++) {
+            sides[tail * 3 + i] += (sides[next * 3 + i] - sides[tail * 3 + i]) * cut;
         }
     }
 }
