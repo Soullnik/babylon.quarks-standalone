@@ -13,7 +13,6 @@ import {
     SCATTER_BINDINGS,
     SCATTER_SOURCE,
 } from '../src/gpu/sortKernels';
-import {sortByKey, SortScratch} from '../src/instanceSort';
 import {WgslModule} from './gpuTestUtils';
 
 /** What the buffers hold that nothing has written. */
@@ -74,11 +73,9 @@ function sortOnGpu(keys: Uint32Array, passes: number, capacity: number, backward
     return Array.from({length: count}, (_, i) => pairs[0][i * 2 + 1]);
 }
 
-/** The same by the sort of the CPU, which is stable too. */
+/** The same by JavaScript's own sort, which is stable too. */
 function sortOnCpu(keys: Uint32Array): number[] {
-    const scratch = new SortScratch(keys.length);
-    scratch.keys.set(keys);
-    return Array.from(sortByKey(scratch, keys.length).subarray(0, keys.length));
+    return Array.from(keys, (_, i) => i).sort((a, b) => keys[a] - keys[b]);
 }
 
 describe('the kernels that sort', () => {
