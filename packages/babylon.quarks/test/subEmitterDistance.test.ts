@@ -55,8 +55,9 @@ describe('a sub emission by distance', () => {
         const travelled = parentParticle.position.length();
         expect(travelled).toBeGreaterThan(1);
         // The last step's way is owed at the next one, when the emission catches up with the parent.
+        // That is a whole number of births here, which single precision reaches or just misses.
         const owed = travelled - SPEED * STEP;
-        expect(target.particleNum).toBeGreaterThanOrEqual(Math.floor(owed * PER_METRE - 1e-6));
+        expect(target.particleNum).toBeGreaterThanOrEqual(Math.floor(owed * PER_METRE - 1e-3));
         expect(target.particleNum).toBeLessThanOrEqual(Math.ceil(travelled * PER_METRE));
         renderer.dispose();
     });
