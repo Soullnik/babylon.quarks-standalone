@@ -15,6 +15,15 @@ export interface UpdateSlot {
     place: {readonly root: number; readonly reached: number} | null;
 }
 
+/**
+ * Below zero when `a` is stepped before `b`. One without a place yet counts as it does on its own,
+ * linked to no other.
+ * @internal
+ */
+export function compareSteps(a: UpdateSlot, b: UpdateSlot): number {
+    return (b.place?.root ?? b.added) - (a.place?.root ?? a.added) || (b.place?.reached ?? 0) - (a.place?.reached ?? 0);
+}
+
 const NO_TARGETS: readonly IParticleSystem[] = [];
 
 /**
@@ -34,9 +43,7 @@ const NO_TARGETS: readonly IParticleSystem[] = [];
  * @internal
  */
 export class UpdateOrder<S extends UpdateSlot> {
-    private readonly awake = new OrderedSubset<S>(
-        (a, b) => b.place!.root - a.place!.root || b.place!.reached - a.place!.reached
-    );
+    private readonly awake = new OrderedSubset<S>(compareSteps);
     /** By system, those that emit into it. */
     private readonly feeders = new Map<IParticleSystem, Set<S>>();
     /** Whose links may have changed since they were read. */

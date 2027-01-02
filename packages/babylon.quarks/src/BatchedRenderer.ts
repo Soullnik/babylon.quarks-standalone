@@ -29,7 +29,7 @@ import {SIMULATION_STEP, validLongestStep} from './system/SimulationClock';
 import type {SimulationTarget} from './system/types';
 import {TrailBatch} from './TrailBatch';
 import {sceneMeshesOf, setSceneSorting} from './transparentSort';
-import {UpdateOrder, type UpdateSlot} from './updateOrder';
+import {compareSteps, UpdateOrder, type UpdateSlot} from './updateOrder';
 import {
     defaultMeshLighting,
     MeshLighting,
@@ -536,6 +536,7 @@ export class BatchedRenderer extends TransformNode {
         // one that matches now rather than in both.
         this.removeFromBatch(system);
         let slot = this.slotOf.get(system);
+        const joins = !slot;
         if (!slot) {
             slot = {
                 system,
@@ -555,7 +556,7 @@ export class BatchedRenderer extends TransformNode {
         if (this.adaptivePerformanceState.enabled) {
             particleSystem.setQualityFactor(this.adaptivePerformanceState.currentQuality);
         }
-        this.assignToBatch(particleSystem);
+        this.assignToBatch(particleSystem, joins);
         this.placeTrails(particleSystem);
     }
 
@@ -616,14 +617,17 @@ export class BatchedRenderer extends TransformNode {
 
     /**
      * Places a system into a compatible batch, creating one when none matches. A system that does
-     * not draw (see {@link ParticleSystem.rendererEnabled}) stays in none.
+     * not draw (see {@link ParticleSystem.rendererEnabled}) stays in none. One that `joins` the
+     * renderer chooses between the CPU and the GPU now. Any other on the CPU stays there until it
+     * plays on or emits: its particles do not come along, and a paused one would lose them.
      */
-    private assignToBatch(particleSystem: ParticleSystem) {
+    private assignToBatch(particleSystem: ParticleSystem, joins: boolean) {
         if (!particleSystem.rendererEnabled) {
             return;
         }
         const system = particleSystem as IParticleSystem;
-        const onGpu = particleSystem._simulation.current() !== undefined;
+        const {_simulation} = particleSystem;
+        const onGpu = (joins || _simulation.simulation !== undefined) && _simulation.current() !== undefined;
         const index = this.batchIndexFor(particleSystem.getRendererSettings(), onGpu);
         const batch = this.batchList[index];
         batch.addSystem(system);
@@ -1291,16 +1295,19 @@ export class BatchedRenderer extends TransformNode {
      * for the settings of now, which another batch may have to draw.
      */
     private applyRenderSettings(): void {
-        const running = this.runningBatches;
-        for (let batch: VFXBatch | undefined = running.items[0]; batch; batch = running.after(batch)) {
-            // A list of its own, which stays as it is while systems go to other batches.
-            const systems = batch.getVisibleSystems() as ParticleSystem[];
+        // Before any of them moves, which changes the lists walked here.
+        let edited: ParticleSystem[] | undefined;
+        for (const batch of this.runningBatches.items) {
+            const systems = batch.enabledSystems() as readonly ParticleSystem[];
             for (let i = 0; i < systems.length; i++) {
-                if (systems[i].neededToUpdateRender) {
-                    systems[i]._applyRenderSettings();
+                if (systems[i].neededToUpdateRender && !systems[i].culled) {
+                    (edited ??= []).push(systems[i]);
                 }
             }
         }
+        // As their updates would have it: of systems at one distance, the last to move is drawn last.
+        edited?.sort((a, b) => compareSteps(this.slotOf.get(a)!, this.slotOf.get(b)!));
+        edited?.forEach((system) => system._applyRenderSettings());
     }
 
     private fillBatches(): void {

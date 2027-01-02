@@ -158,30 +158,31 @@ describe.each(FRAMES)('a render setting changed while the system is paused, at t
         expect(system._ribbons?.batch).toBeUndefined();
     });
 
-    it('moves the systems it was changed on out of a batch they share, in the order playing ones go', () => {
-        const placed = [false, true].map((paused) => {
-            const systems = [add(), add(), add(), add()];
+    it.each([
+        ['one batch', [0, 0, 0, 0]],
+        ['several batches', [0, 1, 0, 2]],
+    ])('moves systems of %s in the order playing ones go, which tells those at one place apart', (_what, batches) => {
+        const blendings = [Constants.ALPHA_ADD, Constants.ALPHA_COMBINE, Constants.ALPHA_SUBTRACT];
+        const [played, paused] = [false, true].map((pauses) => {
+            const systems = batches.map((batch) => add({blendMode: blendings[batch]}));
             systems.forEach((system) => system.emitParticles(1));
             renderer.update(STEP);
-            const shared = batchOf(systems[0]);
             for (const i of [0, 1, 3]) {
-                systems[i].blending = Constants.ALPHA_COMBINE;
+                systems[i].blending = Constants.ALPHA_MULTIPLY;
             }
-            if (paused) {
+            if (pauses) {
                 systems.forEach((system) => system.pause());
                 frame();
             } else {
                 renderer.update(STEP);
             }
             const edited = batchOf(systems[0]);
-            expect([shared.drawnInstances(), edited.drawnInstances()]).toEqual([1, 3]);
-            const within = (batch: VFXBatch) => [...batch.systems].map((each) => systems.indexOf(each as never));
-            const all = [within(shared), within(edited)];
+            expect([batchOf(systems[2]).drawnInstances(), edited.drawnInstances()]).toEqual([1, 3]);
+            const order = [...edited.systems].map((each) => systems.indexOf(each as ParticleSystem));
             systems.forEach((system) => system.dispose());
-            return all;
+            return order;
         });
-        expect(placed[1]).toEqual(placed[0]);
-        expect(placed[1][0]).toEqual([2]);
+        expect(paused).toEqual(played);
     });
 });
 
@@ -198,8 +199,9 @@ describe('a render setting changed after the system had its update', () => {
     });
 
     it('is drawn in the same frame when a listener of another system changed it', () => {
-        const system = add({renderMode: RenderMode.Trail});
+        // The system added last is stepped first: the other has had its update when the listener runs.
         const dying = add({startLife: new ConstantValue(0.05), renderOrder: 1});
+        const system = add({renderMode: RenderMode.Trail});
         const after = add({renderOrder: 2});
         after.emitParticles(4);
         dying.emitParticles(1);

@@ -2496,6 +2496,55 @@ describe('changing simulationTarget while the system plays', () => {
         expect(ps.particleNum).toBeLessThan(particleNum);
     });
 
+    it.each<[string, (ps: ParticleSystem) => void]>([
+        ['blending', (ps) => (ps.blending = Constants.ALPHA_COMBINE)],
+        ['order', (ps) => (ps.renderOrder = 3)],
+        ['sort mode', (ps) => (ps.sortMode = 'distance')],
+        ['render mode', (ps) => (ps.renderMode = RenderMode.StretchedBillBoard)],
+        ['colour scale, which its batch takes in place', (ps) => (ps.materialColorScale = 2)],
+        ['renderer, off and on again', (ps) => [false, true].forEach((enabled) => (ps.rendererEnabled = enabled))],
+    ])('leaves a paused system its particles until it plays on, whatever becomes of its %s', (_what, edit) => {
+        for (const beside of [0, 1]) {
+            for (const asks of ['system', 'renderer'] as const) {
+                const ps = play(system());
+                const others = Array.from({length: beside}, () => play(system()));
+                frames(20);
+                [ps, ...others].forEach((each) => each.pause());
+                const {particleNum} = ps;
+                (asks === 'system' ? ps : renderer).simulationTarget = 'gpu';
+                edit(ps);
+                frames(1);
+                renderer.refreshBatches();
+                expect([ps.particleNum, ps.activeSimulationTarget, ps.paused]).toEqual([particleNum, 'cpu', true]);
+                const batch = batchOf(ps)!;
+                expect([batch.drawnInstances(), ps.neededToUpdateRender]).toEqual([
+                    particleNum * batch.systems.size,
+                    false,
+                ]);
+                ps.play();
+                frames(2);
+                expect(ps.activeSimulationTarget).toBe('gpu');
+                expect(batchOf(ps)).toBeInstanceOf(GpuSpriteBatch);
+                [ps, ...others].forEach((each) => each.dispose());
+                renderer.simulationTarget = 'cpu';
+            }
+        }
+    });
+
+    it('leaves systems their particles that were paused before their first update', () => {
+        const pair = [play(system()), play(system())];
+        pair.forEach((ps) => {
+            ps.emitParticles(5);
+            ps.pause();
+        });
+        renderer.simulationTarget = 'gpu';
+        frames(2);
+        expect(pair.map((ps) => [ps.particleNum, ps.activeSimulationTarget])).toEqual([
+            [5, 'cpu'],
+            [5, 'cpu'],
+        ]);
+    });
+
     it('reaches a system that emits when told to', () => {
         const ps = play(system({emissionOverTime: new ConstantValue(0)}));
         ps.emitParticles(5);
