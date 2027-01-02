@@ -618,8 +618,8 @@ export class BatchedRenderer extends TransformNode {
     /**
      * Places a system into a compatible batch, creating one when none matches. A system that does
      * not draw (see {@link ParticleSystem.rendererEnabled}) stays in none. One that `joins` the
-     * renderer chooses between the CPU and the GPU now. Any other on the CPU stays there until it
-     * plays on or emits: its particles do not come along, and a paused one would lose them.
+     * renderer chooses between the CPU and the GPU now. Any other on the CPU stays there for this:
+     * its particles do not come along, and a paused one, which may not play on soon, would lose them.
      */
     private assignToBatch(particleSystem: ParticleSystem, joins: boolean) {
         if (!particleSystem.rendererEnabled) {
