@@ -6,6 +6,25 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Render settings changed on a paused system show at the next frame.** Blending, texture, render
+  mode, sort mode and the other settings that systems are batched by took effect only when the system
+  played on, unless it was simulated on the GPU. They are now taken up at the next
+  `BatchedRenderer.update` or `refreshBatches`, and the system stays paused. An editor or a pause menu
+  no longer has to play an effect to show a change. As before, a change to or from `RenderMode.Trail`
+  or of `instancingGeometry` starts the system over without its particles, and ribbons are laid only
+  while it plays.
+- **Leaving `RenderMode.Trail` no longer makes the renderer throw**
+  (`getHistoryIndex is not a function`) when the system is given particles before it next updates:
+  while it is paused, when `refreshBatches` comes first, or when a listener of another system makes
+  the change after this one has had its update of the frame. The batches after its own were not filled
+  either. Going from `RenderMode.Mesh` to `RenderMode.Trail` threw in the same way, in a system that had
+  never had a particle.
+- **A paused system told to run on the GPU keeps its particles when `rendererEnabled` is turned off and
+  on, or `addSystem` is called for it again.** They were dropped at once. It still moves to the GPU, without
+  them, when it plays on, emits or is warmed up.
+
 ## [1.7.0] — 2027-01-02
 
 ### Added

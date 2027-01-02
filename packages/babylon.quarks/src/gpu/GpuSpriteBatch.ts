@@ -24,16 +24,6 @@ export class GpuSpriteBatch extends SpriteBatch {
         return this.systems.size === 0;
     }
 
-    /**
-     * The system, once render settings of it changed that no update has taken up: a paused one goes
-     * through none. The kernels write its instances for the settings of now, which may be another
-     * batch's to draw.
-     */
-    get edited(): ParticleSystem | undefined {
-        const system = this.systemsToFill()[0] as ParticleSystem | undefined;
-        return system?.neededToUpdateRender ? system : undefined;
-    }
-
     override update(): void {
         const system = this.systemsToFill()[0] as ParticleSystem | undefined;
         // Asked for as before a step: a paused system takes none, and may have been edited.
