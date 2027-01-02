@@ -42,11 +42,12 @@ import {
     writeUnitAxis,
     writeVector,
 } from './codecs/generators';
-import {shapeCode, ShapeSpawn} from './codecs/shapes';
+import {isCustomShape, shapeCode, ShapeSpawn} from './codecs/shapes';
 import {WORKGROUP_SIZE} from './ComputeDevice';
+import {namesField} from './customCode';
 import type {RollBook} from './gpuRandom';
 import {lifeInSteps, STEPS_PER_SECOND} from './LifeLedger';
-import {HEADER, ProgramBuilder, RECORD} from './ProgramBuilder';
+import {HEADER, Look, LOOKS, ProgramBuilder, RECORD} from './ProgramBuilder';
 import {DEAD_KEY} from './sortKernels';
 import {wgslFunctions} from './wgslLibrary';
 
@@ -389,14 +390,17 @@ function emitBody(
         `p.tile = ${startValue(builder, spawn, 'startTileIndex', () => system.startTileIndex, {atStart: true})};`
     );
 
-    code.push('var way = vec3f(0.0);', `{\n${shapeCode(builder, spawn, () => system.emitterShape)}\n}`);
+    code.push('var way = vec3f(0.0);');
+    const placing = [`{\n${shapeCode(builder, spawn, () => system.emitterShape)}\n}`];
     const scalesShape = system.scalingMode === 'shape';
     builder.guard(() => (system.scalingMode === 'shape') === scalesShape);
     if (scalesShape) {
         const shapeScale = emit.frame('vec3f', (out, at) => writeVector(out, at, system.emitter.shapeScale));
-        code.push(`p.position *= ${shapeScale};\nway = scaleDirection(way, ${shapeScale});`);
+        placing.push(`p.position *= ${shapeScale};\nway = scaleDirection(way, ${shapeScale});`);
     }
-    code.push(`var speed = ${startValue(builder, spawn, 'startSpeed', () => system.startSpeed)};`);
+    const speed = `var speed = ${startValue(builder, spawn, 'startSpeed', () => system.startSpeed)};`;
+    placing[isCustomShape(system.emitterShape) ? 'unshift' : 'push'](speed);
+    code.push(...placing);
 
     const given = builder.record('given', 'u32', (_, at, integers) => {
         const {overrides} = spawn;
@@ -508,8 +512,13 @@ if ((${given} & ${SENT_IN_WORLD}u) != 0u) {
     if (builder.scalesSpeed) {
         code.push('p.speedModifier = 1.0;');
     }
+    code.push(...builder.keptLooks.map((look) => `p.${look} = p.${LOOKS[look][1]};`));
     for (const birth of builder.births) {
         code.push(`{\n${birth}\n}`);
+    }
+    code.push(snapshotLooks(builder));
+    if (builder.movesNewborns) {
+        code.push('p.previousPosition = p.position;');
     }
     if (alongVelocity) {
         code.push('p.previousMotion = p.velocity;');
@@ -548,6 +557,8 @@ if (p.age >= life + ${held}) {
     ${still}
 }`;
     }
+    // The jump back is no motion to carry a look on along.
+    const looks = snapshotLooks(builder);
     const range = builder.update.frame('vec2f', (out, at) => {
         const {loopStart, loopEnd} = system._ringBufferStep()!;
         out[at] = loopStart;
@@ -561,7 +572,7 @@ if (${range}.y > ${range}.x) {
     ${move}
     p.age += 1.0;
     if (p.age >= end) {
-        p.age = max(begin + (p.age - end) % (end - begin), 1e-6 * life);
+        p.age = max(begin + (p.age - end) % (end - begin), 1e-6 * life);${looks && `\n        ${looks}`}
     }
 } else if (p.age < end) {
     ${move}
@@ -581,6 +592,23 @@ function holdAge(system: ParticleSystem, builder: ProgramBuilder): string {
         out[at] = loopEnd > loopStart ? 1 : Math.max(loopEnd, 1e-6);
     });
     return `${end} * life`;
+}
+
+/** The code that notes the kept looks for {@link lookCode}, before a step changes them. */
+const snapshotLooks = ({keptLooks}: ProgramBuilder) =>
+    keptLooks.map((look) => `p.last_${look} = p.${look};`).join('\n');
+
+/**
+ * The code of a look: a kept one is carried on along its last step, as `SpriteBatch.continueSize` and
+ * `continueColor` have it, where one on its way to nothing stops there.
+ */
+function lookCode(builder: ProgramBuilder, look: Look): string {
+    if (!builder.keptLooks.includes(look)) {
+        return builder[look];
+    }
+    const none = `${LOOKS[look][0]}(0.0)`;
+    return `let next = p.${look} + (p.${look} - p.last_${look}) * ahead;
+${look} = select(select(${none}, next, next * p.${look} > ${none}), next, ahead < 0.0);`;
 }
 
 /** The code that writes `p` into its instance, drawn `ahead` of its last step. */
@@ -606,9 +634,9 @@ function instanceCode(
         `var t = clamp(p.age + ahead, 0.0, ${ring ? holdAge(system, builder) : 'life'}) / life;`,
         'var position = p.position + (p.position - p.previousPosition) * ahead;',
         'var size = p.startSize;',
-        `{\n${builder.size}\n}`,
+        `{\n${lookCode(builder, 'size')}\n}`,
         'var color = p.startColor;',
-        `{\n${builder.color}\n}`,
+        `{\n${lookCode(builder, 'color')}\n}`,
     ];
     const hasCustom = layout.some(([kind]) => kind === 'customData');
     if (hasCustom) {
@@ -825,7 +853,7 @@ const WRITES_PAIRS = /\bpairs\[/;
 export const BINDINGS = {particles: 0, frame: 1, instances: 2, tables: 3, pairs: 4} as const;
 
 function kernelSource(builder: ProgramBuilder, body: string, drawing: boolean): string {
-    const functions = wgslFunctions(body);
+    const functions = wgslFunctions(body, builder.customs.values());
     // Declared only when read: the pipeline's layout has no place for a buffer that is not.
     const tables = READS_TABLES.test(functions) || READS_TABLES.test(body);
     return [
@@ -937,10 +965,21 @@ export function buildSimulationProgram(
         // Before the behaviors, which turn the particle about it.
         builder.state('axis', 'vec3f', {words: [0, 0, 1]});
     }
+    for (const look of ['size', 'color'] as const) {
+        if (list.some((behavior) => namesField(behavior, look))) {
+            builder.keepLook(look);
+        }
+    }
     list.forEach((behavior, i) => {
         const followers = list.slice(i + 1);
         behaviorCode(behavior, {system, program: builder, frame, turnsByQuaternion: isMesh, tracksMotion, followers});
+        builder.settleLooks();
     });
+    if (builder.keptLooks.includes('size')) {
+        // What custom code makes of it is known once it has been measured.
+        const {growth} = builder;
+        builder.growth = () => Math.max(growth(), 1);
+    }
     keepDeparted(builder, isMesh);
 
     const {emit, update} = builder;
@@ -998,13 +1037,15 @@ if (${isDead}) {
         : '';
     // A newborn has no last step to have moved in.
     const firstMotion = tracksMotion ? 'if (p.birth == now) {\n    p.previousMotion += p.animated;\n}' : '';
+    const looks = snapshotLooks(builder);
+    const firstLooks = looks && `if (p.birth == now) {\n    ${looks}\n}`;
     const step = `p.previousPosition = p.position;
-    ${keepsMotion}
+    ${[keepsMotion, looks].filter(Boolean).join('\n')}
     if (p.age < life) {
         var t = min(p.age + 1.0, life) / life;
 ${steps}
     }
-    ${firstMotion}
+    ${[firstMotion, firstLooks].filter(Boolean).join('\n')}
     ${integrate}`;
     const updateSource = kernelSource(
         builder,

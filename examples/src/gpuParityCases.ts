@@ -70,6 +70,7 @@ import {
     Vector3Function,
     VelocityOverLife,
 } from 'babylon.quarks';
+import {Dim, Drag, Ebb, Floor, Jitter, Nozzle, Pulse, Strip, Swell, Updraft, Whirl} from './gpuCustomCode';
 
 export type ParityCase = {
     name: string;
@@ -1136,5 +1137,207 @@ for (const sortMode of ['distance', ...byAge] as const) {
         );
     }
 }
+
+// Classes of an author's own, with their work in WGSL beside the JavaScript (`gpuCustomCode.ts`).
+const custom = (name: string, make: Make, more: Partial<ParityCase> = {}) => each(`Custom code: ${name}`, make, more);
+const pulse = () => new Pulse(0.3, curve(2, 1, 3, 0.5));
+const force = () => new ApplyForce(v(0, -3, 1), constant(2));
+const placed = () => new ShapeTransform(v(1, -2, 0.5), {x: 0.5, y: -0.5, z: 0.5, w: 0.5}, v(3, 0.5, 1));
+const written: Record<string, () => Behavior[]> = {
+    'a number': () => [new Drag(1.5)],
+    'before and after a stock behavior': () => [new Drag(3), force(), new Drag(1)],
+    'a constant': () => [new Updraft(constant(4))],
+    'a curve and a gradient': () => [new Updraft(curve(0, 9, -9, 20), ramp())],
+    'a generator of its own in one': () => [new Updraft(new Pulse(-3, pulse()), new Dim(ramp(), pulse()))],
+    'memory, a clock and an early return': () => [new Whirl(), force()],
+    'a size and a colour': () => [new Swell()],
+    'a size and a colour after stock ones': () => [
+        new SizeOverLife(twoPieces()),
+        new ColorOverLife(ramp()),
+        new Swell(),
+    ],
+    'a size and a colour before stock ones': () => [
+        new Swell(),
+        new SizeOverLife(twoPieces()),
+        new ColorOverLife(ramp()),
+    ],
+    'a size and a colour between stock ones': () => [
+        new ColorOverLife(ramp()),
+        new Swell(),
+        force(),
+        new SizeBySpeed(curve(0, 1, 2, 3), new IntervalValue(1, 4)),
+    ],
+    'an early end': () => [new Floor(-1.23), force(), new SizeOverLife(twoPieces())],
+    'a size that hits a plane': () => [
+        new ApplyForce(v(0, -5, 0), constant(1)),
+        new Swell(),
+        new ApplyCollision(undefined, 0.6, {
+            planes: [{position: {x: 0, y: -1.4, z: 0}, normal: {x: 0, y: 1, z: 0}}],
+            radiusScale: 0.8,
+        }),
+        new Drag(0.5),
+    ],
+    'a generator': () => [new SizeOverLife(pulse()), new ColorOverLife(new Dim(ramp(), pulse()))],
+    'generators in one another': () => [
+        new SizeOverLife(new Pulse(1, pulse())),
+        new ColorOverLife(new Dim(new Dim(ramp(), pulse()), new Pulse(0, pulse()))),
+    ],
+    'a generator for the motion': () => [
+        new ForceOverLife(pulse(), constant(1), pulse(), 'local'),
+        new SpeedOverLife(pulse()),
+        new RotationOverLife(pulse()),
+    ],
+    'a generator by the speed': () => [
+        force(),
+        new SizeBySpeed(pulse(), new IntervalValue(0, 6)),
+        new ColorBySpeed(new Dim(ramp(), constant(0.2)), new IntervalValue(0, 6)),
+    ],
+    // Nothing of the first is called: a table it alone reads would void the whole frame.
+    'a generator whose size is replaced': () => [
+        new SizeOverLife(pulse()),
+        new SizeOverLife(new Vector3Function(constant(1), constant(2), constant(1))),
+    ],
+    'a generator whose colour is replaced': () => [
+        new ColorOverLife(new Dim(ramp(), pulse())),
+        new ColorOverLife(new Dim(new ConstantColor(rgba(1, 0.5, 0, 1)), constant(0.1))),
+    ],
+};
+for (const [name, make] of Object.entries(written)) {
+    for (const worldSpace of [false, true]) {
+        custom(`${name} (${worldSpace ? 'world' : 'local'} space)`, () => ({behaviors: make(), worldSpace}), {
+            drive: tilted,
+            tolerance: name.endsWith('a plane') ? 0.02 : undefined,
+        });
+    }
+}
+const everything = () => [
+    new Whirl(),
+    new SizeOverLife(new Vector3Function(pulse(), constant(1), pulse())),
+    new Swell(),
+    new ColorOverLife(new Dim(ramp(), pulse())),
+    force(),
+    new Drag(2),
+    new RotationOverLife(pulse()),
+];
+const drawnModes: Record<string, Make> = {...modes, Beam: () => ({renderMode: RenderMode.Beam})};
+for (const [name, make] of Object.entries(drawnModes)) {
+    for (const worldSpace of [false, true]) {
+        custom(
+            `all of it, ${name}, ${worldSpace ? 'world' : 'local'} space`,
+            (scene) => ({behaviors: everything(), worldSpace, ...make(scene)}),
+            {drive: worldSpace ? mirrored : tilted}
+        );
+    }
+}
+for (const scalingMode of ['local', 'hierarchy', 'shape'] as const) {
+    for (const worldSpace of [false, true]) {
+        custom(
+            `a shape, ${worldSpace ? 'world' : 'local'} space, scalingMode ${scalingMode}`,
+            () => ({shape: new Nozzle(placed()), behaviors: [force()], worldSpace, scalingMode}),
+            {drive: worldSpace ? moving : tilted}
+        );
+    }
+}
+custom('a shape at no speed', () => ({shape: new Nozzle(), startSpeed: constant(0), behaviors: [force()]}));
+custom('a shape with a generator', () => ({
+    shape: new Nozzle(placed(), new Pulse(1, pulse())),
+    behaviors: [new Drag(1)],
+}));
+custom('a shape, one after another', () => ({
+    ...queue(),
+    shape: new Nozzle(placed(), curve(1, 2, 3, 4)),
+}));
+custom(
+    'a shape, StretchedBillBoard',
+    (scene) => ({shape: new Nozzle(placed()), behaviors: [force()], ...modes.StretchedBillBoard(scene)}),
+    {drive: tilted}
+);
+custom(
+    'a shape, Mesh about the way it sends them',
+    (scene) => ({
+        ...boxGeometry(scene),
+        shape: new Nozzle(placed()),
+        rotationAxis: 'emission',
+        startSpeed: constant(-2),
+        behaviors: [new RotationOverLife(constant(3))],
+    }),
+    {drive: tilted}
+);
+for (const sortMode of ['distance', ...byAge] as const) {
+    custom(
+        `sortMode ${sortMode}`,
+        () => ({
+            ...queue(),
+            behaviors: [force(), new Drag(1), new Swell(), new RotationOverLife(constant(2))],
+            sortMode,
+        }),
+        {drive: tilted, at: [13, 45, 110]}
+    );
+}
+custom(
+    'sortMode distance, with an early end',
+    () => ({...queue(), behaviors: [new Floor(-0.6), ...queue().behaviors!], sortMode: 'distance'}),
+    {drive: tilted, at: [13, 45, 110]}
+);
+for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+    custom(
+        `ringBufferMode ${ringBufferMode}`,
+        () => ({
+            ...queue(),
+            startLife: constant(0.5),
+            maxParticles: 60,
+            ringBufferMode,
+            ringBufferLoopRange: {x: 0.25, y: 0.75},
+            behaviors: [new SizeOverLife(pulse()), new Swell(), new Drag(1)],
+        }),
+        {drive: tilted, at: [10, 40, 70, 120], tolerance: 0.05}
+    );
+}
+custom('an input edited while it plays', () => ({behaviors: [new Drag(0), new Updraft(constant(1))]}), {
+    drive: (system, time) => {
+        const [drag, updraft] = system.behaviors as [Drag, Updraft];
+        drag.drag = time * 4;
+        updraft.strength = constant(time * 9);
+    },
+});
+
+const customSpread = (name: string, make: Make, more: Partial<ParityCase> = {}) =>
+    spread(`Custom code: ${name}`, make, {at: [1, 40, 80], ...more});
+for (const worldSpace of [false, true]) {
+    const space = `${worldSpace ? 'world' : 'local'} space`;
+    customSpread(`random numbers, ${space}`, () => ({behaviors: [new Jitter()], worldSpace}), {drive: tilted});
+    customSpread(`random numbers in a shape, ${space}`, () => ({shape: new Strip(placed()), worldSpace}), {
+        drive: tilted,
+    });
+}
+customSpread('random numbers on meshes, with an early end', (scene) => ({
+    ...boxGeometry(scene),
+    startRotation: new IntervalValue(-1, 2),
+    behaviors: [new Jitter(), new Floor(-1.5), new Drag(1)],
+}));
+customSpread('a random range in a generator', () => ({
+    behaviors: [
+        new SizeOverLife(new Ebb(new Ebb(new IntervalValue(1, 4)))),
+        new ColorOverLife(new Dim(new ConstantColor(rgba(1, 0.8, 0.6, 1)), new Ebb(new IntervalValue(0, 0.9)))),
+    ],
+}));
+customSpread('a random range in a behavior and a shape', () => ({
+    behaviors: [new Updraft(new Ebb(new IntervalValue(-6, 6)))],
+    shape: new Nozzle(placed(), new IntervalValue(0.5, 3)),
+}));
+customSpread(
+    'sortMode distance, 5000 particles',
+    () => ({
+        looping: true,
+        prewarm: true,
+        duration: 2,
+        emissionBursts: [],
+        emissionOverTime: constant(5000 / 1.6),
+        shape: new Strip(placed()),
+        behaviors: [new Jitter()],
+        sortMode: 'distance',
+    }),
+    {at: [1, 20]}
+);
 
 export const PARITY_CASES: readonly ParityCase[] = cases;

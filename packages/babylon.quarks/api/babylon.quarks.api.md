@@ -376,6 +376,19 @@ export const BehaviorTypes: {
 };
 
 // @public
+export interface BehaviorWGSL<T extends Behavior = Behavior> {
+    readonly functions?: string;
+    readonly initialize?: string;
+    readonly inputs?: {
+        readonly [name: string]: WGSLInput<T>;
+    };
+    readonly memory?: {
+        readonly [name: string]: 'f32' | 'vec3f' | 'vec4f';
+    };
+    readonly update?: string;
+}
+
+// @public
 export class Bezier {
     constructor(p1: number, p2: number, p3: number, p4: number);
     clone(): Bezier;
@@ -1238,6 +1251,15 @@ export const EmitterShapes: {
 };
 
 // @public
+export interface EmitterShapeWGSL<T extends EmitterShape = EmitterShape> {
+    readonly functions?: string;
+    readonly initialize: string;
+    readonly inputs?: {
+        readonly [name: string]: WGSLInput<T>;
+    };
+}
+
+// @public
 export function EmitterToJSON(shape: EmitterShape, meta?: JsonMetaData): ShapeJSON;
 
 // @public
@@ -1475,6 +1497,15 @@ export function GeneratorFromJSON(json: FunctionJSON | undefined): FunctionValue
 
 // @public
 export type GeneratorMemory = number[];
+
+// @public
+export interface GeneratorWGSL<T = unknown> {
+    readonly functions?: string;
+    readonly inputs?: {
+        readonly [name: string]: WGSLInput<T>;
+    };
+    readonly value: string;
+}
 
 // @public
 export interface GeometryArrays {
@@ -4721,6 +4752,29 @@ export interface WarmUpReport {
 
 // @public
 export const warnFormat: (message: string) => void;
+
+// @public
+export type WGSLInput<T> = {
+    readonly type: 'f32';
+    value(self: T): number;
+} | {
+    readonly type: 'vec2f';
+    value(self: T): Vector2Like;
+} | {
+    readonly type: 'vec3f';
+    value(self: T): Vector3Like;
+} | {
+    readonly type: 'vec4f';
+    value(self: T): (Vector3Like & {
+        w: number;
+    }) | Color4Like;
+} | {
+    readonly type: 'value';
+    value(self: T): ValueGenerator | FunctionValueGenerator;
+} | {
+    readonly type: 'color';
+    value(self: T): ColorGenerator | FunctionColorGenerator;
+};
 
 // @public
 export class WidthOverLength implements Behavior {

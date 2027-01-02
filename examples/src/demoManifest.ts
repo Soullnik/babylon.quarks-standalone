@@ -408,8 +408,8 @@ export const demoManifest: DemoManifestEntry[] = [
         section: 'features',
         category: 'Extending',
         description:
-            'A behaviour of your own, registered with loadPlugin as docs/EXTENDING.md describes: a travelling wave that lifts and colours a grid of sparks; it shows in the editor and saves with the effect.',
-        tags: ['loadPlugin', 'Behavior'],
+            'A behaviour of your own, registered with loadPlugin as docs/EXTENDING.md describes: a travelling wave that lifts and colours a grid of sparks; it shows in the editor and saves with the effect. On WebGPU (?engine=webgpu, or the button in the panel) a switch simulates it in compute shaders, by the WGSL the behaviour has beside its JavaScript.',
+        tags: ['loadPlugin', 'Behavior', 'BehaviorWGSL', 'simulationTarget'],
         captureAt: 3,
     },
     {

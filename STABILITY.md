@@ -45,6 +45,12 @@ plugins: what it shows keeps working in every 1.x, and its examples run as tests
 built-in behaviors and shapes, and a built-in wins over a plugin's of the same `type`, so give
 yours a prefixed name (`'my.Drag'`).
 
+That holds for the WGSL of a class of your own (`static wgsl`) too: its types, the names its code can use,
+with their types and meaning, and when it runs. A minor may add names to `particle`, or functions like
+`random()`; what your code declares itself hides them, so none of them breaks it. Not covered are the shader
+around the code, whatever your code reaches of it past those names, which systems run on the GPU for
+it, and what the library makes of code it refuses.
+
 ### Deprecation
 
 An API that gives way to a better one is marked `@deprecated` in its TSDoc, with the replacement

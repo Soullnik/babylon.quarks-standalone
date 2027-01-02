@@ -159,10 +159,28 @@ function readWords(type: WgslType, at: (offset: number) => string): string {
 }
 
 /**
+ * Where the code of a generator is written, and what it reads there: a kernel, or the input of
+ * custom code, whose functions see no more than they are passed.
+ * @internal
+ */
+export interface ValueScope {
+    /** A value that is the same for every particle; returns the expression for it. */
+    frame(type: WgslType, write: WriteParameter): string;
+    /** The roll a generator makes its choice by: one of its own at a birth, else the kept one. */
+    choice(owner: object): string;
+    /** See {@link KernelBuilder.keptRoll}. */
+    keptRoll(owner: object, name?: string): string;
+    /** See {@link KernelBuilder.rollNumber}; for an expression that goes through {@link local}. */
+    rollNumber(owner: object, name?: string): string;
+    /** A number the kernel has where the code is called, an expression; returns what stands for it there. */
+    local(expression: string): string;
+}
+
+/**
  * One of a program's kernels while it is written: the values it reads once at its start.
  * @internal
  */
-export class KernelBuilder {
+export class KernelBuilder implements ValueScope {
     private readonly declared: string[] = [];
     private readonly rolls = new Map<number, string>();
     private readonly rollNumbers = new Map<number, string>();
@@ -239,6 +257,20 @@ export class KernelBuilder {
         return known;
     }
 
+    /**
+     * The roll of a generator that keeps its choice in the particle's memory. Read while the particle
+     * lives, it is the same for every place the generator is used in, as each of them on the CPU reads
+     * the last choice it made; read at the birth, right as it is made, each place has its own.
+     */
+    choice(owner: object): string {
+        return this === this.program.emit ? this.roll() : this.keptRoll(owner);
+    }
+
+    /** The expression itself: the code stands where it is called. */
+    local(expression: string): string {
+        return expression;
+    }
+
     private rollOf(roll: number, number: string): string {
         let name = this.rolls.get(roll);
         if (name === undefined) {
@@ -252,6 +284,32 @@ export class KernelBuilder {
     declarations(): string {
         return this.declared.join('\n');
     }
+}
+
+/** What is drawn of a particle that custom code may set. */
+export type Look = 'size' | 'color';
+
+/** The type of each look, and the field of the particle it starts out as. @internal */
+export const LOOKS = {size: ['vec3f', 'startSize'], color: ['vec4f', 'startColor']} as const;
+
+/** The code of a look that is kept. */
+const keptLook = (look: Look) => `${look} = p.${look};`;
+
+/** Whose custom code a text is. @internal */
+export interface CustomOwner {
+    /** The description it was written from, which holds the author's WGSL. */
+    readonly wgsl: object;
+    /** What the behavior, shape or generator goes by in a reason. */
+    readonly name: string;
+}
+
+/** A piece of custom code as it stands in the kernels; see customCode.ts. @internal */
+export interface CustomText {
+    /** The function of it that is called from outside. */
+    readonly entry: string;
+    readonly source: string;
+    /** More than one where classes have the same. */
+    readonly owners: CustomOwner[];
 }
 
 type StateType = 'f32' | 'u32' | 'vec3f' | 'vec4f';
@@ -351,12 +409,24 @@ export class ProgramBuilder {
     custom1 = '';
     /** Code that assigns `custom2`, as {@link size}. */
     custom2 = '';
+    /** The looks that the particles keep from step to step, see {@link keepLook}. */
+    readonly keptLooks: Look[] = [];
     /** The most {@link size} makes of a particle's start size over its life, a factor. */
     growth: () => number = () => 1;
     /** Some behavior scales the particles' speed: they keep `speedModifier`. */
     scalesSpeed = false;
     /** A step parameter is written from the emitter's frame. */
     readsFrame = false;
+
+    /**
+     * The custom code, by its text before it has a number. That is its place here: systems built
+     * alike then have the same source, whatever their classes are called.
+     */
+    readonly customs = new Map<string, CustomText>();
+    /** Code of {@link births} may have put a newborn elsewhere, which then has not come from where it was. */
+    movesNewborns = false;
+    /** Code of {@link births} may have put a newborn, or sent it, farther than the spawn can tell. */
+    opensBounds = false;
 
     private readonly stepCode: Array<string | (() => string)> = [];
     /** Whether each step's code checks first that the particle is still alive. */
@@ -467,6 +537,29 @@ export class ProgramBuilder {
         this.stepChecks.push(this.endsParticles);
     }
 
+    /**
+     * Has the particles keep `look`, for the custom code that names it. Stock kernels work it out as
+     * they draw, which a behavior cannot go by, nor change for the next step. `last_<look>` is what it
+     * was before the last one.
+     */
+    keepLook(look: Look): void {
+        const [type, like] = LOOKS[look];
+        this.state(look, type, {like});
+        this.state(`last_${look}`, type, {like});
+        this.keptLooks.push(look);
+        this[look] = keptLook(look);
+    }
+
+    /** Moves the kept looks a stock behavior has just set to where it stands in the step; to be called after each. */
+    settleLooks(): void {
+        for (const look of this.keptLooks) {
+            if (this[look] !== keptLook(look)) {
+                this.simulate(`var ${look} = p.${LOOKS[look][1]};\n{\n${this[look]}\n}\np.${look} = ${look};`);
+                this[look] = keptLook(look);
+            }
+        }
+    }
+
     /** The code of a simulation step, in behavior order. */
     steps(): string {
         return this.stepCode
@@ -475,6 +568,26 @@ export class ProgramBuilder {
                 return `${this.stepChecks[i] ? 'if (p.age < life) ' : ''}{\n${text}\n}`;
             })
             .join('\n');
+    }
+
+    /**
+     * Takes up custom code made of `parts`, whose function `entry` is called from outside it. In its
+     * names `@` stands for its number, as in the code that calls it; returns what puts the number there.
+     */
+    custom(parts: readonly string[], entry: string, owner: CustomOwner): (code: string) => string {
+        // The mark does nothing but tell whose line it is where a source does not compile.
+        const text = ['alias c@Text = f32;', ...parts].filter(Boolean).join('\n');
+        const at = Array.from(this.customs.keys()).indexOf(text);
+        const number = String(at < 0 ? this.customs.size : at);
+        const numbered = (code: string) => code.replace(/@/g, number);
+        if (at < 0) {
+            this.customs.set(text, {entry: numbered(entry), source: numbered(text), owners: []});
+        }
+        const {owners} = this.customs.get(text)!;
+        if (!owners.some(({wgsl, name}) => wgsl === owner.wgsl && name === owner.name)) {
+            owners.push(owner);
+        }
+        return numbered;
     }
 
     /** From here on, a step's code only runs while the particle is still alive. */

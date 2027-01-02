@@ -27,9 +27,9 @@ High-performance particle system for [Babylon.js](https://www.babylonjs.com/). B
 - **Scene integration** — render order and rendering groups, layer masks, fog, bounds and frustum culling with Unity's culling modes, sort modes, screen-size limits, a camera offset, an `EffectPool` that plays one-shot effects without allocating, and a `SharedEffect` that plays one effect in many places with the systems of one.
 - **Visual authoring** — design effects in our own [effect editor](https://soullnik.github.io/babylon.quarks-standalone/editor.html) or export them from Unity, then load with `QuarksLoader` (quarks.art-exported JSON also works — same format).
 - **Open effect format** — documented JSON with a [JSON Schema](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/FORMAT.md#schema); files from three.quarks and older releases load, upgraded as they are read.
-- **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors; see [GPU simulation](#gpu-simulation).
+- **GPU simulation** — on WebGPU a system can run in compute shaders, with hundreds of thousands of particles and the same behaviors, your own too once they have WGSL; see [GPU simulation](#gpu-simulation).
 - **Adaptive performance** — optional frame-budget quality scaling built into `BatchedRenderer`.
-- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 187 kB gzipped, with a size budget in CI.
+- **Garbage-free frames** — a steady frame allocates nothing per particle, in every render mode and with every behavior, checked in CI. The bundle is about 195 kB gzipped, with a size budget in CI.
 - **WebGL and WebGPU** — runs on both Babylon engines with native GLSL and WGSL shaders; nothing is transpiled or downloaded at run time.
 
 ## Install
@@ -481,32 +481,48 @@ few its particles are: as much as the CPU takes for some 2,500 to 3,000 of them.
 ### What stays on the CPU
 
 The library's own behaviors, emitter shapes and value generators run on the GPU, in every render
-mode but Trail. A system with something in the table below is simulated on the CPU, whatever its
+mode but Trail, and so do yours once their class says in WGSL what its JavaScript does:
+
+```ts
+class Drag implements Behavior {
+    static readonly wgsl: BehaviorWGSL<Drag> = {
+        inputs: {drag: {type: 'f32', value: (behavior) => behavior.drag}},
+        update: 'particle.velocity *= max(0.0, 1.0 - input.drag * delta);',
+    };
+    // ... and the behavior as it is without
+}
+```
+
+[Extending babylon.quarks](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/EXTENDING.md#gpu-simulation)
+has the whole of it. A system with something in the table below is simulated on the CPU, whatever its
 target. `activeSimulationTarget` tells where a system runs (`'cpu'` or `'gpu'`) and
 `simulationFallbackReasons` why it is not on the GPU, one phrase for each reason. Read them once the
 system has been updated; an edit, or shaders that turn out not to compile, may change them later. A
 system whose own `simulationTarget` is `'gpu'` says it in the console too, once, except where the
 engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
 
-| On the CPU                                                           | Because                                                          |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| every system on a WebGL engine                                       | WebGL has no compute shaders                                     |
-| the Trail render mode                                                | a trail's history is kept on the CPU                             |
-| `trails` behind the particles                                        | they are kept with a trail's history, on the CPU                 |
-| a `particleDied` listener                                            | it is handed the particle                                        |
-| behaviors, shapes and generators of your own (not the emission's)    | they are JavaScript                                              |
-| `ApplyCollision` with a physics resolver (its planes run on the GPU) | the resolver is your code                                        |
-| a system that starts sub emitters (`EmitSubParticleSystem`)          | they are started from its particles                              |
-| a sub emitter simulated in local space                               | its particles follow their parents (world space runs on the GPU) |
-| `ApplySequences`                                                     | its sequencers are JavaScript that places the particles          |
-| an effect a `SharedEffect` holds, and the systems it emits into      | its plays track their particles, save in ring buffers outside it |
+| On the CPU                                                                                | Because                                                          |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| every system on a WebGL engine                                                            | WebGL has no compute shaders                                     |
+| the Trail render mode                                                                     | a trail's history is kept on the CPU                             |
+| `trails` behind the particles                                                             | they are kept with a trail's history, on the CPU                 |
+| a `particleDied` listener                                                                 | it is handed the particle                                        |
+| behaviors, shapes and generators of your own without a static `wgsl` (not the emission's) | they are JavaScript                                              |
+| a start value from a generator of your own                                                | it is read on the CPU, as a particle is born                     |
+| `ApplyCollision` with a physics resolver (its planes run on the GPU)                      | the resolver is your code                                        |
+| a system that starts sub emitters (`EmitSubParticleSystem`)                               | they are started from its particles                              |
+| a sub emitter simulated in local space                                                    | its particles follow their parents (world space runs on the GPU) |
+| `ApplySequences`                                                                          | its sequencers are JavaScript that places the particles          |
+| an effect a `SharedEffect` holds, and the systems it emits into                           | its plays track their particles, save in ring buffers outside it |
 
 ### What differs
 
 - **`system.particles` is empty.** The particles are never read back. Set `simulationTarget: 'cpu'` on
   a system whose particles your code reads: which systems go to the GPU by themselves may change
   between versions. `particleNum` counts them all the same, and exactly, except that a particle a
-  collision's `lifetimeLoss` ends early counts until its full life is over.
+  collision's `lifetimeLoss` or WGSL of your own (`particle.alive = false`) ends early counts until
+  its full life is over. It counts towards `maxParticles` as well: a system full of such emits nothing
+  until then, where the CPU has the next ones born. Give them a shorter life, or the system more room.
 - **A draw call for each system.** Systems on the CPU share batches; one on the GPU draws alone. A
   scene of many small systems is better left on the CPU, or on `'auto'`, which does that.
 - **Another draw order within a system without a `sortMode`.** Its particles are drawn in the order of
@@ -540,12 +556,16 @@ engine has no compute shaders; one that takes the renderer's `'gpu'` does not.
   to a plane than its start radius then bounces at once on the CPU and later on the GPU. List the
   size behavior first to have both agree.
 - **Bounds a few frames old.** `getWorldBounds()` and culling read what the GPU measured, padded for
-  the way the particles can have gone since.
+  the way the particles can have gone since. A system with a shape of your own, or a behavior of your own
+  whose WGSL has an `initialize` that names the position, velocity or size, has none while it emits, and is
+  drawn whatever the camera sees.
 - **Meshes built far off their pivot sort by the pivot.** Between systems, transparent meshes are
   drawn from the farthest to the nearest; on the CPU the middle of the drawn geometry counts, on the
   GPU the middle of the particles' positions. Set `renderOrder` where two such systems overlap.
-- **A ring buffer's particle that a collision ends** (`ringBufferMode` with `lifetimeLoss`) is held as
-  it looks at the end of its life, where the CPU holds it as it looked just before the hit.
+- **A ring buffer's particle that is ended early** (`ringBufferMode` with a collision's `lifetimeLoss`, or
+  with WGSL of your own that sets `particle.alive = false`) is held as the library's behaviors have it
+  look at the end of its life, where the CPU holds it as it looked just before. A size or a colour that
+  WGSL of your own names is kept as it was on either.
 - **A limit from the device.** A system holds as many particles as fit in one of the device's
   buffers: about a million with the default limits, more or fewer by how much its behaviors keep for
   each. Particles born together keep their places until the last of them has died, so with lives of
@@ -664,7 +684,8 @@ See the [examples app](https://github.com/Soullnik/babylon.quarks-standalone/tre
 ## Custom behaviors and shapes
 
 Write your own behaviors and emitter shapes, and register them with `loadPlugin` so effect files
-can save and load them: see [Extending babylon.quarks](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/EXTENDING.md).
+can save and load them. Given a WGSL version of their work, they run in the [GPU simulation](#gpu-simulation)
+as well: see [Extending babylon.quarks](https://github.com/Soullnik/babylon.quarks-standalone/blob/main/docs/EXTENDING.md).
 
 ## Links
 

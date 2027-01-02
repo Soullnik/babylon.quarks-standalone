@@ -250,6 +250,41 @@ describe('a compute kernel', () => {
         errors.mockRestore();
     });
 
+    it('keeps the first error of a source that failed, with the source up to its line', () => {
+        engine.gpu.holdsCompiles = true;
+        engine.gpu.failing = () => true;
+        engine.gpu.messages = () =>
+            [
+                'Line 2, Offset 80, Length 6, warning: a warning with an error: in it',
+                "Line 4, Offset 90, Length 3, error: unresolved value 'idx'",
+                'Line 9, Offset 95, Length 1, error: another',
+            ].join('\n');
+        const kernel = device.createKernel('double', DOUBLE, DOUBLE_BINDINGS);
+        kernel.poll();
+        expect(kernel.error).toBeUndefined();
+        engine.gpu.finishCompiles();
+        const {message, upTo} = kernel.error!;
+        expect(message).toBe("unresolved value 'idx'");
+        // After the line Babylon puts first, and the error's own among them.
+        expect(upTo.split('\n').slice(1)).toEqual(DOUBLE.split('\n').slice(0, 3));
+        // The later ones of the source are told nothing by Babylon.
+        expect(device.createKernel('double', DOUBLE, DOUBLE_BINDINGS).error).toBe(kernel.error);
+    });
+
+    it.each(['', 'the driver gave up', 'Line 4, Offset 90, Length 3, warning: unused'])(
+        'has no error to tell where the messages hold none: %s',
+        (messages) => {
+            engine.gpu.holdsCompiles = true;
+            engine.gpu.failing = () => true;
+            engine.gpu.messages = () => messages;
+            const kernel = device.createKernel('double', DOUBLE, DOUBLE_BINDINGS);
+            kernel.poll();
+            engine.gpu.finishCompiles();
+            expect(kernel.poll()).toBe('failed');
+            expect(kernel.error).toBeUndefined();
+        }
+    );
+
     describe('polled ahead of its first run', () => {
         const ahead = (kernel: ComputeKernel) => kernel.poll(true);
 
