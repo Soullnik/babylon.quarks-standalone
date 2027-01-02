@@ -96,6 +96,11 @@ the emitter's frame from `system.emitter.matrixWorld`. Read the matrix in `frame
 the emitter can move, and take `system` from its second argument rather than only from
 `initialize`: a behavior added to a system that is already playing may never see a particle born.
 
+The particles of a sub emitter simulated in local space (`!system.worldSpace && system.onlyUsedByOther`)
+live each in the frame of its own parent particle, not in the emitter's. There, take the frame for each
+particle in `update`, from `particle.parentMatrix ?? system.emitter.matrixWorld`. The matrix moves with
+the parent while its emission runs, so read it anew every step. `EmitterFrame` knows the emitter's alone.
+
 An effect played by a `SharedEffect` has its emitter in many places in one step. For a behavior that
 reads the emitter's frame, define **`followEmitter()`** too: read the frame there, call it from
 `frameUpdate`, and return `true`. The system then calls it for each play before it updates the

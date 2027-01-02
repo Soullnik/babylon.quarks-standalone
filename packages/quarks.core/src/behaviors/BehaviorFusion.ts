@@ -318,6 +318,17 @@ function orbitInPlace(angle: string, ax: string, ay: string, az: string): string
 }
 
 /**
+ * Statements taking `(fx, fy, fz)`, authored in world space, into the frame of the particle's parent: by
+ * way of the behavior's scratch vector, since numbers handed to a call are boxed.
+ */
+function throughScratch(behavior: string): string {
+    return `const v = ${behavior}._temp;
+        v.x = fx; v.y = fy; v.z = fz;
+        ${behavior}._turnFor(p);
+        fx = v.x; fy = v.y; fz = v.z;`;
+}
+
+/**
  * CustomData's pass: the generators its frameUpdate read off the streams, each component written
  * to the store's custom data column, a filled stream's missing components as 0.
  */
@@ -424,6 +435,9 @@ function frameOverLifeFragment(k: number): Fragment {
 /**
  * Source for one behavior, or null when it is not one this module knows.
  *
+ * In a sub emitter whose particles each live in a frame of their own (`_inParents`), what is authored
+ * in world space differs from particle to particle: the behavior's `_turnFor` converts it there.
+ *
  * Everything is read out of `behaviors[k]` at pass time rather than captured,
  * so swapping a behavior's generator takes effect on the next frame without
  * recompiling.
@@ -455,7 +469,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 // frameUpdate converts it), and the step carries the system's
                 // motionScale. The magnitude is rolled per particle; a constant one
                 // is read once.
-                setup: `const b${k} = behaviors[${k}];
+                setup: `const b${k} = behaviors[${k}], own${k} = b${k}._inParents;
                     const d${k} = b${k}._direction;
                     const dx${k} = d${k}.x, dy${k} = d${k}.y, dz${k} = d${k}.z;
                     const step${k} = b${k}._step(delta);
@@ -463,7 +477,12 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 body: `{
                         ${scalarValue(`g${k}`, 'm', 't')}
                         const s = m * step${k};
-                        vel[o3] += dx${k} * s; vel[o3 + 1] += dy${k} * s; vel[o3 + 2] += dz${k} * s;
+                        if (own${k}) {
+                            b${k}._turnFor(p);
+                            vel[o3] += d${k}.x * s; vel[o3 + 1] += d${k}.y * s; vel[o3 + 2] += d${k}.z * s;
+                        } else {
+                            vel[o3] += dx${k} * s; vel[o3 + 1] += dy${k} * s; vel[o3 + 2] += dz${k} * s;
+                        }
                     }`,
             };
         case 'RotationOverLife':
@@ -519,7 +538,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 // The force is authored in b.space and converted into the simulation
                 // space with the emitter frame b.frameUpdate decomposed, exactly as
                 // EmitterFrame.forceToSimulation does; the step carries motionScale.
-                setup: `const b${k} = behaviors[${k}];
+                setup: `const b${k} = behaviors[${k}], own${k} = b${k}._inParents;
                     ${scalarSetup(`gx${k}`, `b${k}.x`)}
                     ${scalarSetup(`gy${k}`, `b${k}.y`)}
                     ${scalarSetup(`gz${k}`, `b${k}.z`)}
@@ -549,6 +568,9 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     ${scalarValue(`gx${k}`, 'fx', 't')}
                     ${scalarValue(`gy${k}`, 'fy', 't')}
                     ${scalarValue(`gz${k}`, 'fz', 't')}
+                    if (own${k}) {
+                        ${throughScratch(`b${k}`)}
+                    } else {
                     if (scaleFirst${k}) {
                         fx *= sc${k}x; fy *= sc${k}y; fz *= sc${k}z;
                     }
@@ -557,6 +579,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     }
                     if (scaleAfter${k}) {
                         fx *= sc${k}x; fy *= sc${k}y; fz *= sc${k}z;
+                    }
                     }
                     vel[o3] += fx * step${k}; vel[o3 + 1] += fy * step${k}; vel[o3 + 2] += fz * step${k};}`,
             };
@@ -635,7 +658,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 // behavior's frameUpdate. A constant orbit speed turns every particle
                 // by the same quaternion, built once here instead of a sin/cos per
                 // particle. A zero axis orbits nothing.
-                setup: `const b${k} = behaviors[${k}];
+                setup: `const b${k} = behaviors[${k}], own${k} = b${k}._inParents;
                     ${scalarSetup(`g${k}`, `b${k}.orbitSpeed`)}
                     ${vectorSetup(`ax${k}`, `b${k}._axis`)}
                     ${vectorSetup(`c${k}`, `b${k}._center`)}
@@ -648,7 +671,16 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     const csn${k} = Math.sin(chalf${k});
                     const cqx${k} = ax${k}x * csn${k}, cqy${k} = ax${k}y * csn${k}, cqz${k} = ax${k}z * csn${k};
                     const cqw${k} = Math.cos(chalf${k});`,
-                body: `if (orbit${k}) {
+                body: `if (orbit${k} && own${k}) {
+                        ${scalarValue(`g${k}`, 'sp', 't')}
+                        b${k}._angle = sp * delta;
+                        b${k}._turnFor(p);
+                        const m = b${k}.temp;
+                        pos[o3] += m.x; pos[o3 + 1] += m.y; pos[o3 + 2] += m.z;
+                        if (keepAv${k}) {
+                            av${k}[o3] += m.x / delta; av${k}[o3 + 1] += m.y / delta; av${k}[o3 + 2] += m.z / delta;
+                        }
+                    } else if (orbit${k}) {
                     let px = Math.fround(pos[o3] - c${k}x), py = Math.fround(pos[o3 + 1] - c${k}y), pz = Math.fround(pos[o3 + 2] - c${k}z);
                     // Divided by the squared length as projectOnVector does, so the bits match.
                     const f = (ax${k}x * px + ax${k}y * py + ax${k}z * pz) / alen${k};
@@ -727,7 +759,7 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
             };
         case 'VelocityOverLife':
             return {
-                setup: `const b${k} = behaviors[${k}];
+                setup: `const b${k} = behaviors[${k}], own${k} = b${k}._inParents;
                     ${scalarSetup(`lx${k}`, `b${k}.linearX`)}
                     ${scalarSetup(`ly${k}`, `b${k}.linearY`)}
                     ${scalarSetup(`lz${k}`, `b${k}.linearZ`)}
@@ -751,7 +783,9 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                     ${scalarValue(`lx${k}`, 'fx', 't')}
                     ${scalarValue(`ly${k}`, 'fy', 't')}
                     ${scalarValue(`lz${k}`, 'fz', 't')}
-                    if (convert${k}) {
+                    if (own${k}) {
+                        ${throughScratch(`b${k}`)}
+                    } else if (convert${k}) {
                         fx *= sc${k}x; fy *= sc${k}y; fz *= sc${k}z;
                         ${rotateInPlace('fx', 'fy', 'fz', `q${k}x`, `q${k}y`, `q${k}z`, `q${k}w`)}
                     }
@@ -790,14 +824,14 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
             return {
                 // The inherited velocity is the emitter's, the same for every
                 // particle: converted into the system's space once per pass.
-                setup: `const b${k} = behaviors[${k}];
+                setup: `const b${k} = behaviors[${k}], own${k} = b${k}._inParents;
                     const ps${k} = b${k}.ps;
                     const ev${k} = b${k}.mode === 'current' && ps${k} !== undefined ? ps${k}.emitterVelocity : undefined;
                     const active${k} = ev${k} !== undefined;
                     let ivx${k} = 0, ivy${k} = 0, ivz${k} = 0;
                     if (active${k}) {
                         ivx${k} = ev${k}.x; ivy${k} = ev${k}.y; ivz${k} = ev${k}.z;
-                        if (!ps${k}.worldSpace) {
+                        if (!own${k} && !ps${k}.worldSpace) {
                             ${vectorSetup(`sc${k}`, `b${k}._tempScaleInv`)}
                             ${quaternionSetup(`q${k}`, `b${k}._tempQInv`)}
                             ivx${k} *= sc${k}x; ivy${k} *= sc${k}y; ivz${k} *= sc${k}z;
@@ -808,7 +842,13 @@ function fragmentFor(behavior: Behavior, k: number): Fragment | null {
                 body: `if (active${k}) {
                         ${scalarValue(`gm${k}`, 'm', 't')}
                         const f = m * delta;
-                        pos[o3] += ivx${k} * f; pos[o3 + 1] += ivy${k} * f; pos[o3 + 2] += ivz${k} * f;
+                        if (own${k}) {
+                            b${k}._turnFor(p);
+                            const v = b${k}._temp;
+                            pos[o3] += v.x * f; pos[o3 + 1] += v.y * f; pos[o3 + 2] += v.z * f;
+                        } else {
+                            pos[o3] += ivx${k} * f; pos[o3 + 1] += ivy${k} * f; pos[o3 + 2] += ivz${k} * f;
+                        }
                     }`,
             };
         default:

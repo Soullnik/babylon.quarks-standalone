@@ -791,6 +791,17 @@ export class TrailParticle implements Particle {
     historyCount = 0;
     /** How long the trail has been recorded, in seconds: what the samples are stamped with. @internal */
     _trailAge = 0;
+    /** How long its samples last, in seconds, where the host has them go by their age. @internal */
+    _lasts = 0;
+    /**
+     * When the newest sample last went anywhere, by {@link _trailAge}, and its distance along the trail
+     * then, where the host has it follow the particle (`TrailSettings.minVertexDistance`). @internal
+     */
+    _movedAt = 0;
+    /** See {@link _movedAt}. @internal */
+    _movedTo = 0;
+    /** How much of the oldest segment the host has cut off at the tail, as a distance. @internal */
+    _tailCut = 0;
     /** Whether the particle had died by the end of the last step, and only its trail is left. @internal */
     _fading = false;
     /** Set as it dies: whether something ended it, rather than its life running out within the step. @internal */
@@ -914,8 +925,7 @@ export class TrailParticle implements Particle {
                 this.historyBaseColors = new Float32Array(capacity * 4);
             }
         }
-        this.historyHead = 0;
-        this.historyCount = 0;
+        this.resetHistory();
     }
 
     /**
@@ -968,6 +978,7 @@ export class TrailParticle implements Particle {
     resetHistory(): void {
         this.historyHead = 0;
         this.historyCount = 0;
+        this._tailCut = 0;
     }
 
     /**
@@ -1040,6 +1051,9 @@ export class TrailParticle implements Particle {
             this.historyHead = (head + 1) % capacity;
             if (this.historyCount < capacity) {
                 this.historyCount++;
+            } else {
+                // Over the oldest sample: the next one is the tail, and its segment is whole.
+                this._tailCut = 0;
             }
         }
         if (measureDistance) {
@@ -1076,6 +1090,7 @@ export class TrailParticle implements Particle {
     dropOldest(): void {
         if (this.historyCount > 0) {
             this.historyCount--;
+            this._tailCut = 0;
         }
     }
 
@@ -1104,6 +1119,9 @@ export class TrailParticle implements Particle {
         this.headWidthScale = 1;
         this.headColorScale.fill(1);
         this._trailAge = 0;
+        this._lasts = 0;
+        this._movedAt = 0;
+        this._movedTo = 0;
         this._fading = false;
         this._ended = false;
         this._told = false;

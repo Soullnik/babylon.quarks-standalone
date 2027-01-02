@@ -3640,8 +3640,8 @@ export class ParticleSystem implements IParticleSystem {
      *
      * A `'particleDied'` event and the particle on it are reused: read what you need inside the
      * callback and keep neither, since the particle's slot goes to the next one spawned. In trail
-     * mode a particle dies when its trail is gone, so with a trail lifetime the event comes after
-     * the head stopped, once the last sample has faded. A particle that dies of age while nothing is
+     * mode the event comes when the particle's trail is gone: after the head stopped, once the last
+     * sample has run out (see `TrailSettings.dieWithParticle`). A particle that dies of age while nothing is
      * born and the next one is due a step later is drawn until then, at the end of its life, and the
      * event comes in that step, before the birth.
      *

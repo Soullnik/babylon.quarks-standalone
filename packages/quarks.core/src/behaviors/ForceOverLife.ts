@@ -7,6 +7,7 @@ import {Particle} from '../Particle';
 import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
+import {livesInParents, parentFrame} from './ParentFrame';
 import {stepEndLife} from './stepAge';
 
 /** The JSON of a force over life: a {@link ForceOverLife}. */
@@ -57,6 +58,12 @@ export class ForceOverLife implements Behavior {
     ps?: IParticleSystem;
     /** The emitter's transform this frame, refreshed by {@link frameUpdate}. */
     readonly _frame = new EmitterFrame();
+    /**
+     * Whether what is authored is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by {@link _frame}; refreshed with it.
+     * @internal
+     */
+    _inParents = false;
 
     initialize(particle: Particle, particleSystem: IParticleSystem): void {
         this.ps = particleSystem;
@@ -120,8 +127,21 @@ export class ForceOverLife implements Behavior {
         // Undefined before the behavior's first step or particle in a system; treat an
         // unknown system as world space rather than throwing.
         const worldSpace = this.ps === undefined || this.ps.worldSpace;
-        this._frame.forceToSimulation(this._temp, this.space, worldSpace, this.scaleWithEmitter);
+        if (this._inParents) {
+            this._turnFor(particle);
+        } else {
+            this._frame.forceToSimulation(this._temp, this.space, worldSpace, this.scaleWithEmitter);
+        }
         particle.velocity.addScaledVector(this._temp, step);
+    }
+
+    /**
+     * Takes {@link _temp} into the frame of the particle's parent.
+     * @internal
+     */
+    _turnFor(particle: Particle): void {
+        parentFrame.enter(particle, this.ps!);
+        this._temp.applyMatrix3(parentFrame.force(this.space, this.scaleWithEmitter));
     }
 
     /**
@@ -152,7 +172,8 @@ export class ForceOverLife implements Behavior {
         // The space test is per system, not per particle.
         const worldSpace = this.ps === undefined || this.ps.worldSpace;
         const scaled = this.scaleWithEmitter;
-        const convert = EmitterFrame.forceReadsFrame(space, worldSpace, scaled);
+        const inParents = this._inParents;
+        const convert = !inParents && EmitterFrame.forceReadsFrame(space, worldSpace, scaled);
         const step = this._step(delta);
         const randomized = this.randomized;
         for (let i = 0; i < count; i++) {
@@ -168,6 +189,8 @@ export class ForceOverLife implements Behavior {
             temp.set(generatorX.genValue(memory, t), generatorY.genValue(memory, t), generatorZ.genValue(memory, t));
             if (convert) {
                 frame.forceToSimulation(temp, space, worldSpace, scaled);
+            } else if (inParents) {
+                this._turnFor(particle);
             }
             particle.velocity.addScaledVector(temp, step);
         }
@@ -211,10 +234,16 @@ export class ForceOverLife implements Behavior {
 
     followEmitter(): boolean {
         const system = this.ps;
+        this._inParents = false;
         if (system === undefined) {
             return false;
         }
         // The frame is only read when the force needs converting.
+        if (livesInParents(system)) {
+            this._inParents = EmitterFrame.forceReadsFrame(this.space, false, this.scaleWithEmitter);
+            parentFrame.forget();
+            return false;
+        }
         if (EmitterFrame.forceReadsFrame(this.space, system.worldSpace, this.scaleWithEmitter)) {
             this._frame.refresh(system);
         }

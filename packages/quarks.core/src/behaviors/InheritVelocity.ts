@@ -6,6 +6,7 @@ import {Quaternion, Vector3} from '../math';
 import {Particle} from '../Particle';
 import {readPart} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
+import {livesInParents, parentFrame} from './ParentFrame';
 import {stepEndLife} from './stepAge';
 
 /**
@@ -26,6 +27,8 @@ export interface InheritVelocityJSON extends BehaviorJSON {
  * Make particles inherit the emitter's movement velocity (Unity's "Inherit Velocity").
  * 'initial' adds the emitter velocity to the particle velocity once at spawn;
  * 'current' displaces particles by the current emitter velocity every frame.
+ * Either way they go the way the emitter does in the world, also in a sub emitter simulated in
+ * local space, whose particles are turned with their parents.
  */
 export class InheritVelocity implements Behavior {
     type = 'InheritVelocity';
@@ -66,13 +69,24 @@ export class InheritVelocity implements Behavior {
      * @internal
      */
     _tempScaleInv = new Vector3(1, 1, 1);
+    /**
+     * Whether the velocity is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by the emitter's.
+     * @internal
+     */
+    _inParents = false;
 
     initialize(particle: Particle, particleSystem: IParticleSystem): void {
         this.ps = particleSystem;
         this.multiplier.startGen(particle.memory);
         if (this.mode === 'initial' && particleSystem.emitterVelocity) {
             this._temp.copy(particleSystem.emitterVelocity);
-            if (!particleSystem.worldSpace) {
+            if (livesInParents(particleSystem)) {
+                // The parent may have moved since a frame was last read.
+                parentFrame.forget();
+                parentFrame.enter(particle, particleSystem);
+                this._temp.applyMatrix3(parentFrame.inverse);
+            } else if (!particleSystem.worldSpace) {
                 // initialize runs during emit(), before this frame's frameUpdate cache
                 // exists, so decompose the emitter matrix on demand.
                 this.decomposeInverse(particleSystem);
@@ -90,10 +104,22 @@ export class InheritVelocity implements Behavior {
     }
 
     followEmitter(): boolean {
-        if (this.ps && !this.ps.worldSpace) {
+        this._inParents = this.mode === 'current' && livesInParents(this.ps);
+        if (this._inParents) {
+            parentFrame.forget();
+        } else if (this.ps && !this.ps.worldSpace) {
             this.decomposeInverse(this.ps);
         }
         return this.mode === 'current';
+    }
+
+    /**
+     * Puts the emitter's velocity in the frame of the particle's parent into {@link _temp}.
+     * @internal
+     */
+    _turnFor(particle: Particle): void {
+        parentFrame.enter(particle, this.ps!);
+        this._temp.copy(this.ps!.emitterVelocity!).applyMatrix3(parentFrame.inverse);
     }
 
     update(particle: Particle, delta: number): void {
@@ -101,9 +127,13 @@ export class InheritVelocity implements Behavior {
         if (this.mode !== 'current' || this.ps === undefined || !this.ps.emitterVelocity) {
             return;
         }
-        this._temp.copy(this.ps.emitterVelocity);
-        if (!this.ps.worldSpace) {
-            this._temp.multiply(this._tempScaleInv).applyQuaternion(this._tempQInv);
+        if (this._inParents) {
+            this._turnFor(particle);
+        } else {
+            this._temp.copy(this.ps.emitterVelocity);
+            if (!this.ps.worldSpace) {
+                this._temp.multiply(this._tempScaleInv).applyQuaternion(this._tempQInv);
+            }
         }
         particle.position.addScaledVector(
             this._temp,

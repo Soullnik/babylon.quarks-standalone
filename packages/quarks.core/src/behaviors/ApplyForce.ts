@@ -9,6 +9,7 @@ import {Particle} from '../Particle';
 import {readPart, readVector3} from '../util/JSONUtil';
 import {Behavior, BehaviorJSON} from './Behavior';
 import {BehaviorSpace, EmitterFrame, readBehaviorSpace} from './EmitterFrame';
+import {livesInParents, parentFrame} from './ParentFrame';
 
 /** The JSON of a force in a fixed direction: a {@link ApplyForce}. */
 export interface ApplyForceJSON extends BehaviorJSON {
@@ -32,9 +33,10 @@ export interface ApplyForceJSON extends BehaviorJSON {
  * life, as Unity's Force over Lifetime does with Random Between Two Constants.
  *
  * The direction is authored in {@link space}: world axes by default, so gravity stays down
- * however the emitter is turned, or the emitter's own axes with `'local'`. The force scales with
- * the emitter as {@link ForceOverLife}'s does, unless {@link scaleWithEmitter} is false: gravity
- * keeps its strength in world units however the emitter is scaled. Applies in every render mode.
+ * however the emitter is turned, or a sub emitter's parent particle, or the emitter's own axes with
+ * `'local'`. The force scales with the emitter as {@link ForceOverLife}'s does, unless
+ * {@link scaleWithEmitter} is false: gravity keeps its strength in world units however the emitter
+ * is scaled. Applies in every render mode.
  */
 export class ApplyForce implements Behavior {
     type = 'ApplyForce';
@@ -46,6 +48,12 @@ export class ApplyForce implements Behavior {
     readonly _frame = new EmitterFrame();
     /** {@link direction} in the simulation space, refreshed by {@link frameUpdate}. */
     readonly _direction = new Vector3();
+    /**
+     * Whether what is authored is converted by the frame of each particle's parent, in a sub emitter
+     * simulated in local space, and not by {@link _frame}; refreshed with it.
+     * @internal
+     */
+    _inParents = false;
 
     private _directionValue: Vector3;
 
@@ -98,7 +106,19 @@ export class ApplyForce implements Behavior {
             : delta;
     }
 
+    /**
+     * Takes {@link _direction} into the frame of the particle's parent.
+     * @internal
+     */
+    _turnFor(particle: Particle): void {
+        parentFrame.enter(particle, this.ps!);
+        this._direction.copy(this.direction).applyMatrix3(parentFrame.force(this.space, this.scaleWithEmitter));
+    }
+
     update(particle: Particle, delta: number): void {
+        if (this._inParents) {
+            this._turnFor(particle);
+        }
         const scale = this.magnitude.genValue(particle.memory) * this._step(delta);
         const direction = this._direction;
         const velocity = particle.velocity;
@@ -111,6 +131,7 @@ export class ApplyForce implements Behavior {
         const generator = this.magnitude;
         const direction = this._direction;
         const step = this._step(delta);
+        const inParents = this._inParents;
         // A constant force is the same for every particle, so it collapses to
         // three numbers computed once per frame.
         const constant = generator instanceof ConstantValue;
@@ -119,6 +140,9 @@ export class ApplyForce implements Behavior {
             const particle = particles[i];
             if (particle.age >= particle.life) {
                 continue;
+            }
+            if (inParents) {
+                this._turnFor(particle);
             }
             const scale = constant ? fixed : generator.genValue(particle.memory) * step;
             const velocity = particle.velocity;
@@ -138,11 +162,17 @@ export class ApplyForce implements Behavior {
     followEmitter(): boolean {
         this._direction.copy(this.direction);
         const system = this.ps;
+        this._inParents = false;
         if (system === undefined) {
             return false;
         }
         const {space, scaleWithEmitter} = this;
         // The frame is only read when the force needs converting.
+        if (livesInParents(system)) {
+            this._inParents = EmitterFrame.forceReadsFrame(space, false, scaleWithEmitter);
+            parentFrame.forget();
+            return false;
+        }
         if (EmitterFrame.forceReadsFrame(space, system.worldSpace, scaleWithEmitter)) {
             this._frame.refresh(system);
             this._frame.forceToSimulation(this._direction, space, system.worldSpace, scaleWithEmitter);
