@@ -322,6 +322,93 @@ export function stopTurning(store: ParticleStore, i: number): void {
     }
 }
 
+/** What the last run of particles reached: the least x, y and z, the greatest, the size and the speed squared. */
+const ran = new Float64Array(8);
+
+// The loops most particles go through, each a function of its own: V8 shares the processor's registers
+// out over a whole function, and among the many cases of `integrateSprites` these ran out of them.
+
+/**
+ * Moves and ages the particles from row `i` on, up to the first that is newborn or ends in this step,
+ * and returns its row, or `count`. Leaves the speed in {@link ran}.
+ */
+function moveRun(store: ParticleStore, i: number, count: number, delta: number): number {
+    const {scalars, position: positions, velocity: velocities} = store;
+    const stride = ParticleStore.SCALAR_STRIDE;
+    let maxSpeedSq = 0;
+    for (; i < count; i++) {
+        const o = i * 3;
+        const s = i * stride;
+        const age = scalars[s + ParticleStore.AGE];
+        const aged = age + delta;
+        if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+            break;
+        }
+        const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+        const vx = velocities[o];
+        const vy = velocities[o + 1];
+        const vz = velocities[o + 2];
+        positions[o] += vx * step;
+        positions[o + 1] += vy * step;
+        positions[o + 2] += vz * step;
+        maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+        scalars[s + ParticleStore.AGE] = aged;
+    }
+    ran[7] = maxSpeedSq;
+    return i;
+}
+
+/** {@link moveRun} that leaves all of {@link ran}. */
+function measureRun(store: ParticleStore, i: number, count: number, delta: number): number {
+    const {scalars, position: positions, velocity: velocities, size: sizes} = store;
+    const stride = ParticleStore.SCALAR_STRIDE;
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    let maxSize = 0;
+    let maxSpeedSq = 0;
+    for (; i < count; i++) {
+        const o = i * 3;
+        const s = i * stride;
+        const age = scalars[s + ParticleStore.AGE];
+        const aged = age + delta;
+        if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
+            break;
+        }
+        const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
+        const vx = velocities[o];
+        const vy = velocities[o + 1];
+        const vz = velocities[o + 2];
+        const x = positions[o] + vx * step;
+        const y = positions[o + 1] + vy * step;
+        const z = positions[o + 2] + vz * step;
+        positions[o] = x;
+        positions[o + 1] = y;
+        positions[o + 2] = z;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+        maxSize = Math.max(maxSize, sizes[o], sizes[o + 1], sizes[o + 2]);
+        maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
+        scalars[s + ParticleStore.AGE] = aged;
+    }
+    ran[0] = minX;
+    ran[1] = minY;
+    ran[2] = minZ;
+    ran[3] = maxX;
+    ran[4] = maxY;
+    ran[5] = maxZ;
+    ran[6] = maxSize;
+    ran[7] = maxSpeedSq;
+    return i;
+}
+
 /**
  * The sprite path's step after the behaviors, as one pass over the columns that does three
  * things, none of which touches a particle object until a death. Returns the live count.
@@ -386,60 +473,24 @@ export function integrateSprites(
     const curCustom = store.customData;
     const prevCustom = store.previousCustomData;
     const hasCustom = curCustom.length > 0;
-    // Most particles are neither born nor end in a step and do nothing but move and age: the loops
-    // at the top take every run of those, at a third of what the rest asks of each.
+    // Most particles are neither born nor end in a step and do nothing but move and age: every run of
+    // those goes at a third of what the rest asks of each.
     const runs = ring === undefined && !hasAnimated;
     for (let i = 0; i < liveParticleCount; i++) {
         if (runs) {
             if (measure) {
-                for (; i < liveParticleCount; i++) {
-                    const o = i * 3;
-                    const s = i * stride;
-                    const age = scalars[s + ParticleStore.AGE];
-                    const aged = age + delta;
-                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
-                        break;
-                    }
-                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
-                    const vx = velocities[o];
-                    const vy = velocities[o + 1];
-                    const vz = velocities[o + 2];
-                    const x = positions[o] + vx * step;
-                    const y = positions[o + 1] + vy * step;
-                    const z = positions[o + 2] + vz * step;
-                    positions[o] = x;
-                    positions[o + 1] = y;
-                    positions[o + 2] = z;
-                    minX = Math.min(minX, x);
-                    maxX = Math.max(maxX, x);
-                    minY = Math.min(minY, y);
-                    maxY = Math.max(maxY, y);
-                    minZ = Math.min(minZ, z);
-                    maxZ = Math.max(maxZ, z);
-                    maxSize = Math.max(maxSize, curSize[o], curSize[o + 1], curSize[o + 2]);
-                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
-                    scalars[s + ParticleStore.AGE] = aged;
-                }
+                i = measureRun(store, i, liveParticleCount, delta);
+                minX = Math.min(minX, ran[0]);
+                minY = Math.min(minY, ran[1]);
+                minZ = Math.min(minZ, ran[2]);
+                maxX = Math.max(maxX, ran[3]);
+                maxY = Math.max(maxY, ran[4]);
+                maxZ = Math.max(maxZ, ran[5]);
+                maxSize = Math.max(maxSize, ran[6]);
             } else {
-                for (; i < liveParticleCount; i++) {
-                    const o = i * 3;
-                    const s = i * stride;
-                    const age = scalars[s + ParticleStore.AGE];
-                    const aged = age + delta;
-                    if (age === 0 || aged >= scalars[s + ParticleStore.LIFE]) {
-                        break;
-                    }
-                    const step = delta * scalars[s + ParticleStore.SPEED_MODIFIER];
-                    const vx = velocities[o];
-                    const vy = velocities[o + 1];
-                    const vz = velocities[o + 2];
-                    positions[o] += vx * step;
-                    positions[o + 1] += vy * step;
-                    positions[o + 2] += vz * step;
-                    maxSpeedSq = Math.max(maxSpeedSq, vx * vx + vy * vy + vz * vz);
-                    scalars[s + ParticleStore.AGE] = aged;
-                }
+                i = moveRun(store, i, liveParticleCount, delta);
             }
+            maxSpeedSq = Math.max(maxSpeedSq, ran[7]);
             if (i >= liveParticleCount) {
                 break;
             }
