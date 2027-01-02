@@ -26,6 +26,7 @@
  */
 import {chromium} from 'playwright';
 import {examplesBase} from './examplesBase.mjs';
+import {SOFTWARE_ADAPTER} from './softwareAdapter.mjs';
 const EXE = process.env.CHROMIUM_PATH;
 const PORT = process.env.EXAMPLES_PORT ?? '3010';
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -39,13 +40,7 @@ const PAGE_TIMEOUT = 8 * 60 * 1000;
 const started = Date.now();
 const base = await examplesBase(PORT);
 const browser = await chromium.launch({
-    args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--ignore-gpu-blocklist',
-        '--enable-unsafe-webgpu',
-    ],
+    args: [...SOFTWARE_ADAPTER, '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
     ...(process.env.CHROMIUM_CHANNEL ? {channel: process.env.CHROMIUM_CHANNEL} : {}),
     ...(EXE ? {executablePath: EXE} : {}),
 });
