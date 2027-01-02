@@ -109,7 +109,9 @@ shapes, curves, blending, colours and timing.
 - **The simulation target is not part of an effect.** `simulationTarget` is a setting of the running
   application, on a system or on the renderer; files do not carry it, and the default stays
   `'cpu'`. An effect looks and moves the same on either target, but not particle by particle: the
-  GPU takes other random numbers, draws the particles in another order and rounds differently.
+  GPU takes other random numbers, rounds differently and, without a `sortMode`, draws the particles in
+  another order. With one, the order is the same on either, but for particles equally far away or
+  equally old, which have no promised order on any target.
   Which effects run on the GPU and which fall back to the CPU, the threshold of `'auto'`, the
   wording of `simulationFallbackReasons` and the compute shaders may change in a minor.
 - **Seeded randomness** (`ParticleSystem.seed`) plays the same within a minor, patches included, on

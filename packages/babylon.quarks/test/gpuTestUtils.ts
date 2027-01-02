@@ -268,11 +268,31 @@ const number =
     (...args: Value[]) =>
         componentwise(f, args.map(vec), false);
 
+/** An atomic operation, which gives back what was there before. */
+const atomic =
+    (f: (x: number, y: number) => number) =>
+    (at: Value, value: Value): Value => {
+        const {memory, index} = at as Pointer;
+        const before = memory.load(index);
+        memory.store(index, componentwise(f, [vec(before), vec(value)], false));
+        return before;
+    };
+
+/** How many of the 32 bits of `x` are set. */
+function bitsSet(x: number): number {
+    let count = 0;
+    for (let bits = x >>> 0; bits !== 0; bits &= bits - 1) {
+        count++;
+    }
+    return count;
+}
+
 /** The functions of the language the kernels use. */
 const BUILTINS: Record<string, (...args: Value[]) => Value> = {
     abs: number(Math.abs),
     asin: number(Math.asin),
     atan2: number(Math.atan2),
+    countOneBits: number(bitsSet),
     clamp: number((x, low, high) => min(max(x, low), high)),
     cos: number(Math.cos),
     floor: number(floor),
@@ -316,14 +336,9 @@ const BUILTINS: Record<string, (...args: Value[]) => Value> = {
         (at as Pointer).memory.store((at as Pointer).index, value);
         return value;
     },
-    atomicMax: (at, value) => {
-        const {memory, index} = at as Pointer;
-        memory.store(
-            index,
-            componentwise((x, y) => max(x, y), [vec(memory.load(index)), vec(value)], false)
-        );
-        return value;
-    },
+    atomicAdd: atomic((x, y) => x + y),
+    atomicMax: atomic((x, y) => max(x, y)),
+    atomicOr: atomic((x, y) => x | y),
 };
 
 const ARITHMETIC: Record<string, (a: number, b: number) => number> = {
@@ -530,9 +545,13 @@ export class WgslModule {
         return Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, [...vec(value).v]]));
     }
 
-    /** Runs the entry point for `count` invocations, in whole workgroups as a dispatch does. */
-    run(count: number): void {
-        for (let group = 0; group * WORKGROUP_SIZE < count; group++) {
+    /**
+     * Runs the entry point for `count` invocations, in whole workgroups as a dispatch does: one after
+     * another from the first, or with `backwards` from the last, where a GPU keeps to no order.
+     */
+    run(count: number, backwards = false): void {
+        const groups = Array.from({length: Math.ceil(count / WORKGROUP_SIZE)}, (_, group) => group);
+        for (const group of backwards ? groups.reverse() : groups) {
             for (const [name, {element, count: size}] of this.workgroup) {
                 this.globals.set(name, new Memory(new Uint32Array(size * element.size), element));
             }
@@ -543,6 +562,9 @@ export class WgslModule {
                 };
                 return {slots: this.inputs.map((input) => values[input])};
             });
+            if (backwards) {
+                frames.reverse();
+            }
             const done = new Set<Frame>();
             for (const phase of this.phases) {
                 for (const frame of frames) {
@@ -1170,6 +1192,8 @@ export class KernelRun {
     update!: WgslModule;
     particles!: Uint32Array;
     instances!: Uint32Array;
+    /** The sort key and the slot of each, for a system with a `sortMode`. */
+    pairs!: Uint32Array;
     private readonly spawn: SpawnSource;
     private readonly records: Array<{
         count: number;
@@ -1204,6 +1228,7 @@ export class KernelRun {
         this.update = new WgslModule(updateSource);
         this.particles = new Uint32Array(capacity * particleWords);
         this.instances = new Uint32Array(capacity * instanceWords);
+        this.pairs = new Uint32Array(capacity * 2);
     }
 
     /**
@@ -1295,6 +1320,9 @@ export class KernelRun {
             }
         }
         this.update.bind(BINDINGS.instances, this.instances);
+        if (this.program.sort !== undefined) {
+            this.update.bind(BINDINGS.pairs, this.pairs);
+        }
         this.emit.run(spawned);
         this.update.run(this.serial);
         return this;

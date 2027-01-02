@@ -97,6 +97,12 @@ import {
     VelocityOverLife,
     WidthOverLength,
 } from 'babylon.quarks';
+import {
+    GATHER_SOURCE,
+    HISTOGRAM_SOURCE,
+    SCAN_SOURCE,
+    SCATTER_SOURCE,
+} from '../../packages/babylon.quarks/src/gpu/sortKernels';
 import {COPY_SOURCE, MEASURE_SOURCE} from '../../packages/babylon.quarks/src/gpu/utilityKernels';
 import {PARITY_CASES} from './gpuParityCases';
 
@@ -458,6 +464,20 @@ function* kernelSystems(scene: Scene): Generator<[name: string, settings: Settin
             ];
         }
     }
+
+    // The keys a `sortMode` has written: for the living, and for those that die in the same step.
+    for (const sortMode of ['distance', 'oldestInFront', 'youngestInFront'] as const) {
+        const looks = {sortMode, cameraOffset: 1, maxParticles: 100, behaviors: drawnBehaviors()};
+        for (const renderMode of valuesOf(RenderMode)) {
+            if (renderMode !== RenderMode.Trail) {
+                yield [`sortMode ${sortMode}, ${RenderMode[renderMode]}`, {...looks, renderMode}];
+            }
+        }
+        for (const ringBufferMode of ['pauseUntilReplaced', 'loopUntilReplaced'] as const) {
+            yield [`sortMode ${sortMode}, ringBufferMode ${ringBufferMode}`, {...looks, ringBufferMode}];
+        }
+        yield [`sortMode ${sortMode}, every behavior`, {...looks, behaviors: everyBehavior(0)}];
+    }
     yield ['sub emitter', {onlyUsedByOther: true, worldSpace: true}];
 }
 
@@ -484,6 +504,10 @@ function computeKernels(): Report[] {
     }
     add('copy', COPY_SOURCE);
     add('measure', MEASURE_SOURCE);
+    add('histogram of the sort', HISTOGRAM_SOURCE);
+    add('scan of the sort', SCAN_SOURCE);
+    add('scatter of the sort', SCATTER_SOURCE);
+    add('gather of the sort', GATHER_SOURCE);
 
     const seen = new Set<string>();
     const covered = new Set<string>();

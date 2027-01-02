@@ -6,6 +6,30 @@ and the package's version moves in lockstep with `quarks.core`.
 
 ## [Unreleased]
 
+### Added
+
+- **Systems with a `sortMode` run on the GPU** (`simulationTarget`): `'distance'`, `'oldestInFront'` and
+  `'youngestInFront'`, in every render mode that runs there, ring buffers and `cameraOffset` included.
+  Compute shaders sort the particles, which never come back to the CPU, and draw them in the order the
+  CPU does, so that alpha-blended smoke covers itself alike on either.
+  - Particles equally old, as those of one burst are, or equally far away have no promised order among
+    themselves. On the GPU they keep the one they have for as long as they live.
+  - Each such system takes 13 to 25 dispatches more a frame, however few its particles are, and about 64
+    bytes more for each place a billboard has in its buffers. `'auto'` therefore has it on the GPU from
+    about 5,000 particles at a time, not 1,000; many small sorted systems are better left on the CPU.
+  - While a system is paused and the camera stands still, nothing is sorted. Systems without a
+    `sortMode` run as they did.
+  - The Renderer Options demo sorts its smoke on either target, and the benchmark page has a draw order
+    and alpha blending to choose.
+
+### Changed
+
+- **A system with a `sortMode` whose target is `'gpu'` leaves the CPU**, and so does a large one on
+  `'auto'`. As for every system on the GPU, its `particles` are empty then, it takes a draw call of its
+  own and plays other random numbers. Give it `simulationTarget: 'cpu'` where your code reads its
+  particles. The default target is still `'cpu'`.
+- The bundle grows by about 3.4 kB gzipped for the sort.
+
 ### Fixed
 
 - **World gravity pulls the particles of a local-space sub emitter down, however their parent is turned.**

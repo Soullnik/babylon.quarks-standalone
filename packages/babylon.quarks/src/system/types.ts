@@ -566,7 +566,7 @@ export interface ParticleSystemParameters extends SurfaceLayerParameters {
     seed?: number;
     /** Where the particles are simulated, see {@link ParticleSystem.simulationTarget}. Default the renderer's. */
     simulationTarget?: SimulationTarget;
-    /** Draw order within the batch, see {@link ParticleSystem.sortMode}. Default `'none'`. */
+    /** Draw order of the system's particles, see {@link ParticleSystem.sortMode}. Default `'none'`. */
     sortMode?: SortMode;
     /** Which faces a mesh particle draws, see {@link ParticleSystem.renderFace}. Default `'both'`. */
     renderFace?: RenderFace;

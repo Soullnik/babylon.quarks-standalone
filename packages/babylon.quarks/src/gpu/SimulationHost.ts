@@ -11,6 +11,12 @@ import {GpuSimulation} from './GpuSimulation';
  * benchmark page on a desktop; the rest is a margin for weaker GPUs.
  */
 const AUTO_PARTICLES = 1000;
+/**
+ * The same for a system with a `sortMode`, which adds up to some two dozen dispatches a frame, however
+ * few its particles are. Measured likewise, they cost as much as the CPU takes to sort and move some
+ * 2,500 to 3,000 particles; the rest is the margin.
+ */
+const AUTO_SORTED_PARTICLES = 5000;
 
 const NONE: readonly string[] = [];
 const NOT_LOADED = "Babylon.js's compute shaders could not be loaded";
@@ -272,7 +278,8 @@ export class SimulationHost {
             return;
         }
         const expected = system._expectedParticles();
-        if (wanted === 'auto' && expected < AUTO_PARTICLES) {
+        const enough = system.sortMode === 'none' ? AUTO_PARTICLES : AUTO_SORTED_PARTICLES;
+        if (wanted === 'auto' && expected < enough) {
             this.leave([`about ${Math.round(expected)} particles at a time, too few for the GPU to be faster`]);
             return;
         }

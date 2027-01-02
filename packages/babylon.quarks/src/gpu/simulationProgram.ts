@@ -23,7 +23,7 @@ import {
 import {alignsBillboards, takesPivotAndSizeLimits} from '../batchKey';
 import {STRETCHED_LENGTH_FACTOR} from '../batchSettings';
 import type {InstanceAttribute} from '../instancePack';
-import {LineOfSight, meanScale} from '../lineOfSight';
+import {firstCamera, LineOfSight, meanScale} from '../lineOfSight';
 import type {ParticleSystem} from '../ParticleSystem';
 import {SpriteBatch, STRETCH_DIRECTION_ONLY} from '../SpriteBatch';
 import {validRenderAlignment} from '../system/normalize';
@@ -47,6 +47,7 @@ import {WORKGROUP_SIZE} from './ComputeDevice';
 import type {RollBook} from './gpuRandom';
 import {lifeInSteps, STEPS_PER_SECOND} from './LifeLedger';
 import {HEADER, ProgramBuilder, RECORD} from './ProgramBuilder';
+import {DEAD_KEY} from './sortKernels';
 import {wgslFunctions} from './wgslLibrary';
 
 /**
@@ -78,6 +79,17 @@ const SENT = 4;
 const PLACED_IN_WORLD = 8;
 const SENT_IN_WORLD = 16;
 
+/** How the particles of a program with a `sortMode` are sorted. @internal */
+export interface SortOrder {
+    /** By their age; else by how far they are from the camera. */
+    readonly byAge: boolean;
+    /**
+     * Whether the ages are whole steps that fit into 16 bits, so that sorting by those will do. Set
+     * before the frame's parameters are written, which tell the update kernel.
+     */
+    shortAges: boolean;
+}
+
 /** The kernels of a system simulated on the GPU, with what writes their parameters. @internal */
 export interface SimulationProgram {
     readonly builder: ProgramBuilder;
@@ -100,6 +112,10 @@ export interface SimulationProgram {
     readonly recordWords: number;
     /** Whether the particles are held in a ring buffer once their life is over. */
     readonly ring: boolean;
+    /** Whether every step makes a particle older by one: its age is never a fraction. */
+    readonly wholeAges: boolean;
+    /** What the update kernel writes the keys by that its instances are sorted by, if they are. */
+    readonly sort: SortOrder | undefined;
 }
 
 const vector = new Vector3();
@@ -752,6 +768,33 @@ size.x *= ${mirror};`);
 
 const WHITE = {r: 1, g: 1, b: 1, a: 1};
 
+/** The sort keys go up to this one; the next is {@link DEAD_KEY}. */
+const LAST_KEY = `${DEAD_KEY - 1}u`;
+
+/**
+ * The code that writes the key a living particle is sorted by, once `position` is where it is
+ * drawn: what comes later covers what came before, as in `SpriteBatch.sortInstances`.
+ */
+function sortCode(system: ParticleSystem, {update}: ProgramBuilder, sort: SortOrder): string {
+    if (sort.byAge) {
+        const short = update.frame('u32', (_, at, integers) => {
+            integers[at] = Number(sort.shortAges);
+        });
+        const age = `select(bitcast<u32>(p.age), u32(p.age), ${short} != 0u)`;
+        return `pairs[slot] = vec2u(${system.sortMode === 'youngestInFront' ? `${LAST_KEY} - ` : ''}${age}, slot);`;
+    }
+    // Without a camera nothing is sorted: every key is the same.
+    const camera = update.frame('vec4f', (out, at) => {
+        const eye = firstCamera(system.emitter.getScene())?.globalPosition;
+        writeVector(out, at, eye ?? vector.set(0, 0, 0));
+        out[at + 3] = eye === undefined ? 0 : 1;
+    });
+    return `{
+    let away = position - ${camera}.xyz;
+    pairs[slot] = vec2u(${LAST_KEY} - bitcast<u32>(dot(away, away) * ${camera}.w), slot);
+}`;
+}
+
 /** The variable of the update kernel each instance attribute is written from. */
 const VALUES: Record<string, string> = {
     offset: 'position',
@@ -776,9 +819,10 @@ function storeCode(code: string): string {
 }
 
 const READS_TABLES = /\btables\[/;
+const WRITES_PAIRS = /\bpairs\[/;
 
 /** A kernel's bindings by name, as both the shader and Babylon's `bindingsMapping` have them. @internal */
-export const BINDINGS = {particles: 0, frame: 1, instances: 2, tables: 3} as const;
+export const BINDINGS = {particles: 0, frame: 1, instances: 2, tables: 3, pairs: 4} as const;
 
 function kernelSource(builder: ProgramBuilder, body: string, drawing: boolean): string {
     const functions = wgslFunctions(body);
@@ -790,6 +834,8 @@ function kernelSource(builder: ProgramBuilder, body: string, drawing: boolean): 
         `@group(0) @binding(${BINDINGS.frame}) var<storage, read> frame: array<u32>;`,
         drawing && `@group(0) @binding(${BINDINGS.instances}) var<storage, read_write> instances: array<f32>;`,
         tables && `@group(0) @binding(${BINDINGS.tables}) var<storage, read> tables: array<u32>;`,
+        WRITES_PAIRS.test(body) &&
+            `@group(0) @binding(${BINDINGS.pairs}) var<storage, read_write> pairs: array<vec2u>;`,
         `const DT = ${SIMULATION_STEP};`,
         functions,
         `@compute @workgroup_size(${WORKGROUP_SIZE})
@@ -844,9 +890,7 @@ export function buildSimulationProgram(
         builder.reject('a sub emitter simulated in local space, whose particles follow their parents');
     }
     const sortMode = system.sortMode;
-    if (sortMode !== 'none') {
-        builder.reject(`sortMode '${sortMode}'`);
-    }
+    const sort = sortMode === 'none' ? undefined : {byAge: sortMode !== 'distance', shortAges: false};
     const shared = system._isShared;
     if (shared) {
         builder.reject('a SharedEffect, whose plays each keep track of their own particles');
@@ -934,6 +978,21 @@ particles[frame[recordAt + ${RECORD.slot}u] + nth] = p;`,
     const steps = builder.steps();
     const integrate = integrateCode(system, builder, ring);
     const draw = instanceCode(system, builder, layout, ring);
+    const key = sort ? sortCode(system, builder, sort) : '';
+    const pastEnd = `slot >= frame[${HEADER.slots}]`;
+    const isDead = 'particles[slot].life <= 0.0';
+    const deadKey = `pairs[slot] = vec2u(${DEAD_KEY}u, slot);`;
+    const skip = sort
+        ? `if (${pastEnd}) {
+    return;
+}
+if (${isDead}) {
+    ${deadKey}
+    return;
+}`
+        : `if (${pastEnd} || ${isDead}) {
+    return;
+}`;
     const keepsMotion = isStretched
         ? `p.previousMotion = p.velocity${tracksMotion ? ' + p.animated;\np.animated = vec3f(0.0)' : ''};`
         : '';
@@ -950,9 +1009,7 @@ ${steps}
     const updateSource = kernelSource(
         builder,
         `let slot = id.x;
-if (slot >= frame[${HEADER.slots}] || particles[slot].life <= 0.0) {
-    return;
-}
+${skip}
 var p = particles[slot];
 let life = p.life;
 let at = slot * ${instanceWords}u;
@@ -972,9 +1029,9 @@ if (p.life <= 0.0) {
     for (var i = 0u; i < ${instanceWords}u; i += 1u) {
         instances[at + i] = 0.0;
     }
-    return;
+    ${sort ? `${deadKey}\n    ` : ''}return;
 }
-${draw}`,
+${draw}${key && `\n${key}`}`,
         true
     );
     return {
@@ -989,6 +1046,8 @@ ${draw}`,
         particleWords: builder.stateWords(),
         recordWords,
         ring,
+        wholeAges: !ring && !builder.endsParticles,
+        sort,
     };
 }
 

@@ -206,10 +206,10 @@
             <h1>Particle benchmark</h1>
             <p class="note">
                 Compares <code>babylon.quarks</code>, simulated on the CPU (batched) and on the GPU, against Babylon's
-                built-in CPU and GPU particle systems on an equivalent scenario: cone emitters, additive billboards,
-                color fade over a 2s lifetime. CPU frame ms is the most comparable metric between CPU backends; a GPU
+                built-in CPU and GPU particle systems on an equivalent scenario: cone emitters of billboards whose color
+                fades over a 2s lifetime. CPU frame ms is the most comparable metric between CPU backends; a GPU
                 backend's own work is not in it, and shows in the FPS, which is vsync-capped. The GPU simulation needs
-                WebGPU.
+                WebGPU. Only <code>babylon.quarks</code> sorts its particles; Babylon's own draw theirs as they are.
             </p>
             <div class="field">
                 <label for="backend-select">Backend</label>
@@ -222,6 +222,14 @@
             <div class="field">
                 <label for="emitters-select">Emitters (systems)</label>
                 <select id="emitters-select"></select>
+            </div>
+            <div class="field">
+                <label for="sort-select">Draw order (sortMode)</label>
+                <select id="sort-select"></select>
+            </div>
+            <div class="field">
+                <label for="blend-select">Blending</label>
+                <select id="blend-select"></select>
             </div>
             <div class="buttons">
                 <button id="run-sweep">Run full benchmark</button>
